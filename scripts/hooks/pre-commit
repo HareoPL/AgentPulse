@@ -1,0 +1,294 @@
+#!/usr/bin/env bash
+# Lokalne, deterministyczne bramki uruchamiane przed zatwierdzeniem zmian.
+# Zakres każdej bramki wynika z listy ścieżek w indeksie (dodane, zmienione, przeniesione I USUNIĘTE)
+# oraz z dyrektyw w scripts/hooks/gates.conf. Bramka TEST biegnie domyślnie na eksporcie indeksu —
+# na tym, co trafi do commita, nie na drzewie roboczym (TEST_ON_INDEX).
+# Ten sam skrypt działa w CI na diffie pull requestu: GATE_BASE=<sha> GATE_HEAD=<sha> (scripts/hooks/check-range.sh).
+# Decyzje, które wymagają komunikatu commita (brak wersji, brak testu, mutacja), sprawdza commit-msg —
+# ten hook ich nie dubluje i nie ma żadnej zmiennej środowiskowej, która je wyłącza.
+# Instalacja: bash scripts/hooks/install.sh. Zakaz `git commit --no-verify` — CI (gates.yml) powtarza te bramki.
+# Zgodność: bash 3.2+ (macOS), Git Bash, Linux; bez mapfile, bez xargs -r, bez grep -P.
+set -uo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "${REPO_ROOT}"
+CONF="scripts/hooks/gates.conf"
+# Tryb: indeks (hook) albo zakres (CI).
+if [ -n "${GATE_BASE:-}" ] && [ -n "${GATE_HEAD:-}" ]; then
+  DIFF() { git diff "${GATE_BASE}" "${GATE_HEAD}" "$@"; }
+  content_of() { git show "${GATE_HEAD}:$1" 2>/dev/null; }
+  MODE="zakres ${GATE_BASE:0:7}..${GATE_HEAD:0:7}"
+else
+  DIFF() { git diff --cached "$@"; }
+  content_of() { git show ":$1" 2>/dev/null; }
+  MODE="indeks"
+fi
+# Jedno wywołanie --name-status zamiast dwóch --name-only (każdy proces w Git Bashu to 0,2–0,5 s).
+NAMESTATUS="$(DIFF --name-status --diff-filter=ACMRD)"
+STAGED=""; STAGED_CONTENT=""
+while IFS=$'\t' read -r st p1 p2; do
+  [ -z "${st}" ] && continue
+  p="${p1}"; case "${st}" in R*|C*) p="${p2}" ;; esac
+  STAGED="${STAGED}${p}"$'\n'
+  case "${st}" in D*) ;; *) STAGED_CONTENT="${STAGED_CONTENT}${p}"$'\n' ;; esac
+done <<< "${NAMESTATUS}"
+STAGED="${STAGED%$'\n'}"; STAGED_CONTENT="${STAGED_CONTENT%$'\n'}"   # zakres bramek (z usunięciami) / pliki z treścią
+[ -z "${STAGED}" ] && exit 0
+FAIL=0
+TMP="${TMPDIR:-/tmp}/precommit.$$"
+trap 'rm -rf "${TMP}".* "${TMP}_idx"' EXIT
+say() { printf '[pre-commit] %s\n' "$*"; }
+in_staged() { in_list "${STAGED}" "$1"; }
+
+directives() {
+  [ -f "${CONF}" ] || return 0
+  grep -E "^$1@@" "${CONF}" | awk -F'@@' 'BEGIN{OFS="\037"} {$1=$1; print}'
+}
+# Konfiguracja czytana RAZ (jeden awk → zmienne CONF_<klucz>); `setting` bez spawnu procesu. Uruchomienie
+# procesu w Git Bashu kosztuje 0,2–0,5 s, a hook wołał grep+awk+subshell na każdy klucz — to była większość czasu.
+if [ -f "${CONF}" ]; then
+  # Apostrof przekazany przez -v q (bez escape'ów w programie awk); wartość w '…', wewnętrzne ' → '\''.
+  eval "$(awk -F'@@' -v q="'" '$1=="SET" && $2 ~ /^[A-Za-z0-9_]+$/ { v=$3; for(i=4;i<=NF;i++) v=v "@@" $i; gsub(q, q "\\" q q, v); printf "CONF_%s=%s%s%s\n", $2, q, v, q }' "${CONF}")"
+fi
+setting() { eval "printf '%s' \"\${CONF_$1-}\""; }
+# Dopasowanie ERE do listy ścieżek (jedna na linię) w czystym bashu — zero procesów.
+in_list() { local l; while IFS= read -r l; do [ -n "${l}" ] && [[ "${l}" =~ $2 ]] && return 0; done <<< "$1"; return 1; }
+KEY="$(setting KEY)"; KEY="${KEY:-TICKET}"
+TEST_PATHS="$(setting TEST_PATHS)"
+EXCLUDE_PATHS="$(setting EXCLUDE_PATHS)"; EXCLUDE_PATHS="${EXCLUDE_PATHS:-^scripts/hooks/}"
+CHANGELOG="$(setting CHANGELOG)"; CHANGELOG="${CHANGELOG:-docs/CHANGELOG.md}"
+# Domyślnie `{{` bez poprzedzającego `$` — składnia GitHub Actions `${{ … }}` nie jest placeholderem.
+PLACEHOLDER_RE="$(setting PLACEHOLDER_RE)"; PLACEHOLDER_RE="${PLACEHOLDER_RE:-(^|[^$])\{\{|WYPEŁNIJ}"
+PLACEHOLDER_PATHS="$(setting PLACEHOLDER_PATHS)"; PLACEHOLDER_PATHS="${PLACEHOLDER_PATHS:-^(CLAUDE\.md|\.claude/rules/)}"
+TEST_ON_INDEX="$(setting TEST_ON_INDEX)"; TEST_ON_INDEX="${TEST_ON_INDEX:-1}"
+
+# Dodawane linie w postaci "ścieżka:nr: treść" — JEDEN git diff + jeden awk na cały zakres (było: 2 procesy na
+# plik); wzorce ścieżek dopasowujemy do ŚCIEŻKI w bashu, nie do treści linii.
+added_lines_all() {
+  DIFF -U0 --no-prefix --diff-filter=ACMR \
+    | awk '/^\+\+\+ /{f=substr($0,5); next}
+           /^@@/{split($3,a,","); n=substr(a[1],2)+0; next}
+           /^\+/{print f ":" n ": " substr($0,2); n++}'
+}
+: > "${TMP}.added"; : > "${TMP}.added_tests"; : > "${TMP}.added_all"
+lastp=""; skip=0; istest=0
+while IFS= read -r line; do
+  p="${line%%:*}"
+  if [ "${p}" != "${lastp}" ]; then
+    lastp="${p}"; skip=0; istest=0
+    [[ "${p}" =~ ${EXCLUDE_PATHS} ]] && skip=1
+    [ -n "${TEST_PATHS}" ] && [[ "${p}" =~ ${TEST_PATHS} ]] && istest=1
+  fi
+  printf '%s\n' "${line}" >> "${TMP}.added_all"     # pełna lista (bramka przenośności obejmuje też scripts/hooks/)
+  [ "${skip}" = 1 ] && continue
+  printf '%s\n' "${line}" >> "${TMP}.added"
+  [ "${istest}" = 1 ] && printf '%s\n' "${line}" >> "${TMP}.added_tests"
+done < <(added_lines_all)
+# Linie jednego pliku z pełnej listy (bez EXCLUDE_PATHS) — używa bramka 4b; ścieżka dopasowana dosłownie.
+added_lines_of() { local l; while IFS= read -r l; do [ "${l%%:*}" = "$1" ] && printf '%s\n' "${l}"; done < "${TMP}.added_all"; }
+
+# ---- 1. Materiał poufny ---------------------------------------------------------------
+ALLOW="scripts/hooks/secrets-allowlist.txt"
+SECRET_RE='BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9_-]{32,}|AIza[0-9A-Za-z_-]{35}|(password|passwd|secret|api_key|apikey|token)[[:space:]]*[:=][[:space:]]*["'"'"'][A-Za-z0-9+/=_-]{12,}["'"'"']'
+grep -E "${SECRET_RE}" "${TMP}.added" > "${TMP}.secrets" || true
+if [ -s "${TMP}.secrets" ] && [ -f "${ALLOW}" ]; then
+  grep -vE '^[[:space:]]*(#|$)' "${ALLOW}" > "${TMP}.allow" || true
+  [ -s "${TMP}.allow" ] && { grep -vEf "${TMP}.allow" "${TMP}.secrets" > "${TMP}.s2" || true; mv "${TMP}.s2" "${TMP}.secrets"; }
+fi
+if [ -s "${TMP}.secrets" ]; then
+  say "✗ Wzorzec sekretu w dodawanych liniach (klucz, hasło, token). Usuń z kodu; użyj zmiennej środowiskowej lub magazynu sekretów:"
+  head -10 "${TMP}.secrets" | sed 's/^/    /'
+  FAIL=1
+fi
+if printf '%s\n' "${STAGED_CONTENT}" | grep -qE '(^|/)(\.env|\.env\..*|.*\.pem|.*\.key|.*\.p12|.*\.pfx|credentials\..*|secrets\..*)$'; then
+  say "✗ W zakresie plik z materiałem poufnym (.env/.pem/.key/.p12/credentials/secrets). Nie zatwierdzaj go."
+  FAIL=1
+fi
+
+# ---- 2. Znaczniki długu: tylko TODO(KLUCZ-NNN) ----------------------------------------
+# Dozwolone: TODO(KLUCZ-123) oraz opis wzorca w dokumentacji TODO(KLUCZ-NNN).
+grep -E '(^|[^A-Za-z])(TODO|FIXME|HACK|XXX)([^A-Za-z]|$)' "${TMP}.added" \
+  | grep -vE "TODO\(${KEY}-([0-9]+|NNN)\)" > "${TMP}.todo" || true
+if [ -s "${TMP}.todo" ]; then
+  say "✗ Znacznik długu bez ticketu. Dozwolone wyłącznie: TODO(${KEY}-NNN): <czynność>."
+  head -10 "${TMP}.todo" | sed 's/^/    /'
+  FAIL=1
+fi
+
+# ---- 3. Pominięcia testów: tylko z ticketem w tej samej linii ----------------------------
+SKIP_RE='pytest\.mark\.(skip|xfail)|pytest\.skip\(|@Disabled|@Ignore|\.skip\(|(^|[^A-Za-z])(xit|xdescribe|xtest)\(|t\.Skip\(|#\[ignore\]|\[Ignore\]|Skip *='
+grep -E "${SKIP_RE}" "${TMP}.added_tests" | grep -vE "${KEY}-[0-9]+" > "${TMP}.skips" || true
+if [ -s "${TMP}.skips" ]; then
+  say "✗ Pominięty test bez ticketu — napraw test albo dopisz ${KEY}-NNN w tej linii:"
+  head -10 "${TMP}.skips" | sed 's/^/    /'
+  FAIL=1
+fi
+
+# ---- 4. Konstrukcje zakazane (FORBID) ------------------------------------------------------
+while IFS=$'\037' read -r _ name paths pattern message; do
+  [ -z "${name}" ] && continue
+  : > "${TMP}.forbid"
+  grep -E "${pattern}" "${TMP}.added" 2>/dev/null | while IFS= read -r line; do
+    f="${line%%:*}"
+    printf '%s\n' "${f}" | grep -qE "${paths}" && printf '%s\n' "${line}" >> "${TMP}.forbid"
+  done
+  if [ -s "${TMP}.forbid" ]; then
+    say "✗ [${name}] ${message}:"
+    head -10 "${TMP}.forbid" | sed 's/^/    /'
+    FAIL=1
+  fi
+done <<EOF
+$(directives FORBID)
+EOF
+
+# ---- 4b. Przenośność skryptów powłoki (SHELL_PORTABILITY=1) ----------------------------------
+# Hooki i skrypty mają działać w bash 3.2 (macOS), Git Bashu i Linuksie oraz z narzędziami BSD i GNU.
+# Zakazane na dodawanych liniach .sh i hooków: mapfile/readarray, declare -A, ${x^^}/${x,,}, readlink -f,
+# sed -i, grep -P, xargs -r, sort -V. Komentarze pomijane; wyjątek jawny: `# portable-ok` w tej linii
+# (np. polecenie wykonywane wyłącznie w kontenerze przez docker exec). Źródło: tabela różnic systemów
+# z projektu referencyjnego — każda pozycja to realna awaria „u mnie działa”.
+SHELL_PORTABILITY="$(setting SHELL_PORTABILITY)"; SHELL_PORTABILITY="${SHELL_PORTABILITY:-1}"
+if [ "${SHELL_PORTABILITY}" = 1 ]; then
+  PORT_RE='(^|[^A-Za-z_])(mapfile|readarray)[[:space:]]|declare -A|\$\{[^}]*(\^\^|,,)[^}]*\}|readlink -f|sed -i|grep -P|xargs -r|sort -V'
+  : > "${TMP}.port"
+  printf '%s\n' "${STAGED_CONTENT}" | grep -E '\.sh$|^scripts/hooks/[a-z-]+$' | while IFS= read -r f; do
+    [ -z "${f}" ] && continue
+    # Pomijane: komentarze, jawny wyjątek, a także definicje samego wzorca (PORT_RE=) w hookach i samoteście.
+    added_lines_of "${f}" | grep -vE '^[^:]*:[0-9]+:[[:space:]]*#' | grep -vE 'portable-ok|PORT_RE=' | grep -E "${PORT_RE}" >> "${TMP}.port"
+  done
+  if [ -s "${TMP}.port" ]; then
+    say "✗ Konstrukcja nieprzenośna w skrypcie (bash 3.2 / BSD): użyj while-read zamiast mapfile, 'sed … > tmp && mv' zamiast sed -i, grep -E zamiast -P; jawny wyjątek: # portable-ok"
+    head -10 "${TMP}.port" | sed 's/^/    /'
+    FAIL=1
+  fi
+fi
+
+# ---- 5. Testy wg zakresu (TEST) — na tym, co trafi do commita ------------------------------
+# W trybie zakresu (CI) HEAD jest już wymeldowany — testy biegną w drzewie; GATE_SKIP_TEST=1, gdy CI
+# uruchamia pełny przebieg osobno (docker/run-tests.sh).
+TEST_DIR="${REPO_ROOT}"
+if [ -n "$(directives TEST)" ] && [ "${GATE_SKIP_TEST:-0}" != 1 ] && [ "${MODE}" = "indeks" ]; then
+  if [ "${TEST_ON_INDEX}" = 1 ]; then
+    mkdir -p "${TMP}_idx" && git checkout-index -a -f --prefix="${TMP}_idx/" && TEST_DIR="${TMP}_idx" \
+      || { say "✗ Nie udało się wyeksportować indeksu do testów."; FAIL=1; }
+  elif ! git diff --quiet; then
+    say "✗ Drzewo robocze różni się od indeksu — wynik testów nie opisywałby commita. Odłóż resztę zmian (git stash -k) albo dodaj je do indeksu."
+    git diff --name-only | head -10 | sed 's/^/    /'
+    FAIL=1
+  fi
+fi
+SELFTEST_DONE=0
+if [ "${GATE_SKIP_TEST:-0}" != 1 ] && [ "${FAIL}" != 0 ] && [ -n "$(directives TEST)" ]; then
+  say "— testy (TEST) pominięte: wcześniejsze bramki już blokują commit — napraw je, potem testy (1.8.4)"
+elif [ "${GATE_SKIP_TEST:-0}" != 1 ]; then
+  while IFS=$'\037' read -r _ name paths cmd; do
+    [ -z "${name}" ] && continue
+    if in_staged "${paths}"; then
+      case "${cmd}" in *selftest.sh*) SELFTEST_DONE=1 ;; esac
+      say "${name}: uruchamiam testy ($( [ "${TEST_DIR}" = "${REPO_ROOT}" ] && echo 'drzewo' || echo 'eksport indeksu' ))…"
+      if ! ( cd "${TEST_DIR}" && sh -c "${cmd}" ) > "${TMP}.test" 2>&1; then
+        tail -25 "${TMP}.test" | sed 's/^/    /'
+        say "✗ ${name}: testy czerwone (${cmd})."
+        FAIL=1
+      else
+        say "✓ ${name}: testy zielone"
+      fi
+    fi
+  done <<EOF
+$(directives TEST)
+EOF
+fi
+
+# ---- 6. CHANGELOG przy podbiciu wersji -------------------------------------------------------
+# Brak podbicia wersji rozstrzyga commit-msg (podbicie albo stopka "Bez-wersji:"). Tu tylko: podbita wersja
+# bez wpisu w CHANGELOG — tego żadna stopka nie usprawiedliwia.
+BUMPED=0
+while IFS=$'\037' read -r _ name paths vfile vre; do
+  [ -z "${name}" ] && continue
+  if in_staged "${paths}" && DIFF -- "${vfile}" | grep -qE "${vre}"; then BUMPED=1; fi
+done <<EOF
+$(directives VERSION)
+EOF
+if [ "${BUMPED}" = 1 ] && ! in_staged "^${CHANGELOG}$"; then
+  say "✗ Podbita wersja bez wpisu w ${CHANGELOG}."
+  FAIL=1
+fi
+
+# ---- 6a. Pokrycie VERSION (1.8.5) ------------------------------------------------------------
+# „Kod produkcyjny" = ścieżki z dyrektyw VERSION@@ i nic więcej. Nowy katalog komponentu (plik projektu wg
+# PLUGIN_PROJECT_GLOB, np. CAN_Modules/*/*.uvprojx) bez dyrektywy jest niewidzialny dla bramek wersji/Bez-testu/
+# Baza — luka 20.10 w projekcie pilotażowym (dwa wydania pluginu bez kontroli). Sprawdzane, gdy commit dotyka
+# takiego katalogu; pełne pokrycie repo sprawdza samotest (check_plugin_version_coverage).
+PLUGIN_GLOBS="$(setting PLUGIN_PROJECT_GLOB)"
+if [ -n "${PLUGIN_GLOBS}" ]; then
+  VREGS="$(directives VERSION | awk -F"$(printf '\037')" '{print $3}')"
+  for g in ${PLUGIN_GLOBS}; do
+    for prj in ${g}; do
+      [ -f "${prj}" ] || continue
+      d="$(dirname "${prj}")"
+      in_staged "^${d}/" || continue
+      hit=0
+      while IFS= read -r re; do
+        [ -n "${re}" ] && printf '%s\n' "${d}/x.c" | grep -qE "${re}" && hit=1
+      done <<EOF
+${VREGS}
+EOF
+      if [ "${hit}" = 0 ]; then
+        say "✗ ${d}/: katalog komponentu bez dyrektywy VERSION@@ w ${CONF} — bramki wersji, Bez-testu: i Baza: go nie widzą. Dopisz: VERSION@@<nazwa>@@^${d}/.*\\.[ch]\$@@<plik wersji>@@<ERE dodanej linii z wersją>"
+        FAIL=1
+      fi
+    done
+  done
+fi
+
+# ---- 7. Kanon i infrastruktura: linki, placeholdery --------------------------------------------
+if in_staged "${PLACEHOLDER_PATHS}"; then
+  : > "${TMP}.links"
+  for doc in CLAUDE.md .claude/rules/*.md; do
+    [ -f "${doc}" ] || continue
+    dir="$(dirname "${doc}")"
+    grep -oE '\]\([^)#[:space:]]+' "${doc}" | sed 's/^](//' | grep -vE '^(https?:|mailto:)' \
+      | while IFS= read -r target; do
+          [ -e "${target}" ] || [ -e "${dir}/${target}" ] || printf '    %s → %s\n' "${doc}" "${target}" >> "${TMP}.links"
+        done
+  done
+  if [ -s "${TMP}.links" ]; then
+    say "✗ CLAUDE.md / reguły odwołują się do nieistniejących plików:"
+    cat "${TMP}.links"
+    FAIL=1
+  fi
+  : > "${TMP}.ph"
+  printf '%s\n' "${STAGED_CONTENT}" | grep -E "${PLACEHOLDER_PATHS}" | while IFS= read -r f; do
+    # Treść z zakresu (indeks albo GATE_HEAD), nie z drzewa; w gates.conf pomijamy komentarze i dyrektywę PLACEHOLDER_RE.
+    # -I: pliki binarne (jar, png) pomijamy — nie zawierają placeholderów, a grep zgłaszałby „Binary file matches”.
+    content_of "${f}" | grep -nIE "${PLACEHOLDER_RE}" | grep -vE '^[0-9]+:(#|SET@@PLACEHOLDER_RE@@)' | sed "s|^|    ${f}:|" >> "${TMP}.ph"
+  done 2>/dev/null
+  if [ -s "${TMP}.ph" ]; then
+    say "✗ Niewypełnione placeholdery (${PLACEHOLDER_RE}):"
+    head -10 "${TMP}.ph"
+    FAIL=1
+  fi
+fi
+
+# ---- 8. Zmiana samych bramek → samotest bramek -----------------------------------------------
+if in_staged '^scripts/hooks/' && [ "${GATE_SELFTEST_RUNNING:-0}" != 1 ] && [ -x scripts/hooks/selftest.sh ] && [ "${FAIL}" != 0 ]; then
+  say "— samotest bramek pominięty: wcześniejsze bramki już blokują commit (1.8.4)"
+elif in_staged '^scripts/hooks/' && [ "${GATE_SELFTEST_RUNNING:-0}" != 1 ] && [ -x scripts/hooks/selftest.sh ] && [ "${SELFTEST_DONE}" = 1 ]; then
+  say "✓ samotest bramek już wykonany przez dyrektywę TEST — bez powtórki (1.8.4)"
+elif in_staged '^scripts/hooks/' && [ "${GATE_SELFTEST_RUNNING:-0}" != 1 ] && [ -x scripts/hooks/selftest.sh ]; then
+  say "hooki: uruchamiam scripts/hooks/selftest.sh (postęp sekcji poniżej; ~140 przypadków: w kontenerze <1 min, lokalnie w Git Bash kilkanaście–kilkadziesiąt minut)…"
+  # Postęp na żywo: linie sekcji i wynik; pełny log w pliku, pokazywany przy błędzie.
+  GATE_SELFTEST_RUNNING=1 bash scripts/hooks/selftest.sh 2>&1 | tee "${TMP}.self" | grep --line-buffered -E '^\[[0-9:]+\]|^== wynik|^  ✗' | while IFS= read -r l; do printf '    %s\n' "${l}"; done  # bez sed: buforuje w potoku
+  if ! grep -qE '^== wynik: [0-9]+ ✓, 0 ✗' "${TMP}.self"; then
+    say "✗ Samotest bramek czerwony — bramka bez przypadku negatywnego jest bramką pozorną. Pełny log: ${TMP}.self"
+    FAIL=1
+  else
+    say "✓ samotest bramek zielony"
+  fi
+fi
+
+if [ "${FAIL}" != 0 ]; then
+  say "Zatwierdzenie zatrzymane (${MODE}). --no-verify jest zakazane, a CI powtarza te bramki: napraw przyczynę."
+  exit 1
+fi
+exit 0

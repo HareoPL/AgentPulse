@@ -1,0 +1,225 @@
+#!/usr/bin/env bash
+# Komunikat commita: format tematu, długość, stopki wymagane przez zmieniony zakres, brak stopek narzędzi (gates.conf).
+# Hook widzi i komunikat, i zakres zmian — dlatego tu są bramki, które zostawiają ŚLAD w historii:
+#   kod produkcyjny bez pliku testowego (dodanego/zmienionego) → "Bez-testu: <przyczyna>"
+#   kod produkcyjny albo reguła bez podbicia wersji           → "Bez-wersji: <przyczyna>"  (jedyna droga; brak zmiennej środowiskowej)
+#   usunięty plik testowy                                      → "Test-usunięty: <przyczyna>"
+#   nowy plik testowy albo test z ubytkiem asercji            → "Mutacja: <co zepsuto, które testy padły>"
+# Przyczyna ≥ 10 znaków. Recenzent weryfikuje treść stopek — hook sprawdza tylko ich obecność.
+# Tryb CI (scripts/hooks/check-range.sh): GATE_COMMIT=<sha> — zakres = ten commit względem rodzica.
+# Komunikaty generowane przez git (fixup!/squash!/amend!/Revert) są przepuszczane. Merge commity odrzucane celowo.
+set -uo pipefail
+MSG_FILE="$1"
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+CONF="${REPO_ROOT}/scripts/hooks/gates.conf"
+if [ -n "${GATE_COMMIT:-}" ]; then
+  DIFF() { git diff "${GATE_COMMIT}^" "${GATE_COMMIT}" "$@"; }
+else
+  DIFF() { git diff --cached "$@"; }
+fi
+directives() {
+  [ -f "${CONF}" ] || return 0
+  grep -E "^$1@@" "${CONF}" | awk -F'@@' 'BEGIN{OFS="\037"} {$1=$1; print}'
+}
+# Konfiguracja czytana RAZ (jeden awk → CONF_<klucz>), dopasowania w czystym bashu — spawn procesu w Git Bashu
+# kosztuje 0,2–0,5 s, a hook wołał grep+awk na każdy klucz i printf|grep na każdą stopkę.
+if [ -f "${CONF}" ]; then
+  eval "$(awk -F'@@' -v q="'" '$1=="SET" && $2 ~ /^[A-Za-z0-9_]+$/ { v=$3; for(i=4;i<=NF;i++) v=v "@@" $i; gsub(q, q "\\" q q, v); printf "CONF_%s=%s%s%s\n", $2, q, v, q }' "${CONF}")"
+fi
+setting() { eval "printf '%s' \"\${CONF_$1-}\""; }
+in_list() { local l; while IFS= read -r l; do [ -n "${l}" ] && [[ "${l}" =~ $2 ]] && return 0; done <<< "$1"; return 1; }
+body_has() { in_list "${BODY}" "$1"; }   # ERE na liniach komunikatu, bez procesu
+say() { printf '[commit-msg] %s\n' "$*" >&2; }
+KEY="$(setting KEY)"; KEY="${KEY:-TICKET}"
+MAIN="$(setting MAIN)"; MAIN="${MAIN:-main}"
+TEST_PATHS="$(setting TEST_PATHS)"
+CHANGELOG="$(setting CHANGELOG)"
+FAIL=0
+
+BODY="$(grep -vE '^[[:space:]]*#' "${MSG_FILE}")"
+SUBJECT="$(printf '%s\n' "${BODY}" | sed -n '/[^[:space:]]/{p;q;}')"
+has_trailer() { body_has "^$1: .{10,}"; }
+
+if [ -z "${SUBJECT}" ]; then
+  say "✗ Pusty temat commita."
+  exit 1
+fi
+# Git traktuje cały pierwszy AKAPIT jako temat (%s): bez pustej linii po pierwszej linii „temat” ma 400 znaków
+# w `git log --oneline` i na GitHubie, choć pierwsza linia mieści się w limicie. Druga niepusta linia = ✗.
+SECOND="$(printf '%s\n' "${BODY}" | sed -n '/[^[:space:]]/{n;p;q;}')"
+if [ -n "$(printf '%s' "${SECOND}" | tr -d '[:space:]')" ]; then
+  say "✗ Brak pustej linii po temacie — git sklei temat z treścią (%s = cały akapit). Wstaw pustą linię po pierwszej linii."
+  exit 1
+fi
+
+if [ "$(setting NO_TOOL_TRAILERS)" = 1 ] && \
+   body_has '^[Cc]o-[Aa]uthored-[Bb]y:|[Gg]enerated [Ww]ith|noreply@anthropic\.com|🤖'; then
+  say "✗ Komunikat zawiera stopkę współautora lub sygnaturę narzędzia. Usuń ją — historia tylko tożsamością autora."
+  exit 1
+fi
+
+# Przedrostki generowane przez git zwalniają WYŁĄCZNIE z formatu tematu — stopki ze stanu indeksu (niżej)
+# obowiązują zawsze; inaczej `fixup!` byłby obejściem bramek Bez-testu/Bez-wersji.
+GENERATED=0
+case "${SUBJECT}" in
+  fixup!\ *|squash!\ *|amend!\ *|Revert\ \"*) GENERATED=1 ;;
+  Merge\ *)
+    say "✗ Merge commit. Historia jest liniowa: zaktualizuj gałąź przez 'git rebase ${MAIN}' (albo 'git pull --rebase'), integracja przez PR."
+    exit 1 ;;
+esac
+
+RE="$(setting COMMIT_SUBJECT_RE)"
+if [ "${GENERATED}" = 0 ] && [ -n "${RE}" ] && ! printf '%s\n' "${SUBJECT}" | grep -qE "${RE}"; then
+  say "✗ Temat nie pasuje do formatu 'typ(zakres): opis' (typ: feat, fix, refactor, perf, test, docs, build, ci, chore, revert)."
+  say "  Temat: ${SUBJECT}"
+  FAIL=1
+fi
+
+MAX="$(setting COMMIT_SUBJECT_MAX)"; MAX="${MAX:-100}"
+[ "${GENERATED}" = 1 ] && MAX=200   # „Revert "…"” dokleja temat cofanego commita
+# Znaki, nie bajty: `wc -m` pod C.UTF-8 (POSIX, wielobajtowe w coreutils i BSD); awk tylko w odwodzie — mawk (Debian slim,
+# obraz samotestu) liczy bajty i temat ze 100 polskich liter wychodził „za długi" (1.8.4).
+LEN="$(printf '%s' "${SUBJECT}" | LC_ALL=C.UTF-8 wc -m 2>/dev/null | tr -d ' ')"
+[ -n "${LEN}" ] || LEN="$(printf '%s' "${SUBJECT}" | LC_ALL=C.UTF-8 awk '{ n += length($0) } END { print n + 0 }')"
+if [ "${LEN}" -gt "${MAX}" ]; then
+  say "✗ Temat ma ${LEN} znaków (limit ${MAX}). Szczegóły przenieś do treści komunikatu."
+  FAIL=1
+fi
+
+if [ "$(setting REQUIRE_REFS)" = 1 ] && ! body_has "^Refs: ${KEY}-[0-9]+"; then
+  say "✗ Brak stopki 'Refs: ${KEY}-NNN' (REQUIRE_REFS=1 w gates.conf)."
+  FAIL=1
+fi
+
+# ---- Stopki wynikające ze zmienionego zakresu ----------------------------------------------------
+# Jedno --name-status zamiast pięciu --name-only.
+STAGED=""; STAGED_CONTENT=""; STAGED_DELETED=""; STAGED_ADDED=""; STAGED_MODIFIED=""
+while IFS=$'\t' read -r st p1 p2; do
+  [ -z "${st}" ] && continue
+  p="${p1}"; case "${st}" in R*|C*) p="${p2}" ;; esac
+  STAGED="${STAGED}${p}"$'\n'
+  case "${st}" in
+    D*) STAGED_DELETED="${STAGED_DELETED}${p}"$'\n' ;;
+    A*) STAGED_ADDED="${STAGED_ADDED}${p}"$'\n'; STAGED_CONTENT="${STAGED_CONTENT}${p}"$'\n' ;;
+    M*) STAGED_MODIFIED="${STAGED_MODIFIED}${p}"$'\n'; STAGED_CONTENT="${STAGED_CONTENT}${p}"$'\n' ;;
+    *)  STAGED_CONTENT="${STAGED_CONTENT}${p}"$'\n' ;;
+  esac
+done <<< "$(DIFF --name-status --diff-filter=ACMRD)"
+
+PROD_STAGED=0; VERSION_MISSING=""
+while IFS=$'\037' read -r _ name paths vfile vre; do
+  [ -z "${name}" ] && continue
+  if in_list "${STAGED}" "${paths}"; then
+    PROD_STAGED=1
+    DIFF -- "${vfile}" | grep -qE "${vre}" || VERSION_MISSING="${VERSION_MISSING}${name} "
+  fi
+done <<EOF
+$(directives VERSION)
+EOF
+
+# Test „jest” tylko, gdy plik testowy został dodany albo zmieniony — usunięcie się nie liczy.
+if [ "${PROD_STAGED}" = 1 ] && { [ -z "${TEST_PATHS}" ] || ! in_list "${STAGED_CONTENT}" "${TEST_PATHS}"; }; then
+  if ! has_trailer "Bez-testu"; then
+    say "✗ Kod produkcyjny bez dodanego/zmienionego pliku testowego. Zmiana logiki = zmiana testu w tym samym commicie;"
+    say "  zmiana bez wpływu na logikę wymaga stopki 'Bez-testu: <przyczyna, ≥10 znaków>' (recenzent ją ocenia)."
+    FAIL=1
+  fi
+fi
+
+RULE_UNBUMPED="$(printf '%s\n' "${STAGED_MODIFIED}" | grep -E '^\.claude/rules/.*\.md$' | while IFS= read -r r; do
+  [ -z "${r}" ] && continue
+  DIFF -- "${r}" | grep -qE '^\+[[:space:]]*version:' || printf '%s ' "${r}"; done)"
+if [ -n "${VERSION_MISSING}" ] || [ -n "${RULE_UNBUMPED}" ]; then
+  if ! has_trailer "Bez-wersji"; then
+    say "✗ Zmiana bez podbicia wersji (${VERSION_MISSING}${RULE_UNBUMPED}) wymaga podbicia albo stopki 'Bez-wersji: <przyczyna, ≥10 znaków>' — ślad w historii zamiast cichego obejścia."
+    FAIL=1
+  fi
+fi
+
+if [ -n "${TEST_PATHS}" ]; then
+  if in_list "${STAGED_DELETED}" "${TEST_PATHS}" && ! has_trailer "Test-usunięty"; then
+    say "✗ Usunięty plik testowy wymaga stopki 'Test-usunięty: <przyczyna, ≥10 znaków>' (co pokrywa tę logikę teraz)."
+    FAIL=1
+  fi
+  if [ "$(setting REQUIRE_MUTATION_NOTE)" = 1 ]; then
+    NEED_MUT=""
+    in_list "${STAGED_ADDED}" "${TEST_PATHS}" && NEED_MUT="nowy plik testowy"
+    # Test zmodyfikowany z ubytkiem asercji (więcej usuniętych niż dodanych linii z assert/expect/verify) = osłabienie.
+    # Znane ograniczenie: podmiana asercji na słabszą przy tej samej liczbie linii NIE jest wykrywana — to zadanie przeglądu.
+    if [ -z "${NEED_MUT}" ]; then
+      ASSERT_RE='assert|expect\(|verify\(|\.should|EXPECT_|ASSERT_|TEST_ASSERT'
+      printf '%s\n' "${STAGED_MODIFIED}" | grep -E "${TEST_PATHS}" | while IFS= read -r t; do
+        [ -z "${t}" ] && continue
+        rem="$(DIFF -U0 -- "${t}" | grep -E '^-[^-]' | grep -cE "${ASSERT_RE}")"
+        add="$(DIFF -U0 -- "${t}" | grep -E '^\+[^+]' | grep -cE "${ASSERT_RE}")"
+        [ "${rem}" -gt "${add}" ] && printf '%s (asercje: -%s +%s)\n' "${t}" "${rem}" "${add}"
+      done > "${TMPDIR:-/tmp}/commitmsg.$$.weak"
+      [ -s "${TMPDIR:-/tmp}/commitmsg.$$.weak" ] && NEED_MUT="osłabiony test: $(tr '\n' ' ' < "${TMPDIR:-/tmp}/commitmsg.$$.weak")"
+      rm -f "${TMPDIR:-/tmp}/commitmsg.$$.weak"
+    fi
+    if [ -n "${NEED_MUT}" ] && ! has_trailer "Mutacja"; then
+      say "✗ ${NEED_MUT} — wymagana stopka 'Mutacja: <co celowo zepsuto, które testy padły>' (ślad kontroli mutacyjnej; hook nie potrafi jej wykonać)."
+      FAIL=1
+    fi
+  fi
+fi
+
+# ---- Cztery nawyki seniora (standard 1.8) — stopki warunkowe, zależne od typu commita i ścieżek ------------
+# Wszystkie są samoraportowane jak Bez-testu: wymuszają decyzję i zostawiają ślad; prawdziwość ocenia recenzent.
+TYPE="$(printf '%s' "${SUBJECT}" | sed -E 's/^([a-z]+).*/\1/')"
+FUNCTIONAL=0; case "${TYPE}" in feat|fix|perf|refactor) [ "${PROD_STAGED}" = 1 ] && FUNCTIONAL=1 ;; esac
+
+# 1. Karta wyroczni: skąd wiadomo, co ma być widać. Źródło „ustne” albo „z kodu/komentarza” nie jest wyrocznią.
+if [ "$(setting REQUIRE_ORACLE)" = 1 ] && [ "${FUNCTIONAL}" = 1 ] && [ "${TYPE}" != refactor ]; then
+  ORACLE=""; while IFS= read -r l; do case "${l}" in "Wyrocznia: "*) ORACLE="${l}"; break ;; esac; done <<< "${BODY}"
+  if [ -z "${ORACLE}" ]; then
+    say "✗ Zmiana zachowania bez karty wyroczni. Stopka 'Wyrocznia: <pomiar|tag|kontrakt|norma|dokument|specyfikacja|test-krzyżowy> <odwołanie>' — skąd wiadomo, co ma być widać."
+    FAIL=1
+  elif ! [[ "${ORACLE}" =~ ^Wyrocznia:\ (pomiar|tag|kontrakt|norma|dokument|specyfikacja|test-krzyżowy)([\ :]|$).{6,} ]]; then
+    say "✗ 'Wyrocznia:' musi wskazywać źródło sprawdzalne (pomiar <stanowisko> <data> <ślad> | tag <v…> | kontrakt <plik> | norma | dokument | specyfikacja | test-krzyżowy), nie: ${ORACLE}"
+    FAIL=1
+  elif [[ "${ORACLE}" =~ [Uu]stn|[Rr]ozmow|z\ kodu|z\ komentarza|[Ww]ydaje|[Cc]hyba ]]; then
+    say "✗ Źródło wyroczni „ustne” / „z kodu” zatrzymuje commit funkcjonalny: ${ORACLE}"
+    FAIL=1
+  fi
+fi
+
+# 2. Stopka stanowiska: co naprawdę uruchomiono na sprzęcie — albo uczciwe „nie uruchomiono” z powodem.
+BENCH_PATHS="$(setting BENCH_PATHS)"
+if [ -n "${BENCH_PATHS}" ] && in_list "${STAGED}" "${BENCH_PATHS}"; then
+  if ! body_has '^Na-stanowisku: .{10,}' && ! body_has '^Nie-na-urządzeniu: .{10,}'; then
+    say "✗ Zmiana w ścieżkach sprzętowych bez stopki stanowiska: 'Na-stanowisku: <wersja> <płytka> <co zaobserwowano>' albo 'Nie-na-urządzeniu: <powód>' (≥10 znaków). Zielony test na hoście to nie uruchomienie."
+    FAIL=1
+  fi
+fi
+
+# 3. Stopka bazy: poprawka na linii z historią — ten sam scenariusz na tagu bazowym, albo jawne „nieustalona”.
+if [ "$(setting REQUIRE_BASE)" = 1 ] && [ "${TYPE}" = fix ] && [ "${PROD_STAGED}" = 1 ]; then
+  if ! body_has '^Baza: (nieustalona — .{6,}|[A-Za-z0-9._/-]+ .{6,})'; then
+    say "✗ Poprawka bez stopki bazy: 'Baza: <tag> <wynik tego samego scenariusza na bazie>' albo 'Baza: nieustalona — <powód>' — inaczej dług linii bazowej zostanie zapisany jako błąd nowej implementacji."
+    FAIL=1
+  fi
+fi
+
+# 4. Płot zadania: docs/tasks/<KLUCZ-NNN>.md z sekcją „## Dozwolone ścieżki” (wiersze `- \`<ERE>\``).
+#    Gdy płot istnieje — diff poza ścieżkami = ✗. FENCE_REQUIRED=1 → brak płotu dla commita z kodem produkcyjnym = ✗.
+TICKET=""; while IFS= read -r l; do if [[ "${l}" =~ ^Refs:\ (${KEY}-[0-9]+) ]]; then TICKET="${BASH_REMATCH[1]}"; break; fi; done <<< "${BODY}"
+FENCE="docs/tasks/${TICKET}.md"
+if [ -n "${TICKET}" ] && [ -f "${FENCE}" ]; then
+  ALLOWED_RE="$(awk '/^## Dozwolone ścieżki/{f=1; next} /^## /{f=0} f && /^- `/{sub(/^- `/,""); sub(/`.*$/,""); print}' "${FENCE}" | paste -sd'|' -)"
+  if [ -n "${ALLOWED_RE}" ]; then
+    OUTSIDE="$(printf '%s\n' "${STAGED}" | grep -vE "^(${ALLOWED_RE})" | grep -vE "^docs/tasks/${TICKET}\.md$|^${CHANGELOG:-docs/CHANGELOG.md}$" || true)"
+    if [ -n "${OUTSIDE}" ]; then
+      say "✗ Diff poza płotem zadania ${TICKET} (${FENCE}, sekcja „Dozwolone ścieżki”):"
+      printf '%s\n' "${OUTSIDE}" | head -10 | sed 's/^/    /' >&2
+      say "  Rozszerzenie płotu to decyzja człowieka w pliku płotu, nie „poprawa przy okazji”."
+      FAIL=1
+    fi
+  fi
+elif [ "$(setting FENCE_REQUIRED)" = 1 ] && [ "${PROD_STAGED}" = 1 ]; then
+  say "✗ FENCE_REQUIRED=1: commit z kodem produkcyjnym wymaga 'Refs: ${KEY}-NNN' i płotu docs/tasks/${KEY}-NNN.md (szablon: docs/tasks/TEMPLATE.md)."
+  FAIL=1
+fi
+
+[ "${FAIL}" != 0 ] && exit 1
+exit 0

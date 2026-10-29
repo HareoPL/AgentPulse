@@ -1,0 +1,11 @@
+# Właściciele ścieżek — przegląd wymagany przy zmianie (ruleset main: Require review from Code Owners).
+# Kod produktu przegląda zespół (żeby jedna osoba nie była wąskim gardłem); kanon projektu — właściciel.
+# WYPEŁNIJ: loginy GitHub lub zespoły (@org/zespol).
+*                       @{{ZESPOL}}
+/contracts/             @{{WLASCICIEL}}
+/.claude/               @{{WLASCICIEL}}
+/CLAUDE.md              @{{WLASCICIEL}}
+/scripts/hooks/         @{{WLASCICIEL}}
+/scripts/git/           @{{WLASCICIEL}}
+/.github/               @{{WLASCICIEL}}
+/RELEASES.md            @{{WLASCICIEL}}

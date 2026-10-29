@@ -1,0 +1,14 @@
+# Końce wierszy: LF w repozytorium; skrypty powłoki zawsze LF (bash odrzuca CRLF nieczytelnym błędem).
+* text=auto eol=lf
+*.sh   text eol=lf
+scripts/hooks/* text eol=lf
+*.cmd  text eol=crlf
+*.bat  text eol=crlf
+*.ps1  text eol=crlf
+# Binaria — bez konwersji i bez diffu tekstowego.
+*.png  binary
+*.jpg  binary
+*.pdf  binary
+*.zip  binary
+*.bin  binary
+# WYPEŁNIJ: wyjątki zastane (np. pliki generowane przez IDE z CRLF), każdy z komentarzem.

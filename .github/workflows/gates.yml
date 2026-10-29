@@ -1,0 +1,31 @@
+# CI: te same bramki co hooki lokalne, na diffie pull requestu i na każdym jego commicie
+# (scripts/hooks/check-range.sh) + samotest bramek. Nazwa joba `gates` = wymagany check w rulesecie main/maint.
+# `git commit --no-verify` na laptopie nie omija tego przebiegu.
+name: gates
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  gates:
+    # Etykieta LTS runnera GitHub; obraz runnera pod nią jest aktualizowany przez GitHub (to jedyny pływający element).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # WYPEŁNIJ: SHA wydania actions/checkout (np. z https://github.com/actions/checkout/releases)
+      - uses: actions/checkout@<SHA> # vX.Y.Z
+        with:
+          fetch-depth: 0
+          # Czubek PR, nie syntetyczny refs/pull/<n>/merge (merge commit zostałby odrzucony przez commit-msg).
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Samotest bramek
+        # Runner linuksowy: bieg natywny (~15 s); kontener nic tu nie przyspiesza, a budowa obrazu kosztuje.
+        env:
+          SELFTEST_NO_DOCKER: "1"
+        run: bash scripts/hooks/selftest.sh
+      - name: Bramki na zakresie PR
+        run: bash scripts/hooks/check-range.sh "origin/${{ github.base_ref }}" HEAD
+      - name: Odbiór autora w opisie PR (sekcja, której asystent nie pisze)
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: printf '%s\n' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md" && bash scripts/hooks/check-pr-body.sh "$RUNNER_TEMP/pr-body.md"

@@ -1,0 +1,20 @@
+{
+  "$schema": "./example-fields.schema.json",
+  "name": "example-fields",
+  "description": "PRZYKŁAD do skopiowania (usuń po zbudowaniu własnych kontraktów). Pola telemetrii dzielone przez producenta (firmware C, contracts/example/producer.h) i konsumenta (dekoder Python, contracts/example/consumer.py). Każde pole: identyfikator, jednostka na łączu, skala i rozmiar muszą być rozumiane identycznie po obu stronach; test tests/contract/test_example_fields_parity.py czyta KOD obu stron, nie kopię wartości.",
+  "version": "1.0.0",
+  "updated": "2026-10-15",
+  "fields": [
+    { "id": 66,    "name": "external_voltage", "wire_unit": "mV", "scale": 0.001, "unit": "V",  "size": 2, "producer": "producer.h", "consumer_attribute": "power" },
+    { "id": 84,    "name": "fuel_level",       "wire_unit": "dl", "scale": 0.1,   "unit": "l",  "size": 2, "producer": "producer.h", "consumer_attribute": "fuel" },
+    { "id": 30001, "name": "door_mask",        "wire_unit": "bitmask", "scale": 1, "unit": "bitmask", "size": 1, "producer": "producer.h", "consumer_attribute": "doors" }
+  ],
+  "deviations": [
+    {
+      "id": 84,
+      "side": "consumer",
+      "ticket": "AGP-001",
+      "note": "PRZYKŁAD odstępstwa: konsument dzieli przez 1 zamiast przez 10 (litry vs decylitry). Zarejestrowane, żeby test parzystości był zielony do czasu poprawki; zamknięcie ticketu = poprawka konsumenta + usunięcie tego wpisu."
+    }
+  ]
+}

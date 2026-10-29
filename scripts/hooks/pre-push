@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Bramka przed wysłaniem na remote:
+#  - nazwy gałęzi zgodne z BRANCH_RE / MAINT_RE (gates.conf),
+#  - brak bezpośredniego pushu na gałąź główną I gałęzie maint/* (BLOCK_DIRECT_PUSH=1; integracja przez PR
+#    — linia utrzymaniowa jest w terenie, więc chroniona nie słabiej niż rozwojowa),
+#  - tagi niezmienne: zakaz usuwania i nadpisywania; nazwy tylko vX.Y.Z, <komponent>/vX.Y.Z, archive/*,
+#  - usunięcie gałęzi zdalnej wyłącznie, gdy (a) jest scalona z gałęzią główną i nie jest długotrwała, albo
+#    (b) tag archive/<nazwa> wskazuje DOKŁADNIE usuwany czubek i jest już NA ZDALNYM (tag lokalny albo na
+#    starszym commicie nie wystarcza — praca z nowszych commitów by zginęła),
+#  - gałęzie długotrwałe (LONGLIVED_RE: maint/, legacy/, release/...) usuwalne tylko drogą (b).
+# Force-push: na main/maint/* niemożliwy (push bezpośredni zablokowany); na własnej gałęzi roboczej
+# dozwolony `--force-with-lease` po rebase (reguła git-github.md).
+# Bramka zawodzi w stronę ODMOWY: gdy nie potrafi ustalić stanu gałęzi głównej (push przez URL zamiast nazwy
+# remote, brak refs/remotes/<remote>/<main>), usunięcie gałęzi jest blokowane.
+# Wejście (stdin, git): <local_ref> <local_sha> <remote_ref> <remote_sha>
+set -uo pipefail
+REMOTE="$1"
+CONF="$(git rev-parse --show-toplevel)/scripts/hooks/gates.conf"
+setting() {
+  [ -f "${CONF}" ] || return 0
+  grep -E "^SET@@$1@@" "${CONF}" | head -1 | awk -F'@@' '{print $3}'
+}
+say() { printf '[pre-push] %s\n' "$*" >&2; }
+MAIN="$(setting MAIN)"; MAIN="${MAIN:-main}"
+BRANCH_RE="$(setting BRANCH_RE)"
+MAINT_RE="$(setting MAINT_RE)"; MAINT_RE="${MAINT_RE:-^maint/[0-9]+\.[0-9]+$}"
+LONGLIVED_RE="$(setting LONGLIVED_RE)"; LONGLIVED_RE="${LONGLIVED_RE:-^(maint|develop|dev|staging|release|releases|legacy|hotfix|production|prod)(/|$)}"
+BLOCK_DIRECT="$(setting BLOCK_DIRECT_PUSH)"
+ZERO="0000000000000000000000000000000000000000"
+TAG_RE='^(v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?|[a-z0-9-]+/v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?|archive/.+)$'
+BASE="refs/remotes/${REMOTE}/${MAIN}"
+BASE_OK=0
+git rev-parse -q --verify "${BASE}" >/dev/null 2>&1 && BASE_OK=1
+FAIL=0
+
+is_merged() {
+  [ "${BASE_OK}" = 1 ] || return 1
+  git cat-file -e "$1^{commit}" 2>/dev/null || return 1
+  out="$(git cherry "${BASE}" "$1" 2>/dev/null)" || return 1
+  ! printf '%s\n' "${out}" | grep -q '^+'
+}
+# Tag archive/<gałąź> chroni czubek tylko, gdy wskazuje usuwany SHA i jest na zdalnym.
+archived_tip() {  # $1 = gałąź, $2 = SHA czubka na remote
+  tag="refs/tags/archive/$1"
+  local_t="$(git rev-parse -q --verify "${tag}^{commit}" 2>/dev/null)" || return 1
+  [ "${local_t}" = "$2" ] || { say "   tag archive/$1 wskazuje ${local_t:0:7}, a usuwany czubek to ${2:0:7}"; return 1; }
+  remote_t="$(git ls-remote --tags "${REMOTE}" "${tag}" "${tag}^{}" 2>/dev/null | awk '{print $1}' | tail -1)"
+  [ -n "${remote_t}" ] || { say "   tag archive/$1 nie jest na remote '${REMOTE}' — najpierw git push ${REMOTE} ${tag}"; return 1; }
+  [ "${remote_t}" = "$2" ] || { say "   tag archive/$1 na remote wskazuje ${remote_t:0:7}, nie ${2:0:7}"; return 1; }
+  return 0
+}
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "${remote_ref}" in
+    refs/heads/*)
+      name="${remote_ref#refs/heads/}"
+      if [ "${local_sha}" = "${ZERO}" ]; then
+        if [ "${name}" = "${MAIN}" ]; then say "✗ Usunięcie gałęzi głównej jest zabronione."; FAIL=1; continue; fi
+        if archived_tip "${name}" "${remote_sha}"; then continue; fi
+        if printf '%s\n' "${name}" | grep -qiE "${LONGLIVED_RE}"; then
+          say "✗ Gałąź długotrwała '${name}' — usunięcie wyłącznie przez scripts/git/archive-branches.sh --allow-archive-longlived (tag archive/${name} na czubku, na remote)."
+          FAIL=1; continue
+        fi
+        if [ "${BASE_OK}" != 1 ]; then
+          say "✗ Nie mogę ustalić stanu ${MAIN} na remote '${REMOTE}' (brak ${BASE}). Użyj nazwy remote, nie adresu URL, i wykonaj git fetch."
+          FAIL=1; continue
+        fi
+        if is_merged "${remote_sha}"; then continue; fi
+        say "✗ Gałąź '${name}' nie jest scalona z ${MAIN} i nie ma tagu archive/${name} na jej czubku. Najpierw: scripts/git/archive-branches.sh"
+        FAIL=1; continue
+      fi
+      if [ "${name}" = "${MAIN}" ] || printf '%s\n' "${name}" | grep -qE "${MAINT_RE}"; then
+        if [ "${BLOCK_DIRECT}" = 1 ]; then
+          say "✗ Bezpośredni push na '${name}' jest zablokowany — integracja przez PR (BLOCK_DIRECT_PUSH=1; ścieżka hotfixu to decyzja D-NN w profilu)."
+          FAIL=1
+        fi
+        continue
+      fi
+      if [ -n "${BRANCH_RE}" ] && ! printf '%s\n' "${name}" | grep -qE "${BRANCH_RE}"; then
+        say "✗ Nazwa gałęzi '${name}' nie spełnia wzorca <typ>/<KLUCZ>-<nr>-<opis> (${BRANCH_RE})."
+        FAIL=1
+      fi
+      ;;
+    refs/tags/*)
+      tag="${remote_ref#refs/tags/}"
+      if [ "${local_sha}" = "${ZERO}" ]; then say "✗ Usuwanie tagu '${tag}' jest zabronione (tagi są niezmienne)."; FAIL=1; continue; fi
+      if [ "${remote_sha}" != "${ZERO}" ]; then say "✗ Nadpisanie istniejącego tagu '${tag}' jest zabronione."; FAIL=1; continue; fi
+      if ! printf '%s\n' "${tag}" | grep -qE "${TAG_RE}"; then
+        say "✗ Nazwa tagu '${tag}' poza standardem (vX.Y.Z, <komponent>/vX.Y.Z — komponent małymi literami, bez '_'; archive/<gałąź>)."
+        FAIL=1
+      fi
+      # Wersja zaszyta w artefakcie = tag (standard 1.8): dyrektywa TAG_VERSION@@<prefiks|v>@@<plik>@@<ERE linii z wersją>.
+      # Dla tagu <prefiks>/vX.Y.Z (albo vX.Y.Z przy prefiksie "v") plik w otagowanym commicie musi zawierać X.Y.Z.
+      case "${tag}" in archive/*) ;; *)
+        tver="$(printf '%s\n' "${tag}" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+        case "${tag}" in */*) tpref="${tag%%/*}" ;; *) tpref="v" ;; esac
+        grep -E '^TAG_VERSION@@' "${CONF}" 2>/dev/null | awk -F'@@' 'BEGIN{OFS="\037"} {$1=$1; print}' | while IFS=$'\037' read -r _ pref file vre; do
+          [ "${pref}" = "${tpref}" ] || continue
+          commit="$(git rev-parse "${local_sha}^{commit}" 2>/dev/null)"
+          fver="$(git show "${commit}:${file}" 2>/dev/null | grep -E "${vre}" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+          if [ -z "${fver}" ]; then echo "✗ Tag '${tag}': brak wersji w ${file} w otagowanym commicie (${vre})"; continue; fi
+          [ "${fver}" = "${tver}" ] || echo "✗ Tag '${tag}' ≠ wersja w artefakcie: ${file} ma ${fver} (wgranie z tego tagu da nierozpoznany artefakt)"
+        done > "${TMPDIR:-/tmp}/prepush.$$.tv"
+        if [ -s "${TMPDIR:-/tmp}/prepush.$$.tv" ]; then say "$(cat "${TMPDIR:-/tmp}/prepush.$$.tv")"; FAIL=1; fi
+        rm -f "${TMPDIR:-/tmp}/prepush.$$.tv" ;;
+      esac
+      ;;
+  esac
+done
+
+[ "${FAIL}" != 0 ] && { say "Push zatrzymany."; exit 1; }
+exit 0

@@ -1,0 +1,18 @@
+# Pliki GENERYCZNE standardu — przy aktualizacji (scripts/hooks/update-standard.sh) nadpisywane w projekcie
+# wprost z otagowanej wersji repo standardu. Ścieżki względem starter-kit/ i względem korzenia projektu (te same).
+# Wszystko, czego tu nie ma (gates.conf, CLAUDE.md, .claude/rules/*, skrypty pomocnicze projektu, docker/test.Dockerfile,
+# Makefile, dokumenty), jest PROJEKTOWE: skrypt pokazuje diff szablonu między wersjami, człowiek/AI przenosi świadomie.
+scripts/hooks/pre-commit
+scripts/hooks/commit-msg
+scripts/hooks/pre-push
+scripts/hooks/install.sh
+scripts/hooks/selftest.sh
+scripts/hooks/check-range.sh
+scripts/hooks/update-standard.sh
+scripts/hooks/import-skill.sh
+scripts/hooks/check-pr-body.sh
+scripts/git/inventory.sh
+scripts/git/archive-branches.sh
+docker/selftest.Dockerfile
+# docker/run-tests.sh i .ps1 NIE są generyczne: zawierają {{PROJEKT}} (nazwa obrazu) i projekty je dostosowują
+# (lekcja z pierwszego użycia update-standard.sh w projekcie — podgląd proponował nadpisanie szablonem).

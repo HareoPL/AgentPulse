@@ -1,0 +1,18 @@
+# Artefakty budowania i środowiska lokalne
+build/
+dist/
+*.o
+*.elf
+*.bin
+*.hex
+*.map
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+# Sekrety i pliki lokalne
+.env
+.env.*
+*.pem
+*.key
+work/

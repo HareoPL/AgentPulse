@@ -1,0 +1,32 @@
+---
+description: Reguły komponentu <!-- WYPEŁNIJ: nazwa --> — architektura, pułapki platformy, testy, wersja i wydanie
+paths:
+  - "<!-- WYPEŁNIJ: katalog komponentu -->/**"
+metadata:
+  version: "1.0.0"
+  last-reviewed: <!-- WYPEŁNIJ: RRRR-MM-DD -->
+---
+
+# <!-- WYPEŁNIJ: nazwa komponentu --> — reguły
+
+<!-- Reguła komponentu UZUPEŁNIA reguły przekrojowe, nie redefiniuje ich. Każdy punkt ma być prawdziwy
+     i sprawdzalny; pułapki tylko potwierdzone w praktyce (z datą/ticketem), bez spekulacji. -->
+
+## Architektura
+- Punkt wejścia, główne moduły i ich odpowiedzialność (po jednym zdaniu).
+- Granice z innymi komponentami → który kontrakt w `contracts/` je opisuje.
+- Kod generowany i granice edycji (np. tylko między znacznikami generatora).
+- Niezmienniki, których złamanie psuje system (współbieżność, kolejność inicjalizacji, źródło autorytatywne konfiguracji).
+
+## Pułapki platformy (potwierdzone)
+- `<konstrukcja/zachowanie>` — `<skutek>` (`<data/ticket>`); bramka `FORBID` w `gates.conf`, jeśli da się wykryć statycznie.
+
+## Testy
+- Gdzie leżą testy jednostkowe, jak uruchomić (lokalnie i w kontenerze).
+- Atrapy platformy: co emulują, jak resetować stan globalny między testami.
+- Tryby `live-*` dla tego komponentu i wymagane zmienne.
+
+## Wersja, build, wydanie
+- Plik i wzorzec wersji; build (komenda, oczekiwany wynik — np. 0 błędów i 0 ostrzeżeń).
+- Artefakt: nazwa, format, gdzie trafia, jak weryfikować przed wdrożeniem (hash, podpis).
+- Procedura wdrożenia i wycofania; czego nie robić (operacje ryzykowne, środowiska tylko do odczytu).
