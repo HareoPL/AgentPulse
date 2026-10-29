@@ -1,0 +1,185 @@
+"""Test parzystości maszynowego kontraktu Pulse REST API (AGP-002).
+
+Zasady:
+1. Wyrocznią jest kontrakt (contracts/pulse-api.json) walidowany schematem (contracts/pulse-api.schema.json).
+2. Test weryfikuje strukturę odpowiedzi GET /api/pulse oraz kod obu stron granicy:
+   - producenta: serwera Python (src/server.py),
+   - konsumenta: dashboardu JavaScript (web/app.js).
+3. Do czasu wdrożenia danej strony granicy (AGP-004 dla serwera, AGP-005 dla frontendu),
+   brak implementacji MUSI być jawnie zarejestrowany w sekcji `deviations` kontraktu.
+4. Gdy dana strona zostanie zaimplementowana, test wymaga usunięcia wpisu z `deviations`
+   (odstępstwo bez realnego rozjazdu jest czerwone).
+5. Nowe pole w odpowiedzi lub zmiana formatu bez aktualizacji kontraktu = czerwony test.
+
+Uruchomienie: python -m pytest tests/contract/test_pulse_contract.py -q
+"""
+import json
+import pathlib
+import re
+
+import jsonschema
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+CONTRACT_PATH = ROOT / "contracts" / "pulse-api.json"
+SCHEMA_PATH = ROOT / "contracts" / "pulse-api.schema.json"
+PRODUCER_PATH = ROOT / "src" / "server.py"
+CONSUMER_PATH = ROOT / "web" / "app.js"
+BACKLOG_PATH = ROOT / "docs" / "plans" / "backlog.md"
+
+
+def validate_pulse_response(payload: dict) -> None:
+    """Helper walidujący dowolną odpowiedź serwera GET /api/pulse ze schematem kontraktu."""
+    schema_data = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    jsonschema.validate(instance=payload, schema=schema_data)
+
+
+@pytest.fixture(scope="module")
+def schema():
+    assert SCHEMA_PATH.is_file(), f"Brak pliku schematu: {SCHEMA_PATH}"
+    return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def contract(schema):
+    assert CONTRACT_PATH.is_file(), f"Brak pliku kontraktu: {CONTRACT_PATH}"
+    data = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
+    jsonschema.validate(instance=data, schema=schema)
+    return data
+
+
+def _get_deviations(contract: dict, side: str) -> dict:
+    """Zwraca mapę odstępstw dla danej strony {id: deviation_dict}."""
+    return {d["id"]: d for d in contract.get("deviations", []) if d.get("side") == side}
+
+
+def test_pulse_contract_schema_and_validity(contract, schema):
+    """Weryfikuje poprawność strukturalną i metadane kontraktu pulse-api."""
+    assert contract["name"] == "pulse-api"
+    assert contract["endpoint"] == "/api/pulse"
+    assert contract["method"] == "GET"
+    assert contract["producer"] == "src/server.py"
+    assert contract["consumer"] == "web/app.js"
+    assert re.match(r"^\d+\.\d+\.\d+$", contract["version"])
+    assert re.match(r"^\d{4}-\d{2}-\d{2}$", contract["updated"])
+
+
+def test_pulse_response_schema_and_example(contract, schema):
+    """Weryfikuje, że wzorcowa odpowiedź example spełnia schemat kontraktu."""
+    example = contract["response"]["example"]
+    validate_pulse_response(example)
+
+    assert example["status"] in ("ok", "warning", "error")
+    assert "timestamp" in example
+    assert "summary" in example
+    assert "repositories" in example
+
+    summary = example["summary"]
+    required_summary_keys = {
+        "total_repositories",
+        "clean_repositories",
+        "active_fences",
+        "open_tasks",
+        "missing_oracles",
+        "open_deviations",
+    }
+    assert required_summary_keys.issubset(summary.keys())
+
+
+def test_pulse_contract_fields_structure(contract):
+    """Weryfikuje definicję pól w sekcji fields kontraktu."""
+    fields = contract.get("fields", [])
+    assert len(fields) >= 10, "Kontrakt musi definiować szczegółową listę pól odpowiedzi"
+
+    field_ids = {f["id"] for f in fields}
+    top_level_expected = {"status", "timestamp", "version", "summary", "repositories"}
+    assert top_level_expected.issubset(field_ids), "Wszystkie pola główne muszą być w fields"
+
+    for f in fields:
+        assert f["name"], f"Pole {f['id']} musi mieć nazwę"
+        assert f["type"] in ("string", "integer", "boolean", "object", "array")
+        assert len(f["description"]) >= 5
+        assert f["producer_key"], f"Pole {f['id']} musi wskazywać producer_key"
+        assert f["consumer_property"], f"Pole {f['id']} musi wskazywać consumer_property"
+
+
+def test_producer_matches_contract_or_has_deviation(contract):
+    """Weryfikuje parzystość kodu producenta (src/server.py) z kontraktem.
+
+    Gdy src/server.py jeszcze nie istnieje (AGP-002, AGP-003), w deviations MUSI
+    istnieć wpis ticketu AGP-004. Po zaimplementowaniu src/server.py wpis ten musi
+    zostać usunięty, a kod serwera sprawdzony pod kątem obsługi /api/pulse.
+    """
+    producer_deviations = _get_deviations(contract, "producer")
+
+    if not PRODUCER_PATH.is_file():
+        assert len(producer_deviations) > 0, (
+            "Producent src/server.py nie istnieje, a brak zarejestrowanego odstępstwa w deviations "
+            "z ticketem AGP-004."
+        )
+        assert any(d["ticket"] == "AGP-004" for d in producer_deviations.values()), (
+            "Odstępstwo producenta musi wskazywać ticket AGP-004."
+        )
+    else:
+        # Serwer został wdrożony — odstępstwo braku implementacji musi być zamknięte!
+        assert "pulse_endpoint" not in producer_deviations, (
+            "Odstępstwo producenta 'pulse_endpoint' jest zarejestrowane, ale plik src/server.py "
+            "już istnieje — usuń wpis z deviations i zamknij ticket AGP-004!"
+        )
+        source = PRODUCER_PATH.read_text(encoding="utf-8")
+        assert "/api/pulse" in source, (
+            "Plik src/server.py nie zawiera odwołania do endpointu /api/pulse!"
+        )
+        for key in ("status", "timestamp", "summary", "repositories"):
+            assert key in source, f"Plik src/server.py nie zawiera klucza '{key}' w logice odpowiedzi"
+
+
+def test_consumer_matches_contract_or_has_deviation(contract):
+    """Weryfikuje parzystość kodu konsumenta (web/app.js) z kontraktem.
+
+    Gdy web/app.js jeszcze nie istnieje (AGP-002, AGP-003, AGP-004), w deviations
+    MUSI istnieć wpis ticketu AGP-005. Po zaimplementowaniu web/app.js wpis ten musi
+    zostać usunięty, a kod frontendu sprawdzony pod kątem pobierania i konsumpcji pól.
+    """
+    consumer_deviations = _get_deviations(contract, "consumer")
+
+    if not CONSUMER_PATH.is_file():
+        assert len(consumer_deviations) > 0, (
+            "Konsument web/app.js nie istnieje, a brak zarejestrowanego odstępstwa w deviations "
+            "z ticketem AGP-005."
+        )
+        assert any(d["ticket"] == "AGP-005" for d in consumer_deviations.values()), (
+            "Odstępstwo konsumenta musi wskazywać ticket AGP-005."
+        )
+    else:
+        # Dashboard został wdrożony — odstępstwo braku implementacji musi być zamknięte!
+        assert "pulse_endpoint" not in consumer_deviations, (
+            "Odstępstwo konsumenta 'pulse_endpoint' jest zarejestrowane, ale plik web/app.js "
+            "już istnieje — usuń wpis z deviations i zamknij ticket AGP-005!"
+        )
+        source = CONSUMER_PATH.read_text(encoding="utf-8")
+        assert "/api/pulse" in source, (
+            "Plik web/app.js nie pobiera endpointu /api/pulse!"
+        )
+        for prop in ("status", "summary", "repositories"):
+            assert prop in source, f"Plik web/app.js nie korzysta z właściwości '{prop}'"
+
+
+def test_deviations_reference_valid_tickets_and_fields(contract):
+    """Weryfikuje formalną poprawność i spójność wszystkich zarejestrowanych odstępstw."""
+    field_ids = {f["id"] for f in contract.get("fields", [])}
+    allowed_ids = field_ids | {"pulse_endpoint"}
+
+    backlog_text = BACKLOG_PATH.read_text(encoding="utf-8") if BACKLOG_PATH.is_file() else ""
+
+    for d in contract.get("deviations", []):
+        assert d["id"] in allowed_ids, (
+            f"Odstępstwo '{d['id']}' nie wskazuje ani 'pulse_endpoint', ani znanego pola z fields"
+        )
+        assert d["side"] in ("producer", "consumer")
+        assert re.match(r"^AGP-\d+$", d["ticket"]), f"Ticket {d['ticket']} nie pasuje do wzorca AGP-NNN"
+        assert len(d["note"]) >= 10, f"Uzasadnienie odstępstwa '{d['note']}' musi mieć min. 10 znaków"
+        if backlog_text:
+            assert d["ticket"] in backlog_text, (
+                f"Ticket {d['ticket']} z deviations nie występuje w docs/plans/backlog.md"
+            )

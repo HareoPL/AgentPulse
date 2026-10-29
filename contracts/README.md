@@ -11,10 +11,10 @@ Zasada rozstrzygająca: czyta go bramka, test albo build → `contracts/`; czyta
 | Plik | Co opisuje | Kto czyta (test parzystości) |
 |---|---|---|
 | `example-fields.json` (**PRZYKŁAD** — usuń po zbudowaniu własnych) | pola dzielone przez producenta C (`example/producer.h`) i konsumenta Python (`example/consumer.py`): id, jednostka na łączu, skala, rozmiar, atrybut; jedno zarejestrowane odstępstwo | `tests/contract/test_example_fields_parity.py` — regex po nagłówku C + import modułu Python; każde odstępstwo musi odpowiadać realnemu rozjazdowi |
-| <!-- WYPEŁNIJ: <granica>.json --> | <!-- np. identyfikatory pól: nazwa, jednostka, skala, rozmiar, producent, konsument --> | <!-- testy czytające kod każdej strony --> |
+| `pulse-api.json` | granica REST API `GET /api/pulse`: metryki skanera Git, stan płotów zadań, stopki commitów i integralność kontraktów; producent `src/server.py`, konsument `web/app.js` | `tests/contract/test_pulse_contract.py` — weryfikacja schematu JSON Schema i parzystości pól producenta i konsumenta |
 
 Każdy kontrakt ma schemat (`<nazwa>.schema.json`), pola `version` i `updated` oraz sekcję `deviations`
-(wpis = znany rozjazd z ticketem `{{KLUCZ}}-NNN`). Zmiana niekompatybilna podnosi wersję główną.
+(wpis = znany rozjazd z ticketem `AGP-NNN`). Zmiana niekompatybilna podnosi wersję główną.
 
 ## Reguła parzystości
 

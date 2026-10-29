@@ -1,0 +1,264 @@
+{
+  "$schema": "./pulse-api.schema.json",
+  "name": "pulse-api",
+  "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
+  "version": "1.0.0",
+  "updated": "2026-10-29",
+  "endpoint": "/api/pulse",
+  "method": "GET",
+  "producer": "src/server.py",
+  "consumer": "web/app.js",
+  "response": {
+    "status_code": 200,
+    "content_type": "application/json",
+    "schema": {
+      "$ref": "./pulse-api.schema.json#/$defs/pulse_response"
+    },
+    "example": {
+      "status": "ok",
+      "timestamp": "2026-10-29T13:42:00Z",
+      "version": "0.1.0",
+      "summary": {
+        "total_repositories": 1,
+        "clean_repositories": 1,
+        "active_fences": 1,
+        "open_tasks": 4,
+        "missing_oracles": 0,
+        "open_deviations": 0
+      },
+      "repositories": [
+        {
+          "name": "AgentPulse",
+          "path": "C:/.Code/0_AI_Workspace/AgentPulse",
+          "branch": "main",
+          "clean": true,
+          "last_sync": "2026-10-29T13:42:00Z",
+          "trailers_summary": {
+            "oracle_count": 2,
+            "mutation_count": 2,
+            "bench_count": 0,
+            "missing_trailers": 0
+          },
+          "tasks": [
+            {
+              "ticket": "AGP-001",
+              "title": "Inicjalizacja repozytorium i przykładowego kontraktu",
+              "status": "CLOSED",
+              "allowed_paths": [
+                "contracts/",
+                "tests/",
+                "docs/",
+                ".claude/",
+                ".github/",
+                "docker/",
+                "scripts/",
+                "CLAUDE.md",
+                "Makefile",
+                "RELEASES.md",
+                "MANIFEST.generic",
+                ".gitignore",
+                ".gitattributes"
+              ]
+            },
+            {
+              "ticket": "AGP-002",
+              "title": "Definicja maszynowego kontraktu Pulse REST API oraz testu parzystości",
+              "status": "OPEN",
+              "allowed_paths": [
+                "contracts/pulse-api.json",
+                "contracts/pulse-api.schema.json",
+                "contracts/README.md",
+                "tests/contract/test_pulse_contract.py",
+                "docs/plans/backlog.md"
+              ]
+            }
+          ],
+          "contracts": [
+            {
+              "name": "example-fields",
+              "path": "contracts/example-fields.json",
+              "version": "1.0.0",
+              "status": "CLEAN",
+              "deviations_count": 0
+            },
+            {
+              "name": "pulse-api",
+              "path": "contracts/pulse-api.json",
+              "version": "1.0.0",
+              "status": "HAS_DEVIATIONS",
+              "deviations_count": 2
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "fields": [
+    {
+      "id": "status",
+      "name": "status",
+      "type": "string",
+      "description": "Status operacyjny serwera i skanera (ok, warning, error)",
+      "producer_key": "status",
+      "consumer_property": "status"
+    },
+    {
+      "id": "timestamp",
+      "name": "timestamp",
+      "type": "string",
+      "description": "Data i czas wygenerowania pulsu w formacie ISO 8601",
+      "producer_key": "timestamp",
+      "consumer_property": "timestamp"
+    },
+    {
+      "id": "version",
+      "name": "version",
+      "type": "string",
+      "description": "Wersja aplikacji AgentPulse",
+      "producer_key": "version",
+      "consumer_property": "version"
+    },
+    {
+      "id": "summary",
+      "name": "summary",
+      "type": "object",
+      "description": "Zestawienie zagregowanych metryk zdrowia workspace'u",
+      "producer_key": "summary",
+      "consumer_property": "summary"
+    },
+    {
+      "id": "summary.total_repositories",
+      "name": "total_repositories",
+      "type": "integer",
+      "description": "Całkowita liczba monitorowanych repozytoriów",
+      "producer_key": "total_repositories",
+      "consumer_property": "total_repositories"
+    },
+    {
+      "id": "summary.clean_repositories",
+      "name": "clean_repositories",
+      "type": "integer",
+      "description": "Liczba repozytoriów z czystym drzewem roboczym",
+      "producer_key": "clean_repositories",
+      "consumer_property": "clean_repositories"
+    },
+    {
+      "id": "summary.active_fences",
+      "name": "active_fences",
+      "type": "integer",
+      "description": "Liczba aktywnych płotów zadań w trakcie realizacji",
+      "producer_key": "active_fences",
+      "consumer_property": "active_fences"
+    },
+    {
+      "id": "summary.open_tasks",
+      "name": "open_tasks",
+      "type": "integer",
+      "description": "Łączna liczba otwartych zadań w backlogu",
+      "producer_key": "open_tasks",
+      "consumer_property": "open_tasks"
+    },
+    {
+      "id": "summary.missing_oracles",
+      "name": "missing_oracles",
+      "type": "integer",
+      "description": "Liczba commitów niespełniających rygoru stopki Wyrocznia",
+      "producer_key": "missing_oracles",
+      "consumer_property": "missing_oracles"
+    },
+    {
+      "id": "summary.open_deviations",
+      "name": "open_deviations",
+      "type": "integer",
+      "description": "Liczba zarejestrowanych otwartych odstępstw w kontraktach",
+      "producer_key": "open_deviations",
+      "consumer_property": "open_deviations"
+    },
+    {
+      "id": "repositories",
+      "name": "repositories",
+      "type": "array",
+      "description": "Lista monitorowanych repozytoriów wraz z ich stanem",
+      "producer_key": "repositories",
+      "consumer_property": "repositories"
+    },
+    {
+      "id": "repositories[].name",
+      "name": "name",
+      "type": "string",
+      "description": "Nazwa / identyfikator repozytorium",
+      "producer_key": "name",
+      "consumer_property": "name"
+    },
+    {
+      "id": "repositories[].path",
+      "name": "path",
+      "type": "string",
+      "description": "Ścieżka lokalna repozytorium na dysku",
+      "producer_key": "path",
+      "consumer_property": "path"
+    },
+    {
+      "id": "repositories[].branch",
+      "name": "branch",
+      "type": "string",
+      "description": "Nazwa aktualnej gałęzi Git",
+      "producer_key": "branch",
+      "consumer_property": "branch"
+    },
+    {
+      "id": "repositories[].clean",
+      "name": "clean",
+      "type": "boolean",
+      "description": "Flaga oznaczająca czy stan repozytorium jest czysty (brak uncommitted zmian)",
+      "producer_key": "clean",
+      "consumer_property": "clean"
+    },
+    {
+      "id": "repositories[].last_sync",
+      "name": "last_sync",
+      "type": "string",
+      "description": "Znacznik czasu ostatniego skanu repozytorium",
+      "producer_key": "last_sync",
+      "consumer_property": "last_sync"
+    },
+    {
+      "id": "repositories[].trailers_summary",
+      "name": "trailers_summary",
+      "type": "object",
+      "description": "Statystyka stopek nawyków seniora w historii Git",
+      "producer_key": "trailers_summary",
+      "consumer_property": "trailers_summary"
+    },
+    {
+      "id": "repositories[].tasks",
+      "name": "tasks",
+      "type": "array",
+      "description": "Zadania i płoty wyekstrahowane z docs/tasks/*.md",
+      "producer_key": "tasks",
+      "consumer_property": "tasks"
+    },
+    {
+      "id": "repositories[].contracts",
+      "name": "contracts",
+      "type": "array",
+      "description": "Status kontraktów maszynowych wykrytych w repozytorium",
+      "producer_key": "contracts",
+      "consumer_property": "contracts"
+    }
+  ],
+  "deviations": [
+    {
+      "id": "pulse_endpoint",
+      "side": "producer",
+      "ticket": "AGP-004",
+      "note": "Brak implementacji producenta src/server.py wystawiającego GET /api/pulse (zadanie AGP-004)."
+    },
+    {
+      "id": "pulse_endpoint",
+      "side": "consumer",
+      "ticket": "AGP-005",
+      "note": "Brak implementacji konsumenta web/app.js przetwarzającego odpowiedź GET /api/pulse (zadanie AGP-005)."
+    }
+  ]
+}
