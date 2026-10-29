@@ -4,4 +4,3 @@ Każde odstępstwo zarejestrowane w `contracts/*.json` (sekcja `deviations`), ka
 
 | Ticket | Temat | Zakres zmiany | Kryterium zamknięcia |
 |---|---|---|---|
-| AGP-001 | Przykładowe odstępstwo skali paliwa ze starter-kitu | `contracts/example/consumer.py`, `contracts/example-fields.json` | Poprawa skali w konsumencie na 0.1, usunięcie wpisu z `deviations`, zielony `pytest tests/contract` |

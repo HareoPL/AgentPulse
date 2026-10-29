@@ -9,12 +9,5 @@
     { "id": 84,    "name": "fuel_level",       "wire_unit": "dl", "scale": 0.1,   "unit": "l",  "size": 2, "producer": "producer.h", "consumer_attribute": "fuel" },
     { "id": 30001, "name": "door_mask",        "wire_unit": "bitmask", "scale": 1, "unit": "bitmask", "size": 1, "producer": "producer.h", "consumer_attribute": "doors" }
   ],
-  "deviations": [
-    {
-      "id": 84,
-      "side": "consumer",
-      "ticket": "AGP-001",
-      "note": "PRZYKŁAD odstępstwa: konsument dzieli przez 1 zamiast przez 10 (litry vs decylitry). Zarejestrowane, żeby test parzystości był zielony do czasu poprawki; zamknięcie ticketu = poprawka konsumenta + usunięcie tego wpisu."
-    }
-  ]
+  "deviations": []
 }

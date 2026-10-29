@@ -1,13 +1,12 @@
 """PRZYKŁAD konsumenta (dekoder po stronie serwera) dla contracts/example-fields.json — usuń po zbudowaniu własnych.
 
 Test parzystości importuje ten moduł i porównuje DECODERS z kontraktem: identyfikator → (atrybut, skala).
-Pole 84 celowo ma skalę 1 zamiast 0.1 — to zarejestrowane odstępstwo (AGP-001 w kontrakcie), które
-pokazuje, jak wygląda rozjazd ujęty w `deviations` zamiast cichego wyjątku w teście.
+Wszystkie pola są w pełnej parzystości z kontraktem (odstępstwo AGP-001 dla pola 84 zostało zamknięte).
 """
 
 DECODERS = {
     66: ("power", 0.001),
-    84: ("fuel", 1),
+    84: ("fuel", 0.1),
     30001: ("doors", 1),
 }
 
