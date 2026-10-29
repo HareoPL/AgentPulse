@@ -86,7 +86,7 @@
               "path": "contracts/pulse-api.json",
               "version": "1.0.0",
               "status": "HAS_DEVIATIONS",
-              "deviations_count": 2
+              "deviations_count": 1
             }
           ]
         }
@@ -248,12 +248,6 @@
     }
   ],
   "deviations": [
-    {
-      "id": "pulse_endpoint",
-      "side": "producer",
-      "ticket": "AGP-004",
-      "note": "Brak implementacji producenta src/server.py wystawiającego GET /api/pulse (zadanie AGP-004)."
-    },
     {
       "id": "pulse_endpoint",
       "side": "consumer",
