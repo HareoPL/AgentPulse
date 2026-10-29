@@ -17,8 +17,13 @@ from pathlib import Path
 import pytest
 
 from src.__version__ import __version__
-from src.db import init_schema, open_db, save_repository_scan
-from src.server import create_server
+from src.db import build_pulse_payload, init_schema, open_db, save_repository_scan
+from src.server import (
+    BackgroundScanner,
+    create_server,
+    load_config,
+    resolve_target_repositories,
+)
 from tests.contract.test_pulse_contract import validate_pulse_response
 
 
@@ -164,3 +169,101 @@ def test_server_404_on_missing_resource(test_server):
         urllib.request.urlopen(req)
 
     assert exc_info.value.code == 404
+
+
+def test_load_config_cases(tmp_path: Path):
+    """Weryfikuje wczytywanie konfiguracji z pliku oraz odporność na błędy."""
+    # 1. Brak pliku
+    assert load_config(tmp_path / "missing.json") == {}
+
+    # 2. Poprawny JSON
+    cfg_file = tmp_path / "valid.json"
+    cfg_file.write_text(json.dumps({"port": 9000, "repositories": ["../other"]}), encoding="utf-8")
+    loaded = load_config(cfg_file)
+    assert loaded["port"] == 9000
+    assert loaded["repositories"] == ["../other"]
+
+    # 3. Uszkodzony JSON
+    corrupted_file = tmp_path / "corrupted.json"
+    corrupted_file.write_text("NOT_JSON{", encoding="utf-8")
+    assert load_config(corrupted_file) == {}
+
+
+def test_resolve_target_repositories_sources(tmp_path: Path):
+    """Weryfikuje scalanie i deduplikację repozytoriów z CLI i konfiguracji."""
+    repo1 = tmp_path / "r1"
+    repo1.mkdir()
+    (repo1 / ".git").mkdir()
+
+    repo2 = tmp_path / "r2"
+    repo2.mkdir()
+    (repo2 / ".git").mkdir()
+
+    # Repozytorium w podfolderze do auto-discovery
+    parent_dir = tmp_path / "all_repos"
+    parent_dir.mkdir()
+    discovered_repo = parent_dir / "r3"
+    discovered_repo.mkdir()
+    (discovered_repo / ".git").mkdir()
+
+    config = {
+        "repositories": [str(repo2)],
+        "discover_directories": [str(parent_dir)],
+    }
+
+    targets = resolve_target_repositories(
+        repos=[str(repo1), str(repo2)],  # powtórzenie repo2
+        discover=[],
+        config=config,
+        default_root=tmp_path,
+    )
+
+    assert repo1.resolve() in targets
+    assert repo2.resolve() in targets
+    assert discovered_repo.resolve() in targets
+    assert len(targets) == 3
+
+
+def test_resolve_target_repositories_fallback(tmp_path: Path):
+    """Weryfikuje fallback do domyślnego folderu, gdy żadne repozytoria nie zostały podane."""
+    targets = resolve_target_repositories(
+        repos=None,
+        discover=None,
+        config=None,
+        default_root=tmp_path,
+    )
+    assert targets == [tmp_path.resolve()]
+
+
+def test_background_scanner_lifecycle(tmp_path: Path):
+    """Weryfikuje działanie i poprawne zatrzymanie wątku BackgroundScanner."""
+    import time
+
+    db_file = tmp_path / "bg_test.db"
+    conn = open_db(db_file)
+    init_schema(conn)
+    conn.close()
+
+    mock_repo = tmp_path / "mock_repo"
+    mock_repo.mkdir()
+    (mock_repo / ".git").mkdir()
+
+    scanner = BackgroundScanner(
+        db_path=db_file,
+        target_repos=[mock_repo],
+        interval_seconds=0.05,
+    )
+    scanner.start()
+    time.sleep(0.12)  # Pozwolenie na przynajmniej jedno wykonanie pętli
+
+    scanner.stop()
+    scanner.join(timeout=2.0)
+    assert not scanner.is_alive()
+
+    # Weryfikacja czy w bazie pojawił się rekord
+    conn = open_db(db_file)
+    payload = build_pulse_payload(conn)
+    conn.close()
+
+    assert any(r["name"] == "mock_repo" for r in payload["repositories"])
+

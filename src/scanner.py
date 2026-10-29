@@ -270,3 +270,58 @@ def scan_and_save(
     repo_data = scan_repository(repo_path)
     save_repository_scan(conn, repo_data)
     return repo_data
+
+
+def discover_repositories(search_dir: str | Path, max_depth: int = 2) -> list[Path]:
+    """Wyszukuje katalogi będące repozytoriami Git (zawierające .git) w zadanym folderze nadrzędnym.
+
+    Args:
+        search_dir: Katalog startowy do przeszukania.
+        max_depth: Maksymalna głębokość przeszukiwania podfolderów (domyślnie 2).
+
+    Returns:
+        Posortowana lista unikalnych ścieżek do wykrytych repozytoriów.
+    """
+    root = Path(search_dir).resolve()
+    if not root.is_dir():
+        return []
+
+    # Jeśli sam katalog startowy jest repozytorium
+    if (root / ".git").exists():
+        return [root]
+
+    discovered: set[Path] = set()
+
+    def _walk(current: Path, depth: int) -> None:
+        if depth > max_depth:
+            return
+        try:
+            for item in current.iterdir():
+                if item.is_dir() and not item.name.startswith("."):
+                    if (item / ".git").exists():
+                        discovered.add(item.resolve())
+                    elif depth < max_depth:
+                        _walk(item, depth + 1)
+        except (PermissionError, OSError):
+            pass
+
+    _walk(root, 1)
+    return sorted(discovered)
+
+
+def scan_multiple_repositories(
+    repo_paths: list[str | Path], conn: Any
+) -> list[dict[str, Any]]:
+    """Skanuje listę repozytoriów i zapisuje ich stan do bazy SQLite."""
+    results: list[dict[str, Any]] = []
+    for path in repo_paths:
+        p = Path(path).resolve()
+        if not p.is_dir():
+            continue
+        try:
+            repo_data = scan_and_save(p, conn)
+            results.append(repo_data)
+        except Exception:
+            continue
+    return results
+

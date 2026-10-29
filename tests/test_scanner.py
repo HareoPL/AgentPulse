@@ -16,9 +16,11 @@ import pytest
 
 from src.db import build_pulse_payload, init_schema, open_db
 from src.scanner import (
+    discover_repositories,
     scan_and_save,
     scan_contracts,
     scan_git_status,
+    scan_multiple_repositories,
     scan_repository,
     scan_tasks,
     scan_trailers,
@@ -174,3 +176,64 @@ def test_scan_and_save_real_workspace():
 
     payload = build_pulse_payload(conn)
     validate_pulse_response(payload)
+
+
+def test_discover_repositories(tmp_path: Path):
+    """Weryfikuje automatyczne wykrywanie repozytoriów z folderem .git do zadanej głębokości."""
+    repo1 = tmp_path / "repo1"
+    repo1.mkdir()
+    (repo1 / ".git").mkdir()
+
+    sub = tmp_path / "subdir"
+    sub.mkdir()
+    repo2 = sub / "repo2"
+    repo2.mkdir()
+    (repo2 / ".git").mkdir()
+
+    deep = sub / "deep" / "repo3"
+    deep.mkdir(parents=True)
+    (deep / ".git").mkdir()
+
+    non_repo = tmp_path / "non_repo"
+    non_repo.mkdir()
+
+    hidden_repo = tmp_path / ".hidden" / "repo4"
+    hidden_repo.mkdir(parents=True)
+    (hidden_repo / ".git").mkdir()
+
+    # Głębokość 2: znajdzie repo1 i repo2, ale pominie repo3 i ukryty folder
+    found = discover_repositories(tmp_path, max_depth=2)
+    assert repo1.resolve() in found
+    assert repo2.resolve() in found
+    assert deep.resolve() not in found
+    assert hidden_repo.resolve() not in found
+    assert non_repo.resolve() not in found
+
+    # Wykrywanie, gdy sam katalog jest repozytorium
+    assert discover_repositories(repo1) == [repo1.resolve()]
+
+    # Wykrywanie dla nieistniejącego folderu
+    assert discover_repositories(tmp_path / "non_existent") == []
+
+
+def test_scan_multiple_repositories(tmp_path: Path):
+    """Weryfikuje skanowanie listy wielu repozytoriów do bazy SQLite."""
+    conn = open_db(":memory:")
+    init_schema(conn)
+
+    r1 = tmp_path / "repo_a"
+    r1.mkdir()
+    (r1 / ".git").mkdir()
+
+    r2 = tmp_path / "repo_b"
+    r2.mkdir()
+    (r2 / ".git").mkdir()
+
+    results = scan_multiple_repositories([r1, r2, tmp_path / "does_not_exist"], conn)
+    assert len(results) == 2
+    names = {r["name"] for r in results}
+    assert names == {"repo_a", "repo_b"}
+
+    payload = build_pulse_payload(conn)
+    assert len(payload["repositories"]) == 2
+

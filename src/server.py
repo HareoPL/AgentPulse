@@ -16,18 +16,122 @@ import argparse
 import json
 import logging
 import sqlite3
+import threading
+import time
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 from typing import Any
 
 from src.__version__ import __version__
 from src.db import build_pulse_payload, init_schema, open_db
-from src.scanner import scan_and_save
+from src.scanner import (
+    discover_repositories,
+    scan_and_save,
+    scan_multiple_repositories,
+)
 
 logger = logging.getLogger("agentpulse.server")
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
+DEFAULT_INTERVAL_SECONDS = 60
+
+
+def load_config(config_path: str | Path | None = None) -> dict[str, Any]:
+    """Wczytuje plik konfiguracyjny agentpulse.json lub zwraca pusty słownik."""
+    target_file: Path | None = None
+    if config_path:
+        target_file = Path(config_path)
+    else:
+        default_file = Path.cwd() / "agentpulse.json"
+        if default_file.is_file():
+            target_file = default_file
+
+    if target_file and target_file.is_file():
+        try:
+            return json.loads(target_file.read_text(encoding="utf-8"))
+        except Exception as e:
+            logger.warning("Nie udało się odczytać pliku konfiguracyjnego %s: %s", target_file, e)
+
+    return {}
+
+
+def resolve_target_repositories(
+    repos: list[str] | None = None,
+    discover: list[str] | None = None,
+    config: dict[str, Any] | None = None,
+    default_root: Path | None = None,
+) -> list[Path]:
+    """Scala i deduplikuje listę repozytoriów z CLI, auto-discovery oraz pliku konfiguracyjnego."""
+    cfg = config or {}
+    resolved_paths: set[Path] = set()
+
+    # 1. Ścieżki jawne z CLI (--repos)
+    if repos:
+        for r in repos:
+            p = Path(r).resolve()
+            if p.is_dir():
+                resolved_paths.add(p)
+
+    # 2. Ścieżki jawne z pliku konfiguracyjnego (repositories: [...])
+    for r in cfg.get("repositories", []):
+        p = Path(r).resolve()
+        if p.is_dir():
+            resolved_paths.add(p)
+
+    # 3. Auto-discovery z CLI (--discover)
+    if discover:
+        for d in discover:
+            for found in discover_repositories(d):
+                resolved_paths.add(found)
+
+    # 4. Auto-discovery z konfiguracji (discover_directories: [...])
+    for d in cfg.get("discover_directories", []):
+        for found in discover_repositories(d):
+            resolved_paths.add(found)
+
+    # 5. Domyślny fallback, jeśli lista jest pusta: katalog bieżący
+    if not resolved_paths:
+        fallback = (default_root or Path.cwd()).resolve()
+        resolved_paths.add(fallback)
+
+    return sorted(resolved_paths)
+
+
+class BackgroundScanner(threading.Thread):
+    """Wątek cyklicznego skanowania zarejestrowanych repozytoriów w tle."""
+
+    def __init__(
+        self,
+        db_path: Path,
+        target_repos: list[Path],
+        interval_seconds: float = DEFAULT_INTERVAL_SECONDS,
+    ) -> None:
+        super().__init__(daemon=True, name="BackgroundScanner")
+        self.db_path = db_path
+        self.target_repos = target_repos
+        self.interval_seconds = interval_seconds
+        self.stop_event = threading.Event()
+
+    def stop(self) -> None:
+        """Sygnalizuje zatrzymanie wątku."""
+        self.stop_event.set()
+
+    def run(self) -> None:
+        """Pętla cyklicznego odświeżania stanu repozytoriów w bazie SQLite WAL."""
+        logger.info(
+            "Uruchomiono cykliczny skaner w tle (interwał: %s s, repozytoria: %d)",
+            self.interval_seconds,
+            len(self.target_repos),
+        )
+        while not self.stop_event.wait(self.interval_seconds):
+            try:
+                conn = open_db(self.db_path)
+                scan_multiple_repositories(self.target_repos, conn)
+                conn.close()
+                logger.debug("Zaktualizowano stan %d repozytoriów w tle", len(self.target_repos))
+            except Exception as e:
+                logger.warning("Błąd podczas cyklicznego skanowania repozytoriów: %s", e)
 
 
 class PulseRequestHandler(SimpleHTTPRequestHandler):
@@ -154,36 +258,94 @@ def run_server(
     port: int = DEFAULT_PORT,
     db_path: Path | None = None,
     web_dir: Path | None = None,
+    repos: list[str] | None = None,
+    discover: list[str] | None = None,
+    config_path: Path | None = None,
+    scan_interval: float | None = None,
 ) -> None:
-    """Uruchamia serwer HTTP w pętli obsługi zdarzeń."""
+    """Uruchamia serwer HTTP z obsługą wielu repozytoriów i cyklicznego skanera."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
     repo_root = Path.cwd()
+
+    # 1. Wczytanie konfiguracji i ustalenie listy repozytoriów
+    config = load_config(config_path)
+    target_repos = resolve_target_repositories(
+        repos=repos,
+        discover=discover,
+        config=config,
+        default_root=repo_root,
+    )
+
     actual_db_path = db_path or (repo_root / "agentpulse.db")
     conn = open_db(actual_db_path)
     init_schema(conn)
 
-    # Inicjalny skan repozytorium
-    scan_and_save(repo_root, conn)
+    # 2. Inicjalny skan wszystkich zarejestrowanych repozytoriów
+    logger.info("Rozpoczynanie wstępnego skanu %d repozytoriów...", len(target_repos))
+    scan_multiple_repositories(target_repos, conn)
     conn.close()
 
-    server = create_server(host, port, db_path=actual_db_path, web_dir=web_dir, repo_root=repo_root)
-    actual_port = server.server_address[1]
-    logger.info("Uruchomiono serwer AgentPulse na http://%s:%d (REST API: /api/pulse)", host, actual_port)
+    # 3. Ustalenie interwału cyklicznego skanowania w tle
+    interval = scan_interval
+    if interval is None:
+        interval = float(config.get("scan_interval_seconds", DEFAULT_INTERVAL_SECONDS))
+
+    scanner_thread: BackgroundScanner | None = None
+    if interval > 0:
+        scanner_thread = BackgroundScanner(
+            db_path=actual_db_path,
+            target_repos=target_repos,
+            interval_seconds=interval,
+        )
+        scanner_thread.start()
+
+    actual_host = config.get("host", host)
+    actual_port_cfg = config.get("port", port)
+    server = create_server(
+        actual_host,
+        actual_port_cfg,
+        db_path=actual_db_path,
+        web_dir=web_dir,
+        repo_root=repo_root,
+    )
+    bound_port = server.server_address[1]
+    logger.info(
+        "Uruchomiono serwer AgentPulse na http://%s:%d (REST API: /api/pulse, Repozytoriów: %d)",
+        actual_host,
+        bound_port,
+        len(target_repos),
+    )
 
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         logger.info("Zamykanie serwera AgentPulse...")
     finally:
+        if scanner_thread:
+            scanner_thread.stop()
+            scanner_thread.join(timeout=2.0)
         server.server_close()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Serwer HTTP REST i Dashboard AgentPulse")
-    parser.add_argument("--host", default=DEFAULT_HOST, help="Adres nasłuchu")
-    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Port serwera")
+    parser.add_argument("--host", default=DEFAULT_HOST, help="Adres nasłuchu (domyślnie 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Port serwera (domyślnie 8765)")
     parser.add_argument("--db", type=Path, default=None, help="Ścieżka do bazy SQLite")
     parser.add_argument("--web", type=Path, default=None, help="Katalog zasobów WWW")
+    parser.add_argument("--repos", nargs="*", default=None, help="Lista ścieżek do repozytoriów Git")
+    parser.add_argument("--discover", nargs="*", default=None, help="Katalogi do automatycznego wykrywania repozytoriów z .git")
+    parser.add_argument("--config", type=Path, default=None, help="Ścieżka do pliku konfiguracyjnego agentpulse.json")
+    parser.add_argument("--interval", type=float, default=None, help="Interwał cyklicznego skanowania w sekundach")
     args = parser.parse_args()
 
-    run_server(args.host, args.port, args.db, args.web)
+    run_server(
+        host=args.host,
+        port=args.port,
+        db_path=args.db,
+        web_dir=args.web,
+        repos=args.repos,
+        discover=args.discover,
+        config_path=args.config,
+        scan_interval=args.interval,
+    )
