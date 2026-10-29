@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AgentPulse — Pulpit Kontrolny Projektów i Zadań</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-container">
+      <div class="brand">
+        <span class="logo-pulse">⚡</span>
+        <h1>AgentPulse</h1>
+        <span class="badge version-badge" id="app-version">v0.1.0</span>
+      </div>
+      <div class="header-actions">
+        <span class="badge status-badge" id="system-status">Pobieranie...</span>
+        <span class="sync-time" id="last-sync-time">Ostatni puls: —</span>
+        <button id="refresh-btn" class="btn" onclick="fetchPulse()">Odśwież</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="main-container">
+    <!-- Metryki sumaryczne -->
+    <section class="metrics-grid">
+      <div class="metric-card">
+        <div class="metric-icon">📂</div>
+        <div class="metric-content">
+          <div class="metric-label">Repozytoria</div>
+          <div class="metric-value" id="metric-repos">—</div>
+          <div class="metric-sub" id="metric-clean-repos">— czystych</div>
+        </div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-icon">🛡️</div>
+        <div class="metric-content">
+          <div class="metric-label">Aktywne płoty</div>
+          <div class="metric-value" id="metric-fences">—</div>
+          <div class="metric-sub">w toku / otwarte</div>
+        </div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-icon">📋</div>
+        <div class="metric-content">
+          <div class="metric-label">Otwarte zadania</div>
+          <div class="metric-value" id="metric-tasks">—</div>
+          <div class="metric-sub">oczekujące w backlogu</div>
+        </div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-icon">📜</div>
+        <div class="metric-content">
+          <div class="metric-label">Brakujące Wyrocznie</div>
+          <div class="metric-value" id="metric-missing-oracles">—</div>
+          <div class="metric-sub">rygor nawyków seniora</div>
+        </div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-icon">⚖️</div>
+        <div class="metric-content">
+          <div class="metric-label">Odstępstwa kontraktów</div>
+          <div class="metric-value" id="metric-deviations">—</div>
+          <div class="metric-sub">otwarte rozjazdy granic</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Monitorowane repozytoria -->
+    <section class="section-card">
+      <div class="section-header">
+        <h2>Monitorowane Repozytoria</h2>
+      </div>
+      <div class="table-responsive">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Nazwa</th>
+              <th>Gałąź</th>
+              <th>Drzewo robocze</th>
+              <th>Stopki nawyków seniora</th>
+              <th>Ostatni skan</th>
+            </tr>
+          </thead>
+          <tbody id="repos-tbody">
+            <tr>
+              <td colspan="5" class="empty-state">Ładowanie repozytoriów...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Płoty zadań -->
+    <section class="section-card">
+      <div class="section-header">
+        <h2>Płoty Zadań (docs/tasks/*.md)</h2>
+      </div>
+      <div class="table-responsive">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Ticket</th>
+              <th>Tytuł zadania</th>
+              <th>Status</th>
+              <th>Dozwolone ścieżki płotu</th>
+            </tr>
+          </thead>
+          <tbody id="tasks-tbody">
+            <tr>
+              <td colspan="4" class="empty-state">Ładowanie zadań...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Kontrakty maszynowe -->
+    <section class="section-card">
+      <div class="section-header">
+        <h2>Kontrakty Maszynowe (contracts/*.json)</h2>
+      </div>
+      <div class="table-responsive">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Nazwa kontraktu</th>
+              <th>Ścieżka pliku</th>
+              <th>Wersja</th>
+              <th>Status parzystości</th>
+              <th>Otwarte odstępstwa</th>
+            </tr>
+          </thead>
+          <tbody id="contracts-tbody">
+            <tr>
+              <td colspan="5" class="empty-state">Ładowanie kontraktów...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <div class="footer-container">
+      <span>AgentPulse — Architektura Zero-Dependency (Standard 1.8.5 / D-01)</span>
+      <span id="footer-endpoint">Endpoint: <code>/api/pulse</code></span>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

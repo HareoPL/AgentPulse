@@ -85,8 +85,8 @@
               "name": "pulse-api",
               "path": "contracts/pulse-api.json",
               "version": "1.0.0",
-              "status": "HAS_DEVIATIONS",
-              "deviations_count": 1
+              "status": "CLEAN",
+              "deviations_count": 0
             }
           ]
         }
@@ -247,12 +247,5 @@
       "consumer_property": "contracts"
     }
   ],
-  "deviations": [
-    {
-      "id": "pulse_endpoint",
-      "side": "consumer",
-      "ticket": "AGP-005",
-      "note": "Brak implementacji konsumenta web/app.js przetwarzającego odpowiedź GET /api/pulse (zadanie AGP-005)."
-    }
-  ]
+  "deviations": []
 }
