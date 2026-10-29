@@ -16,3 +16,10 @@ venv/
 *.pem
 *.key
 work/
+# Bazy danych SQLite i pliki współbieżności WAL (D-02)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
