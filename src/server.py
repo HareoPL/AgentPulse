@@ -309,7 +309,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 return
 
         try:
-            task_data = parse_task_file(task_file)
+            task_data = parse_task_file(task_file, repo_path=repo_path)
             task_data["repo"] = repo_path.name
             self._send_json(200, task_data)
         except Exception as e:

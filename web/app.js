@@ -135,7 +135,20 @@ function renderTasksAndContracts(repositories) {
       tasksTbody.innerHTML = '<tr><td colspan="5" class="empty-state">Brak zadań w backlogu.</td></tr>';
     } else {
       tasksTbody.innerHTML = allTasks.map(task => {
-        const statusClass = task.status === 'CLOSED' ? 'pill-closed' : 'pill-open';
+        let statusBadge = '';
+        let actionBtn = '';
+
+        if (task.status === 'CLOSED') {
+          statusBadge = '<span class="pill pill-closed">✓ ZAMKNIĘTE</span>';
+          actionBtn = `<button class="btn btn-sm btn-inspect" onclick="event.stopPropagation(); openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">👁 Szczegóły</button>`;
+        } else if (task.status === 'IN_PROGRESS' || task.status === 'READY_FOR_REVIEW') {
+          statusBadge = '<span class="pill pill-review">🟡 DO ODBIORU</span>';
+          actionBtn = `<button class="btn btn-sm btn-action-review" onclick="event.stopPropagation(); openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">✍️ Odbierz</button>`;
+        } else {
+          statusBadge = '<span class="pill pill-open">⏳ PLANOWANE</span>';
+          actionBtn = `<button class="btn btn-sm btn-inspect" onclick="event.stopPropagation(); openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">📋 Płot zadania</button>`;
+        }
+
         const paths = (task.allowed_paths || []).slice(0, 3).map(p => `<div><code>${escapeHtml(p)}</code></div>`).join('');
         const morePaths = (task.allowed_paths || []).length > 3
           ? `<div style="font-size: 0.7rem; color: var(--text-muted);">+ ${task.allowed_paths.length - 3} więcej...</div>`
@@ -148,13 +161,9 @@ function renderTasksAndContracts(repositories) {
               ${escapeHtml(task.title)}
               <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 0.5rem;">(${escapeHtml(task.repoName)})</span>
             </td>
-            <td><span class="pill ${statusClass}">${escapeHtml(task.status)}</span></td>
+            <td>${statusBadge}</td>
             <td class="paths-list">${paths || '—'}${morePaths}</td>
-            <td>
-              <button class="btn btn-sm btn-inspect" onclick="event.stopPropagation(); openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">
-                ${task.status === 'CLOSED' ? '👁 Szczegóły' : '✍️ Odbierz'}
-              </button>
-            </td>
+            <td>${actionBtn}</td>
           </tr>
         `;
       }).join('');
@@ -206,10 +215,20 @@ async function openTaskModal(repoName, ticket) {
   setText('modal-repo-name', task.repoName);
 
   const statusBadge = document.getElementById('modal-status-badge');
-  if (statusBadge) {
-    statusBadge.className = `pill ${task.status === 'CLOSED' ? 'pill-closed' : 'pill-open'}`;
-    statusBadge.textContent = task.status;
-  }
+  const updateBadge = (status) => {
+    if (!statusBadge) return;
+    if (status === 'CLOSED') {
+      statusBadge.className = 'pill pill-closed';
+      statusBadge.textContent = 'ZAMKNIĘTE';
+    } else if (status === 'IN_PROGRESS' || status === 'READY_FOR_REVIEW') {
+      statusBadge.className = 'pill pill-review';
+      statusBadge.textContent = 'DO ODBIORU';
+    } else {
+      statusBadge.className = 'pill pill-open';
+      statusBadge.textContent = 'PLANOWANE';
+    }
+  };
+  updateBadge(task.status);
 
   const pathsBox = document.getElementById('modal-allowed-paths');
   if (pathsBox) {
@@ -245,10 +264,7 @@ async function openTaskModal(repoName, ticket) {
       }
       if (details.status) {
         currentTask.status = details.status;
-        if (statusBadge) {
-          statusBadge.className = `pill ${details.status === 'CLOSED' ? 'pill-closed' : 'pill-open'}`;
-          statusBadge.textContent = details.status;
-        }
+        updateBadge(details.status);
       }
     }
   } catch (err) {
@@ -286,6 +302,14 @@ function updateModalViewByStatus(status) {
     } else {
       closedSection.classList.add('hidden');
     }
+  }
+
+  const feedback = document.getElementById('signoff-feedback');
+  if (feedback && !isClosed) {
+    feedback.className = 'feedback-msg ' + (status === 'IN_PROGRESS' || status === 'READY_FOR_REVIEW' ? 'alert-warning' : 'alert-info');
+    feedback.textContent = (status === 'IN_PROGRESS' || status === 'READY_FOR_REVIEW')
+      ? '🟡 Zadanie posiada commity w Git — jest gotowe do odbioru technicznego.'
+      : '⏳ Zadanie zaplanowane w backlogu (brak powiązanych commitów w historii Git).';
   }
 }
 

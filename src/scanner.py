@@ -119,8 +119,28 @@ def scan_trailers(repo_path: Path, max_commits: int = 50) -> dict[str, int]:
     }
 
 
+def scan_committed_tickets(repo_path: Path, max_commits: int = 150) -> set[str]:
+    """Ekstrahuje unikalne identyfikatory ticketów ze stopek Refs: w historii Git."""
+    tickets: set[str] = set()
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(repo_path), "log", f"-n{max_commits}", "--pretty=format:%b"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout:
+            for m in re.finditer(r"^Refs:\s*([A-Z][A-Z0-9]+-\d+)", res.stdout, re.MULTILINE):
+                tickets.add(m.group(1))
+    except Exception:
+        pass
+    return tickets
+
+
 def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
-    """Ekstrahuje płoty zadań z docs/tasks/*.md."""
+    """Ekstrahuje płoty zadań z docs/tasks/*.md oraz automatycznie wykrywa status (OPEN, IN_PROGRESS, CLOSED)."""
     tasks: list[dict[str, Any]] = []
     tasks_dir = repo_path / "docs" / "tasks"
     if not tasks_dir.is_dir():
@@ -128,6 +148,7 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
 
     backlog_path = repo_path / "docs" / "plans" / "backlog.md"
     backlog_text = backlog_path.read_text(encoding="utf-8") if backlog_path.is_file() else ""
+    committed_tickets = scan_committed_tickets(repo_path)
 
     for task_file in sorted(tasks_dir.glob("*.md")):
         if task_file.name == "TEMPLATE.md":
@@ -186,7 +207,12 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
                 if len(filled_points) >= 2:
                     is_closed = True
 
-        status = "CLOSED" if is_closed else "OPEN"
+        if is_closed:
+            status = "CLOSED"
+        elif ticket in committed_tickets:
+            status = "IN_PROGRESS"
+        else:
+            status = "OPEN"
 
         tasks.append(
             {

@@ -41,7 +41,7 @@ def format_odbiór_section(
     )
 
 
-def parse_task_file(task_path: Path) -> dict[str, Any]:
+def parse_task_file(task_path: Path, repo_path: Path | None = None) -> dict[str, Any]:
     """Ekstrahuje metadane, płot, zawartość oraz sekcję Odbiór z pliku zadania markdown."""
     if not task_path.is_file():
         raise FileNotFoundError(f"Nie znaleziono pliku zadania: {task_path}")
@@ -99,7 +99,27 @@ def parse_task_file(task_path: Path) -> dict[str, Any]:
                 receipt["co_by_to_obaliło"] = m.group(1).strip()
 
     is_closed = bool(receipt["zmieniono"] and receipt["zmierzono"])
-    status = "CLOSED" if is_closed else "OPEN"
+    if is_closed:
+        status = "CLOSED"
+    else:
+        target_repo = repo_path
+        if not target_repo and len(task_path.parents) >= 3 and (task_path.parents[2] / ".git").is_dir():
+            target_repo = task_path.parents[2]
+
+        has_commits = False
+        if target_repo and target_repo.is_dir():
+            try:
+                res = subprocess.run(
+                    ["git", "-C", str(target_repo), "log", "-n50", f"--grep=Refs: {ticket}", "--oneline"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                has_commits = bool(res.returncode == 0 and res.stdout.strip())
+            except Exception:
+                pass
+
+        status = "IN_PROGRESS" if has_commits else "OPEN"
 
     return {
         "ticket": ticket,

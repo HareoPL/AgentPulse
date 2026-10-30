@@ -298,13 +298,36 @@ body {
 }
 
 .pill-open {
-  background-color: rgba(245, 158, 11, 0.15);
-  color: var(--accent-yellow);
+  background-color: rgba(139, 155, 180, 0.15);
+  color: var(--text-muted);
+  border: 1px solid rgba(139, 155, 180, 0.25);
+}
+
+.pill-review {
+  background-color: rgba(245, 158, 11, 0.2);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  font-weight: 600;
 }
 
 .pill-closed {
   background-color: rgba(16, 185, 129, 0.15);
   color: var(--accent-green);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.btn-action-review {
+  background-color: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  font-weight: 600;
+  transition: all 0.15s ease;
+}
+
+.btn-action-review:hover {
+  background-color: #f59e0b;
+  color: #0f141c;
+  box-shadow: 0 2px 8px rgba(245, 158, 11, 0.35);
 }
 
 .pill-branch {

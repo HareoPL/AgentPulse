@@ -270,3 +270,37 @@ def test_launch_planner_cli_dry_run(tmp_path: Path):
     assert "agy" in cmd_str
     assert "Zadanie AGP-007 zostało zamknięte" in cmd_str
 
+
+def test_scan_tasks_auto_detects_in_progress(tmp_path: Path):
+    """Weryfikuje automatyczne wykrywanie stanu IN_PROGRESS na podstawie commitów z Refs: w Git."""
+    from src.scanner import scan_tasks
+
+    # Inicjalizacja repo Git
+    subprocess.run(["git", "init", "-b", "main"], cwd=str(tmp_path), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test User"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(tmp_path), check=True)
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+
+    # Zadanie 1: Ma commit z Refs: AGP-020, brak odbioru -> IN_PROGRESS
+    (tasks_dir / "AGP-020.md").write_text("# AGP-020 — Zadanie z commitem\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n", encoding="utf-8")
+
+    # Zadanie 2: Brak commitu -> OPEN
+    (tasks_dir / "AGP-021.md").write_text("# AGP-021 — Zadanie bez commitu\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n", encoding="utf-8")
+
+    # Zadanie 3: Wypełniony odbiór -> CLOSED
+    (tasks_dir / "AGP-022.md").write_text("# AGP-022 — Zadanie zamkniete\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono: tak\n- zmierzono: tak\n", encoding="utf-8")
+
+    # Commit ze stopką Refs: AGP-020
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "feat: implementacja AGP-020\n\nRefs: AGP-020"], cwd=str(tmp_path), check=True)
+
+    tasks = scan_tasks(tmp_path)
+    by_ticket = {t["ticket"]: t for t in tasks}
+
+    assert by_ticket["AGP-020"]["status"] == "IN_PROGRESS"
+    assert by_ticket["AGP-021"]["status"] == "OPEN"
+    assert by_ticket["AGP-022"]["status"] == "CLOSED"
+
+
