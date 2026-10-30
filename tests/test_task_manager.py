@@ -304,3 +304,46 @@ def test_scan_tasks_auto_detects_in_progress(tmp_path: Path):
     assert by_ticket["AGP-022"]["status"] == "CLOSED"
 
 
+def test_scan_tasks_and_parse_task_file_with_dated_backlog_closure(tmp_path: Path):
+    """Weryfikuje poprawne wykrywanie stanu CLOSED dla zadan ze znacznikiem **ZAMKNIĘTY YYYY-MM-DD** w backlog.md oraz OPEN dla niezamknietych."""
+    from src.scanner import scan_tasks
+
+    # Inicjalizacja repo Git
+    subprocess.run(["git", "init", "-b", "main"], cwd=str(tmp_path), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test User"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(tmp_path), check=True)
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+    plans_dir = tmp_path / "docs" / "plans"
+    plans_dir.mkdir(parents=True)
+
+    # Zadanie 1: Zamknięte w backlogu z datą i commitem, ale pusty Odbiór w pliku
+    (tasks_dir / "MR-001.md").write_text("# MR-001 — Onboarding\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n", encoding="utf-8")
+
+    # Zadanie 2: Niezamknięte w backlogu, brak commitów, pusty Odbiór -> OPEN
+    (tasks_dir / "MR-003.md").write_text("# MR-003 — Przegląd metod\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n", encoding="utf-8")
+
+    (plans_dir / "backlog.md").write_text(
+        "# Backlog\n"
+        "| Ticket | Temat | Zakres | Kryterium |\n"
+        "|---|---|---|---|\n"
+        "| MR-001 | Onboarding | scripts/ | **ZAMKNIĘTY 2026-10-30** (commit a4a6b75) — zielony selftest |\n"
+        "| MR-003 | Przegląd metod | studio/ | Oznaczenie metod pomocniczych i test parzystości |\n",
+        encoding="utf-8",
+    )
+
+    tasks = scan_tasks(tmp_path)
+    by_ticket = {t["ticket"]: t for t in tasks}
+
+    assert by_ticket["MR-001"]["status"] == "CLOSED"
+    assert by_ticket["MR-003"]["status"] == "OPEN"
+
+    parsed_001 = parse_task_file(tasks_dir / "MR-001.md", repo_path=tmp_path)
+    assert parsed_001["status"] == "CLOSED"
+
+    parsed_003 = parse_task_file(tasks_dir / "MR-003.md", repo_path=tmp_path)
+    assert parsed_003["status"] == "OPEN"
+
+
+

@@ -188,12 +188,14 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
 
         # Ustalenie statusu (ZAMKNIĘTY w backlogu lub wypełniony odbiór)
         is_closed = False
-        if ticket in backlog_text and re.search(rf"\|\s*`?{ticket}`?\s*\|.*?\|\s*\*\*ZAMKNIĘTY\*\*", backlog_text):
+        if ticket in backlog_text and re.search(
+            rf"\|\s*`?{re.escape(ticket)}`?\s*\|[^\n]*\*\*ZAMKNIĘT", backlog_text, re.IGNORECASE
+        ):
             is_closed = True
         else:
             # Sprawdzenie sekcji Odbiór w treści płotu
             odbiór_match = re.search(
-                r"## Odbiór\s*(?:\([^)]+\))?\s*\n((?:- [^\n]+\n?)+)",
+                r"## Odbiór\s*(?:\([^)]+\))?\s*\r?\n((?:[ \t]*- [^\r\n]+\r?\n?)+)",
                 text,
                 re.MULTILINE,
             )
@@ -202,7 +204,7 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
                 # Jeśli są wypełnione podpunkty ze szczegółami (zmieniono: <treść>)
                 filled_points = [
                     l for l in odbiór_content.splitlines()
-                    if re.match(r"^-\s*(zmieniono|zmierzono):\s*\S+", l.strip())
+                    if re.match(r"^-\s*(zmieniono|zmierzono):\s*\S+", l.strip(), re.IGNORECASE)
                 ]
                 if len(filled_points) >= 2:
                     is_closed = True

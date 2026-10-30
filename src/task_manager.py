@@ -99,13 +99,21 @@ def parse_task_file(task_path: Path, repo_path: Path | None = None) -> dict[str,
                 receipt["co_by_to_obaliło"] = m.group(1).strip()
 
     is_closed = bool(receipt["zmieniono"] and receipt["zmierzono"])
+    target_repo = repo_path
+    if not target_repo and len(task_path.parents) >= 3 and (task_path.parents[2] / ".git").is_dir():
+        target_repo = task_path.parents[2]
+
+    # Sprawdzenie zamknięcia w docs/plans/backlog.md
+    if not is_closed and target_repo:
+        backlog_path = target_repo / "docs" / "plans" / "backlog.md"
+        if backlog_path.is_file():
+            backlog_text = backlog_path.read_text(encoding="utf-8")
+            if re.search(rf"\|\s*`?{re.escape(ticket)}`?\s*\|[^\n]*\*\*ZAMKNIĘT", backlog_text, re.IGNORECASE):
+                is_closed = True
+
     if is_closed:
         status = "CLOSED"
     else:
-        target_repo = repo_path
-        if not target_repo and len(task_path.parents) >= 3 and (task_path.parents[2] / ".git").is_dir():
-            target_repo = task_path.parents[2]
-
         has_commits = False
         if target_repo and target_repo.is_dir():
             try:
