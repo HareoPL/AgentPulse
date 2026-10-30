@@ -1,6 +1,8 @@
 # AGP-NNN — <!-- WYPEŁNIJ: jedna funkcja, jedno zdanie -->
 
-Płot zadania: pisze **człowiek** przed pierwszym diffem asystenta. `commit-msg` czyta `Refs: AGP-NNN`
+> **Rola:** <!-- WYPEŁNIJ: nazwa agenta ze standardu, np. ui-developer, fw-core-developer, fw-bsp-developer, architect-planner, qa-hil-engineer -->
+
+Płot zadania: pisze **człowiek / architekt** przed pierwszym diffem asystenta. `commit-msg` czyta `Refs: AGP-NNN`
 i odrzuca diff poza sekcją „Dozwolone ścieżki”. Rozszerzenie płotu = zmiana tego pliku przez człowieka.
 
 ## Cel
