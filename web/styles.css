@@ -298,9 +298,10 @@ body {
 }
 
 .pill-open {
-  background-color: rgba(139, 155, 180, 0.15);
-  color: var(--text-muted);
-  border: 1px solid rgba(139, 155, 180, 0.25);
+  background-color: rgba(59, 130, 246, 0.15);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  font-weight: 500;
 }
 
 .pill-review {

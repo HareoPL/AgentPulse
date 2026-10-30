@@ -301,10 +301,47 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         tasks_dir = repo_path / "docs" / "tasks"
         task_file = tasks_dir / f"{ticket}.md"
         if not task_file.is_file():
-            candidates = list(tasks_dir.glob(f"*{ticket}*.md"))
+            candidates = list(tasks_dir.glob(f"*{ticket}*.md")) if tasks_dir.is_dir() else []
             if candidates:
                 task_file = candidates[0]
             else:
+                # Sprawdzenie czy zadanie istnieje w docs/plans/backlog.md
+                backlog_path = repo_path / "docs" / "plans" / "backlog.md"
+                if backlog_path.is_file():
+                    backlog_text = backlog_path.read_text(encoding="utf-8")
+                    for line in backlog_text.splitlines():
+                        if "|" in line and re.search(rf"\|\s*`?{re.escape(ticket)}`?\s*\|", line):
+                            parts = [p.strip() for p in line.split("|") if p.strip()]
+                            title = parts[1].strip("`* ") if len(parts) > 1 else ticket
+                            is_closed = bool(re.search(r"\*\*ZAMKNIĘT", line, re.IGNORECASE))
+                            has_commits = False
+                            if not is_closed:
+                                try:
+                                    res = subprocess.run(
+                                        ["git", "-C", str(repo_path), "log", "--all", "-n", "200", f"--grep=Refs: {ticket}", "--oneline"],
+                                        capture_output=True,
+                                        text=True,
+                                        check=False,
+                                    )
+                                    has_commits = bool(res.returncode == 0 and res.stdout.strip())
+                                except Exception:
+                                    pass
+                            status = "CLOSED" if is_closed else ("IN_PROGRESS" if has_commits else "OPEN")
+                            self._send_json(200, {
+                                "ticket": ticket,
+                                "title": title,
+                                "status": status,
+                                "allowed_paths": [],
+                                "receipt": {
+                                    "zmieniono": "",
+                                    "zmierzono": "",
+                                    "nie_uruchomiono": "",
+                                    "co_by_to_obaliło": "",
+                                },
+                                "content": line,
+                                "repo": repo_path.name,
+                            })
+                            return
                 self._send_json(404, {"status": "error", "message": f"Nie znaleziono pliku zadania {ticket} w {repo_id}."})
                 return
 

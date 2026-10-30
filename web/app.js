@@ -219,13 +219,13 @@ async function openTaskModal(repoName, ticket) {
     if (!statusBadge) return;
     if (status === 'CLOSED') {
       statusBadge.className = 'pill pill-closed';
-      statusBadge.textContent = 'ZAMKNIĘTE';
+      statusBadge.textContent = '✓ ZAMKNIĘTE';
     } else if (status === 'IN_PROGRESS' || status === 'READY_FOR_REVIEW') {
       statusBadge.className = 'pill pill-review';
-      statusBadge.textContent = 'DO ODBIORU';
+      statusBadge.textContent = '🟡 DO ODBIORU';
     } else {
       statusBadge.className = 'pill pill-open';
-      statusBadge.textContent = 'PLANOWANE';
+      statusBadge.textContent = '⏳ PLANOWANE';
     }
   };
   updateBadge(task.status);
@@ -375,7 +375,7 @@ async function submitSignoff(event) {
     const statusBadge = document.getElementById('modal-status-badge');
     if (statusBadge) {
       statusBadge.className = 'pill pill-closed';
-      statusBadge.textContent = 'CLOSED';
+      statusBadge.textContent = '✓ ZAMKNIĘTE';
     }
 
     const successBanner = document.getElementById('signoff-success-banner');

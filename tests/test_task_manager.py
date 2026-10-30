@@ -122,6 +122,12 @@ def test_update_backlog(tmp_path: Path):
     result_text = backlog.read_text(encoding="utf-8")
     assert "| `AGP-007` | Panel Odbioru | web, server | **ZAMKNIĘTY 2026-10-30** (commit a1b2c3d) — Zielony pytest tests/ oraz parzystość contracts/ |" in result_text
 
+    # Aktualizacja bez przekazania SHA (przed commitem w Standardzie 1.8.5)
+    updated_no_sha = update_backlog(backlog, "AGP-001", date_str="2026-10-30")
+    assert updated_no_sha is True
+    res_no_sha = backlog.read_text(encoding="utf-8")
+    assert "| `AGP-001` | Inicjalizacja | start | **ZAMKNIĘTY 2026-10-30** — zielone testy |" in res_no_sha
+
 
 def test_update_second_brain(tmp_path: Path):
     """Weryfikuje aktualizację pliku README.md w Second Brain."""
@@ -204,8 +210,11 @@ def test_commit_task_signoff_and_merge(tmp_path: Path):
 
 
 def test_signoff_task_full_pipeline(tmp_path: Path):
-    """Weryfikuje pełny przepływ signoff_task w kompletnym środowisku testowym."""
+    """Weryfikuje pełny przepływ signoff_task w kompletnym środowisku testowym ze Standardem 1.8.5."""
     _init_git_repo(tmp_path)
+
+    # Przełączenie na gałąź zadaniową feat/AGP-099
+    subprocess.run(["git", "checkout", "-b", "feat/AGP-099"], cwd=str(tmp_path), check=True)
 
     # Przygotowanie struktury docs/tasks, docs/plans oraz Second Brain
     tasks_dir = tmp_path / "docs" / "tasks"
@@ -224,7 +233,8 @@ def test_signoff_task_full_pipeline(tmp_path: Path):
         encoding="utf-8",
     )
 
-    sb_dir = tmp_path / "sb"
+    # Second Brain znajduje się poza katalogiem repozytorium (zgodnie ze strukturą workspace'u)
+    sb_dir = tmp_path.parent / f"sb_{tmp_path.name}"
     sb_project_dir = sb_dir / "01_Projects" / tmp_path.name
     sb_project_dir.mkdir(parents=True, exist_ok=True)
     sb_readme = sb_project_dir / "README.md"
@@ -246,18 +256,55 @@ def test_signoff_task_full_pipeline(tmp_path: Path):
 
     assert result["status"] == "ok"
     assert result["ticket"] == "AGP-099"
+    assert result["branch"] == "main"
+    assert result["merged_branch"] == "feat/AGP-099"
     assert result["backlog_updated"] is True
     assert result["second_brain_updated"] is True
     assert len(result["commit_sha"]) == 7
 
-    # Sprawdzenie czy plik zadania ma status CLOSED
+    # 1. Weryfikacja czystości drzewa roboczego na main (zero niezacommitowanych plików)
+    res_status = subprocess.run(
+        ["git", "status", "--porcelain"],
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert res_status.stdout.strip() == "", f"Drzewo robocze nie jest czyste: {res_status.stdout}"
+
+    # 2. Weryfikacja commita: OBA pliki (task_file i backlog) zacommitowane w commicie sign-off
+    res_diff_tree = subprocess.run(
+        ["git", "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"],
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    committed_files = res_diff_tree.stdout.strip().splitlines()
+    assert "docs/tasks/AGP-099.md" in committed_files
+    assert "docs/plans/backlog.md" in committed_files
+
+    # 3. Weryfikacja treści wiadomości commita i stopek
+    res_log = subprocess.run(
+        ["git", "log", "-n", "1", "--pretty=format:%B"],
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    commit_body = res_log.stdout
+    assert "docs(tasks): odbior wlasciciela i zamkniecie zadania AGP-099" in commit_body
+    assert "Refs: AGP-099" in commit_body
+    assert "Wyrocznia: odbior wlasciciela" in commit_body
+
+    # 4. Sprawdzenie czy plik zadania ma status CLOSED
     parsed = parse_task_file(task_file)
     assert parsed["status"] == "CLOSED"
 
-    # Sprawdzenie backlogu
+    # 5. Sprawdzenie backlogu
     assert "**ZAMKNIĘTY 2026-10-30**" in backlog_file.read_text(encoding="utf-8")
 
-    # Sprawdzenie Second Brain
+    # 6. Sprawdzenie Second Brain
     assert "- [x] `AGP-099` (ZAMKNIĘTE 2026-10-30, commit " in sb_readme.read_text(encoding="utf-8")
 
 
@@ -289,8 +336,8 @@ def test_scan_tasks_auto_detects_in_progress(tmp_path: Path):
     # Zadanie 2: Brak commitu -> OPEN
     (tasks_dir / "AGP-021.md").write_text("# AGP-021 — Zadanie bez commitu\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n", encoding="utf-8")
 
-    # Zadanie 3: Wypełniony odbiór -> CLOSED
-    (tasks_dir / "AGP-022.md").write_text("# AGP-022 — Zadanie zamkniete\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono: tak\n- zmierzono: tak\n", encoding="utf-8")
+    # Zadanie 3: Wypełniony odbiór (co najmniej 5 znaków w każdym polu) -> CLOSED
+    (tasks_dir / "AGP-022.md").write_text("# AGP-022 — Zadanie zamkniete\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono: zaimplementowano funkcjonalnosc\n- zmierzono: test jednostkowy passed\n", encoding="utf-8")
 
     # Commit ze stopką Refs: AGP-020
     subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
@@ -344,6 +391,129 @@ def test_scan_tasks_and_parse_task_file_with_dated_backlog_closure(tmp_path: Pat
 
     parsed_003 = parse_task_file(tasks_dir / "MR-003.md", repo_path=tmp_path)
     assert parsed_003["status"] == "OPEN"
+
+
+def test_strict_receipt_validation_requires_minimum_5_chars(tmp_path: Path):
+    """Weryfikuje rygorystyczna walidacje odbioru (wymagane >= 5 znakow po dwukropku)."""
+    from src.scanner import scan_tasks
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+
+    # Zadanie 1: Puste szablony -> OPEN (nie moze byc CLOSED)
+    (tasks_dir / "AGP-030.md").write_text(
+        "# AGP-030 — Puste szablony\n\n## Cel\nCel\n\n## Odbiór (po zmianie, pisze człowiek)\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+
+    # Zadanie 2: Zbyt krotkie wpisy (< 5 znakow) -> OPEN (nie moze byc CLOSED)
+    (tasks_dir / "AGP-031.md").write_text(
+        "# AGP-031 — Krotkie wpisy\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono: ok\n- zmierzono: tak\n",
+        encoding="utf-8",
+    )
+
+    # Zadanie 3: Jedno pole dlugie, drugie krotkie -> OPEN (nie moze byc CLOSED)
+    (tasks_dir / "AGP-032.md").write_text(
+        "# AGP-032 — Jedno za krotkie\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono: poprawiono modul calkowicie\n- zmierzono: tak\n",
+        encoding="utf-8",
+    )
+
+    # Zadanie 4: Oba pola maja co najmniej 5 znakow -> CLOSED
+    (tasks_dir / "AGP-033.md").write_text(
+        "# AGP-033 — Wypelnione oba pola\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono: 12345\n- zmierzono: abcde\n",
+        encoding="utf-8",
+    )
+
+    tasks = scan_tasks(tmp_path)
+    by_ticket = {t["ticket"]: t for t in tasks}
+
+    assert by_ticket["AGP-030"]["status"] == "OPEN"
+    assert by_ticket["AGP-031"]["status"] == "OPEN"
+    assert by_ticket["AGP-032"]["status"] == "OPEN"
+    assert by_ticket["AGP-033"]["status"] == "CLOSED"
+
+    # Weryfikacja rowniez przez parse_task_file
+    assert parse_task_file(tasks_dir / "AGP-030.md", repo_path=tmp_path)["status"] == "OPEN"
+    assert parse_task_file(tasks_dir / "AGP-031.md", repo_path=tmp_path)["status"] == "OPEN"
+    assert parse_task_file(tasks_dir / "AGP-032.md", repo_path=tmp_path)["status"] == "OPEN"
+    assert parse_task_file(tasks_dir / "AGP-033.md", repo_path=tmp_path)["status"] == "CLOSED"
+
+
+def test_backlog_only_tasks_included_in_scanner(tmp_path: Path):
+    """Weryfikuje uwzglednianie zadan z tabeli docs/plans/backlog.md bez plikow w docs/tasks/."""
+    from src.scanner import scan_tasks
+
+    _init_git_repo(tmp_path)
+
+    plans_dir = tmp_path / "docs" / "plans"
+    plans_dir.mkdir(parents=True)
+
+    (plans_dir / "backlog.md").write_text(
+        "# Backlog\n"
+        "| Ticket | Temat | Zakres | Kryterium |\n"
+        "|---|---|---|---|\n"
+        "| `AGP-040` | Zadanie zamkniete w backlogu | core/ | **ZAMKNIĘTY 2026-10-30** (commit 1111111) |\n"
+        "| `AGP-041` | Zadanie z commitem bez pliku | web/ | Wdrozenie w toku |\n"
+        "| `AGP-042` | Zadanie czysto planowane | docs/ | Planowane na przyszlosc |\n",
+        encoding="utf-8",
+    )
+
+    # Commit dla AGP-041
+    (tmp_path / "dummy.txt").write_text("test", encoding="utf-8")
+    subprocess.run(["git", "add", "dummy.txt"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "feat: praca nad AGP-041\n\nRefs: AGP-041"], cwd=str(tmp_path), check=True)
+
+    tasks = scan_tasks(tmp_path)
+    by_ticket = {t["ticket"]: t for t in tasks}
+
+    assert "AGP-040" in by_ticket
+    assert by_ticket["AGP-040"]["status"] == "CLOSED"
+    assert by_ticket["AGP-040"]["title"] == "Zadanie zamkniete w backlogu"
+
+    assert "AGP-041" in by_ticket
+    assert by_ticket["AGP-041"]["status"] == "IN_PROGRESS"
+
+    assert "AGP-042" in by_ticket
+    assert by_ticket["AGP-042"]["status"] == "OPEN"
+    assert by_ticket["AGP-042"]["allowed_paths"] == []
+
+
+def test_git_log_all_detects_commits_on_feature_branch(tmp_path: Path):
+    """Weryfikuje, ze git log --all wykrywa commity na galezi zadaniowej nawet gdy HEAD jest na main."""
+    from src.scanner import scan_committed_tickets, scan_tasks
+
+    _init_git_repo(tmp_path)
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+    (tasks_dir / "AGP-055.md").write_text("# AGP-055 — Feature branch task\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n", encoding="utf-8")
+
+    # Tworzymy commit poczatkowy na main
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: setup task AGP-055"], cwd=str(tmp_path), check=True)
+
+    # Tworzymy nowa galaz feat/AGP-055 i robimy commit z Refs: AGP-055
+    subprocess.run(["git", "checkout", "-b", "feat/AGP-055"], cwd=str(tmp_path), check=True)
+    (tmp_path / "feat.txt").write_text("feature content", encoding="utf-8")
+    subprocess.run(["git", "add", "feat.txt"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "feat(core): implementacja\n\nRefs: AGP-055"], cwd=str(tmp_path), check=True)
+
+    # Przelaczamy z powrotem na main (HEAD nie ma commita z Refs na swojej galezi!)
+    subprocess.run(["git", "checkout", "main"], cwd=str(tmp_path), check=True)
+
+    # scan_committed_tickets z --all musi wykryc AGP-055
+    committed = scan_committed_tickets(tmp_path)
+    assert "AGP-055" in committed
+
+    # scan_tasks musi oznaczyc AGP-055 jako IN_PROGRESS
+    tasks = scan_tasks(tmp_path)
+    by_ticket = {t["ticket"]: t for t in tasks}
+    assert by_ticket["AGP-055"]["status"] == "IN_PROGRESS"
+
+    # parse_task_file z repo_path rowniez musi widziec IN_PROGRESS
+    parsed = parse_task_file(tasks_dir / "AGP-055.md", repo_path=tmp_path)
+    assert parsed["status"] == "IN_PROGRESS"
+
 
 
 

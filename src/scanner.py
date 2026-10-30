@@ -119,12 +119,22 @@ def scan_trailers(repo_path: Path, max_commits: int = 50) -> dict[str, int]:
     }
 
 
-def scan_committed_tickets(repo_path: Path, max_commits: int = 150) -> set[str]:
-    """Ekstrahuje unikalne identyfikatory ticketów ze stopek Refs: w historii Git."""
+def scan_committed_tickets(repo_path: Path, max_commits: int = 200) -> set[str]:
+    """Ekstrahuje unikalne identyfikatory ticketów ze stopek Refs: w historii Git ze wszystkich gałęzi."""
     tickets: set[str] = set()
     try:
         res = subprocess.run(
-            ["git", "-C", str(repo_path), "log", f"-n{max_commits}", "--pretty=format:%b"],
+            [
+                "git",
+                "-C",
+                str(repo_path),
+                "log",
+                "--all",
+                f"-n{max_commits}",
+                "-i",
+                "--grep=Refs:",
+                "--pretty=format:%B",
+            ],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -132,25 +142,80 @@ def scan_committed_tickets(repo_path: Path, max_commits: int = 150) -> set[str]:
             check=False,
         )
         if res.returncode == 0 and res.stdout:
-            for m in re.finditer(r"^Refs:\s*([A-Z][A-Z0-9]+-\d+)", res.stdout, re.MULTILINE):
-                tickets.add(m.group(1))
+            for m in re.finditer(r"Refs:\s*([A-Za-z0-9_-]+)", res.stdout, re.IGNORECASE):
+                tickets.add(m.group(1).strip())
     except Exception:
         pass
     return tickets
 
 
+def has_ticket_commits(repo_path: Path, ticket: str, max_commits: int = 200) -> bool:
+    """Sprawdza we wszystkich gałęziach Git, czy istnieje co najmniej jeden commit powiązany z ticketem."""
+    try:
+        res = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo_path),
+                "log",
+                "--all",
+                f"-n{max_commits}",
+                f"--grep=Refs: {ticket}",
+                "--oneline",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return bool(res.returncode == 0 and res.stdout.strip())
+    except Exception:
+        return False
+
+
+def parse_backlog_tasks(backlog_text: str) -> dict[str, dict[str, Any]]:
+    """Ekstrahuje wiersze zadań z tabeli markdown w docs/plans/backlog.md."""
+    backlog_tasks: dict[str, dict[str, Any]] = {}
+    for line in backlog_text.splitlines():
+        line_str = line.strip()
+        if not line_str.startswith("|"):
+            continue
+        parts = [p.strip() for p in line_str.split("|")]
+        cols = [c for c in parts if c != ""]
+        if len(cols) < 2:
+            continue
+        raw_ticket = cols[0].strip("`* ")
+        if raw_ticket.lower() in ("ticket", "ticket id", "zadanie", "klucz") or set(raw_ticket) <= set("-: |"):
+            continue
+        m_ticket = re.search(r"([A-Z][A-Z0-9]+-\d+)", raw_ticket)
+        if not m_ticket:
+            continue
+        ticket = m_ticket.group(1)
+        title = cols[1].strip("`* ") if len(cols) > 1 else ticket
+        is_closed = bool(re.search(r"\*\*ZAMKNIĘT", line_str, re.IGNORECASE))
+        backlog_tasks[ticket] = {
+            "ticket": ticket,
+            "title": title or ticket,
+            "is_closed": is_closed,
+        }
+    return backlog_tasks
+
+
 def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
-    """Ekstrahuje płoty zadań z docs/tasks/*.md oraz automatycznie wykrywa status (OPEN, IN_PROGRESS, CLOSED)."""
+    """Ekstrahuje płoty zadań z docs/tasks/*.md oraz wiersze z docs/plans/backlog.md,
+    automatycznie wykrywając status (OPEN, IN_PROGRESS, CLOSED)."""
     tasks: list[dict[str, Any]] = []
-    tasks_dir = repo_path / "docs" / "tasks"
-    if not tasks_dir.is_dir():
-        return tasks
+    seen_tickets: set[str] = set()
 
     backlog_path = repo_path / "docs" / "plans" / "backlog.md"
     backlog_text = backlog_path.read_text(encoding="utf-8") if backlog_path.is_file() else ""
-    committed_tickets = scan_committed_tickets(repo_path)
+    backlog_tasks = parse_backlog_tasks(backlog_text) if backlog_text else {}
 
-    for task_file in sorted(tasks_dir.glob("*.md")):
+    committed_tickets = scan_committed_tickets(repo_path, max_commits=200)
+
+    tasks_dir = repo_path / "docs" / "tasks"
+    tasks_files = sorted(tasks_dir.glob("*.md")) if tasks_dir.is_dir() else []
+
+    for task_file in tasks_files:
         if task_file.name == "TEMPLATE.md":
             continue
 
@@ -181,19 +246,22 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
                 in_fence = False
                 continue
             if in_fence and line.strip().startswith("- "):
-                p = line.strip()[2:].strip()
-                p = p.strip("`")
+                p = line.strip()[2:].strip().strip("`")
                 if p:
                     allowed_paths.append(p)
 
-        # Ustalenie statusu (ZAMKNIĘTY w backlogu lub wypełniony odbiór)
+        # 1. Sprawdzenie statusu CLOSED:
+        # a) w backlog.md w wierszu danego ticketu występuje fraza "**ZAMKNIĘT" (case-insensitive)
         is_closed = False
-        if ticket in backlog_text and re.search(
+        if ticket in backlog_tasks and backlog_tasks[ticket]["is_closed"]:
+            is_closed = True
+        elif backlog_text and re.search(
             rf"\|\s*`?{re.escape(ticket)}`?\s*\|[^\n]*\*\*ZAMKNIĘT", backlog_text, re.IGNORECASE
         ):
             is_closed = True
         else:
-            # Sprawdzenie sekcji Odbiór w treści płotu
+            # b) w sekcji "## Odbiór" pliku płotu są wypełnione niepuste podpunkty
+            # (zarówno "- zmieniono: <tekst>" jak i "- zmierzono: <tekst>", gdzie treść po dwukropku ma >= 5 znaków)
             odbiór_match = re.search(
                 r"## Odbiór\s*(?:\([^)]+\))?\s*\r?\n((?:[ \t]*- [^\r\n]+\r?\n?)+)",
                 text,
@@ -201,21 +269,26 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
             )
             if odbiór_match:
                 odbiór_content = odbiór_match.group(1)
-                # Jeśli są wypełnione podpunkty ze szczegółami (zmieniono: <treść>)
-                filled_points = [
-                    l for l in odbiór_content.splitlines()
-                    if re.match(r"^-\s*(zmieniono|zmierzono):\s*\S+", l.strip(), re.IGNORECASE)
-                ]
-                if len(filled_points) >= 2:
+                zmieniono_val = ""
+                zmierzono_val = ""
+                for l in odbiór_content.splitlines():
+                    l_strip = l.strip()
+                    if m := re.match(r"^-\s*zmieniono:\s*(.*)$", l_strip, re.IGNORECASE):
+                        zmieniono_val = m.group(1).strip()
+                    elif m := re.match(r"^-\s*zmierzono:\s*(.*)$", l_strip, re.IGNORECASE):
+                        zmierzono_val = m.group(1).strip()
+                if len(zmieniono_val) >= 5 and len(zmierzono_val) >= 5:
                     is_closed = True
 
+        # 2. Ustalenie statusu (CLOSED, IN_PROGRESS, OPEN)
         if is_closed:
             status = "CLOSED"
-        elif ticket in committed_tickets:
+        elif ticket in committed_tickets or has_ticket_commits(repo_path, ticket):
             status = "IN_PROGRESS"
         else:
             status = "OPEN"
 
+        seen_tickets.add(ticket)
         tasks.append(
             {
                 "ticket": ticket,
@@ -224,6 +297,33 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
                 "allowed_paths": allowed_paths,
             }
         )
+
+    # 3. Zadania wymienione w tabeli backlog.md, które nie mają jeszcze pliku płotu w docs/tasks/
+    for b_ticket, b_info in backlog_tasks.items():
+        if b_ticket in seen_tickets:
+            continue
+        seen_tickets.add(b_ticket)
+
+        if b_info["is_closed"]:
+            status = "CLOSED"
+        elif b_ticket in committed_tickets or has_ticket_commits(repo_path, b_ticket):
+            status = "IN_PROGRESS"
+        else:
+            status = "OPEN"
+
+        tasks.append(
+            {
+                "ticket": b_ticket,
+                "title": b_info["title"],
+                "status": status,
+                "allowed_paths": [],
+            }
+        )
+
+    # Sortowanie wg kolejności w backlog.md (o ile istnieje backlog.md)
+    if backlog_tasks:
+        backlog_order = {ticket: idx for idx, ticket in enumerate(backlog_tasks.keys())}
+        tasks.sort(key=lambda t: backlog_order.get(t["ticket"], 9999))
 
     return tasks
 

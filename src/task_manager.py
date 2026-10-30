@@ -82,7 +82,7 @@ def parse_task_file(task_path: Path, repo_path: Path | None = None) -> dict[str,
         "co_by_to_obaliło": "",
     }
     odbiór_match = re.search(
-        r"## Odbiór\s*(?:\([^)]+\))?\s*\n((?:- [^\n]+\n?)+)",
+        r"## Odbiór\s*(?:\([^)]+\))?\s*\r?\n((?:[ \t]*- [^\r\n]+\r?\n?)+)",
         text,
         re.MULTILINE,
     )
@@ -98,18 +98,27 @@ def parse_task_file(task_path: Path, repo_path: Path | None = None) -> dict[str,
             elif m := re.match(r"^-\s*co\s*by\s*to\s*obaliło:\s*(.*)$", l_strip, re.IGNORECASE):
                 receipt["co_by_to_obaliło"] = m.group(1).strip()
 
-    is_closed = bool(receipt["zmieniono"] and receipt["zmierzono"])
+    # Rygorystyczna walidacja niepustych pól odbioru (co najmniej 5 znaków po dwukropku)
+    is_closed_by_receipt = (
+        len(receipt["zmieniono"].strip()) >= 5 and len(receipt["zmierzono"].strip()) >= 5
+    )
+
     target_repo = repo_path
-    if not target_repo and len(task_path.parents) >= 3 and (task_path.parents[2] / ".git").is_dir():
-        target_repo = task_path.parents[2]
+    if not target_repo and len(task_path.parents) >= 3:
+        candidate = task_path.parents[2]
+        if (candidate / ".git").is_dir() or (candidate / "docs" / "plans" / "backlog.md").is_file():
+            target_repo = candidate
 
     # Sprawdzenie zamknięcia w docs/plans/backlog.md
-    if not is_closed and target_repo:
+    is_closed_in_backlog = False
+    if target_repo:
         backlog_path = target_repo / "docs" / "plans" / "backlog.md"
         if backlog_path.is_file():
             backlog_text = backlog_path.read_text(encoding="utf-8")
             if re.search(rf"\|\s*`?{re.escape(ticket)}`?\s*\|[^\n]*\*\*ZAMKNIĘT", backlog_text, re.IGNORECASE):
-                is_closed = True
+                is_closed_in_backlog = True
+
+    is_closed = is_closed_in_backlog or is_closed_by_receipt
 
     if is_closed:
         status = "CLOSED"
@@ -118,7 +127,7 @@ def parse_task_file(task_path: Path, repo_path: Path | None = None) -> dict[str,
         if target_repo and target_repo.is_dir():
             try:
                 res = subprocess.run(
-                    ["git", "-C", str(target_repo), "log", "-n50", f"--grep=Refs: {ticket}", "--oneline"],
+                    ["git", "-C", str(target_repo), "log", "--all", "-n", "200", f"--grep=Refs: {ticket}", "--oneline"],
                     capture_output=True,
                     text=True,
                     check=False,
@@ -171,34 +180,52 @@ def commit_task_signoff(
     repo_path: Path,
     ticket: str,
     task_rel_path: str | Path | None = None,
+    extra_paths: list[str | Path] | None = None,
 ) -> str:
-    """Tworzy commit Git dla pliku zadania ze stopkami Refs: i Wyrocznia:.
+    """Tworzy commit Git dla pliku zadania oraz backlogu ze stopkami Refs: i Wyrocznia:.
 
     Returns:
         Krótki skrót commit SHA (7 znaków) utworzonego commita.
     """
     rel_path = str(task_rel_path) if task_rel_path else f"docs/tasks/{ticket}.md"
+    paths_to_add: list[str] = [rel_path]
 
-    # 1. Dodanie pliku do indeksu Git
+    if extra_paths is not None:
+        for p in extra_paths:
+            paths_to_add.append(str(p))
+    else:
+        backlog_rel = Path("docs/plans/backlog.md")
+        if (repo_path / backlog_rel).is_file():
+            paths_to_add.append(backlog_rel.as_posix())
+
+    # 1. Dodanie plików do indeksu Git
     res_add = subprocess.run(
-        ["git", "-C", str(repo_path), "add", rel_path],
+        ["git", "-C", str(repo_path), "add"] + paths_to_add,
         capture_output=True,
         text=True,
         check=False,
     )
     if res_add.returncode != 0:
-        raise RuntimeError(f"Błąd 'git add {rel_path}': {res_add.stderr.strip()}")
+        raise RuntimeError(f"Błąd 'git add': {res_add.stderr.strip()}")
 
     # 2. Sformatowanie wiadomości commita zgodnej ze Standardem 1.8.5
-    commit_msg = (
-        f"docs(tasks): odbior autora dla zadania {ticket}\n\n"
-        f"Zapisano sekcje odbioru wlasciciela w AgentPulse GUI.\n\n"
-        f"Wyrocznia: odbior wlasciciela\n"
-        f"Refs: {ticket}\n"
-    )
+    commit_msg = f"docs(tasks): odbior wlasciciela i zamkniecie zadania {ticket}"
+
+    cmd = [
+        "git",
+        "-C",
+        str(repo_path),
+        "commit",
+        "-m",
+        commit_msg,
+        "--trailer",
+        f"Refs: {ticket}",
+        "--trailer",
+        "Wyrocznia: odbior wlasciciela",
+    ]
 
     res_commit = subprocess.run(
-        ["git", "-C", str(repo_path), "commit", "-m", commit_msg],
+        cmd,
         capture_output=True,
         text=True,
         check=False,
@@ -276,10 +303,10 @@ def merge_to_main_if_needed(repo_path: Path) -> dict[str, Any]:
 def update_backlog(
     backlog_path: Path,
     ticket: str,
-    commit_sha: str,
+    commit_sha: str | None = None,
     date_str: str | None = None,
 ) -> bool:
-    """Aktualizuje wiersz danego zadania w docs/plans/backlog.md dopisując **ZAMKNIĘTY YYYY-MM-DD** (commit <SHA>)."""
+    """Aktualizuje wiersz danego zadania w docs/plans/backlog.md dopisując **ZAMKNIĘTY YYYY-MM-DD**."""
     if not backlog_path.is_file():
         return False
 
@@ -289,7 +316,7 @@ def update_backlog(
     updated = False
     new_lines: list[str] = []
 
-    badge = f"**ZAMKNIĘTY {actual_date}** (commit {commit_sha})"
+    badge = f"**ZAMKNIĘTY {actual_date}** (commit {commit_sha})" if commit_sha else f"**ZAMKNIĘTY {actual_date}**"
 
     for line in lines:
         if "|" in line and re.search(rf"\|\s*`?{re.escape(ticket)}`?\s*\|", line):
@@ -298,12 +325,13 @@ def update_backlog(
             if len(parts) >= 5:
                 # parts[4] to kolumna 'Kryterium zamknięcia'
                 crit = parts[4].strip()
-                if "**ZAMKNIĘTY" in crit:
+                if "**ZAMKNIĘT" in crit.upper():
                     # Zamiana istniejącego znacznika
                     new_crit = re.sub(
-                        r"\*\*ZAMKNIĘTY[^*]*\*\*(?:\s*\(commit\s+[0-9a-fA-F]+\))?",
+                        r"\*\*ZAMKNIĘT[^*]*\*\*(?:\s*\(commit\s+[0-9a-fA-F]+\))?",
                         badge,
                         crit,
+                        flags=re.IGNORECASE,
                     )
                 else:
                     new_crit = f"{badge} — {crit}"
@@ -385,13 +413,13 @@ def signoff_task(
     task_file = tasks_dir / f"{ticket}.md"
     if not task_file.is_file():
         # Fallback na wyszukanie pliku z pasującym ticketem
-        candidates = list(tasks_dir.glob(f"*{ticket}*.md"))
+        candidates = list(tasks_dir.glob(f"*{ticket}*.md")) if tasks_dir.is_dir() else []
         if candidates:
             task_file = candidates[0]
         else:
             raise FileNotFoundError(f"Nie znaleziono pliku zadania dla ticketu {ticket} w {tasks_dir}")
 
-    # 2. Zapis sekcji ## Odbiór
+    # 2. Przed commitem: Zapis sekcji ## Odbiór w pliku zadania
     write_task_signoff(
         task_file,
         zmieniono=zmieniono,
@@ -400,18 +428,27 @@ def signoff_task(
         co_by_to_obaliło=co_by_to_obaliło,
     )
 
-    # 3. Git commit pliku zadania
-    rel_task_path = task_file.relative_to(repo).as_posix()
-    commit_sha = commit_task_signoff(repo, ticket, rel_task_path)
+    # 3. Przed commitem: Aktualizacja docs/plans/backlog.md (wpis **ZAMKNIĘTY**)
+    backlog_path = repo / "docs" / "plans" / "backlog.md"
+    backlog_updated = update_backlog(backlog_path, ticket, date_str=date_str)
 
-    # 4. Przełączenie na main i ff-only merge, jeśli byliśmy na gałęzi roboczej
+    # 4. Wykonaj git commit na gałęzi roboczej dodając OBA te pliki
+    rel_task_path = task_file.relative_to(repo).as_posix()
+    extra_paths: list[str] = []
+    if backlog_path.is_file():
+        extra_paths.append(backlog_path.relative_to(repo).as_posix())
+
+    commit_sha = commit_task_signoff(
+        repo,
+        ticket,
+        task_rel_path=rel_task_path,
+        extra_paths=extra_paths,
+    )
+
+    # 5. Dopiero po udanym commicie na gałęzi roboczej: przełączenie na main i git merge --ff-only
     merge_info = merge_to_main_if_needed(repo)
 
-    # 5. Aktualizacja docs/plans/backlog.md
-    backlog_path = repo / "docs" / "plans" / "backlog.md"
-    backlog_updated = update_backlog(backlog_path, ticket, commit_sha, date_str=date_str)
-
-    # 6. Aktualizacja profilu projektu w Second Brain
+    # 6. Na końcu: aktualizacja profilu projektu w Second Brain (01_Projects/<repo>/README.md)
     sb_base = second_brain_dir or DEFAULT_SECOND_BRAIN_DIR
     sb_project_readme = sb_base / "01_Projects" / repo.name / "README.md"
     sb_updated = update_second_brain(sb_project_readme, ticket, commit_sha, date_str=date_str)
