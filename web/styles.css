@@ -430,6 +430,25 @@ body {
   background-color: #6d28d9;
 }
 
+.btn-planner-header {
+  background-color: #7c3aed;
+  color: #fff;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 0.35rem 0.75rem;
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  transition: background-color 0.15s ease;
+}
+
+.btn-planner-header:hover {
+  background-color: #6d28d9;
+}
+
 .btn-close {
   background: transparent;
   border: none;
@@ -464,7 +483,7 @@ body {
   background-color: var(--bg-secondary);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
-  max-width: 680px;
+  max-width: 760px;
   width: 100%;
   max-height: 90vh;
   overflow-y: auto;
@@ -557,15 +576,18 @@ body {
   border-radius: var(--radius-sm);
   color: var(--text-main);
   font-family: var(--font-family);
-  font-size: 0.85rem;
-  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  padding: 0.65rem 0.85rem;
+  min-height: 105px;
   resize: vertical;
-  transition: border-color 0.15s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .form-group textarea:focus {
   outline: none;
   border-color: var(--accent-blue);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
 }
 
 .form-group textarea:disabled {

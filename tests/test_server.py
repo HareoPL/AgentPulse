@@ -384,4 +384,44 @@ def test_server_direct_script_execution():
     assert "AgentPulse" in res.stdout
 
 
+def test_agp008_ui_ux_signoff_refactor():
+    """Weryfikuje wytyczne zadania AGP-008 w plikach web/ (ergonomia, layout, launcher w nagłówku)."""
+    import re
+
+    root = Path(__file__).resolve().parents[1]
+    index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
+    styles_css = (root / "web" / "styles.css").read_text(encoding="utf-8")
+    app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
+
+    # 1. Launcher w nagłówku głównym obok #app-version
+    assert 'id="btn-header-planner"' in index_html
+    assert 'launchPlannerFromHeader()' in index_html
+    assert 'btn-planner-header' in index_html
+
+    # 2. Usunięcie launchera z modala zadania
+    assert 'id="btn-launch-planner"' not in index_html
+
+    # 3. Ergonomia textarea w modalu: rows="4"
+    for field_id in (
+        "signoff-zmieniono",
+        "signoff-zmierzono",
+        "signoff-nie-uruchomiono",
+        "signoff-co-by-to-obalilo",
+    ):
+        pattern = rf'id="{field_id}"[^>]*rows="4"'
+        assert re.search(pattern, index_html), f"Pole {field_id} nie posiada atrybutu rows='4'"
+
+    # 4. Style: .btn-planner-header, max-width modala 760px, textarea min-height 105px
+    assert ".btn-planner-header" in styles_css
+    assert "#7c3aed" in styles_css
+    assert "760px" in styles_css
+    assert "min-height: 105px" in styles_css
+
+    # 5. Logika JS: obecność funkcji launchPlannerFromHeader oraz auto-zamykanie modala po commit_sha
+    assert "async function launchPlannerFromHeader" in app_js
+    assert "data.commit_sha" in app_js
+    assert "closeTaskModal()" in app_js
+
+
+
 

@@ -13,6 +13,7 @@
         <span class="logo-pulse">⚡</span>
         <h1>AgentPulse</h1>
         <span class="badge version-badge" id="app-version">v0.1.0</span>
+        <button id="btn-header-planner" class="btn btn-planner-header" onclick="launchPlannerFromHeader()" title="Uruchom terminal Planera Second Brain (CLI)">🧠 Planer Second Brain</button>
       </div>
       <div class="header-actions">
         <span class="badge status-badge" id="system-status">Pobieranie...</span>
@@ -167,19 +168,19 @@
             <form id="signoff-form" onsubmit="submitSignoff(event)">
               <div class="form-group">
                 <label for="signoff-zmieniono">1. Co zmieniono <span class="required">*</span></label>
-                <textarea id="signoff-zmieniono" required rows="2" placeholder="Opisz wprowadzone modyfikacje i nowe komponenty..."></textarea>
+                <textarea id="signoff-zmieniono" required rows="4" placeholder="Opisz wprowadzone modyfikacje i nowe komponenty..."></textarea>
               </div>
               <div class="form-group">
                 <label for="signoff-zmierzono">2. Co zmierzono (dowód / wyrocznia) <span class="required">*</span></label>
-                <textarea id="signoff-zmierzono" required rows="2" placeholder="Podaj wynik testów, pomiar, stopkę wyroczni..."></textarea>
+                <textarea id="signoff-zmierzono" required rows="4" placeholder="Podaj wynik testów, pomiar, stopkę wyroczni..."></textarea>
               </div>
               <div class="form-group">
                 <label for="signoff-nie-uruchomiono">3. Czego nie uruchomiono <span class="required">*</span></label>
-                <textarea id="signoff-nie-uruchomiono" required rows="2" placeholder="Czego świadomie nie uruchomiono i dlaczego..."></textarea>
+                <textarea id="signoff-nie-uruchomiono" required rows="4" placeholder="Czego świadomie nie uruchomiono i dlaczego..."></textarea>
               </div>
               <div class="form-group">
                 <label for="signoff-co-by-to-obalilo">4. Co by to obaliło <span class="required">*</span></label>
-                <textarea id="signoff-co-by-to-obalilo" required rows="2" placeholder="Co mogłoby obalić lub sfalsyfikować to rozwiązanie..."></textarea>
+                <textarea id="signoff-co-by-to-obalilo" required rows="4" placeholder="Co mogłoby obalić lub sfalsyfikować to rozwiązanie..."></textarea>
               </div>
               <div id="signoff-feedback" class="feedback-msg hidden"></div>
               <div class="form-actions">
@@ -194,12 +195,6 @@
           <div id="closed-task-section" class="closed-task-section hidden">
             <div class="alert-box alert-success" id="signoff-success-banner">
               ✅ Zadanie zostało odebrane i zamknięte.
-            </div>
-            <div class="post-signoff-actions">
-              <button id="btn-launch-planner" class="btn btn-planner" onclick="launchPlanner()">
-                🧠 Uruchom Planera Second Brain (CLI)
-              </button>
-              <span id="launcher-status" class="launcher-status"></span>
             </div>
           </div>
         </div>

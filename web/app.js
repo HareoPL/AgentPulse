@@ -248,9 +248,6 @@ async function openTaskModal(repoName, ticket) {
   const feedback = document.getElementById('signoff-feedback');
   if (feedback) feedback.className = 'feedback-msg hidden';
 
-  const launcherStatus = document.getElementById('launcher-status');
-  if (launcherStatus) launcherStatus.textContent = '';
-
   // Pobranie szczegółów z backendu
   try {
     const res = await fetch(`/api/tasks/${encodeURIComponent(repoName)}/${encodeURIComponent(ticket)}`);
@@ -368,22 +365,12 @@ async function submitSignoff(event) {
       throw new Error(data.message || `Błąd serwera (HTTP ${res.status})`);
     }
 
-    // Sukces sign-off
-    currentTask.status = 'CLOSED';
-    updateModalViewByStatus('CLOSED');
-
-    const statusBadge = document.getElementById('modal-status-badge');
-    if (statusBadge) {
-      statusBadge.className = 'pill pill-closed';
-      statusBadge.textContent = '✓ ZAMKNIĘTE';
+    if (!data.commit_sha) {
+      throw new Error('Brak potwierdzenia zatwierdzenia commita w Git (brak commit_sha).');
     }
 
-    const successBanner = document.getElementById('signoff-success-banner');
-    if (successBanner) {
-      successBanner.textContent = `✅ Zadanie zamknięte pomyślnie (commit: ${data.commit_sha || 'HEAD'}).`;
-    }
-
-    // Odświeżenie danych na całym pulpicie
+    // Sukces sign-off — natychmiast zamykamy modal i odświeżamy pulpit
+    closeTaskModal();
     fetchPulse();
   } catch (err) {
     console.error('Błąd signoff:', err);
@@ -399,47 +386,55 @@ async function submitSignoff(event) {
   }
 }
 
-async function launchPlanner() {
-  if (!currentTask) return;
+async function launchPlannerFromHeader() {
+  const btn = document.getElementById('btn-header-planner');
+  const originalText = btn ? btn.textContent : '🧠 Planer Second Brain';
 
-  const btn = document.getElementById('btn-launch-planner');
-  const launcherStatus = document.getElementById('launcher-status');
+  // Pobiera pierwsze dostępne repozytorium z loadedTasks lub fallback AgentPulse
+  const repoName = (loadedTasks && loadedTasks.length > 0 && loadedTasks[0].repoName)
+    ? loadedTasks[0].repoName
+    : 'AgentPulse';
 
   if (btn) {
     btn.disabled = true;
-    btn.textContent = 'Uruchamianie...';
-  }
-  if (launcherStatus) {
-    launcherStatus.textContent = 'Inicjalizowanie terminala Planera...';
+    btn.textContent = '⏳ Uruchamianie...';
   }
 
   try {
-    const url = `/api/tasks/${encodeURIComponent(currentTask.repoName)}/launch-planner`;
+    const url = `/api/tasks/${encodeURIComponent(repoName)}/launch-planner`;
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: jsonStringify({ ticket: currentTask.ticket }),
+      body: jsonStringify({}),
     });
 
     const data = await res.json();
-    if (!res.ok) {
+    if (!res.ok || data.status === 'error') {
       throw new Error(data.message || `HTTP ${res.status}`);
     }
 
-    if (launcherStatus) {
-      launcherStatus.textContent = '✓ Terminal Planera Second Brain został uruchomiony.';
+    if (btn) {
+      btn.textContent = '✓ Terminal otwarty';
+      setTimeout(() => {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = originalText;
+        }
+      }, 3000);
     }
   } catch (err) {
-    console.error('Błąd launch-planner:', err);
-    if (launcherStatus) {
-      launcherStatus.textContent = `✗ Błąd uruchamiania: ${err.message}`;
-    }
-  } finally {
+    console.error('Błąd launch-planner z nagłówka:', err);
+    alert(`Błąd uruchamiania Planera: ${err.message}`);
     if (btn) {
       btn.disabled = false;
-      btn.textContent = '🧠 Uruchom Planera Second Brain (CLI)';
+      btn.textContent = originalText;
     }
   }
+}
+
+// Alias kompatybilności wstecznej dla launchPlanner
+async function launchPlanner() {
+  return launchPlannerFromHeader();
 }
 
 function setText(elementId, text) {
