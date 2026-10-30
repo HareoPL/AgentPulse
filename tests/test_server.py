@@ -421,7 +421,3 @@ def test_agp008_ui_ux_signoff_refactor():
     assert "async function launchPlannerFromHeader" in app_js
     assert "data.commit_sha" in app_js
     assert "closeTaskModal()" in app_js
-
-
-
-

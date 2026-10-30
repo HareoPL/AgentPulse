@@ -513,7 +513,3 @@ def test_git_log_all_detects_commits_on_feature_branch(tmp_path: Path):
     # parse_task_file z repo_path rowniez musi widziec IN_PROGRESS
     parsed = parse_task_file(tasks_dir / "AGP-055.md", repo_path=tmp_path)
     assert parsed["status"] == "IN_PROGRESS"
-
-
-
-
