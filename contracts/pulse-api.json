@@ -247,5 +247,33 @@
       "consumer_property": "contracts"
     }
   ],
-  "deviations": []
+  "deviations": [],
+  "additional_endpoints": [
+    {
+      "path": "/api/tasks/{repo_id}/{ticket}/signoff",
+      "method": "POST",
+      "description": "Zapisanie sekcji odbioru w pliku zadania, commit Git, merge do main, aktualizacja backlogu i Second Brain",
+      "request": {
+        "content_type": "application/json",
+        "required_fields": ["zmieniono", "zmierzono", "nie_uruchomiono", "co_by_to_obaliło"]
+      },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json"
+      }
+    },
+    {
+      "path": "/api/tasks/{repo_id}/launch-planner",
+      "method": "POST",
+      "description": "Uruchomienie terminala Planera Second Brain (wt.exe / powershell)",
+      "request": {
+        "content_type": "application/json",
+        "optional_fields": ["ticket"]
+      },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json"
+      }
+    }
+  ]
 }

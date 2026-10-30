@@ -68,6 +68,23 @@ def test_server(tmp_path: Path):
     save_repository_scan(conn, sample_repo)
     conn.close()
 
+    # Inicjalizacja repozytorium Git i plików zadań
+    import subprocess
+    subprocess.run(["git", "init", "-b", "main"], cwd=str(tmp_path), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test User"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(tmp_path), check=True)
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    (tasks_dir / "AGP-001.md").write_text("# AGP-001 — Inicjalizacja\n\n## Cel\nCel\n\n## Dozwolone ścieżki\n- `docs/`\n", encoding="utf-8")
+
+    plans_dir = tmp_path / "docs" / "plans"
+    plans_dir.mkdir(parents=True, exist_ok=True)
+    (plans_dir / "backlog.md").write_text("# Backlog\n| Ticket | Temat | Zakres | Kryterium |\n|---|---|---|---|\n| `AGP-001` | Inicjalizacja | start | Kryterium |\n", encoding="utf-8")
+
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: init"], cwd=str(tmp_path), check=True)
+
     web_dir = tmp_path / "web"
     web_dir.mkdir(parents=True, exist_ok=True)
     (web_dir / "index.html").write_text("<h1>AgentPulse Test</h1>", encoding="utf-8")
@@ -85,7 +102,7 @@ def test_server(tmp_path: Path):
     thread.start()
 
     base_url = f"http://127.0.0.1:{port}"
-    yield {"url": base_url, "web_dir": web_dir}
+    yield {"url": base_url, "web_dir": web_dir, "repo_path": tmp_path}
 
     server.shutdown()
     server.server_close()
@@ -266,4 +283,89 @@ def test_background_scanner_lifecycle(tmp_path: Path):
     conn.close()
 
     assert any(r["name"] == "mock_repo" for r in payload["repositories"])
+
+
+def test_server_get_task_endpoint(test_server):
+    """Weryfikuje endpoint GET /api/tasks/{repo_id}/{ticket}."""
+    url = f"{test_server['url']}/api/tasks/AgentPulse/AGP-001"
+    req = urllib.request.Request(url)
+
+    with urllib.request.urlopen(req) as resp:
+        assert resp.status == 200
+        data = json.loads(resp.read().decode("utf-8"))
+
+    assert data["ticket"] == "AGP-001"
+    assert "Inicjalizacja" in data["title"]
+    assert data["allowed_paths"] == ["docs/"]
+    assert "receipt" in data
+
+
+def test_server_task_signoff_endpoint(test_server):
+    """Weryfikuje endpoint POST /api/tasks/{repo_id}/{ticket}/signoff."""
+    url = f"{test_server['url']}/api/tasks/AgentPulse/AGP-001/signoff"
+    payload = {
+        "zmieniono": "Zmiany w kodzie",
+        "zmierzono": "Wynik testu: OK",
+        "nie_uruchomiono": "Testów HIL",
+        "co_by_to_obaliło": "Brak asercji",
+    }
+    data_bytes = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data_bytes,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    with urllib.request.urlopen(req) as resp:
+        assert resp.status == 200
+        result = json.loads(resp.read().decode("utf-8"))
+
+    assert result["status"] == "ok"
+    assert result["ticket"] == "AGP-001"
+    assert "commit_sha" in result
+    assert result["backlog_updated"] is True
+
+
+def test_server_task_signoff_validation_failure(test_server):
+    """Weryfikuje walidację 4 wymaganych pól w POST signoff (zwraca 400)."""
+    url = f"{test_server['url']}/api/tasks/AgentPulse/AGP-001/signoff"
+    payload = {"zmieniono": "Tylko jedno pole"}
+    data_bytes = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data_bytes,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(req)
+
+    assert exc_info.value.code == 400
+    err_body = json.loads(exc_info.value.read().decode("utf-8"))
+    assert err_body["status"] == "error"
+    assert "Wszystkie 4 pola odbioru są wymagane" in err_body["message"]
+
+
+def test_server_launch_planner_endpoint(test_server):
+    """Weryfikuje endpoint POST /api/tasks/{repo_id}/launch-planner."""
+    url = f"{test_server['url']}/api/tasks/AgentPulse/launch-planner"
+    payload = {"ticket": "AGP-001"}
+    data_bytes = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data_bytes,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    with urllib.request.urlopen(req) as resp:
+        assert resp.status == 200
+        result = json.loads(resp.read().decode("utf-8"))
+
+    assert result["status"] in ("ok", "warning")
+    assert "command" in result
+    assert "AGP-001" in result["message"]
+
 

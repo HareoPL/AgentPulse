@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import re
 import sqlite3
 import threading
 import time
@@ -28,6 +29,11 @@ from src.scanner import (
     discover_repositories,
     scan_and_save,
     scan_multiple_repositories,
+)
+from src.task_manager import (
+    launch_planner_cli,
+    parse_task_file,
+    signoff_task,
 )
 
 logger = logging.getLogger("agentpulse.server")
@@ -165,8 +171,37 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             self._handle_pulse()
             return
 
+        # Szczegóły pojedynczego zadania GET /api/tasks/{repo_id}/{ticket}
+        m_task = re.match(r"^/api/tasks/([^/]+)/([^/]+)/?$", parsed_path)
+        if m_task:
+            repo_id = m_task.group(1)
+            ticket = m_task.group(2)
+            self._handle_get_task(repo_id, ticket)
+            return
+
         # Domyślne serwowanie plików statycznych z web/
         super().do_GET()
+
+    def do_POST(self) -> None:
+        """Obsługuje zapytania POST do REST API (signoff, launcher)."""
+        parsed_path = self.path.split("?")[0]
+
+        # 1. Signoff: POST /api/tasks/{repo_id}/{ticket}/signoff
+        m_signoff = re.match(r"^/api/tasks/([^/]+)/([^/]+)/signoff/?$", parsed_path)
+        if m_signoff:
+            repo_id = m_signoff.group(1)
+            ticket = m_signoff.group(2)
+            self._handle_task_signoff(repo_id, ticket)
+            return
+
+        # 2. Launcher Planera: POST /api/tasks/{repo_id}/launch-planner
+        m_launch = re.match(r"^/api/tasks/([^/]+)/launch-planner/?$", parsed_path)
+        if m_launch:
+            repo_id = m_launch.group(1)
+            self._handle_launch_planner(repo_id)
+            return
+
+        self._send_json(404, {"status": "error", "message": f"Nieznany endpoint POST: {parsed_path}"})
 
     def do_OPTIONS(self) -> None:
         """Obsługa CORS preflight dla zapytań przeglądarkowych."""
@@ -176,8 +211,158 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
 
     def _send_cors_headers(self) -> None:
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
+
+    def _send_json(self, status_code: int, data: dict[str, Any]) -> None:
+        """Wysyła odpowiedź JSON z kodem statusu i nagłówkami CORS."""
+        body = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
+        self.send_response(status_code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self._send_cors_headers()
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json_body(self) -> dict[str, Any]:
+        """Bezpiecznie wczytuje i parsuje ciało zapytania JSON."""
+        try:
+            content_length = int(self.headers.get("Content-Length", 0))
+            if content_length > 0:
+                raw_bytes = self.rfile.read(content_length)
+                return json.loads(raw_bytes.decode("utf-8"))
+        except Exception as e:
+            logger.warning("Błąd odczytu payloadu JSON: %s", e)
+        return {}
+
+    def _resolve_repo_path(self, repo_id: str) -> Path | None:
+        """Rozwiązuje identyfikator repozytorium do ścieżki w systemie plików."""
+        # 1. Wyszukanie w bazie danych zarejestrowanych repozytoriów
+        conn = None
+        should_close = False
+        try:
+            if self.db_path:
+                conn = open_db(self.db_path)
+                should_close = True
+            elif self.db_conn:
+                conn = self.db_conn
+
+            if conn:
+                row = conn.execute("SELECT path FROM repositories WHERE name = ?;", (repo_id,)).fetchone()
+                if row and Path(row["path"]).is_dir():
+                    return Path(row["path"])
+        except Exception:
+            pass
+        finally:
+            if should_close and conn is not None:
+                conn.close()
+
+        # 2. Sprawdzenie katalogu bieżącego lub repo_root
+        if repo_id in ("default", "self", self.repo_root.name, "AgentPulse"):
+            return self.repo_root
+
+        # 3. Sprawdzenie podfolderu w repo_root
+        sub = self.repo_root / repo_id
+        if sub.is_dir():
+            return sub
+
+        # 4. Sprawdzenie bezpośredniej ścieżki
+        direct = Path(repo_id).resolve()
+        if direct.is_dir():
+            return direct
+
+        return None
+
+    def _handle_get_task(self, repo_id: str, ticket: str) -> None:
+        """Obsługuje GET /api/tasks/{repo_id}/{ticket} zwracający szczegóły płotu zadania."""
+        repo_path = self._resolve_repo_path(repo_id)
+        if not repo_path:
+            self._send_json(404, {"status": "error", "message": f"Repozytorium '{repo_id}' nie zostało znalezione."})
+            return
+
+        tasks_dir = repo_path / "docs" / "tasks"
+        task_file = tasks_dir / f"{ticket}.md"
+        if not task_file.is_file():
+            candidates = list(tasks_dir.glob(f"*{ticket}*.md"))
+            if candidates:
+                task_file = candidates[0]
+            else:
+                self._send_json(404, {"status": "error", "message": f"Nie znaleziono pliku zadania {ticket} w {repo_id}."})
+                return
+
+        try:
+            task_data = parse_task_file(task_file)
+            task_data["repo"] = repo_path.name
+            self._send_json(200, task_data)
+        except Exception as e:
+            self._send_json(500, {"status": "error", "message": str(e)})
+
+    def _handle_task_signoff(self, repo_id: str, ticket: str) -> None:
+        """Obsługuje POST /api/tasks/{repo_id}/{ticket}/signoff (deterministyczny sign-off bez AI)."""
+        repo_path = self._resolve_repo_path(repo_id)
+        if not repo_path:
+            self._send_json(404, {"status": "error", "message": f"Repozytorium '{repo_id}' nie zostało znalezione."})
+            return
+
+        body = self._read_json_body()
+        zmieniono = body.get("zmieniono", "")
+        zmierzono = body.get("zmierzono", "")
+        nie_uruchomiono = body.get("nie_uruchomiono", "")
+        co_by_to_obaliło = body.get("co_by_to_obaliło", "") or body.get("co_by_to_obalilo", "")
+
+        if not (zmieniono.strip() and zmierzono.strip() and nie_uruchomiono.strip() and co_by_to_obaliło.strip()):
+            self._send_json(
+                400,
+                {
+                    "status": "error",
+                    "message": "Wszystkie 4 pola odbioru są wymagane: zmieniono, zmierzono, nie_uruchomiono, co_by_to_obaliło.",
+                },
+            )
+            return
+
+        try:
+            result = signoff_task(
+                repo_path=repo_path,
+                ticket=ticket,
+                zmieniono=zmieniono,
+                zmierzono=zmierzono,
+                nie_uruchomiono=nie_uruchomiono,
+                co_by_to_obaliło=co_by_to_obaliło,
+            )
+
+            # Natychmiastowe odświeżenie stanu w SQLite dla tego repozytorium
+            conn = None
+            should_close = False
+            try:
+                if self.db_path:
+                    conn = open_db(self.db_path)
+                    should_close = True
+                elif self.db_conn:
+                    conn = self.db_conn
+                if conn:
+                    scan_and_save(repo_path, conn)
+            except Exception as e_db:
+                logger.warning("Błąd odświeżania bazy SQLite po sign-offie: %s", e_db)
+            finally:
+                if should_close and conn is not None:
+                    conn.close()
+
+            self._send_json(200, result)
+        except Exception as e:
+            logger.exception("Błąd podczas realizacji odbioru zadania %s w %s: %s", ticket, repo_id, e)
+            self._send_json(500, {"status": "error", "message": str(e)})
+
+    def _handle_launch_planner(self, repo_id: str) -> None:
+        """Obsługuje POST /api/tasks/{repo_id}/launch-planner (uruchomienie Planera CLI wg D-06)."""
+        body = self._read_json_body()
+        ticket = body.get("ticket", "")
+
+        try:
+            result = launch_planner_cli(ticket=ticket)
+            self._send_json(200, result)
+        except Exception as e:
+            logger.exception("Błąd uruchamiania Planera CLI: %s", e)
+            self._send_json(500, {"status": "error", "message": str(e)})
 
     def _handle_pulse(self) -> None:
         """Obsługuje endpoint GET /api/pulse zwracający status, timestamp, summary, repositories."""

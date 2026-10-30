@@ -183,3 +183,29 @@ def test_deviations_reference_valid_tickets_and_fields(contract):
             assert d["ticket"] in backlog_text, (
                 f"Ticket {d['ticket']} z deviations nie występuje w docs/plans/backlog.md"
             )
+
+
+def test_task_endpoints_parity(contract):
+    """Weryfikuje parzystość endpointów /signoff i /launch-planner (AGP-007) w kontrakcie, serwerze i UI."""
+    endpoints = contract.get("additional_endpoints", [])
+    paths = {e["path"]: e for e in endpoints}
+
+    signoff_key = "/api/tasks/{repo_id}/{ticket}/signoff"
+    planner_key = "/api/tasks/{repo_id}/launch-planner"
+
+    assert signoff_key in paths, f"Brak definicji endpointu {signoff_key} w kontrakcie"
+    assert paths[signoff_key]["method"] == "POST"
+
+    assert planner_key in paths, f"Brak definicji endpointu {planner_key} w kontrakcie"
+    assert paths[planner_key]["method"] == "POST"
+
+    # Weryfikacja kodu producenta (src/server.py)
+    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    assert "signoff" in server_source, "Serwer nie zawiera obsługi signoff"
+    assert "launch-planner" in server_source, "Serwer nie zawiera obsługi launch-planner"
+
+    # Weryfikacja kodu konsumenta (web/app.js)
+    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    assert "signoff" in app_source, "Frontend nie zawiera odwołania do signoff"
+    assert "launch-planner" in app_source, "Frontend nie zawiera odwołania do launch-planner"
+

@@ -1,0 +1,447 @@
+"""Zarządzanie płotami zadań, deterministyczny sign-off oraz launcher Planera CLI.
+
+Zgodny z decyzją D-05 (100% kod bez AI, czysty Python) oraz D-06 (launcher CLI).
+Moduł realizuje:
+1. Parsowanie i zapis sekcji ## Odbiór w plikach docs/tasks/<KLUCZ>-NNN.md.
+2. Automatyczny Git commit z wymaganymi stopkami Refs: i Wyrocznia:.
+3. Bezpieczny fast-forward merge gałęzi zadaniowej (feat/*, fix/*) do main.
+4. Aktualizację kryterium zamknięcia w docs/plans/backlog.md.
+5. Aktualizację profilu projektu w Second Brain (01_Projects/<repo>/README.md).
+6. Uruchamianie terminala Planera Second Brain (wt.exe / powershell).
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+import shutil
+import subprocess
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger("agentpulse.task_manager")
+
+DEFAULT_SECOND_BRAIN_DIR = Path(r"C:\.Code\0_AI_Workspace\secound-brain")
+
+
+def format_odbiór_section(
+    zmieniono: str,
+    zmierzono: str,
+    nie_uruchomiono: str,
+    co_by_to_obaliło: str,
+) -> str:
+    """Formatuje standardową sekcję Odbiór zgodnie z wytycznymi Standardu 1.8.5."""
+    return (
+        "## Odbiór (po zmianie, pisze człowiek)\n"
+        f"- zmieniono: {zmieniono.strip()}\n"
+        f"- zmierzono: {zmierzono.strip()}\n"
+        f"- nie uruchomiono: {nie_uruchomiono.strip()}\n"
+        f"- co by to obaliło: {co_by_to_obaliło.strip()}\n"
+    )
+
+
+def parse_task_file(task_path: Path) -> dict[str, Any]:
+    """Ekstrahuje metadane, płot, zawartość oraz sekcję Odbiór z pliku zadania markdown."""
+    if not task_path.is_file():
+        raise FileNotFoundError(f"Nie znaleziono pliku zadania: {task_path}")
+
+    text = task_path.read_text(encoding="utf-8")
+    lines = text.splitlines()
+
+    header = lines[0] if lines else ""
+    m_ticket = re.search(r"(AGP-\d+|[A-Z][A-Z0-9]+-\d+)", header)
+    ticket = m_ticket.group(1) if m_ticket else task_path.stem
+
+    title = header
+    if "—" in header:
+        title = header.split("—", 1)[1].strip()
+    elif "-" in header:
+        title = header.split("-", 1)[1].strip()
+
+    # Ekstrakcja dozwolonych ścieżek
+    allowed_paths: list[str] = []
+    in_fence = False
+    for line in lines:
+        if line.startswith("## Dozwolone ścieżki"):
+            in_fence = True
+            continue
+        if in_fence and line.startswith("## "):
+            in_fence = False
+            continue
+        if in_fence and line.strip().startswith("- "):
+            p = line.strip()[2:].strip().strip("`")
+            if p:
+                allowed_paths.append(p)
+
+    # Ekstrakcja sekcji odbioru
+    receipt: dict[str, str] = {
+        "zmieniono": "",
+        "zmierzono": "",
+        "nie_uruchomiono": "",
+        "co_by_to_obaliło": "",
+    }
+    odbiór_match = re.search(
+        r"## Odbiór\s*(?:\([^)]+\))?\s*\n((?:- [^\n]+\n?)+)",
+        text,
+        re.MULTILINE,
+    )
+    if odbiór_match:
+        for l in odbiór_match.group(1).splitlines():
+            l_strip = l.strip()
+            if m := re.match(r"^-\s*zmieniono:\s*(.*)$", l_strip, re.IGNORECASE):
+                receipt["zmieniono"] = m.group(1).strip()
+            elif m := re.match(r"^-\s*zmierzono:\s*(.*)$", l_strip, re.IGNORECASE):
+                receipt["zmierzono"] = m.group(1).strip()
+            elif m := re.match(r"^-\s*nie\s*uruchomiono:\s*(.*)$", l_strip, re.IGNORECASE):
+                receipt["nie_uruchomiono"] = m.group(1).strip()
+            elif m := re.match(r"^-\s*co\s*by\s*to\s*obaliło:\s*(.*)$", l_strip, re.IGNORECASE):
+                receipt["co_by_to_obaliło"] = m.group(1).strip()
+
+    is_closed = bool(receipt["zmieniono"] and receipt["zmierzono"])
+    status = "CLOSED" if is_closed else "OPEN"
+
+    return {
+        "ticket": ticket,
+        "title": title,
+        "status": status,
+        "allowed_paths": allowed_paths,
+        "receipt": receipt,
+        "content": text,
+    }
+
+
+def write_task_signoff(
+    task_path: Path,
+    zmieniono: str,
+    zmierzono: str,
+    nie_uruchomiono: str,
+    co_by_to_obaliło: str,
+) -> None:
+    """Zapisuje sekcję Odbiór do pliku zadania docs/tasks/<KLUCZ>-NNN.md."""
+    if not (zmieniono.strip() and zmierzono.strip() and nie_uruchomiono.strip() and co_by_to_obaliło.strip()):
+        raise ValueError("Wszystkie 4 pola odbioru są wymagane i nie mogą być puste.")
+
+    if not task_path.is_file():
+        raise FileNotFoundError(f"Plik zadania nie istnieje: {task_path}")
+
+    text = task_path.read_text(encoding="utf-8")
+    new_section = format_odbiór_section(zmieniono, zmierzono, nie_uruchomiono, co_by_to_obaliło)
+
+    # Sprawdzenie czy sekcja ## Odbiór już istnieje
+    odbiór_pattern = re.compile(r"## Odbiór\s*(?:\([^)]+\))?\s*\n(?:[ \t]*- [^\n]*\n*)*", re.MULTILINE)
+    if odbiór_pattern.search(text):
+        updated_text = odbiór_pattern.sub(new_section, text)
+    else:
+        # Dołączenie na końcu pliku
+        updated_text = text.rstrip() + "\n\n" + new_section
+
+    task_path.write_text(updated_text, encoding="utf-8")
+
+
+def commit_task_signoff(
+    repo_path: Path,
+    ticket: str,
+    task_rel_path: str | Path | None = None,
+) -> str:
+    """Tworzy commit Git dla pliku zadania ze stopkami Refs: i Wyrocznia:.
+
+    Returns:
+        Krótki skrót commit SHA (7 znaków) utworzonego commita.
+    """
+    rel_path = str(task_rel_path) if task_rel_path else f"docs/tasks/{ticket}.md"
+
+    # 1. Dodanie pliku do indeksu Git
+    res_add = subprocess.run(
+        ["git", "-C", str(repo_path), "add", rel_path],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res_add.returncode != 0:
+        raise RuntimeError(f"Błąd 'git add {rel_path}': {res_add.stderr.strip()}")
+
+    # 2. Sformatowanie wiadomości commita zgodnej ze Standardem 1.8.5
+    commit_msg = (
+        f"docs(tasks): odbior autora dla zadania {ticket}\n\n"
+        f"Zapisano sekcje odbioru wlasciciela w AgentPulse GUI.\n\n"
+        f"Wyrocznia: odbior wlasciciela\n"
+        f"Refs: {ticket}\n"
+    )
+
+    res_commit = subprocess.run(
+        ["git", "-C", str(repo_path), "commit", "-m", commit_msg],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res_commit.returncode != 0:
+        # Jeśli nic się nie zmieniło, pobierz obecny HEAD
+        if "nothing to commit" in res_commit.stdout or "nothing to commit" in res_commit.stderr:
+            pass
+        else:
+            raise RuntimeError(f"Błąd 'git commit': {res_commit.stderr.strip() or res_commit.stdout.strip()}")
+
+    # 3. Pobranie SHA commita
+    res_sha = subprocess.run(
+        ["git", "-C", str(repo_path), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    full_sha = res_sha.stdout.strip()
+    return full_sha[:7]
+
+
+def merge_to_main_if_needed(repo_path: Path) -> dict[str, Any]:
+    """Przełącza repozytorium na gałąź main i wykonuje git merge --ff-only, jeśli pracowano na feat/* lub fix/*."""
+    res_branch = subprocess.run(
+        ["git", "-C", str(repo_path), "rev-parse", "--abbrev-ref", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    current_branch = res_branch.stdout.strip() if res_branch.returncode == 0 else ""
+
+    if current_branch.startswith(("feat/", "fix/", "refactor/", "perf/", "chore/")):
+        # Przełączenie na main
+        res_checkout = subprocess.run(
+            ["git", "-C", str(repo_path), "checkout", "main"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res_checkout.returncode != 0:
+            raise RuntimeError(f"Błąd 'git checkout main': {res_checkout.stderr.strip()}")
+
+        # Merge --ff-only
+        res_merge = subprocess.run(
+            ["git", "-C", str(repo_path), "merge", "--ff-only", current_branch],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res_merge.returncode != 0:
+            raise RuntimeError(f"Błąd 'git merge --ff-only {current_branch}': {res_merge.stderr.strip()}")
+
+        # Usunięcie scalonej gałęzi
+        subprocess.run(
+            ["git", "-C", str(repo_path), "branch", "-d", current_branch],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        return {
+            "switched": True,
+            "merged_branch": current_branch,
+            "current_branch": "main",
+        }
+
+    return {
+        "switched": False,
+        "merged_branch": None,
+        "current_branch": current_branch,
+    }
+
+
+def update_backlog(
+    backlog_path: Path,
+    ticket: str,
+    commit_sha: str,
+    date_str: str | None = None,
+) -> bool:
+    """Aktualizuje wiersz danego zadania w docs/plans/backlog.md dopisując **ZAMKNIĘTY YYYY-MM-DD** (commit <SHA>)."""
+    if not backlog_path.is_file():
+        return False
+
+    actual_date = date_str or datetime.now().strftime("%Y-%m-%d")
+    text = backlog_path.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    updated = False
+    new_lines: list[str] = []
+
+    badge = f"**ZAMKNIĘTY {actual_date}** (commit {commit_sha})"
+
+    for line in lines:
+        if "|" in line and re.search(rf"\|\s*`?{re.escape(ticket)}`?\s*\|", line):
+            parts = line.split("|")
+            # Tabela markdown ma pusty element przed pierwszym i po ostatnim |
+            if len(parts) >= 5:
+                # parts[4] to kolumna 'Kryterium zamknięcia'
+                crit = parts[4].strip()
+                if "**ZAMKNIĘTY" in crit:
+                    # Zamiana istniejącego znacznika
+                    new_crit = re.sub(
+                        r"\*\*ZAMKNIĘTY[^*]*\*\*(?:\s*\(commit\s+[0-9a-fA-F]+\))?",
+                        badge,
+                        crit,
+                    )
+                else:
+                    new_crit = f"{badge} — {crit}"
+                parts[4] = f" {new_crit} "
+                line = "|".join(parts)
+                updated = True
+        new_lines.append(line)
+
+    if updated:
+        backlog_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+
+    return updated
+
+
+def update_second_brain(
+    readme_path: Path,
+    ticket: str,
+    commit_sha: str,
+    date_str: str | None = None,
+) -> bool:
+    """Aktualizuje profil w Second Brain zamieniając - [ ] **<TICKET>** na - [x] **<TICKET>** (ZAMKNIĘTE YYYY-MM-DD, commit <SHA>)."""
+    if not readme_path.is_file():
+        return False
+
+    actual_date = date_str or datetime.now().strftime("%Y-%m-%d")
+    text = readme_path.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    updated = False
+    new_lines: list[str] = []
+
+    closure_tag = f"(ZAMKNIĘTE {actual_date}, commit {commit_sha})"
+
+    for line in lines:
+        # Wzorzec dopasowujący checkbox zadania: - [ ] `TICKET` lub - [ ] **TICKET** lub - [ ] TICKET
+        m = re.match(
+            rf"^(\s*-\s*\[)[ xX](\]\s*)([`*]*{re.escape(ticket)}[`*]*)(.*)$",
+            line,
+        )
+        if m:
+            prefix_box = m.group(1)
+            suffix_box = m.group(2)
+            ticket_formatted = m.group(3)
+            rest = m.group(4)
+
+            # Usunięcie ewentualnego starego znacznika zamknięcia z rest
+            rest_clean = re.sub(r"\s*\(ZAMKNIĘTE[^\)]*\)", "", rest)
+            rest_clean = re.sub(r"\s*\*\([^\)]*ZAMKNIĘT[^\)]*\)\*", "", rest_clean)
+
+            # Jeśli rest_clean zaczyna się od opisu w nawiasie lub dwukropka
+            new_line = f"{prefix_box}x{suffix_box}{ticket_formatted} {closure_tag}{rest_clean}"
+            new_lines.append(new_line)
+            updated = True
+        else:
+            new_lines.append(line)
+
+    if updated:
+        readme_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+
+    return updated
+
+
+def signoff_task(
+    repo_path: Path,
+    ticket: str,
+    zmieniono: str,
+    zmierzono: str,
+    nie_uruchomiono: str,
+    co_by_to_obaliło: str,
+    second_brain_dir: Path | None = None,
+    date_str: str | None = None,
+) -> dict[str, Any]:
+    """W 100% deterministyczny proces odbioru i zamknięcia zadania wg decyzji D-05."""
+    repo = Path(repo_path).resolve()
+    if not repo.is_dir():
+        raise FileNotFoundError(f"Katalog repozytorium nie istnieje: {repo}")
+
+    # 1. Odnalezienie pliku zadania docs/tasks/<ticket>.md
+    tasks_dir = repo / "docs" / "tasks"
+    task_file = tasks_dir / f"{ticket}.md"
+    if not task_file.is_file():
+        # Fallback na wyszukanie pliku z pasującym ticketem
+        candidates = list(tasks_dir.glob(f"*{ticket}*.md"))
+        if candidates:
+            task_file = candidates[0]
+        else:
+            raise FileNotFoundError(f"Nie znaleziono pliku zadania dla ticketu {ticket} w {tasks_dir}")
+
+    # 2. Zapis sekcji ## Odbiór
+    write_task_signoff(
+        task_file,
+        zmieniono=zmieniono,
+        zmierzono=zmierzono,
+        nie_uruchomiono=nie_uruchomiono,
+        co_by_to_obaliło=co_by_to_obaliło,
+    )
+
+    # 3. Git commit pliku zadania
+    rel_task_path = task_file.relative_to(repo).as_posix()
+    commit_sha = commit_task_signoff(repo, ticket, rel_task_path)
+
+    # 4. Przełączenie na main i ff-only merge, jeśli byliśmy na gałęzi roboczej
+    merge_info = merge_to_main_if_needed(repo)
+
+    # 5. Aktualizacja docs/plans/backlog.md
+    backlog_path = repo / "docs" / "plans" / "backlog.md"
+    backlog_updated = update_backlog(backlog_path, ticket, commit_sha, date_str=date_str)
+
+    # 6. Aktualizacja profilu projektu w Second Brain
+    sb_base = second_brain_dir or DEFAULT_SECOND_BRAIN_DIR
+    sb_project_readme = sb_base / "01_Projects" / repo.name / "README.md"
+    sb_updated = update_second_brain(sb_project_readme, ticket, commit_sha, date_str=date_str)
+
+    return {
+        "status": "ok",
+        "ticket": ticket,
+        "repo": repo.name,
+        "commit_sha": commit_sha,
+        "branch": merge_info["current_branch"],
+        "merged_branch": merge_info.get("merged_branch"),
+        "backlog_updated": backlog_updated,
+        "second_brain_updated": sb_updated,
+        "message": f"Zadanie {ticket} zostało pomyślnie odebrane i zamknięte.",
+    }
+
+
+def launch_planner_cli(
+    ticket: str = "",
+    second_brain_dir: Path | str = DEFAULT_SECOND_BRAIN_DIR,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Uruchamia terminal Planera Second Brain (CLI) w nowym oknie.
+
+    Preferuje wt.exe (Windows Terminal), a w razie jego braku uruchamia powershell.exe.
+    """
+    sb_dir = Path(second_brain_dir).resolve()
+    prompt_text = (
+        f"Zadanie {ticket} zostało zamknięte. Zaplanujmy kolejny krok."
+        if ticket
+        else "Zaplanujmy kolejny krok."
+    )
+
+    wt_path = shutil.which("wt.exe") or shutil.which("wt")
+
+    if wt_path:
+        # Windows Terminal: wt.exe -d "<dir>" agy "<prompt>"
+        cmd = [wt_path, "-d", str(sb_dir), "agy", prompt_text]
+    else:
+        # Fallback: powershell.exe
+        ps_path = shutil.which("powershell.exe") or "powershell"
+        ps_command = f"cd '{sb_dir}'; agy '{prompt_text}'"
+        cmd = [ps_path, "-NoExit", "-Command", ps_command]
+
+    if not dry_run:
+        try:
+            # Uruchomienie jako proces potomny bez blokowania serwera
+            subprocess.Popen(cmd, cwd=str(sb_dir) if sb_dir.is_dir() else None)
+        except Exception as e:
+            logger.warning("Nie udało się uruchomić procesu terminala planera: %s", e)
+            return {
+                "status": "warning",
+                "command": cmd,
+                "message": f"Nie udało się otworzyć terminala: {e}",
+            }
+
+    return {
+        "status": "ok",
+        "command": cmd,
+        "message": f"Uruchomiono terminal Planera Second Brain dla {ticket or 'nowego zadania'}.",
+    }

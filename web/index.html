@@ -105,11 +105,12 @@
               <th>Tytuł zadania</th>
               <th>Status</th>
               <th>Dozwolone ścieżki płotu</th>
+              <th>Akcje</th>
             </tr>
           </thead>
           <tbody id="tasks-tbody">
             <tr>
-              <td colspan="4" class="empty-state">Ładowanie zadań...</td>
+              <td colspan="5" class="empty-state">Ładowanie zadań...</td>
             </tr>
           </tbody>
         </table>
@@ -140,6 +141,70 @@
         </table>
       </div>
     </section>
+    <!-- Modal Szczegółów Zadania i Formularza Odbioru (AGP-007) -->
+    <div id="task-modal" class="modal-backdrop hidden" onclick="handleBackdropClick(event)">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div class="modal-title-group">
+            <span class="pill pill-branch" id="modal-ticket-badge">AGP-NNN</span>
+            <h3 id="modal-task-title">Tytuł zadania</h3>
+          </div>
+          <button class="btn-close" onclick="closeTaskModal()" title="Zamknij">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="task-info-grid">
+            <div><span class="info-label">Repozytorium:</span> <strong id="modal-repo-name">—</strong></div>
+            <div><span class="info-label">Status:</span> <span class="pill" id="modal-status-badge">—</span></div>
+          </div>
+          <div class="task-paths-section">
+            <div class="info-label">Dozwolone ścieżki płotu:</div>
+            <div id="modal-allowed-paths" class="paths-box">—</div>
+          </div>
+
+          <!-- Formularz Odbioru Technicznego (D-05) -->
+          <div id="signoff-section" class="signoff-section">
+            <div class="section-subtitle">Odbiór Techniczny Właściciela (4 Pytania)</div>
+            <form id="signoff-form" onsubmit="submitSignoff(event)">
+              <div class="form-group">
+                <label for="signoff-zmieniono">1. Co zmieniono <span class="required">*</span></label>
+                <textarea id="signoff-zmieniono" required rows="2" placeholder="Opisz wprowadzone modyfikacje i nowe komponenty..."></textarea>
+              </div>
+              <div class="form-group">
+                <label for="signoff-zmierzono">2. Co zmierzono (dowód / wyrocznia) <span class="required">*</span></label>
+                <textarea id="signoff-zmierzono" required rows="2" placeholder="Podaj wynik testów, pomiar, stopkę wyroczni..."></textarea>
+              </div>
+              <div class="form-group">
+                <label for="signoff-nie-uruchomiono">3. Czego nie uruchomiono <span class="required">*</span></label>
+                <textarea id="signoff-nie-uruchomiono" required rows="2" placeholder="Czego świadomie nie uruchomiono i dlaczego..."></textarea>
+              </div>
+              <div class="form-group">
+                <label for="signoff-co-by-to-obalilo">4. Co by to obaliło <span class="required">*</span></label>
+                <textarea id="signoff-co-by-to-obalilo" required rows="2" placeholder="Co mogłoby obalić lub sfalsyfikować to rozwiązanie..."></textarea>
+              </div>
+              <div id="signoff-feedback" class="feedback-msg hidden"></div>
+              <div class="form-actions">
+                <button type="submit" id="btn-submit-signoff" class="btn btn-success">
+                  ✅ Zapisz odbiór i zamknij zadanie
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Sekcja po zamknięciu zadania (D-06) -->
+          <div id="closed-task-section" class="closed-task-section hidden">
+            <div class="alert-box alert-success" id="signoff-success-banner">
+              ✅ Zadanie zostało odebrane i zamknięte.
+            </div>
+            <div class="post-signoff-actions">
+              <button id="btn-launch-planner" class="btn btn-planner" onclick="launchPlanner()">
+                🧠 Uruchom Planera Second Brain (CLI)
+              </button>
+              <span id="launcher-status" class="launcher-status"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   </main>
 
   <footer class="app-footer">

@@ -1,9 +1,12 @@
 /**
  * AgentPulse — Dashboard WWW (Architektura Zero-Dependency, Standard 1.8.5).
- * Konsumuje maszynowy endpoint GET /api/pulse zgodnie z kontraktem contracts/pulse-api.json.
+ * Konsumuje maszynowy endpoint GET /api/pulse zgodnie z kontraktem contracts/pulse-api.json
+ * oraz obsługuje panel odbioru technicznego zadań (AGP-007).
  */
 
 const API_ENDPOINT = '/api/pulse';
+let loadedTasks = [];
+let currentTask = null;
 
 async function fetchPulse() {
   const statusBadge = document.getElementById('system-status');
@@ -124,10 +127,12 @@ function renderTasksAndContracts(repositories) {
     (repo.contracts || []).forEach(c => allContracts.push({ ...c, repoName: repo.name }));
   });
 
+  loadedTasks = allTasks;
+
   // Tabela zadań
   if (tasksTbody) {
     if (allTasks.length === 0) {
-      tasksTbody.innerHTML = '<tr><td colspan="4" class="empty-state">Brak zadań w backlogu.</td></tr>';
+      tasksTbody.innerHTML = '<tr><td colspan="5" class="empty-state">Brak zadań w backlogu.</td></tr>';
     } else {
       tasksTbody.innerHTML = allTasks.map(task => {
         const statusClass = task.status === 'CLOSED' ? 'pill-closed' : 'pill-open';
@@ -137,7 +142,7 @@ function renderTasksAndContracts(repositories) {
           : '';
 
         return `
-          <tr>
+          <tr style="cursor: pointer;" onclick="openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">
             <td><strong>${escapeHtml(task.ticket)}</strong></td>
             <td>
               ${escapeHtml(task.title)}
@@ -145,6 +150,11 @@ function renderTasksAndContracts(repositories) {
             </td>
             <td><span class="pill ${statusClass}">${escapeHtml(task.status)}</span></td>
             <td class="paths-list">${paths || '—'}${morePaths}</td>
+            <td>
+              <button class="btn btn-sm btn-inspect" onclick="event.stopPropagation(); openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">
+                ${task.status === 'CLOSED' ? '👁 Szczegóły' : '✍️ Odbierz'}
+              </button>
+            </td>
           </tr>
         `;
       }).join('');
@@ -176,9 +186,255 @@ function renderTasksAndContracts(repositories) {
   }
 }
 
+async function openTaskModal(repoName, ticket) {
+  const modal = document.getElementById('task-modal');
+  if (!modal) return;
+
+  const task = loadedTasks.find(t => t.repoName === repoName && t.ticket === ticket) || {
+    ticket,
+    repoName,
+    title: ticket,
+    status: 'OPEN',
+    allowed_paths: [],
+  };
+
+  currentTask = task;
+
+  // Ustawienie podstawowych pól modala
+  setText('modal-ticket-badge', task.ticket);
+  setText('modal-task-title', task.title);
+  setText('modal-repo-name', task.repoName);
+
+  const statusBadge = document.getElementById('modal-status-badge');
+  if (statusBadge) {
+    statusBadge.className = `pill ${task.status === 'CLOSED' ? 'pill-closed' : 'pill-open'}`;
+    statusBadge.textContent = task.status;
+  }
+
+  const pathsBox = document.getElementById('modal-allowed-paths');
+  if (pathsBox) {
+    if (task.allowed_paths && task.allowed_paths.length > 0) {
+      pathsBox.innerHTML = task.allowed_paths.map(p => `<div><code>${escapeHtml(p)}</code></div>`).join('');
+    } else {
+      pathsBox.textContent = 'Brak zdefiniowanych ścieżek płotu.';
+    }
+  }
+
+  // Czyszczenie pól formularza
+  setVal('signoff-zmieniono', '');
+  setVal('signoff-zmierzono', '');
+  setVal('signoff-nie-uruchomiono', '');
+  setVal('signoff-co-by-to-obalilo', '');
+
+  const feedback = document.getElementById('signoff-feedback');
+  if (feedback) feedback.className = 'feedback-msg hidden';
+
+  const launcherStatus = document.getElementById('launcher-status');
+  if (launcherStatus) launcherStatus.textContent = '';
+
+  // Pobranie szczegółów z backendu
+  try {
+    const res = await fetch(`/api/tasks/${encodeURIComponent(repoName)}/${encodeURIComponent(ticket)}`);
+    if (res.ok) {
+      const details = await res.json();
+      if (details.receipt) {
+        setVal('signoff-zmieniono', details.receipt.zmieniono || '');
+        setVal('signoff-zmierzono', details.receipt.zmierzono || '');
+        setVal('signoff-nie-uruchomiono', details.receipt.nie_uruchomiono || '');
+        setVal('signoff-co-by-to-obalilo', details.receipt.co_by_to_obaliło || '');
+      }
+      if (details.status) {
+        currentTask.status = details.status;
+        if (statusBadge) {
+          statusBadge.className = `pill ${details.status === 'CLOSED' ? 'pill-closed' : 'pill-open'}`;
+          statusBadge.textContent = details.status;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Nie udało się pobrać szczegółów zadania:', err);
+  }
+
+  updateModalViewByStatus(currentTask.status);
+  modal.classList.remove('hidden');
+}
+
+function updateModalViewByStatus(status) {
+  const isClosed = status === 'CLOSED';
+  const submitBtn = document.getElementById('btn-submit-signoff');
+  const closedSection = document.getElementById('closed-task-section');
+
+  const textareas = [
+    'signoff-zmieniono',
+    'signoff-zmierzono',
+    'signoff-nie-uruchomiono',
+    'signoff-co-by-to-obalilo',
+  ];
+
+  textareas.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = isClosed;
+  });
+
+  if (submitBtn) {
+    submitBtn.style.display = isClosed ? 'none' : 'inline-block';
+  }
+
+  if (closedSection) {
+    if (isClosed) {
+      closedSection.classList.remove('hidden');
+    } else {
+      closedSection.classList.add('hidden');
+    }
+  }
+}
+
+function closeTaskModal() {
+  const modal = document.getElementById('task-modal');
+  if (modal) modal.classList.add('hidden');
+  currentTask = null;
+}
+
+function handleBackdropClick(event) {
+  if (event.target.id === 'task-modal') {
+    closeTaskModal();
+  }
+}
+
+async function submitSignoff(event) {
+  event.preventDefault();
+  if (!currentTask) return;
+
+  const feedback = document.getElementById('signoff-feedback');
+  const submitBtn = document.getElementById('btn-submit-signoff');
+
+  const zmieniono = getVal('signoff-zmieniono').trim();
+  const zmierzono = getVal('signoff-zmierzono').trim();
+  const nie_uruchomiono = getVal('signoff-nie-uruchomiono').trim();
+  const co_by_to_obaliło = getVal('signoff-co-by-to-obalilo').trim();
+
+  if (!zmieniono || !zmierzono || !nie_uruchomiono || !co_by_to_obaliło) {
+    if (feedback) {
+      feedback.className = 'feedback-msg error';
+      feedback.textContent = 'Wszystkie 4 pola odbioru są wymagane.';
+    }
+    return;
+  }
+
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Zapisywanie odbioru...';
+  }
+
+  try {
+    const url = `/api/tasks/${encodeURIComponent(currentTask.repoName)}/${encodeURIComponent(currentTask.ticket)}/signoff`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: jsonStringify({
+        zmieniono,
+        zmierzono,
+        nie_uruchomiono,
+        co_by_to_obaliło,
+      }),
+    });
+
+    const data = await res.json();
+    if (!res.ok || data.status !== 'ok') {
+      throw new Error(data.message || `Błąd serwera (HTTP ${res.status})`);
+    }
+
+    // Sukces sign-off
+    currentTask.status = 'CLOSED';
+    updateModalViewByStatus('CLOSED');
+
+    const statusBadge = document.getElementById('modal-status-badge');
+    if (statusBadge) {
+      statusBadge.className = 'pill pill-closed';
+      statusBadge.textContent = 'CLOSED';
+    }
+
+    const successBanner = document.getElementById('signoff-success-banner');
+    if (successBanner) {
+      successBanner.textContent = `✅ Zadanie zamknięte pomyślnie (commit: ${data.commit_sha || 'HEAD'}).`;
+    }
+
+    // Odświeżenie danych na całym pulpicie
+    fetchPulse();
+  } catch (err) {
+    console.error('Błąd signoff:', err);
+    if (feedback) {
+      feedback.className = 'feedback-msg error';
+      feedback.textContent = `Błąd zapisu odbioru: ${err.message}`;
+    }
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = '✅ Zapisz odbiór i zamknij zadanie';
+    }
+  }
+}
+
+async function launchPlanner() {
+  if (!currentTask) return;
+
+  const btn = document.getElementById('btn-launch-planner');
+  const launcherStatus = document.getElementById('launcher-status');
+
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Uruchamianie...';
+  }
+  if (launcherStatus) {
+    launcherStatus.textContent = 'Inicjalizowanie terminala Planera...';
+  }
+
+  try {
+    const url = `/api/tasks/${encodeURIComponent(currentTask.repoName)}/launch-planner`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: jsonStringify({ ticket: currentTask.ticket }),
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.message || `HTTP ${res.status}`);
+    }
+
+    if (launcherStatus) {
+      launcherStatus.textContent = '✓ Terminal Planera Second Brain został uruchomiony.';
+    }
+  } catch (err) {
+    console.error('Błąd launch-planner:', err);
+    if (launcherStatus) {
+      launcherStatus.textContent = `✗ Błąd uruchamiania: ${err.message}`;
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🧠 Uruchom Planera Second Brain (CLI)';
+    }
+  }
+}
+
 function setText(elementId, text) {
   const el = document.getElementById(elementId);
   if (el) el.textContent = text;
+}
+
+function setVal(elementId, val) {
+  const el = document.getElementById(elementId);
+  if (el) el.value = val;
+}
+
+function getVal(elementId) {
+  const el = document.getElementById(elementId);
+  return el ? el.value : '';
+}
+
+function jsonStringify(obj) {
+  return JSON.stringify(obj);
 }
 
 function escapeHtml(str) {

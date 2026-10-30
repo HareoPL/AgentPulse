@@ -72,6 +72,21 @@
             },
             "additionalProperties": false
           }
+        },
+        "additional_endpoints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "method", "description"],
+            "properties": {
+              "path": { "type": "string" },
+              "method": { "type": "string", "enum": ["GET", "POST", "PUT", "DELETE", "OPTIONS"] },
+              "description": { "type": "string" },
+              "request": { "type": "object" },
+              "response": { "type": "object" }
+            },
+            "additionalProperties": false
+          }
         }
       },
       "additionalProperties": false
