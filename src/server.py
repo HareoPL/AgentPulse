@@ -451,9 +451,10 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
 
         body = self._read_json_body()
         role = body.get("role", "")
+        ai_tool = body.get("ai_tool", "")
 
         try:
-            result = launch_agent_cli(repo_path, ticket, role=role)
+            result = launch_agent_cli(repo_path, ticket, role=role, ai_tool=ai_tool)
             self._send_json(200, result)
         except RuntimeError as e:
             logger.warning("Błąd walidacji launch-agent dla %s w %s: %s", ticket, repo_id, e)

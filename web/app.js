@@ -564,11 +564,12 @@ async function launchPlanner() {
 
 async function launchAgentForTask(repoName, ticket) {
   try {
+    const aiTool = localStorage.getItem('agentpulse_ai_tool') || 'agy';
     const url = `/api/tasks/${encodeURIComponent(repoName)}/${encodeURIComponent(ticket)}/launch-agent`;
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: jsonStringify({}),
+      body: jsonStringify({ ai_tool: aiTool }),
     });
 
     const data = await res.json();

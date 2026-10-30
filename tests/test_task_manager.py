@@ -672,3 +672,79 @@ def test_launch_agent_cli_command_flags_for_agy_and_claude(tmp_path: Path, monke
     cmd_ps = " ".join(res_ps_agy["command"])
     assert "powershell" in cmd_ps.lower()
     assert "agy -i '" in cmd_ps
+
+
+def test_resolve_agent_file_local_and_alias(tmp_path: Path):
+    """Weryfikuje mapowanie aliasów ról oraz lokalizowanie plików agentów w .claude/agents/."""
+    from src.task_manager import resolve_agent_file
+
+    agents_dir = tmp_path / ".claude" / "agents"
+    agents_dir.mkdir(parents=True)
+    (agents_dir / "fw-core-developer.md").write_text("# Core Dev", encoding="utf-8")
+    (agents_dir / "ui-developer.md").write_text("# UI Dev", encoding="utf-8")
+
+    # 1. Alias studio-backend-developer -> fw-core-developer
+    eff_role, path_disp = resolve_agent_file(tmp_path, "studio-backend-developer")
+    assert eff_role == "fw-core-developer"
+    assert path_disp == ".claude/agents/fw-core-developer.md"
+
+    # 2. Rola bezpośrednia ui-developer
+    eff_role_ui, path_ui = resolve_agent_file(tmp_path, "ui-developer")
+    assert eff_role_ui == "ui-developer"
+    assert path_ui == ".claude/agents/ui-developer.md"
+
+    # 3. Nieznana rola bez pliku -> fallback ze standardową ścieżką
+    eff_custom, path_custom = resolve_agent_file(tmp_path, "custom-tester")
+    assert eff_custom == "custom-tester"
+    assert path_custom == ".claude/agents/custom-tester.md"
+
+
+def test_launch_agent_cli_hardened_prompt_and_guardrails(tmp_path: Path):
+    """Weryfikuje, że launch_agent_cli generuje pancerny prompt ze ścieżkami i bezwzględnymi zakazami."""
+    from src.task_manager import launch_agent_cli
+
+    _init_git_repo(tmp_path)
+    (tmp_path / "GEMINI.md").write_text("# GEMINI Canon\n", encoding="utf-8")
+    agents_dir = tmp_path / ".claude" / "agents"
+    agents_dir.mkdir(parents=True)
+    (agents_dir / "fw-core-developer.md").write_text("# fw-core-developer\n", encoding="utf-8")
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+    task_content = (
+        "# AGP-063 — Test pancernego promptu\n\n"
+        "> **Rola:** studio-backend-developer\n\n"
+        "## Cel\nImplementacja\n\n"
+        "## Dozwolone ścieżki\n"
+        "- `src/logic\\.py`\n"
+        "- `tests/test_logic\\.py`\n\n"
+        "## Wyrocznia\npytest tests/\n\n"
+        "## Odbiór (po zmianie, pisze człowiek)\n"
+        "- zmieniono:\n- zmierzono:\n- nie uruchomiono:\n- co by to obaliło:\n"
+    )
+    (tasks_dir / "AGP-063.md").write_text(task_content, encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "docs(tasks): AGP-063\n\nRefs: AGP-063"], cwd=str(tmp_path), check=True)
+
+    # Uruchomienie z ai_tool="agy"
+    res = launch_agent_cli(tmp_path, "AGP-063", ai_tool="agy", dry_run=True)
+    assert res["status"] == "ok"
+    assert res["cli_tool"] == "agy"
+    assert res["role"] == "fw-core-developer"
+    assert res["agent_file"] == ".claude/agents/fw-core-developer.md"
+    assert res["canon_file"] == "GEMINI.md"
+
+    prompt = res["prompt"]
+    # Weryfikacja kluczowych sekcji i ścieżek
+    assert "Twoja rola to 'fw-core-developer'" in prompt
+    assert ".claude/agents/fw-core-developer.md" in prompt
+    assert "GEMINI.md" in prompt
+    assert "docs/tasks/AGP-063.md" in prompt
+    assert "`src/logic\\.py`" in prompt
+
+    # Weryfikacja twardych zakazów (HARD GUARDRAILS)
+    assert "BEZWZGLĘDNE ZAKAZY DLA AGENTA WYKONAWCZEGO" in prompt
+    assert "ZAKAZ wypełniania sekcji '## Odbiór (po zmianie, pisze człowiek)'" in prompt
+    assert "ZAKAZ oznaczania zadania jako ZAMKNIĘTY w docs/plans/backlog.md" in prompt
+    assert "ZAKAZ wykonywania commita ze stopką 'Wyrocznia: odbiór właściciela'" in prompt
+    assert "ZAKAZ wychodzenia poza dozwolone ścieżki" in prompt

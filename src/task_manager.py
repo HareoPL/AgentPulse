@@ -566,10 +566,114 @@ def launch_planner_cli(
     }
 
 
+ROLE_ALIASES: dict[str, str] = {
+    "studio-backend-developer": "fw-core-developer",
+    "backend-developer": "fw-core-developer",
+    "studio-ui-developer": "studio-ui-developer",
+    "frontend-developer": "ui-developer",
+    "embedded-developer": "fw-core-developer",
+    "bsp-developer": "fw-bsp-developer",
+    "qa-engineer": "qa-hil-engineer",
+    "hil-engineer": "qa-hil-engineer",
+    "planner": "architect-planner",
+    "reviewer": "contract-fence-reviewer",
+}
+
+
+def resolve_agent_file(
+    repo: Path,
+    role: str,
+    second_brain_dir: Path | str = DEFAULT_SECOND_BRAIN_DIR,
+) -> tuple[str, str]:
+    """Rozwiązuje nazwę roli do efektywnej roli oraz czytelnej ścieżki do pliku profilu agenta.
+
+    Zwraca krotkę: (effective_role, agent_file_display_path).
+    Wyszukuje najpierw w .claude/agents/ docelowego repozytorium, następnie w Second Brain.
+    """
+    clean_role = role.strip().strip("`* ")
+    if not clean_role:
+        clean_role = "ui-developer"
+
+    alias_role = ROLE_ALIASES.get(clean_role.lower(), clean_role)
+
+    # 1. Próba znalezienia pliku w repozytorium projektu
+    repo_agents_dir = repo / ".claude" / "agents"
+    candidates_repo = [
+        (clean_role, repo_agents_dir / f"{clean_role}.md"),
+        (alias_role, repo_agents_dir / f"{alias_role}.md"),
+    ]
+    if clean_role == "studio-ui-developer":
+        candidates_repo.append(("ui-developer", repo_agents_dir / "ui-developer.md"))
+
+    for eff_role, candidate_path in candidates_repo:
+        if candidate_path.is_file():
+            return eff_role, f".claude/agents/{candidate_path.name}"
+
+    # 2. Próba znalezienia pliku w Second Brain
+    sb_path = Path(second_brain_dir).resolve()
+    sb_agents_dir = sb_path / ".claude" / "agents"
+    candidates_sb = [
+        (clean_role, sb_agents_dir / f"{clean_role}.md"),
+        (alias_role, sb_agents_dir / f"{alias_role}.md"),
+    ]
+    if clean_role == "studio-ui-developer":
+        candidates_sb.append(("ui-developer", sb_agents_dir / "ui-developer.md"))
+
+    for eff_role, candidate_path in candidates_sb:
+        if candidate_path.is_file():
+            try:
+                rel_to_repo = candidate_path.relative_to(repo)
+                return eff_role, rel_to_repo.as_posix()
+            except ValueError:
+                return eff_role, candidate_path.as_posix()
+
+    # 3. Domyślny fallback: standardowa ścieżka kanoniczna
+    effective = alias_role or clean_role or "ui-developer"
+    return effective, f".claude/agents/{effective}.md"
+
+
+def build_agent_prompt(
+    ticket: str,
+    target_branch: str,
+    effective_role: str,
+    agent_file_path: str,
+    canon_file: str,
+    allowed_paths: list[str] | None = None,
+) -> str:
+    """Buduje ustrukturyzowany, pancerny prompt dla agenta wykonawczego.
+
+    Zawiera ścisłe wytyczne Standardu 1.8.5, ścieżki do profilu i kanonu oraz
+    twarde zakazy (HARD GUARDRAILS) dotyczące sekcji ## Odbiór i zamykania backlog.md.
+    """
+    paths_str = ", ".join(f"`{p}`" for p in allowed_paths) if allowed_paths else f"zadeklarowanych w docs/tasks/{ticket}.md"
+
+    prompt_text = (
+        f"Przełącz się na gałąź {target_branch} i zrealizuj zadanie zdefiniowane w płocie docs/tasks/{ticket}.md "
+        f"zgodnie ze Standardem 1.8.5.\n\n"
+        f"INSTRUKCJE ROLI I ZASADY:\n"
+        f"1. Twoja rola to '{effective_role}'. Bezwzględnie załaduj i stosuj instrukcje z pliku profilu agenta: {agent_file_path} "
+        f"oraz nadrzędne zasady z pliku kanonu: {canon_file}.\n"
+        f"2. Płot zadania: Realizuj wyłącznie zadanie techniczne w ramach dozwolonych ścieżek: {paths_str}. Zmiany poza płotem zostaną odrzucone przez bramkę git!\n"
+        f"3. Wyrocznia i testy: Upewnij się, że wszystkie testy jednostkowe/kontraktowe są w 100% zielone ('Wyrocznia').\n"
+        f"4. Commit: Wykonaj commit zmian na gałęzi {target_branch} ze sprawdzalnymi stopkami:\n"
+        f"   - Refs: {ticket}\n"
+        f"   - Wyrocznia: <kontrakt | pomiar | norma | specyfikacja>\n"
+        f"   - Mutacja: <opis próby zepsucia kodu i zachowania testu> (jeśli dodano lub zmodyfikowano testy)\n\n"
+        f"BEZWZGLĘDNE ZAKAZY DLA AGENTA WYKONAWCZEGO (STANDARD 1.8.5, REGUŁA 8):\n"
+        f"- ZAKAZ wypełniania sekcji '## Odbiór (po zmianie, pisze człowiek)' w docs/tasks/{ticket}.md — tę sekcję wypełnia WYŁĄCZNIE CZŁOWIEK w panelu GUI AgentPulse!\n"
+        f"- ZAKAZ oznaczania zadania jako ZAMKNIĘTY w docs/plans/backlog.md — zamknięcia dokonuje wyłącznie Właściciel podczas odbioru technicznego w AgentPulse!\n"
+        f"- ZAKAZ wykonywania commita ze stopką 'Wyrocznia: odbiór właściciela' — to prawo przysługuje wyłącznie człowiekowi.\n"
+        f"- ZAKAZ wychodzenia poza dozwolone ścieżki płotu zadania."
+    )
+    return prompt_text
+
+
 def launch_agent_cli(
     repo_path: Path | str,
     ticket: str,
     role: str = "",
+    ai_tool: str = "",
+    second_brain_dir: Path | str = DEFAULT_SECOND_BRAIN_DIR,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Weryfikuje czystość repozytorium, tworzy gałąź roboczą feat/<TICKET>-<slug> od main i uruchamia terminal agenta."""
@@ -617,6 +721,9 @@ def launch_agent_cli(
 
     if not task_role:
         task_role = "ui-developer"
+
+    # Rozwiązanie roli i ścieżki do profilu agenta
+    effective_role, agent_file_display = resolve_agent_file(repo, task_role, second_brain_dir=second_brain_dir)
 
     # 2. Weryfikacja czystości drzewa roboczego Git
     res_status = subprocess.run(
@@ -686,10 +793,24 @@ def launch_agent_cli(
                     raise RuntimeError(f"Błąd tworzenia gałęzi {target_branch}: {res_co.stderr.strip()}")
 
     # 5. Przygotowanie polecenia terminala z promptem dedykowanego agenta
-    cli_tool = "agy" if shutil.which("agy") else ("claude" if shutil.which("claude") else "agy")
-    prompt_text = (
-        f"Przełącz się na gałąź {target_branch} i zrealizuj zadanie zdefiniowane w płocie docs/tasks/{ticket}.md "
-        f"zgodnie ze Standardem 1.8.5 jako {task_role}."
+    requested_tool = ai_tool.strip().lower() if ai_tool else ""
+    if requested_tool in ("agy", "claude"):
+        cli_tool = requested_tool
+    else:
+        cli_tool = "agy" if shutil.which("agy") else ("claude" if shutil.which("claude") else "agy")
+
+    if cli_tool == "agy":
+        canon_file = "GEMINI.md" if (repo / "GEMINI.md").is_file() else ("CLAUDE.md" if (repo / "CLAUDE.md").is_file() else "GEMINI.md")
+    else:
+        canon_file = "CLAUDE.md" if (repo / "CLAUDE.md").is_file() else ("GEMINI.md" if (repo / "GEMINI.md").is_file() else "CLAUDE.md")
+
+    prompt_text = build_agent_prompt(
+        ticket=ticket,
+        target_branch=target_branch,
+        effective_role=effective_role,
+        agent_file_path=agent_file_display,
+        canon_file=canon_file,
+        allowed_paths=allowed_paths,
     )
 
     wt_path = shutil.which("wt.exe") or shutil.which("wt")
@@ -717,7 +838,7 @@ def launch_agent_cli(
                 "ticket": ticket,
                 "repo": repo.name,
                 "branch": target_branch,
-                "role": task_role,
+                "role": effective_role,
                 "command": cmd,
                 "message": f"Przełączono na gałąź {target_branch}, lecz nie udało się otworzyć terminala: {e}",
             }
@@ -727,7 +848,11 @@ def launch_agent_cli(
         "ticket": ticket,
         "repo": repo.name,
         "branch": target_branch,
-        "role": task_role,
+        "role": effective_role,
+        "agent_file": agent_file_display,
+        "canon_file": canon_file,
+        "cli_tool": cli_tool,
+        "prompt": prompt_text,
         "command": cmd,
-        "message": f"Uruchomiono terminal Agenta Wykonawczego ({task_role}) dla zadania {ticket} na gałęzi {target_branch}.",
+        "message": f"Uruchomiono terminal Agenta Wykonawczego ({effective_role}) dla zadania {ticket} na gałęzi {target_branch}.",
     }

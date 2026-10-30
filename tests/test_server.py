@@ -478,7 +478,7 @@ def test_server_launch_agent_endpoint(test_server, monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", mock_popen)
 
     url = f"{test_server['url']}/api/tasks/AgentPulse/AGP-001/launch-agent"
-    payload = {"role": "ui-developer"}
+    payload = {"role": "ui-developer", "ai_tool": "agy"}
     data_bytes = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         url,
@@ -495,6 +495,10 @@ def test_server_launch_agent_endpoint(test_server, monkeypatch):
     assert result["ticket"] == "AGP-001"
     assert result["role"] == "ui-developer"
     assert "feat/AGP-001-" in result["branch"]
+    assert result["cli_tool"] == "agy"
+    assert "agent_file" in result
+    assert "canon_file" in result
+    assert "BEZWZGLĘDNE ZAKAZY DLA AGENTA WYKONAWCZEGO" in result["prompt"]
 
 
 def test_server_launch_agent_dirty_tree(test_server):
