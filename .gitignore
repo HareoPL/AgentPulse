@@ -23,3 +23,6 @@ work/
 *.sqlite
 *.sqlite3
 
+# Konfiguracja lokalna instancji
+agentpulse.json
+
