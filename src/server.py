@@ -17,11 +17,29 @@ import json
 import logging
 import re
 import sqlite3
+import sys
 import threading
 import time
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 from typing import Any
+
+# Zapewnienie dostępności głównego katalogu repozytorium w sys.path przy bezpośrednim wywołaniu python src/server.py
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+# Bezpieczne kodowanie konsoli UTF-8 w środowisku Windows (np. cp1252)
+if sys.stdout and hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+if sys.stderr and hasattr(sys.stderr, "reconfigure"):
+    try:
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 
 from src.__version__ import __version__
 from src.db import build_pulse_payload, init_schema, open_db

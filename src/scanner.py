@@ -8,9 +8,15 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+# Zapewnienie dostępności głównego katalogu repozytorium w sys.path przy bezpośrednim wywołaniu
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 from src.db import save_repository_scan
 

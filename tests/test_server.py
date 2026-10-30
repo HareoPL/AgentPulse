@@ -9,6 +9,8 @@ Weryfikuje:
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import threading
 import urllib.error
 import urllib.request
@@ -367,5 +369,19 @@ def test_server_launch_planner_endpoint(test_server):
     assert result["status"] in ("ok", "warning")
     assert "command" in result
     assert "AGP-001" in result["message"]
+
+
+def test_server_direct_script_execution():
+    """Weryfikuje, że skrypt src/server.py może być uruchamiany bezpośrednio (python src/server.py --help)."""
+    import sys
+    res = subprocess.run(
+        [sys.executable, "src/server.py", "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0
+    assert "AgentPulse" in res.stdout
+
 
 
