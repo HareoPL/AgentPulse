@@ -316,6 +316,8 @@ def test_launch_planner_cli_dry_run(tmp_path: Path):
     cmd_str = " ".join(cmd)
     assert "agy" in cmd_str
     assert "Zadanie AGP-007 zostało zamknięte" in cmd_str
+    if "agy" in cmd_str:
+        assert "-i" in cmd_str
 
 
 def test_scan_tasks_auto_detects_in_progress(tmp_path: Path):
@@ -563,6 +565,8 @@ def test_launch_agent_cli_creates_branch_and_command(tmp_path: Path, monkeypatch
     assert popen_called[0][1] == str(tmp_path)
     cmd = popen_called[0][0]
     assert any("ui-developer" in arg for arg in cmd)
+    if any("agy" in arg for arg in cmd):
+        assert any("-i" in arg for arg in cmd)
 
     # Weryfikacja, że gałąź została utworzona i zacheckoutowana w Git
     res_branch = subprocess.run(
@@ -592,3 +596,41 @@ def test_launch_agent_cli_dirty_tree_fails(tmp_path: Path):
         launch_agent_cli(tmp_path, "AGP-061")
 
     assert "nie jest czyste" in str(exc_info.value)
+
+
+def test_launch_agent_cli_command_flags_for_agy_and_claude(tmp_path: Path, monkeypatch):
+    """Weryfikuje, że agy otrzymuje flagę -i dla promptu interaktywnego, a claude prompt pozycyjny."""
+    import shutil
+    from src.task_manager import launch_agent_cli
+
+    _init_git_repo(tmp_path)
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+    (tasks_dir / "AGP-062.md").write_text("# AGP-062\n## Cel\nCel\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "docs(tasks): AGP-062\n\nRefs: AGP-062"], cwd=str(tmp_path), check=True)
+
+    # 1. agy pod Windows Terminal
+    monkeypatch.setattr(shutil, "which", lambda cmd: "wt.exe" if cmd in ("wt.exe", "wt") else ("agy.exe" if "agy" in cmd else None))
+    res_agy = launch_agent_cli(tmp_path, "AGP-062", dry_run=True)
+    cmd_agy = res_agy["command"]
+    assert "wt.exe" in cmd_agy[0]
+    assert cmd_agy[3] == "agy"
+    assert cmd_agy[4] == "-i"
+    assert "AGP-062" in cmd_agy[5]
+
+    # 2. claude pod Windows Terminal (brak agy)
+    monkeypatch.setattr(shutil, "which", lambda cmd: "wt.exe" if cmd in ("wt.exe", "wt") else ("claude.exe" if "claude" in cmd else None))
+    res_claude = launch_agent_cli(tmp_path, "AGP-062", dry_run=True)
+    cmd_claude = res_claude["command"]
+    assert "wt.exe" in cmd_claude[0]
+    assert cmd_claude[3] == "claude"
+    assert cmd_claude[4] != "-i"
+    assert "AGP-062" in cmd_claude[4]
+
+    # 3. agy pod PowerShell (brak wt)
+    monkeypatch.setattr(shutil, "which", lambda cmd: "agy.exe" if "agy" in cmd else None)
+    res_ps_agy = launch_agent_cli(tmp_path, "AGP-062", dry_run=True)
+    cmd_ps = " ".join(res_ps_agy["command"])
+    assert "powershell" in cmd_ps.lower()
+    assert "agy -i '" in cmd_ps

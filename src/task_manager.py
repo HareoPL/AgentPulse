@@ -492,16 +492,24 @@ def launch_planner_cli(
         if ticket
         else "Zaplanujmy kolejny krok."
     )
+    cli_tool = "agy" if shutil.which("agy") else ("claude" if shutil.which("claude") else "agy")
 
     wt_path = shutil.which("wt.exe") or shutil.which("wt")
 
     if wt_path:
-        # Windows Terminal: wt.exe -d "<dir>" agy "<prompt>"
-        cmd = [wt_path, "-d", str(sb_dir), "agy", prompt_text]
+        # Windows Terminal: wt.exe -d "<dir>" agy -i "<prompt>"
+        if cli_tool == "agy":
+            cmd = [wt_path, "-d", str(sb_dir), cli_tool, "-i", prompt_text]
+        else:
+            cmd = [wt_path, "-d", str(sb_dir), cli_tool, prompt_text]
     else:
         # Fallback: powershell.exe
         ps_path = shutil.which("powershell.exe") or "powershell"
-        ps_command = f"cd '{sb_dir}'; agy '{prompt_text}'"
+        escaped_prompt = prompt_text.replace("'", "''")
+        if cli_tool == "agy":
+            ps_command = f"cd '{sb_dir}'; {cli_tool} -i '{escaped_prompt}'"
+        else:
+            ps_command = f"cd '{sb_dir}'; {cli_tool} '{escaped_prompt}'"
         cmd = [ps_path, "-NoExit", "-Command", ps_command]
 
     if not dry_run:
@@ -651,10 +659,17 @@ def launch_agent_cli(
 
     wt_path = shutil.which("wt.exe") or shutil.which("wt")
     if wt_path:
-        cmd = [wt_path, "-d", str(repo), cli_tool, prompt_text]
+        if cli_tool == "agy":
+            cmd = [wt_path, "-d", str(repo), cli_tool, "-i", prompt_text]
+        else:
+            cmd = [wt_path, "-d", str(repo), cli_tool, prompt_text]
     else:
         ps_path = shutil.which("powershell.exe") or "powershell"
-        ps_command = f"cd '{repo}'; {cli_tool} '{prompt_text}'"
+        escaped_prompt = prompt_text.replace("'", "''")
+        if cli_tool == "agy":
+            ps_command = f"cd '{repo}'; {cli_tool} -i '{escaped_prompt}'"
+        else:
+            ps_command = f"cd '{repo}'; {cli_tool} '{escaped_prompt}'"
         cmd = [ps_path, "-NoExit", "-Command", ps_command]
 
     if not dry_run:
