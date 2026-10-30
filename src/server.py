@@ -411,12 +411,32 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             self._send_json(500, {"status": "error", "message": str(e)})
 
     def _handle_launch_planner(self, repo_id: str) -> None:
-        """Obsługuje POST /api/tasks/{repo_id}/launch-planner (uruchomienie Planera CLI wg D-06)."""
+        """Obsługuje POST /api/tasks/{repo_id}/launch-planner (uruchomienie Planera CLI wg D-06, AGP-010)."""
         body = self._read_json_body()
         ticket = body.get("ticket", "")
+        feature_description = body.get("feature_description", "")
+        ai_tool = body.get("ai_tool", "")
+
+        repo_path = self._resolve_repo_path(repo_id)
+        repo_name = repo_path.name if repo_path else repo_id
+        repo_key = ""
+        if repo_path and (repo_path / "scripts" / "hooks" / "gates.conf").is_file():
+            try:
+                for line in (repo_path / "scripts" / "hooks" / "gates.conf").read_text(encoding="utf-8").splitlines():
+                    if line.startswith("SET@@KEY@@"):
+                        repo_key = line.split("@@")[2].strip()
+                        break
+            except Exception:
+                pass
 
         try:
-            result = launch_planner_cli(ticket=ticket)
+            result = launch_planner_cli(
+                ticket=ticket,
+                feature_description=feature_description,
+                ai_tool=ai_tool,
+                repo_name=repo_name,
+                repo_key=repo_key,
+            )
             self._send_json(200, result)
         except Exception as e:
             logger.exception("Błąd uruchamiania Planera CLI: %s", e)

@@ -479,6 +479,10 @@ def signoff_task(
 
 def launch_planner_cli(
     ticket: str = "",
+    feature_description: str = "",
+    ai_tool: str = "",
+    repo_name: str = "",
+    repo_key: str = "",
     second_brain_dir: Path | str = DEFAULT_SECOND_BRAIN_DIR,
     dry_run: bool = False,
 ) -> dict[str, Any]:
@@ -487,12 +491,43 @@ def launch_planner_cli(
     Preferuje wt.exe (Windows Terminal), a w razie jego braku uruchamia powershell.exe.
     """
     sb_dir = Path(second_brain_dir).resolve()
-    prompt_text = (
-        f"Zadanie {ticket} zostało zamknięte. Zaplanujmy kolejny krok."
-        if ticket
-        else "Zaplanujmy kolejny krok."
-    )
-    cli_tool = "agy" if shutil.which("agy") else ("claude" if shutil.which("claude") else "agy")
+
+    # Wybór narzędzia: jawny parametr ai_tool lub autodetekcja
+    requested_tool = ai_tool.strip().lower() if ai_tool else ""
+    if requested_tool in ("agy", "claude"):
+        cli_tool = requested_tool
+    else:
+        cli_tool = "agy" if shutil.which("agy") else ("claude" if shutil.which("claude") else "agy")
+
+    canon_file = "GEMINI.md" if cli_tool == "agy" else "CLAUDE.md"
+    target_repo = repo_name or "projektu"
+    key_info = f" (klucz: {repo_key})" if repo_key else ""
+
+    if feature_description.strip():
+        prompt_text = (
+            f"Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. "
+            f"Przeczytaj najpierw {canon_file} w repozytorium Second Brain oraz profil projektu 01_Projects/{target_repo}/README.md. "
+            f"Właściciel zgłasza nowy pomysł / feature dla projektu '{target_repo}'{key_info}:\n\n"
+            f"POMYSŁ WŁAŚCICIELA:\n{feature_description.strip()}\n\n"
+            f"Twoim zadaniem jest przeprowadzenie z Właścicielem ustrukturyzowanego wywiadu metodą 3 Warstw (DLACZEGO -> CO -> JAK):\n"
+            f"1. WARSTWA 1 (DLACZEGO): Ustal cel biznesowy, kryteria sukcesu i zaproponuj wpis w rejestrze decyzji D-NN.\n"
+            f"2. WARSTWA 2 (CO): Zaprojektuj lub zaktualizuj kontrakty maszynowe w contracts/*.json i ich schematy JSON Schema.\n"
+            f"3. WARSTWA 3 (JAK): Dokonaj dekompozycji na zadania w backlog.md i przygotuj Płot Zadania docs/tasks/{repo_key or 'KLUCZ'}-NNN.md z przypisaniem roli agenta wykonawczego (> **Rola:** <rola>) oraz pustą sekcją odbioru.\n\n"
+            f"Zadaj Właścicielowi pierwsze pytania precyzujące i rozpocznij wywiad architektoniczny."
+        )
+    elif ticket:
+        repo_ctx = f" dla projektu '{target_repo}'" if repo_name else ""
+        prompt_text = (
+            f"Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. "
+            f"Przeczytaj najpierw {canon_file} w repozytorium Second Brain oraz profil projektu 01_Projects/{target_repo}/README.md. "
+            f"Zadanie {ticket} zostało zamknięte{repo_ctx}. Zaplanujmy kolejny krok i następne zadanie w backlogu."
+        )
+    else:
+        prompt_text = (
+            f"Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. "
+            f"Przeczytaj najpierw {canon_file} w repozytorium Second Brain oraz profil projektu 01_Projects/{target_repo}/README.md. "
+            f"Zaplanujmy kolejny krok i zadanie architektoniczne dla projektu '{target_repo}'{key_info} metodą 3 Warstw (DLACZEGO -> CO -> JAK)."
+        )
 
     wt_path = shutil.which("wt.exe") or shutil.which("wt")
 
@@ -527,7 +562,7 @@ def launch_planner_cli(
     return {
         "status": "ok",
         "command": cmd,
-        "message": f"Uruchomiono terminal Planera Second Brain dla {ticket or 'nowego zadania'}.",
+        "message": f"Uruchomiono terminal Planera Second Brain dla {ticket or repo_name or 'nowego zadania'}.",
     }
 
 

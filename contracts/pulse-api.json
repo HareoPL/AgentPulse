@@ -292,7 +292,7 @@
       "description": "Uruchomienie terminala Planera Second Brain (wt.exe / powershell)",
       "request": {
         "content_type": "application/json",
-        "optional_fields": ["ticket"]
+        "optional_fields": ["ticket", "feature_description", "ai_tool"]
       },
       "response": {
         "status_code": 200,

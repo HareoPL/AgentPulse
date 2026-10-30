@@ -6,6 +6,7 @@
 
 const API_ENDPOINT = '/api/pulse';
 let loadedTasks = [];
+let loadedRepositories = [];
 let currentTask = null;
 
 async function fetchPulse() {
@@ -38,6 +39,8 @@ async function fetchPulse() {
 }
 
 function renderDashboard(data) {
+  loadedRepositories = data.repositories || [];
+
   // 1. Nagłówek i status systemu
   const statusBadge = document.getElementById('system-status');
   const versionBadge = document.getElementById('app-version');
@@ -426,18 +429,97 @@ async function submitSignoff(event) {
   }
 }
 
+function openPlannerModal(defaultRepoName) {
+  const select = document.getElementById('planner-repo-select');
+  if (select) {
+    select.innerHTML = '';
+    const repos = (loadedRepositories && loadedRepositories.length > 0)
+      ? loadedRepositories
+      : [{ name: 'AgentPulse' }];
+    repos.forEach(r => {
+      const opt = document.createElement('option');
+      opt.value = r.name;
+      opt.textContent = r.name;
+      select.appendChild(opt);
+    });
+    if (defaultRepoName) {
+      select.value = defaultRepoName;
+    }
+  }
+
+  const toolSelect = document.getElementById('planner-tool-select');
+  if (toolSelect) {
+    try {
+      const savedTool = localStorage.getItem('agentpulse_ai_tool');
+      if (savedTool) toolSelect.value = savedTool;
+    } catch (e) {}
+  }
+
+  const desc = document.getElementById('planner-feature-desc');
+  if (desc) {
+    desc.value = '';
+    setTimeout(() => desc.focus(), 50);
+  }
+
+  const feedback = document.getElementById('planner-feedback');
+  if (feedback) {
+    feedback.classList.add('hidden');
+    feedback.textContent = '';
+  }
+
+  const modal = document.getElementById('planner-modal');
+  if (modal) modal.classList.remove('hidden');
+}
+
+function closePlannerModal() {
+  const modal = document.getElementById('planner-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+function handlePlannerBackdropClick(event) {
+  if (event && event.target && event.target.id === 'planner-modal') {
+    closePlannerModal();
+  }
+}
+
 async function launchPlannerFromHeader() {
-  const btn = document.getElementById('btn-header-planner');
-  const originalText = btn ? btn.textContent : '🧠 Planer Second Brain';
-
-  // Pobiera pierwsze dostępne repozytorium z loadedTasks lub fallback AgentPulse
-  const repoName = (loadedTasks && loadedTasks.length > 0 && loadedTasks[0].repoName)
+  const defaultRepo = (loadedTasks && loadedTasks.length > 0 && loadedTasks[0].repoName)
     ? loadedTasks[0].repoName
-    : 'AgentPulse';
+    : (loadedRepositories && loadedRepositories.length > 0 ? loadedRepositories[0].name : 'AgentPulse');
+  openPlannerModal(defaultRepo);
+}
 
+async function submitPlanner(event) {
+  if (event) event.preventDefault();
+
+  const repoSelect = document.getElementById('planner-repo-select');
+  const descEl = document.getElementById('planner-feature-desc');
+  const toolSelect = document.getElementById('planner-tool-select');
+  const btn = document.getElementById('btn-submit-planner');
+  const feedback = document.getElementById('planner-feedback');
+
+  const repoName = repoSelect ? repoSelect.value.trim() : 'AgentPulse';
+  const featureDescription = descEl ? descEl.value.trim() : '';
+  const aiTool = toolSelect ? toolSelect.value : 'agy';
+
+  if (!featureDescription) {
+    if (feedback) {
+      feedback.textContent = 'Proszę wpisać opis nowego pomysłu / funkcjonalności.';
+      feedback.className = 'feedback-msg error';
+      feedback.classList.remove('hidden');
+    }
+    if (descEl) descEl.focus();
+    return;
+  }
+
+  try {
+    localStorage.setItem('agentpulse_ai_tool', aiTool);
+  } catch (e) {}
+
+  const originalText = btn ? btn.textContent : '🧠 Planuj w Second Brain';
   if (btn) {
     btn.disabled = true;
-    btn.textContent = '⏳ Uruchamianie...';
+    btn.textContent = '⏳ Uruchamianie terminala...';
   }
 
   try {
@@ -445,7 +527,10 @@ async function launchPlannerFromHeader() {
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: jsonStringify({}),
+      body: jsonStringify({
+        feature_description: featureDescription,
+        ai_tool: aiTool,
+      }),
     });
 
     const data = await res.json();
@@ -453,18 +538,18 @@ async function launchPlannerFromHeader() {
       throw new Error(data.message || `HTTP ${res.status}`);
     }
 
-    if (btn) {
-      btn.textContent = '✓ Terminal otwarty';
-      setTimeout(() => {
-        if (btn) {
-          btn.disabled = false;
-          btn.textContent = originalText;
-        }
-      }, 3000);
-    }
+    closePlannerModal();
+    alert(data.message || `Uruchomiono terminal Planera Second Brain dla ${repoName}`);
   } catch (err) {
-    console.error('Błąd launch-planner z nagłówka:', err);
-    alert(`Błąd uruchamiania Planera: ${err.message}`);
+    console.error('Błąd launch-planner z formularza:', err);
+    if (feedback) {
+      feedback.textContent = `Błąd: ${err.message}`;
+      feedback.className = 'feedback-msg error';
+      feedback.classList.remove('hidden');
+    } else {
+      alert(`Błąd: ${err.message}`);
+    }
+  } finally {
     if (btn) {
       btn.disabled = false;
       btn.textContent = originalText;
@@ -564,4 +649,10 @@ function escapeHtml(str) {
 
 document.addEventListener('DOMContentLoaded', () => {
   fetchPulse();
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeTaskModal();
+      closePlannerModal();
+    }
+  });
 });

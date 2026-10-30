@@ -8,7 +8,7 @@
     "../"
   ],
   "scan_interval_seconds": 60,
+  "default_ai_tool": "agy",
   "host": "127.0.0.1",
   "port": 8765
 }
-

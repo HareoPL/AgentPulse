@@ -320,6 +320,44 @@ def test_launch_planner_cli_dry_run(tmp_path: Path):
         assert "-i" in cmd_str
 
 
+def test_launch_planner_cli_with_feature_and_model_choice(tmp_path: Path):
+    """Weryfikuje AGP-010: generowanie promptu wywiadu 3 Warstw, wybór narzędzia i pliku kanonu."""
+    # 1. Test z narzędziem agy (Gemini)
+    res_agy = launch_planner_cli(
+        feature_description="Formularz planowania nowej funkcjonalności w GUI",
+        ai_tool="agy",
+        repo_name="AgentPulse",
+        repo_key="AGP",
+        second_brain_dir=tmp_path,
+        dry_run=True,
+    )
+    assert res_agy["status"] == "ok"
+    cmd_agy_str = " ".join(res_agy["command"])
+    assert "agy" in cmd_agy_str
+    assert "-i" in cmd_agy_str
+    assert "GEMINI.md" in cmd_agy_str
+    assert "3 Warstw (DLACZEGO -> CO -> JAK)" in cmd_agy_str
+    assert "Formularz planowania nowej funkcjonalności w GUI" in cmd_agy_str
+    assert "01_Projects/AgentPulse/README.md" in cmd_agy_str
+    assert "docs/tasks/AGP-NNN.md" in cmd_agy_str
+
+    # 2. Test z narzędziem claude (Claude Code)
+    res_claude = launch_planner_cli(
+        feature_description="Eksport danych do CSV",
+        ai_tool="claude",
+        repo_name="monthly_report",
+        repo_key="MR",
+        second_brain_dir=tmp_path,
+        dry_run=True,
+    )
+    assert res_claude["status"] == "ok"
+    cmd_claude_str = " ".join(res_claude["command"])
+    assert "claude" in cmd_claude_str
+    assert "CLAUDE.md" in cmd_claude_str
+    assert "Eksport danych do CSV" in cmd_claude_str
+    assert "docs/tasks/MR-NNN.md" in cmd_claude_str
+
+
 def test_scan_tasks_auto_detects_in_progress(tmp_path: Path):
     """Weryfikuje automatyczne wykrywanie stanu IN_PROGRESS na podstawie commitów z Refs: w Git."""
     from src.scanner import scan_tasks

@@ -372,6 +372,42 @@ def test_server_launch_planner_endpoint(test_server):
     assert "AGP-001" in result["message"]
 
 
+def test_server_launch_planner_with_feature_description(test_server):
+    """Weryfikuje AGP-010: endpoint launch-planner z opisem feature'a i wyborem narzędzia."""
+    url = f"{test_server['url']}/api/tasks/AgentPulse/launch-planner"
+    payload = {
+        "feature_description": "Interaktywny formularz planowania w UI",
+        "ai_tool": "agy",
+    }
+    data_bytes = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data_bytes,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    with urllib.request.urlopen(req) as resp:
+        assert resp.status == 200
+        result = json.loads(resp.read().decode("utf-8"))
+
+    assert result["status"] in ("ok", "warning")
+    assert "command" in result
+    cmd_str = " ".join(result["command"])
+    assert "GEMINI.md" in cmd_str
+    assert "Interaktywny formularz planowania w UI" in cmd_str
+
+    # Weryfikacja obecności modala planera w web/index.html
+    html_path = Path("web/index.html")
+    assert html_path.is_file()
+    index_html = html_path.read_text(encoding="utf-8")
+    assert 'id="planner-modal"' in index_html
+    assert 'id="planner-repo-select"' in index_html
+    assert 'id="planner-feature-desc"' in index_html
+    assert 'id="planner-tool-select"' in index_html
+    assert 'id="btn-submit-planner"' in index_html
+
+
 def test_server_direct_script_execution():
     """Weryfikuje, że skrypt src/server.py może być uruchamiany bezpośrednio (python src/server.py --help)."""
     import sys
