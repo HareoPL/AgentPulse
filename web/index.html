@@ -104,6 +104,7 @@
             <tr>
               <th>Ticket</th>
               <th>Tytuł zadania</th>
+              <th>Rola agenta</th>
               <th>Status</th>
               <th>Dozwolone ścieżki płotu</th>
               <th>Akcje</th>
@@ -111,7 +112,7 @@
           </thead>
           <tbody id="tasks-tbody">
             <tr>
-              <td colspan="5" class="empty-state">Ładowanie zadań...</td>
+              <td colspan="6" class="empty-state">Ładowanie zadań...</td>
             </tr>
           </tbody>
         </table>
@@ -155,11 +156,18 @@
         <div class="modal-body">
           <div class="task-info-grid">
             <div><span class="info-label">Repozytorium:</span> <strong id="modal-repo-name">—</strong></div>
+            <div><span class="info-label">Rola agenta:</span> <span class="pill pill-role" id="modal-task-role">—</span></div>
             <div><span class="info-label">Status:</span> <span class="pill" id="modal-status-badge">—</span></div>
           </div>
           <div class="task-paths-section">
             <div class="info-label">Dozwolone ścieżki płotu:</div>
             <div id="modal-allowed-paths" class="paths-box">—</div>
+          </div>
+
+          <!-- Pasek Akcji Agenta Wykonawczego / Planera -->
+          <div id="modal-agent-actions" class="modal-agent-actions hidden">
+            <button type="button" id="btn-modal-launch-agent" class="btn btn-action-launch hidden" onclick="launchAgentFromModal()">🚀 Realizuj zadanie w terminalu</button>
+            <button type="button" id="btn-modal-launch-planner" class="btn btn-action-plan hidden" onclick="launchPlannerFromModal()">🧠 Zaplanuj płot w terminalu</button>
           </div>
 
           <!-- Formularz Odbioru Technicznego (D-05) -->

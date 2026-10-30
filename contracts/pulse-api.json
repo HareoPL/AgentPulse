@@ -3,7 +3,7 @@
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
   "version": "1.0.0",
-  "updated": "2026-10-29",
+  "updated": "2026-10-30",
   "endpoint": "/api/pulse",
   "method": "GET",
   "producer": "src/server.py",
@@ -44,6 +44,7 @@
               "ticket": "AGP-001",
               "title": "Inicjalizacja repozytorium i przykładowego kontraktu",
               "status": "CLOSED",
+              "role": "architect-planner",
               "allowed_paths": [
                 "contracts/",
                 "tests/",
@@ -63,13 +64,28 @@
             {
               "ticket": "AGP-002",
               "title": "Definicja maszynowego kontraktu Pulse REST API oraz testu parzystości",
-              "status": "OPEN",
+              "status": "CLOSED",
+              "role": "architect-planner",
               "allowed_paths": [
                 "contracts/pulse-api.json",
                 "contracts/pulse-api.schema.json",
                 "contracts/README.md",
                 "tests/contract/test_pulse_contract.py",
                 "docs/plans/backlog.md"
+              ]
+            },
+            {
+              "ticket": "AGP-009",
+              "title": "Launcher Agenta Wykonawczego, 4 stany cyklu życia i detekcja ról",
+              "status": "FENCED",
+              "role": "ui-developer",
+              "allowed_paths": [
+                "contracts/pulse-api.json",
+                "contracts/pulse-api.schema.json",
+                "src/scanner.py",
+                "src/server.py",
+                "src/task_manager.py",
+                "web/app.js"
               ]
             }
           ],
@@ -239,6 +255,14 @@
       "consumer_property": "tasks"
     },
     {
+      "id": "repositories[].tasks[].role",
+      "name": "role",
+      "type": "string",
+      "description": "Rola dedykowanego agenta wykonawczego (np. ui-developer, fw-core-developer, architect-planner)",
+      "producer_key": "role",
+      "consumer_property": "role"
+    },
+    {
       "id": "repositories[].contracts",
       "name": "contracts",
       "type": "array",
@@ -269,6 +293,19 @@
       "request": {
         "content_type": "application/json",
         "optional_fields": ["ticket"]
+      },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json"
+      }
+    },
+    {
+      "path": "/api/tasks/{repo_id}/{ticket}/launch-agent",
+      "method": "POST",
+      "description": "Weryfikacja czystości drzewa roboczego, utworzenie gałęzi roboczej feat/<TICKET>-<slug> od main oraz uruchomienie okna terminala Agenta Wykonawczego (CLI)",
+      "request": {
+        "content_type": "application/json",
+        "optional_fields": ["role"]
       },
       "response": {
         "status_code": 200,

@@ -74,7 +74,7 @@ def test_write_and_parse_task_signoff(tmp_path: Path):
 
     parsed_before = parse_task_file(task_file)
     assert parsed_before["ticket"] == "AGP-100"
-    assert parsed_before["status"] == "OPEN"
+    assert parsed_before["status"] == "FENCED"
     assert parsed_before["allowed_paths"] == ["src/test.py", "tests/test_foo.py"]
 
     # Zapis odbioru
@@ -339,6 +339,10 @@ def test_scan_tasks_auto_detects_in_progress(tmp_path: Path):
     # Zadanie 3: Wypełniony odbiór (co najmniej 5 znaków w każdym polu) -> CLOSED
     (tasks_dir / "AGP-022.md").write_text("# AGP-022 — Zadanie zamkniete\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono: zaimplementowano funkcjonalnosc\n- zmierzono: test jednostkowy passed\n", encoding="utf-8")
 
+    # Dodanie pliku kodu produkcyjnego poza płotem, aby commit stanowił zmianę implementacyjną
+    (tmp_path / "src").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "src" / "feature.py").write_text("print('feat')", encoding="utf-8")
+
     # Commit ze stopką Refs: AGP-020
     subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
     subprocess.run(["git", "commit", "-m", "feat: implementacja AGP-020\n\nRefs: AGP-020"], cwd=str(tmp_path), check=True)
@@ -347,12 +351,12 @@ def test_scan_tasks_auto_detects_in_progress(tmp_path: Path):
     by_ticket = {t["ticket"]: t for t in tasks}
 
     assert by_ticket["AGP-020"]["status"] == "IN_PROGRESS"
-    assert by_ticket["AGP-021"]["status"] == "OPEN"
+    assert by_ticket["AGP-021"]["status"] == "FENCED"
     assert by_ticket["AGP-022"]["status"] == "CLOSED"
 
 
 def test_scan_tasks_and_parse_task_file_with_dated_backlog_closure(tmp_path: Path):
-    """Weryfikuje poprawne wykrywanie stanu CLOSED dla zadan ze znacznikiem **ZAMKNIĘTY YYYY-MM-DD** w backlog.md oraz OPEN dla niezamknietych."""
+    """Weryfikuje poprawne wykrywanie stanu CLOSED dla zadan ze znacznikiem **ZAMKNIĘTY YYYY-MM-DD** w backlog.md oraz FENCED dla zapłotowanych."""
     from src.scanner import scan_tasks
 
     # Inicjalizacja repo Git
@@ -368,7 +372,7 @@ def test_scan_tasks_and_parse_task_file_with_dated_backlog_closure(tmp_path: Pat
     # Zadanie 1: Zamknięte w backlogu z datą i commitem, ale pusty Odbiór w pliku
     (tasks_dir / "MR-001.md").write_text("# MR-001 — Onboarding\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n", encoding="utf-8")
 
-    # Zadanie 2: Niezamknięte w backlogu, brak commitów, pusty Odbiór -> OPEN
+    # Zadanie 2: Niezamknięte w backlogu, brak commitów, pusty Odbiór -> FENCED
     (tasks_dir / "MR-003.md").write_text("# MR-003 — Przegląd metod\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n", encoding="utf-8")
 
     (plans_dir / "backlog.md").write_text(
@@ -384,13 +388,13 @@ def test_scan_tasks_and_parse_task_file_with_dated_backlog_closure(tmp_path: Pat
     by_ticket = {t["ticket"]: t for t in tasks}
 
     assert by_ticket["MR-001"]["status"] == "CLOSED"
-    assert by_ticket["MR-003"]["status"] == "OPEN"
+    assert by_ticket["MR-003"]["status"] == "FENCED"
 
     parsed_001 = parse_task_file(tasks_dir / "MR-001.md", repo_path=tmp_path)
     assert parsed_001["status"] == "CLOSED"
 
     parsed_003 = parse_task_file(tasks_dir / "MR-003.md", repo_path=tmp_path)
-    assert parsed_003["status"] == "OPEN"
+    assert parsed_003["status"] == "FENCED"
 
 
 def test_strict_receipt_validation_requires_minimum_5_chars(tmp_path: Path):
@@ -400,19 +404,19 @@ def test_strict_receipt_validation_requires_minimum_5_chars(tmp_path: Path):
     tasks_dir = tmp_path / "docs" / "tasks"
     tasks_dir.mkdir(parents=True)
 
-    # Zadanie 1: Puste szablony -> OPEN (nie moze byc CLOSED)
+    # Zadanie 1: Puste szablony -> FENCED (nie moze byc CLOSED)
     (tasks_dir / "AGP-030.md").write_text(
         "# AGP-030 — Puste szablony\n\n## Cel\nCel\n\n## Odbiór (po zmianie, pisze człowiek)\n- zmieniono:\n- zmierzono:\n",
         encoding="utf-8",
     )
 
-    # Zadanie 2: Zbyt krotkie wpisy (< 5 znakow) -> OPEN (nie moze byc CLOSED)
+    # Zadanie 2: Zbyt krotkie wpisy (< 5 znakow) -> FENCED (nie moze byc CLOSED)
     (tasks_dir / "AGP-031.md").write_text(
         "# AGP-031 — Krotkie wpisy\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono: ok\n- zmierzono: tak\n",
         encoding="utf-8",
     )
 
-    # Zadanie 3: Jedno pole dlugie, drugie krotkie -> OPEN (nie moze byc CLOSED)
+    # Zadanie 3: Jedno pole dlugie, drugie krotkie -> FENCED (nie moze byc CLOSED)
     (tasks_dir / "AGP-032.md").write_text(
         "# AGP-032 — Jedno za krotkie\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono: poprawiono modul calkowicie\n- zmierzono: tak\n",
         encoding="utf-8",
@@ -427,15 +431,15 @@ def test_strict_receipt_validation_requires_minimum_5_chars(tmp_path: Path):
     tasks = scan_tasks(tmp_path)
     by_ticket = {t["ticket"]: t for t in tasks}
 
-    assert by_ticket["AGP-030"]["status"] == "OPEN"
-    assert by_ticket["AGP-031"]["status"] == "OPEN"
-    assert by_ticket["AGP-032"]["status"] == "OPEN"
+    assert by_ticket["AGP-030"]["status"] == "FENCED"
+    assert by_ticket["AGP-031"]["status"] == "FENCED"
+    assert by_ticket["AGP-032"]["status"] == "FENCED"
     assert by_ticket["AGP-033"]["status"] == "CLOSED"
 
     # Weryfikacja rowniez przez parse_task_file
-    assert parse_task_file(tasks_dir / "AGP-030.md", repo_path=tmp_path)["status"] == "OPEN"
-    assert parse_task_file(tasks_dir / "AGP-031.md", repo_path=tmp_path)["status"] == "OPEN"
-    assert parse_task_file(tasks_dir / "AGP-032.md", repo_path=tmp_path)["status"] == "OPEN"
+    assert parse_task_file(tasks_dir / "AGP-030.md", repo_path=tmp_path)["status"] == "FENCED"
+    assert parse_task_file(tasks_dir / "AGP-031.md", repo_path=tmp_path)["status"] == "FENCED"
+    assert parse_task_file(tasks_dir / "AGP-032.md", repo_path=tmp_path)["status"] == "FENCED"
     assert parse_task_file(tasks_dir / "AGP-033.md", repo_path=tmp_path)["status"] == "CLOSED"
 
 
@@ -474,7 +478,7 @@ def test_backlog_only_tasks_included_in_scanner(tmp_path: Path):
     assert by_ticket["AGP-041"]["status"] == "IN_PROGRESS"
 
     assert "AGP-042" in by_ticket
-    assert by_ticket["AGP-042"]["status"] == "OPEN"
+    assert by_ticket["AGP-042"]["status"] == "NEED_FENCE"
     assert by_ticket["AGP-042"]["allowed_paths"] == []
 
 
@@ -513,3 +517,78 @@ def test_git_log_all_detects_commits_on_feature_branch(tmp_path: Path):
     # parse_task_file z repo_path rowniez musi widziec IN_PROGRESS
     parsed = parse_task_file(tasks_dir / "AGP-055.md", repo_path=tmp_path)
     assert parsed["status"] == "IN_PROGRESS"
+
+
+def test_launch_agent_cli_creates_branch_and_command(tmp_path: Path, monkeypatch):
+    """Weryfikuje tworzenie gałęzi feat/<TICKET>-<slug> oraz komendy terminala CLI dla dedykowanego agenta."""
+    from src.task_manager import launch_agent_cli
+
+    _init_git_repo(tmp_path)
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+    task_file = tasks_dir / "AGP-060.md"
+    task_file.write_text(
+        "# AGP-060 — Implementacja nowego komponentu UI\n\n"
+        "> **Rola:** `ui-developer`\n\n"
+        "## Cel\nCel\n\n"
+        "## Dozwolone ścieżki\n- `web/component.js`\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "docs(tasks): dodanie AGP-060\n\nRefs: AGP-060"], cwd=str(tmp_path), check=True)
+
+    # 1. Przebieg na czystym repozytorium z dry_run=False i mock Popen
+    popen_called = []
+    orig_popen = subprocess.Popen
+
+    def mock_popen(cmd, *args, **kwargs):
+        if isinstance(cmd, list) and cmd and cmd[0] != "git":
+            popen_called.append((cmd, kwargs.get("cwd")))
+
+            class MockProc:
+                pid = 1234
+
+            return MockProc()
+        return orig_popen(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", mock_popen)
+
+    res = launch_agent_cli(tmp_path, "AGP-060")
+    assert res["status"] == "ok"
+    assert res["ticket"] == "AGP-060"
+    assert res["role"] == "ui-developer"
+    assert res["branch"] == "feat/AGP-060-implementacja-nowego-komponentu-ui"
+    assert len(popen_called) == 1
+    assert popen_called[0][1] == str(tmp_path)
+    cmd = popen_called[0][0]
+    assert any("ui-developer" in arg for arg in cmd)
+
+    # Weryfikacja, że gałąź została utworzona i zacheckoutowana w Git
+    res_branch = subprocess.run(
+        ["git", "-C", str(tmp_path), "rev-parse", "--abbrev-ref", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert res_branch.stdout.strip() == "feat/AGP-060-implementacja-nowego-komponentu-ui"
+
+    # 2. Ponowne uruchomienie re-używa istniejącą gałąź
+    res2 = launch_agent_cli(tmp_path, "AGP-060", dry_run=True)
+    assert res2["status"] == "ok"
+    assert res2["branch"] == "feat/AGP-060-implementacja-nowego-komponentu-ui"
+
+
+def test_launch_agent_cli_dirty_tree_fails(tmp_path: Path):
+    """Weryfikuje, że launch_agent_cli blokuje start przy brudnym drzewie roboczym."""
+    from src.task_manager import launch_agent_cli
+
+    _init_git_repo(tmp_path)
+
+    # Tworzymy brudny plik w drzewie roboczym
+    (tmp_path / "dirty.txt").write_text("niezacommitowane zmiany", encoding="utf-8")
+
+    with pytest.raises(RuntimeError) as exc_info:
+        launch_agent_cli(tmp_path, "AGP-061")
+
+    assert "nie jest czyste" in str(exc_info.value)

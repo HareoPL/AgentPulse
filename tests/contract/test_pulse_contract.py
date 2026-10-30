@@ -186,12 +186,13 @@ def test_deviations_reference_valid_tickets_and_fields(contract):
 
 
 def test_task_endpoints_parity(contract):
-    """Weryfikuje parzystość endpointów /signoff i /launch-planner (AGP-007) w kontrakcie, serwerze i UI."""
+    """Weryfikuje parzystość endpointów /signoff, /launch-planner i /launch-agent w kontrakcie, serwerze i UI."""
     endpoints = contract.get("additional_endpoints", [])
     paths = {e["path"]: e for e in endpoints}
 
     signoff_key = "/api/tasks/{repo_id}/{ticket}/signoff"
     planner_key = "/api/tasks/{repo_id}/launch-planner"
+    agent_key = "/api/tasks/{repo_id}/{ticket}/launch-agent"
 
     assert signoff_key in paths, f"Brak definicji endpointu {signoff_key} w kontrakcie"
     assert paths[signoff_key]["method"] == "POST"
@@ -199,13 +200,17 @@ def test_task_endpoints_parity(contract):
     assert planner_key in paths, f"Brak definicji endpointu {planner_key} w kontrakcie"
     assert paths[planner_key]["method"] == "POST"
 
+    assert agent_key in paths, f"Brak definicji endpointu {agent_key} w kontrakcie"
+    assert paths[agent_key]["method"] == "POST"
+
     # Weryfikacja kodu producenta (src/server.py)
     server_source = PRODUCER_PATH.read_text(encoding="utf-8")
     assert "signoff" in server_source, "Serwer nie zawiera obsługi signoff"
     assert "launch-planner" in server_source, "Serwer nie zawiera obsługi launch-planner"
+    assert "launch-agent" in server_source, "Serwer nie zawiera obsługi launch-agent"
 
     # Weryfikacja kodu konsumenta (web/app.js)
     app_source = CONSUMER_PATH.read_text(encoding="utf-8")
     assert "signoff" in app_source, "Frontend nie zawiera odwołania do signoff"
     assert "launch-planner" in app_source, "Frontend nie zawiera odwołania do launch-planner"
-
+    assert "launch-agent" in app_source, "Frontend nie zawiera odwołania do launch-agent"

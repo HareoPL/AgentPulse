@@ -84,12 +84,13 @@ def test_server(tmp_path: Path):
     plans_dir.mkdir(parents=True, exist_ok=True)
     (plans_dir / "backlog.md").write_text("# Backlog\n| Ticket | Temat | Zakres | Kryterium |\n|---|---|---|---|\n| `AGP-001` | Inicjalizacja | start | Kryterium |\n", encoding="utf-8")
 
-    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
-    subprocess.run(["git", "commit", "-m", "chore: init"], cwd=str(tmp_path), check=True)
-
     web_dir = tmp_path / "web"
     web_dir.mkdir(parents=True, exist_ok=True)
     (web_dir / "index.html").write_text("<h1>AgentPulse Test</h1>", encoding="utf-8")
+    (tmp_path / ".gitignore").write_text("*.db*\n", encoding="utf-8")
+
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: init"], cwd=str(tmp_path), check=True)
 
     server = create_server(
         host="127.0.0.1",
@@ -421,3 +422,113 @@ def test_agp008_ui_ux_signoff_refactor():
     assert "async function launchPlannerFromHeader" in app_js
     assert "data.commit_sha" in app_js
     assert "closeTaskModal()" in app_js
+
+
+def test_server_launch_agent_endpoint(test_server, monkeypatch):
+    """Weryfikuje endpoint POST /api/tasks/{repo_id}/{ticket}/launch-agent."""
+    orig_popen = subprocess.Popen
+    popen_called = []
+
+    def mock_popen(cmd, *args, **kwargs):
+        if isinstance(cmd, list) and cmd and cmd[0] != "git":
+            popen_called.append((cmd, kwargs.get("cwd")))
+
+            class MockProc:
+                pid = 4321
+
+            return MockProc()
+        return orig_popen(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", mock_popen)
+
+    url = f"{test_server['url']}/api/tasks/AgentPulse/AGP-001/launch-agent"
+    payload = {"role": "ui-developer"}
+    data_bytes = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data_bytes,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    with urllib.request.urlopen(req) as resp:
+        assert resp.status == 200
+        result = json.loads(resp.read().decode("utf-8"))
+
+    assert result["status"] == "ok"
+    assert result["ticket"] == "AGP-001"
+    assert result["role"] == "ui-developer"
+    assert "feat/AGP-001-" in result["branch"]
+
+
+def test_server_launch_agent_dirty_tree(test_server):
+    """Weryfikuje, że endpoint POST launch-agent zwraca błąd HTTP 400 przy brudnym repozytorium."""
+    dirty_file = test_server["repo_path"] / "dirty_uncommitted.txt"
+    dirty_file.write_text("niezacommitowane zmiany", encoding="utf-8")
+
+    try:
+        url = f"{test_server['url']}/api/tasks/AgentPulse/AGP-001/launch-agent"
+        req = urllib.request.Request(
+            url,
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            urllib.request.urlopen(req)
+
+        assert exc_info.value.code == 400
+        err_body = json.loads(exc_info.value.read().decode("utf-8"))
+        assert err_body["status"] == "error"
+        assert "nie jest czyste" in err_body["message"]
+    finally:
+        if dirty_file.exists():
+            dirty_file.unlink()
+
+
+def test_server_launch_agent_404(test_server):
+    """Weryfikuje, że POST launch-agent dla nieistniejącego repozytorium zwraca 404."""
+    url = f"{test_server['url']}/api/tasks/nonexistent_repo/AGP-001/launch-agent"
+    req = urllib.request.Request(
+        url,
+        data=b"{}",
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(req)
+
+    assert exc_info.value.code == 404
+
+
+def test_agp009_ui_ux_launch_agent_and_4_states():
+    """Weryfikuje wytyczne zadania AGP-009 w plikach web/ (rola, 4 stany cyklu życia, launchery)."""
+    root = Path(__file__).resolve().parents[1]
+    index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
+    styles_css = (root / "web" / "styles.css").read_text(encoding="utf-8")
+    app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
+
+    # 1. Kolumna roli w tabeli oraz pole w modalu
+    assert "<th>Rola agenta</th>" in index_html
+    assert 'id="modal-task-role"' in index_html
+    assert 'id="btn-modal-launch-agent"' in index_html
+    assert 'id="btn-modal-launch-planner"' in index_html
+
+    # 2. Style CSS dla 4 stanów i roli
+    assert ".pill-role" in styles_css
+    assert ".pill-fenced" in styles_css
+    assert ".pill-need-fence" in styles_css
+    assert ".btn-action-launch" in styles_css
+    assert ".btn-action-plan" in styles_css
+
+    # 3. Logika JS w app.js dla akcji i 4 stanów
+    assert "async function launchAgentForTask" in app_js
+    assert "async function launchPlannerForTask" in app_js
+    assert "function launchAgentFromModal" in app_js
+    assert "function launchPlannerFromModal" in app_js
+    assert "🛡️ ZAPŁOTOWANE" in app_js
+    assert "⏳ DO ZAPLANOWANIA" in app_js
+    assert "🟡 DO ODBIORU" in app_js
+    assert "✓ ZAMKNIĘTE" in app_js

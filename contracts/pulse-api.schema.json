@@ -185,7 +185,10 @@
                     "title": { "type": "string", "minLength": 1 },
                     "status": {
                       "type": "string",
-                      "enum": ["OPEN", "IN_PROGRESS", "CLOSED"]
+                      "enum": ["NEED_FENCE", "FENCED", "IN_PROGRESS", "CLOSED", "OPEN"]
+                    },
+                    "role": {
+                      "type": "string"
                     },
                     "allowed_paths": {
                       "type": "array",

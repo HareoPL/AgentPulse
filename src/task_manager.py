@@ -20,9 +20,25 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from src.scanner import extract_task_role, has_implementation_commits
+
 logger = logging.getLogger("agentpulse.task_manager")
 
 DEFAULT_SECOND_BRAIN_DIR = Path(r"C:\.Code\0_AI_Workspace\secound-brain")
+
+
+def slugify(text: str, max_words: int = 4, max_len: int = 35) -> str:
+    """Konwertuje tekst tytułu zadania na bezpieczny slug gałęzi Git."""
+    tr = str.maketrans("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ", "acelnoszzACELNOSZZ")
+    s = text.translate(tr).lower()
+    s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")
+    if not s:
+        return "work"
+    words = [w for w in s.split("-") if w]
+    slug = "-".join(words[:max_words])
+    if len(slug) > max_len:
+        slug = slug[:max_len].rstrip("-")
+    return slug or "work"
 
 
 def format_odbiór_section(
@@ -118,30 +134,25 @@ def parse_task_file(task_path: Path, repo_path: Path | None = None) -> dict[str,
             if re.search(rf"\|\s*`?{re.escape(ticket)}`?\s*\|[^\n]*\*\*ZAMKNIĘT", backlog_text, re.IGNORECASE):
                 is_closed_in_backlog = True
 
+    # Ekstrakcja roli agenta
+    role = extract_task_role(text, allowed_paths)
+
     is_closed = is_closed_in_backlog or is_closed_by_receipt
 
     if is_closed:
         status = "CLOSED"
     else:
-        has_commits = False
+        has_impl_commits = False
         if target_repo and target_repo.is_dir():
-            try:
-                res = subprocess.run(
-                    ["git", "-C", str(target_repo), "log", "--all", "-n", "200", f"--grep=Refs: {ticket}", "--oneline"],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                has_commits = bool(res.returncode == 0 and res.stdout.strip())
-            except Exception:
-                pass
+            has_impl_commits = has_implementation_commits(target_repo, ticket)
 
-        status = "IN_PROGRESS" if has_commits else "OPEN"
+        status = "IN_PROGRESS" if has_impl_commits else "FENCED"
 
     return {
         "ticket": ticket,
         "title": title,
         "status": status,
+        "role": role,
         "allowed_paths": allowed_paths,
         "receipt": receipt,
         "content": text,
@@ -509,4 +520,164 @@ def launch_planner_cli(
         "status": "ok",
         "command": cmd,
         "message": f"Uruchomiono terminal Planera Second Brain dla {ticket or 'nowego zadania'}.",
+    }
+
+
+def launch_agent_cli(
+    repo_path: Path | str,
+    ticket: str,
+    role: str = "",
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Weryfikuje czystość repozytorium, tworzy gałąź roboczą feat/<TICKET>-<slug> od main i uruchamia terminal agenta."""
+    repo = Path(repo_path).resolve()
+    if not repo.is_dir():
+        raise FileNotFoundError(f"Katalog repozytorium nie istnieje: {repo}")
+
+    # 1. Wyszukanie pliku zadania lub wiersza w backlogu
+    tasks_dir = repo / "docs" / "tasks"
+    task_file = tasks_dir / f"{ticket}.md"
+    title = ticket
+    allowed_paths: list[str] = []
+    task_role = role
+
+    if task_file.is_file():
+        text = task_file.read_text(encoding="utf-8")
+        task_data = parse_task_file(task_file, repo_path=repo)
+        title = task_data.get("title", ticket)
+        allowed_paths = task_data.get("allowed_paths", [])
+        if not task_role:
+            task_role = task_data.get("role") or extract_task_role(text, allowed_paths)
+    else:
+        candidates = list(tasks_dir.glob(f"*{ticket}*.md")) if tasks_dir.is_dir() else []
+        if candidates:
+            task_file = candidates[0]
+            text = task_file.read_text(encoding="utf-8")
+            task_data = parse_task_file(task_file, repo_path=repo)
+            title = task_data.get("title", ticket)
+            allowed_paths = task_data.get("allowed_paths", [])
+            if not task_role:
+                task_role = task_data.get("role") or extract_task_role(text, allowed_paths)
+        else:
+            # Sprawdzenie backlog.md
+            backlog_path = repo / "docs" / "plans" / "backlog.md"
+            if backlog_path.is_file():
+                backlog_text = backlog_path.read_text(encoding="utf-8")
+                for line in backlog_text.splitlines():
+                    if "|" in line and re.search(rf"\|\s*`?{re.escape(ticket)}`?\s*\|", line):
+                        parts = [p.strip() for p in line.split("|") if p.strip()]
+                        if len(parts) > 1:
+                            title = parts[1].strip("`* ")
+                        break
+            if not task_role:
+                task_role = "architect-planner"
+
+    if not task_role:
+        task_role = "ui-developer"
+
+    # 2. Weryfikacja czystości drzewa roboczego Git
+    res_status = subprocess.run(
+        ["git", "-C", str(repo), "status", "--porcelain"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res_status.returncode != 0:
+        raise RuntimeError(f"Błąd 'git status': {res_status.stderr.strip()}")
+    if res_status.stdout.strip():
+        raise RuntimeError(
+            f"Drzewo robocze repozytorium '{repo.name}' nie jest czyste (uncommitted changes). "
+            "Zacommituj lub wycofaj zmiany przed uruchomieniem agenta."
+        )
+
+    # 3. Sprawdzenie i przygotowanie gałęzi zadaniowej (feat/<TICKET>-<slug>)
+    res_branches = subprocess.run(
+        ["git", "-C", str(repo), "branch", "--list"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    existing_branches = [
+        line.strip().lstrip("* ").strip()
+        for line in res_branches.stdout.splitlines()
+        if line.strip()
+    ]
+
+    target_branch = None
+    for b in existing_branches:
+        if re.search(rf"\b{re.escape(ticket)}\b", b, re.IGNORECASE) or ticket.lower() in b.lower():
+            target_branch = b
+            break
+
+    if not target_branch:
+        slug = slugify(title)
+        target_branch = f"feat/{ticket}-{slug}"
+
+    # 4. Przełączenie / utworzenie gałęzi
+    res_curr = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    current_branch = res_curr.stdout.strip() if res_curr.returncode == 0 else ""
+
+    if current_branch != target_branch:
+        if not dry_run:
+            if target_branch in existing_branches:
+                res_co = subprocess.run(
+                    ["git", "-C", str(repo), "checkout", target_branch],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if res_co.returncode != 0:
+                    raise RuntimeError(f"Błąd 'git checkout {target_branch}': {res_co.stderr.strip()}")
+            else:
+                base_branch = "main" if "main" in existing_branches else ""
+                cmd_co = ["git", "-C", str(repo), "checkout", "-b", target_branch]
+                if base_branch:
+                    cmd_co.append(base_branch)
+                res_co = subprocess.run(cmd_co, capture_output=True, text=True, check=False)
+                if res_co.returncode != 0:
+                    raise RuntimeError(f"Błąd tworzenia gałęzi {target_branch}: {res_co.stderr.strip()}")
+
+    # 5. Przygotowanie polecenia terminala z promptem dedykowanego agenta
+    cli_tool = "agy" if shutil.which("agy") else ("claude" if shutil.which("claude") else "agy")
+    prompt_text = (
+        f"Przełącz się na gałąź {target_branch} i zrealizuj zadanie zdefiniowane w płocie docs/tasks/{ticket}.md "
+        f"zgodnie ze Standardem 1.8.5 jako {task_role}."
+    )
+
+    wt_path = shutil.which("wt.exe") or shutil.which("wt")
+    if wt_path:
+        cmd = [wt_path, "-d", str(repo), cli_tool, prompt_text]
+    else:
+        ps_path = shutil.which("powershell.exe") or "powershell"
+        ps_command = f"cd '{repo}'; {cli_tool} '{prompt_text}'"
+        cmd = [ps_path, "-NoExit", "-Command", ps_command]
+
+    if not dry_run:
+        try:
+            subprocess.Popen(cmd, cwd=str(repo))
+        except Exception as e:
+            logger.warning("Nie udało się uruchomić procesu terminala: %s", e)
+            return {
+                "status": "warning",
+                "ticket": ticket,
+                "repo": repo.name,
+                "branch": target_branch,
+                "role": task_role,
+                "command": cmd,
+                "message": f"Przełączono na gałąź {target_branch}, lecz nie udało się otworzyć terminala: {e}",
+            }
+
+    return {
+        "status": "ok",
+        "ticket": ticket,
+        "repo": repo.name,
+        "branch": target_branch,
+        "role": task_role,
+        "command": cmd,
+        "message": f"Uruchomiono terminal Agenta Wykonawczego ({task_role}) dla zadania {ticket} na gałęzi {target_branch}.",
     }

@@ -69,7 +69,8 @@ def test_scan_tasks_parsing(tmp_path: Path):
     by_ticket = {t["ticket"]: t for t in tasks}
     assert "AGP-010" in by_ticket
     assert by_ticket["AGP-010"]["title"] == "Testowe zadanie otwarte"
-    assert by_ticket["AGP-010"]["status"] == "OPEN"
+    assert by_ticket["AGP-010"]["status"] == "FENCED"
+    assert by_ticket["AGP-010"]["role"] == "fw-core-developer"
     assert by_ticket["AGP-010"]["allowed_paths"] == ["src/module\\.py", "tests/test_module\\.py"]
 
     assert "AGP-011" in by_ticket
@@ -237,3 +238,97 @@ def test_scan_multiple_repositories(tmp_path: Path):
     payload = build_pulse_payload(conn)
     assert len(payload["repositories"]) == 2
 
+
+def test_extract_task_role():
+    """Weryfikuje ekstrakcję roli agenta z nagłówka płotu oraz bezpieczny fallback po ścieżkach."""
+    from src.scanner import extract_task_role
+
+    # 1. Jawna rola w nagłówku z backtickami
+    text1 = "# AGP-009 — Zadanie\n\n> **Rola:** `ui-developer`\n\n## Cel\nCel\n"
+    assert extract_task_role(text1, ["src/main.py"]) == "ui-developer"
+
+    # 2. Jawna rola bez backticków
+    text2 = "# AGP-003 — Zadanie\n\n> **Rola:** fw-core-developer\n\n## Cel\nCel\n"
+    assert extract_task_role(text2, ["web/app.js"]) == "fw-core-developer"
+
+    # 3. Szablon z komentarzem HTML -> fallback na allowed_paths
+    text3 = "# AGP-005 — Zadanie\n\n> **Rola:** <!-- WYPEŁNIJ -->\n\n## Cel\nCel\n"
+    assert extract_task_role(text3, ["web/index.html", "web/app.js"]) == "ui-developer"
+    assert extract_task_role(text3, ["bsp/stm32.c"]) == "fw-bsp-developer"
+    assert extract_task_role(text3, ["hw/schematic.kicad_sch"]) == "hw-kicad-engineer"
+    assert extract_task_role(text3, ["tests/external/test_hil.py"]) == "qa-hil-engineer"
+    assert extract_task_role(text3, ["contracts/api.json", "docs/plans/backlog.md"]) == "architect-planner"
+    assert extract_task_role(text3, ["src/core.py"]) == "fw-core-developer"
+
+    # 4. Brak linii roli
+    text4 = "# AGP-001 — Inicjalizacja\n\n## Cel\nCel\n"
+    assert extract_task_role(text4, ["contracts/pulse-api.json"]) == "architect-planner"
+
+
+def test_scan_tasks_4_lifecycle_states_and_fence_only_commits(tmp_path: Path):
+    """Weryfikuje 4 stany cyklu życia zadań oraz ignorowanie commitów dotykających wyłącznie płotu/backlogu."""
+    subprocess.run(["git", "init", "-b", "main"], cwd=str(tmp_path), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test User"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(tmp_path), check=True)
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    plans_dir = tmp_path / "docs" / "plans"
+    tasks_dir.mkdir(parents=True)
+    plans_dir.mkdir(parents=True)
+
+    # Zadanie 1: Tylko w backlog.md bez pliku w docs/tasks/ -> NEED_FENCE
+    # Zadanie 2: Posiada plik docs/tasks/AGP-071.md, lecz commity dotykają wyłącznie płotu i backlogu -> FENCED
+    # Zadanie 3: Posiada plik docs/tasks/AGP-072.md oraz commit modyfikujący plik kodu src/ -> IN_PROGRESS
+    # Zadanie 4: Posiada plik docs/tasks/AGP-073.md i jest zamknięte w backlogu -> CLOSED
+
+    (plans_dir / "backlog.md").write_text(
+        "# Backlog\n"
+        "| Ticket | Temat | Zakres | Kryterium |\n"
+        "|---|---|---|---|\n"
+        "| `AGP-070` | Bez płotu | core/ | Oczekuje na zaplanowanie |\n"
+        "| `AGP-071` | Zapłotowane bez kodu | web/ | Wdrożenie |\n"
+        "| `AGP-072` | W trakcie realizacji | src/ | Implementacja kodu |\n"
+        "| `AGP-073` | Odebrane | docs/ | **ZAMKNIĘTY 2026-10-30** (commit 9999999) |\n",
+        encoding="utf-8",
+    )
+
+    (tasks_dir / "AGP-071.md").write_text(
+        "# AGP-071 — Zadanie zapłotowane\n\n> **Rola:** `ui-developer`\n\n## Cel\nCel\n\n## Dozwolone ścieżki\n- `web/app\\.js`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+    (tasks_dir / "AGP-072.md").write_text(
+        "# AGP-072 — Zadanie w toku\n\n> **Rola:** `fw-core-developer`\n\n## Cel\nCel\n\n## Dozwolone ścieżki\n- `src/core\\.py`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+    (tasks_dir / "AGP-073.md").write_text(
+        "# AGP-073 — Zadanie zamknięte\n\n> **Rola:** `architect-planner`\n\n## Cel\nCel\n\n## Dozwolone ścieżki\n- `docs/`\n\n## Odbiór\n- zmieniono: gotowe\n- zmierzono: sukces testów\n",
+        encoding="utf-8",
+    )
+
+    # Commit 1: Dodanie początkowe struktury i płotów (tylko docs/tasks i docs/plans) ze stopką Refs: AGP-071
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "docs(tasks): definicja plotu AGP-071\n\nRefs: AGP-071"], cwd=str(tmp_path), check=True)
+
+    # Commit 2: Implementacja kodu produkcyjnego dla AGP-072 (plik poza płotem: src/core.py)
+    src_dir = tmp_path / "src"
+    src_dir.mkdir(parents=True)
+    (src_dir / "core.py").write_text("print('hello')", encoding="utf-8")
+    subprocess.run(["git", "add", "src/core.py"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "feat(core): kod dla AGP-072\n\nRefs: AGP-072"], cwd=str(tmp_path), check=True)
+
+    tasks = scan_tasks(tmp_path)
+    by_ticket = {t["ticket"]: t for t in tasks}
+
+    assert by_ticket["AGP-070"]["status"] == "NEED_FENCE"
+    assert by_ticket["AGP-070"]["role"] == "architect-planner"
+
+    # AGP-071 posiada commit ze stopką Refs: AGP-071, ale commit modyfikował TYLKO docs/tasks/ i docs/plans/ -> pozostaje FENCED!
+    assert by_ticket["AGP-071"]["status"] == "FENCED"
+    assert by_ticket["AGP-071"]["role"] == "ui-developer"
+
+    # AGP-072 modyfikował src/core.py -> wchodzi w IN_PROGRESS
+    assert by_ticket["AGP-072"]["status"] == "IN_PROGRESS"
+    assert by_ticket["AGP-072"]["role"] == "fw-core-developer"
+
+    assert by_ticket["AGP-073"]["status"] == "CLOSED"
+    assert by_ticket["AGP-073"]["role"] == "architect-planner"

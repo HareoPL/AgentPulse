@@ -119,6 +119,129 @@ def scan_trailers(repo_path: Path, max_commits: int = 50) -> dict[str, int]:
     }
 
 
+def is_fence_or_backlog_path(file_path: str) -> bool:
+    """Sprawdza, czy ścieżka dotyczy wyłącznie pliku płotu zadania lub backlogu."""
+    norm = file_path.replace("\\", "/").strip().lstrip("./")
+    return norm.startswith("docs/tasks/") or norm.startswith("docs/plans/")
+
+
+def extract_task_role(text: str, allowed_paths: list[str] | None = None) -> str:
+    """Ekstrahuje rolę dedykowanego agenta z linii '> **Rola:** <rola>' lub dedukuje fallback."""
+    m = re.search(r">\s*\*\*Rola:\*\*\s*`?([A-Za-z0-9_-]+)`?", text)
+    if m:
+        role = m.group(1).strip("`* ")
+        if role and not role.startswith("<!--"):
+            return role
+
+    paths = allowed_paths or []
+    for p in paths:
+        p_lower = p.lower()
+        if any(k in p_lower for k in ("web/", "index.html", "app.js", "styles.css", "frontend", "ui/")):
+            return "ui-developer"
+        if any(k in p_lower for k in ("bsp/", "driver", "drivers/")):
+            return "fw-bsp-developer"
+        if any(k in p_lower for k in ("hw/", "kicad", "pcb", "hardware")):
+            return "hw-kicad-engineer"
+        if any(k in p_lower for k in ("hil", "test_hil", "external/")):
+            return "qa-hil-engineer"
+        if any(k in p_lower for k in ("contracts/", "contracts", "docs/plans")):
+            return "architect-planner"
+
+    for p in paths:
+        p_lower = p.lower()
+        if any(k in p_lower for k in ("src/", "core/", "lib/", "app/")):
+            return "fw-core-developer"
+
+    return "ui-developer"
+
+
+def scan_implementation_tickets(repo_path: Path, max_commits: int = 200) -> set[str]:
+    """Ekstrahuje identyfikatory ticketów ze stopek Refs:, które posiadają commity ze zmianami poza płotami/backlogiem."""
+    tickets: set[str] = set()
+    try:
+        res = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo_path),
+                "log",
+                "--all",
+                f"-n{max_commits}",
+                "--name-only",
+                "--pretty=format:%x1e%H%x00%B%x00",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout:
+            entries = res.stdout.split("\x1e")
+            for entry in entries:
+                entry = entry.strip()
+                if not entry:
+                    continue
+                parts = entry.split("\x00")
+                if len(parts) < 3:
+                    continue
+                _sha, body, files_raw = parts[0], parts[1], parts[2]
+                commit_tickets = [
+                    m.group(1).strip()
+                    for m in re.finditer(r"Refs:\s*([A-Za-z0-9_-]+)", body, re.IGNORECASE)
+                ]
+                if not commit_tickets:
+                    continue
+                changed_files = [f.strip() for f in files_raw.splitlines() if f.strip()]
+                # Sprawdzenie czy commit zawiera pliki produkcyjne/testowe poza płotem i backlogiem
+                if any(not is_fence_or_backlog_path(f) for f in changed_files):
+                    tickets.update(commit_tickets)
+    except Exception:
+        pass
+    return tickets
+
+
+def has_implementation_commits(repo_path: Path, ticket: str, max_commits: int = 200) -> bool:
+    """Sprawdza, czy w historii Git istnieją commity dla ticketu modyfikujące pliki poza płotem i backlogiem."""
+    try:
+        res = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo_path),
+                "log",
+                "--all",
+                f"-n{max_commits}",
+                f"--grep=Refs:.*{ticket}",
+                "-E",
+                "--name-only",
+                "--pretty=format:%x1e%H%x00%B%x00",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout:
+            entries = res.stdout.split("\x1e")
+            for entry in entries:
+                entry = entry.strip()
+                if not entry:
+                    continue
+                parts = entry.split("\x00")
+                if len(parts) < 3:
+                    continue
+                _sha, body, files_raw = parts[0], parts[1], parts[2]
+                if re.search(rf"Refs:\s*{re.escape(ticket)}\b", body, re.IGNORECASE):
+                    changed_files = [f.strip() for f in files_raw.splitlines() if f.strip()]
+                    if any(not is_fence_or_backlog_path(f) for f in changed_files):
+                        return True
+        return False
+    except Exception:
+        return False
+
+
 def scan_committed_tickets(repo_path: Path, max_commits: int = 200) -> set[str]:
     """Ekstrahuje unikalne identyfikatory ticketów ze stopek Refs: w historii Git ze wszystkich gałęzi."""
     tickets: set[str] = set()
@@ -210,7 +333,7 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
     backlog_text = backlog_path.read_text(encoding="utf-8") if backlog_path.is_file() else ""
     backlog_tasks = parse_backlog_tasks(backlog_text) if backlog_text else {}
 
-    committed_tickets = scan_committed_tickets(repo_path, max_commits=200)
+    implementation_tickets = scan_implementation_tickets(repo_path, max_commits=200)
 
     tasks_dir = repo_path / "docs" / "tasks"
     tasks_files = sorted(tasks_dir.glob("*.md")) if tasks_dir.is_dir() else []
@@ -280,13 +403,14 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
                 if len(zmieniono_val) >= 5 and len(zmierzono_val) >= 5:
                     is_closed = True
 
-        # 2. Ustalenie statusu (CLOSED, IN_PROGRESS, OPEN)
+        # 2. Ustalenie statusu (CLOSED, IN_PROGRESS, FENCED) oraz roli agenta
+        role = extract_task_role(text, allowed_paths)
         if is_closed:
             status = "CLOSED"
-        elif ticket in committed_tickets or has_ticket_commits(repo_path, ticket):
+        elif ticket in implementation_tickets or has_implementation_commits(repo_path, ticket):
             status = "IN_PROGRESS"
         else:
-            status = "OPEN"
+            status = "FENCED"
 
         seen_tickets.add(ticket)
         tasks.append(
@@ -294,6 +418,7 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
                 "ticket": ticket,
                 "title": title,
                 "status": status,
+                "role": role,
                 "allowed_paths": allowed_paths,
             }
         )
@@ -306,16 +431,17 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
 
         if b_info["is_closed"]:
             status = "CLOSED"
-        elif b_ticket in committed_tickets or has_ticket_commits(repo_path, b_ticket):
+        elif b_ticket in implementation_tickets or has_implementation_commits(repo_path, b_ticket):
             status = "IN_PROGRESS"
         else:
-            status = "OPEN"
+            status = "NEED_FENCE"
 
         tasks.append(
             {
                 "ticket": b_ticket,
                 "title": b_info["title"],
                 "status": status,
+                "role": "architect-planner",
                 "allowed_paths": [],
             }
         )
@@ -458,4 +584,3 @@ def scan_multiple_repositories(
         except Exception:
             continue
     return results
-

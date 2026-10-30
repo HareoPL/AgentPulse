@@ -45,10 +45,13 @@ from src.__version__ import __version__
 from src.db import build_pulse_payload, init_schema, open_db
 from src.scanner import (
     discover_repositories,
+    extract_task_role,
+    has_implementation_commits,
     scan_and_save,
     scan_multiple_repositories,
 )
 from src.task_manager import (
+    launch_agent_cli,
     launch_planner_cli,
     parse_task_file,
     signoff_task,
@@ -219,6 +222,14 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             self._handle_launch_planner(repo_id)
             return
 
+        # 3. Launcher Agenta: POST /api/tasks/{repo_id}/{ticket}/launch-agent
+        m_agent = re.match(r"^/api/tasks/([^/]+)/([^/]+)/launch-agent/?$", parsed_path)
+        if m_agent:
+            repo_id = m_agent.group(1)
+            ticket = m_agent.group(2)
+            self._handle_launch_agent(repo_id, ticket)
+            return
+
         self._send_json(404, {"status": "error", "message": f"Nieznany endpoint POST: {parsed_path}"})
 
     def do_OPTIONS(self) -> None:
@@ -314,23 +325,15 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                             parts = [p.strip() for p in line.split("|") if p.strip()]
                             title = parts[1].strip("`* ") if len(parts) > 1 else ticket
                             is_closed = bool(re.search(r"\*\*ZAMKNIĘT", line, re.IGNORECASE))
-                            has_commits = False
+                            has_impl_commits = False
                             if not is_closed:
-                                try:
-                                    res = subprocess.run(
-                                        ["git", "-C", str(repo_path), "log", "--all", "-n", "200", f"--grep=Refs: {ticket}", "--oneline"],
-                                        capture_output=True,
-                                        text=True,
-                                        check=False,
-                                    )
-                                    has_commits = bool(res.returncode == 0 and res.stdout.strip())
-                                except Exception:
-                                    pass
-                            status = "CLOSED" if is_closed else ("IN_PROGRESS" if has_commits else "OPEN")
+                                has_impl_commits = has_implementation_commits(repo_path, ticket)
+                            status = "CLOSED" if is_closed else ("IN_PROGRESS" if has_impl_commits else "NEED_FENCE")
                             self._send_json(200, {
                                 "ticket": ticket,
                                 "title": title,
                                 "status": status,
+                                "role": "architect-planner",
                                 "allowed_paths": [],
                                 "receipt": {
                                     "zmieniono": "",
@@ -419,6 +422,26 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             logger.exception("Błąd uruchamiania Planera CLI: %s", e)
             self._send_json(500, {"status": "error", "message": str(e)})
 
+    def _handle_launch_agent(self, repo_id: str, ticket: str) -> None:
+        """Obsługuje POST /api/tasks/{repo_id}/{ticket}/launch-agent."""
+        repo_path = self._resolve_repo_path(repo_id)
+        if not repo_path:
+            self._send_json(404, {"status": "error", "message": f"Repozytorium '{repo_id}' nie zostało znalezione."})
+            return
+
+        body = self._read_json_body()
+        role = body.get("role", "")
+
+        try:
+            result = launch_agent_cli(repo_path, ticket, role=role)
+            self._send_json(200, result)
+        except RuntimeError as e:
+            logger.warning("Błąd walidacji launch-agent dla %s w %s: %s", ticket, repo_id, e)
+            self._send_json(400, {"status": "error", "message": str(e)})
+        except Exception as e:
+            logger.exception("Błąd uruchamiania Agenta CLI: %s", e)
+            self._send_json(500, {"status": "error", "message": str(e)})
+
     def _handle_pulse(self) -> None:
         """Obsługuje endpoint GET /api/pulse zwracający status, timestamp, summary, repositories."""
         conn = None
@@ -438,6 +461,28 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
 
             # Generowanie danych odpowiedzi: status, timestamp, version, summary, repositories
             payload = build_pulse_payload(conn, version=__version__)
+
+            # Wzbogacenie zadań o rolę agenta oraz aktualizacja 4-etapowych metryk cyklu życia
+            for r in payload.get("repositories", []):
+                repo_dir = Path(r.get("path", ""))
+                for t in r.get("tasks", []):
+                    if "role" not in t:
+                        task_file = repo_dir / "docs" / "tasks" / f"{t['ticket']}.md"
+                        if task_file.is_file():
+                            t["role"] = extract_task_role(
+                                task_file.read_text(encoding="utf-8"), t.get("allowed_paths", [])
+                            )
+                        else:
+                            t["role"] = "architect-planner"
+
+            all_tasks = [t for r in payload.get("repositories", []) for t in r.get("tasks", [])]
+            if "summary" in payload:
+                payload["summary"]["active_fences"] = sum(
+                    1 for t in all_tasks if t.get("status") in ("FENCED", "IN_PROGRESS")
+                )
+                payload["summary"]["open_tasks"] = sum(
+                    1 for t in all_tasks if t.get("status") in ("NEED_FENCE", "FENCED", "IN_PROGRESS", "OPEN")
+                )
 
             body = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
 

@@ -132,7 +132,7 @@ function renderTasksAndContracts(repositories) {
   // Tabela zadań
   if (tasksTbody) {
     if (allTasks.length === 0) {
-      tasksTbody.innerHTML = '<tr><td colspan="5" class="empty-state">Brak zadań w backlogu.</td></tr>';
+      tasksTbody.innerHTML = '<tr><td colspan="6" class="empty-state">Brak zadań w backlogu.</td></tr>';
     } else {
       tasksTbody.innerHTML = allTasks.map(task => {
         let statusBadge = '';
@@ -143,11 +143,18 @@ function renderTasksAndContracts(repositories) {
           actionBtn = `<button class="btn btn-sm btn-inspect" onclick="event.stopPropagation(); openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">👁 Szczegóły</button>`;
         } else if (task.status === 'IN_PROGRESS' || task.status === 'READY_FOR_REVIEW') {
           statusBadge = '<span class="pill pill-review">🟡 DO ODBIORU</span>';
-          actionBtn = `<button class="btn btn-sm btn-action-review" onclick="event.stopPropagation(); openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">✍️ Odbierz</button>`;
+          actionBtn = `<button class="btn btn-sm btn-action-review" onclick="event.stopPropagation(); openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">✍️ Odbierz zadanie</button>`;
+        } else if (task.status === 'FENCED') {
+          statusBadge = '<span class="pill pill-fenced">🛡️ ZAPŁOTOWANE</span>';
+          actionBtn = `<button class="btn btn-sm btn-action-launch" onclick="event.stopPropagation(); launchAgentForTask('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">🚀 Realizuj zadanie</button>`;
         } else {
-          statusBadge = '<span class="pill pill-open">⏳ PLANOWANE</span>';
-          actionBtn = `<button class="btn btn-sm btn-inspect" onclick="event.stopPropagation(); openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">📋 Płot zadania</button>`;
+          statusBadge = '<span class="pill pill-need-fence">⏳ DO ZAPLANOWANIA</span>';
+          actionBtn = `<button class="btn btn-sm btn-action-plan" onclick="event.stopPropagation(); launchPlannerForTask('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">🧠 Zaplanuj płot</button>`;
         }
+
+        const roleBadge = task.role
+          ? `<span class="pill pill-role">🤖 ${escapeHtml(task.role)}</span>`
+          : '<span style="color: var(--text-muted); font-size: 0.75rem;">—</span>';
 
         const paths = (task.allowed_paths || []).slice(0, 3).map(p => `<div><code>${escapeHtml(p)}</code></div>`).join('');
         const morePaths = (task.allowed_paths || []).length > 3
@@ -161,6 +168,7 @@ function renderTasksAndContracts(repositories) {
               ${escapeHtml(task.title)}
               <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 0.5rem;">(${escapeHtml(task.repoName)})</span>
             </td>
+            <td>${roleBadge}</td>
             <td>${statusBadge}</td>
             <td class="paths-list">${paths || '—'}${morePaths}</td>
             <td>${actionBtn}</td>
@@ -213,6 +221,7 @@ async function openTaskModal(repoName, ticket) {
   setText('modal-ticket-badge', task.ticket);
   setText('modal-task-title', task.title);
   setText('modal-repo-name', task.repoName);
+  setText('modal-task-role', task.role || '—');
 
   const statusBadge = document.getElementById('modal-status-badge');
   const updateBadge = (status) => {
@@ -223,9 +232,12 @@ async function openTaskModal(repoName, ticket) {
     } else if (status === 'IN_PROGRESS' || status === 'READY_FOR_REVIEW') {
       statusBadge.className = 'pill pill-review';
       statusBadge.textContent = '🟡 DO ODBIORU';
+    } else if (status === 'FENCED') {
+      statusBadge.className = 'pill pill-fenced';
+      statusBadge.textContent = '🛡️ ZAPŁOTOWANE';
     } else {
-      statusBadge.className = 'pill pill-open';
-      statusBadge.textContent = '⏳ PLANOWANE';
+      statusBadge.className = 'pill pill-need-fence';
+      statusBadge.textContent = '⏳ DO ZAPLANOWANIA';
     }
   };
   updateBadge(task.status);
@@ -259,6 +271,10 @@ async function openTaskModal(repoName, ticket) {
         setVal('signoff-nie-uruchomiono', details.receipt.nie_uruchomiono || '');
         setVal('signoff-co-by-to-obalilo', details.receipt.co_by_to_obaliło || '');
       }
+      if (details.role) {
+        currentTask.role = details.role;
+        setText('modal-task-role', details.role);
+      }
       if (details.status) {
         currentTask.status = details.status;
         updateBadge(details.status);
@@ -276,6 +292,9 @@ function updateModalViewByStatus(status) {
   const isClosed = status === 'CLOSED';
   const submitBtn = document.getElementById('btn-submit-signoff');
   const closedSection = document.getElementById('closed-task-section');
+  const agentActions = document.getElementById('modal-agent-actions');
+  const btnLaunchAgent = document.getElementById('btn-modal-launch-agent');
+  const btnLaunchPlanner = document.getElementById('btn-modal-launch-planner');
 
   const textareas = [
     'signoff-zmieniono',
@@ -301,12 +320,33 @@ function updateModalViewByStatus(status) {
     }
   }
 
+  // Obsługa przycisków launchera agenta / planera w modalu
+  if (agentActions) {
+    if (status === 'FENCED') {
+      agentActions.classList.remove('hidden');
+      if (btnLaunchAgent) btnLaunchAgent.classList.remove('hidden');
+      if (btnLaunchPlanner) btnLaunchPlanner.classList.add('hidden');
+    } else if (status === 'NEED_FENCE' || status === 'OPEN') {
+      agentActions.classList.remove('hidden');
+      if (btnLaunchAgent) btnLaunchAgent.classList.add('hidden');
+      if (btnLaunchPlanner) btnLaunchPlanner.classList.remove('hidden');
+    } else {
+      agentActions.classList.add('hidden');
+    }
+  }
+
   const feedback = document.getElementById('signoff-feedback');
   if (feedback && !isClosed) {
-    feedback.className = 'feedback-msg ' + (status === 'IN_PROGRESS' || status === 'READY_FOR_REVIEW' ? 'alert-warning' : 'alert-info');
-    feedback.textContent = (status === 'IN_PROGRESS' || status === 'READY_FOR_REVIEW')
-      ? '🟡 Zadanie posiada commity w Git — jest gotowe do odbioru technicznego.'
-      : '⏳ Zadanie zaplanowane w backlogu (brak powiązanych commitów w historii Git).';
+    if (status === 'IN_PROGRESS' || status === 'READY_FOR_REVIEW') {
+      feedback.className = 'feedback-msg alert-warning';
+      feedback.textContent = '🟡 Zadanie posiada commity w Git — jest gotowe do odbioru technicznego.';
+    } else if (status === 'FENCED') {
+      feedback.className = 'feedback-msg alert-info';
+      feedback.textContent = `🛡️ Zadanie posiada zdefiniowany płot i rolę (${currentTask?.role || 'agent'}). Użyj przycisku, aby uruchomić realizację w terminalu.`;
+    } else {
+      feedback.className = 'feedback-msg alert-info';
+      feedback.textContent = `⏳ Zadanie wymaga zaplanowania płotu w docs/tasks/${currentTask?.ticket || ''}.md.`;
+    }
   }
 }
 
@@ -435,6 +475,62 @@ async function launchPlannerFromHeader() {
 // Alias kompatybilności wstecznej dla launchPlanner
 async function launchPlanner() {
   return launchPlannerFromHeader();
+}
+
+async function launchAgentForTask(repoName, ticket) {
+  try {
+    const url = `/api/tasks/${encodeURIComponent(repoName)}/${encodeURIComponent(ticket)}/launch-agent`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: jsonStringify({}),
+    });
+
+    const data = await res.json();
+    if (!res.ok || data.status === 'error') {
+      throw new Error(data.message || `HTTP ${res.status}`);
+    }
+
+    alert(data.message || `Uruchomiono terminal agenta dla zadania ${ticket}`);
+    fetchPulse();
+  } catch (err) {
+    console.error('Błąd uruchamiania agenta:', err);
+    alert(`Błąd uruchamiania agenta: ${err.message}`);
+  }
+}
+
+async function launchPlannerForTask(repoName, ticket) {
+  try {
+    const url = `/api/tasks/${encodeURIComponent(repoName)}/launch-planner`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: jsonStringify({ ticket }),
+    });
+
+    const data = await res.json();
+    if (!res.ok || data.status === 'error') {
+      throw new Error(data.message || `HTTP ${res.status}`);
+    }
+
+    alert(data.message || `Uruchomiono terminal planera dla ${ticket}`);
+    fetchPulse();
+  } catch (err) {
+    console.error('Błąd uruchamiania planera dla zadania:', err);
+    alert(`Błąd uruchamiania planera: ${err.message}`);
+  }
+}
+
+function launchAgentFromModal() {
+  if (currentTask) {
+    launchAgentForTask(currentTask.repoName, currentTask.ticket);
+  }
+}
+
+function launchPlannerFromModal() {
+  if (currentTask) {
+    launchPlannerForTask(currentTask.repoName, currentTask.ticket);
+  }
 }
 
 function setText(elementId, text) {
