@@ -7,6 +7,8 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 ## AgentPulse Core 0.2.0 — 2026-11-02
 
 ### Dodano
+- Ochrona szkicu i kopia zapasowa prompta Planera: automatyczny zapis wprowadzanego opisu pomysłu w `localStorage` przeglądarki (`agentpulse_planner_draft`) ze zdarzeniem `input`, zapamiętanie ostatniego prompta (`agentpulse_planner_last_prompt`), przycisk czyszczenia szkicu w modalu (`btn-clear-draft`) oraz deterministyczny zapis oryginalnego opisu i pełnego wygenerowanego promptu na dysku w `docs/plans/.last_planner_prompt.md` przed uruchomieniem procesu CLI. (`AGP-020`)
+- Pre-flight check i health-check procesu Planera w `src/task_manager.py`: weryfikacja obecności narzędzia CLI w `PATH` (`shutil.which`, zwracająca HTTP 400 w API), weryfikacja istnienia katalogu Second Brain oraz natychmiastowe wykrywanie błędu procesu potomnego (`proc.wait(timeout=0.2)`). (`AGP-020`)
 - Wzorzec Hub-and-Spoke w launcherze Planera Second Brain (`launch_planner_cli` i `_handle_launch_planner`): przekazywanie bezwzględnej ścieżki repozytorium docelowego (`target_repo_path`), wstrzykiwanie pełnych ścieżek do Centrali (Second Brain) i Spoke (Repozytorium projektu), narzucenie ustrukturyzowanego wywiadu 3 Warstw z polami wyboru i adnotacją `(Zalecane)`, twarde kryteria wpisów `docs/decisions.md` (ADR) oraz nakaz fizycznego zapisu plików na dysku narzędziami zapisu po zatwierdzeniu. (`AGP-019`)
 - Deterministyczna straż gałęzi Git w `launch_agent_cli`: blokada uruchomienia agenta (`RuntimeError` / HTTP 400 w API) w przypadku braku płotu zadania (stan `NEED_FENCE`) lub gdy zadanie posiada już status `CLOSED`, weryfikacja czystości drzewa roboczego oraz twarde wyprowadzanie nowych gałęzi zadań bezpośrednio z gałęzi bazowej (`detect_base_branch`: `main` lub `master`), zapobiegające dziedziczeniu zmian z niescalonych gałęzi. (`AGP-013`)
 - Pancerny sign-off branch-aware w `signoff_task`: walidacja stanu zadania przed odbiorem (odrzucenie dla `CLOSED`), automatyczne odnalezienie lokalnej gałęzi zadaniowej (`find_task_branch`), weryfikacja czystości aktywnej gałęzi i blokada odbioru (`RuntimeError` / HTTP 409 w API) przy niescommitowanych zmianach, bezpieczne przełączenie na gałąź zadania, commit odbioru na gałęzi zadaniowej oraz scalenie do wykrytej gałęzi bazowej z usunięciem gałęzi zadania (`merge_to_main_if_needed`). (`AGP-013`)
@@ -24,6 +26,9 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 - Weryfikacja commitów implementacyjnych (`is_fence_or_backlog_path` w `src/scanner.py`): rozszerzono ignorowanie commitów dotykających wyłącznie płotów, backlogu, changeloga (`docs/CHANGELOG.md`) i decyzji (`docs/decisions.md`), zapobiegając fałszywemu przejściu zadania w stan `IN_PROGRESS`. (`AGP-012`)
 - Refaktoryzacja UX panelu odbioru: przeniesiono przycisk launchera Planera do nagłówka głównego dashboardu obok wersji aplikacji, powiększono pola formularza odbioru do `rows="4"` (`min-height: 105px`), poszerzono modal do 760px i zaimplementowano automatyczne zamykanie okna po udanym odbiorze potwierdzonym commitem. (`AGP-008`)
 - Podbicie wersji bazowej komponentu do `0.2.0`. (`AGP-007`)
+
+### Naprawiono
+- Sanitizacja cytatów CLI w launcherze Planera: automatyczna konwersja podwójnych cudzysłowów `"` na pojedyncze `'` w generowanym prompcie planisty (`sanitized_prompt = prompt_text.replace('"', "'")`), eliminująca błąd podziału parametrów przez `CommandLineToArgvW` w Windows Terminal skutkujący awarią `Error: unexpected argument "definicja"` w `agy.exe`. (`AGP-020`)
 
 ## AgentPulse Core 0.1.0 — 2026-10-29
 

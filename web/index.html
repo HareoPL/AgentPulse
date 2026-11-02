@@ -226,7 +226,10 @@
               <select id="planner-repo-select" class="form-select" required></select>
             </div>
             <div class="form-group">
-              <label for="planner-feature-desc">Opis pomysłu / nowej funkcjonalności <span class="required">*</span></label>
+              <div class="planner-label-row">
+                <label for="planner-feature-desc">Opis pomysłu / nowej funkcjonalności <span class="required">*</span></label>
+                <button type="button" id="btn-clear-planner-draft" class="btn-clear-draft" onclick="clearPlannerDraft()" title="Wyczyść zapisany szkic">🗑️ Wyczyść szkic</button>
+              </div>
               <textarea id="planner-feature-desc" class="form-control" rows="6" required placeholder="Opisz czego potrzebujesz, jaki problem rozwiązujesz lub jakie nowe zachowanie ma powstać. Planer w Second Brain przeprowadzi z Tobą ustrukturyzowany wywiad 3 Warstw (DLACZEGO -> CO -> JAK) i przygotuje Płot Zadania..."></textarea>
             </div>
             <div class="planner-footer-bar">

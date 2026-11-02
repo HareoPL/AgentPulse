@@ -1084,3 +1084,96 @@ def test_launch_planner_cli_physical_write_instruction_agp019(tmp_path: Path):
     assert "Rejestr w Second Brain:" in prompt
     assert "Refs: AGP-001" in prompt
     assert "synchronizacja zadan AgentPulse w Second Brain" in prompt
+
+
+def test_launch_planner_cli_quote_sanitization_and_no_double_quotes(tmp_path: Path):
+    """Weryfikuje ochronę przed błędem 'unexpected argument definicja' poprzez zamianę podwójnych cudzysłowów na pojedyncze."""
+    from src.task_manager import launch_planner_cli
+
+    res = launch_planner_cli(
+        feature_description='Chciałbym dodać przycisk "Planer" z parametrem "definicja" oraz akcją "zapisz"',
+        ai_tool="agy",
+        repo_name="AgentPulse",
+        repo_key="AGP",
+        second_brain_dir=tmp_path,
+        target_repo_path=tmp_path / "agentpulse",
+        dry_run=True,
+    )
+    assert res["status"] == "ok"
+    prompt = res["prompt"]
+
+    # Prompt nie może zawierać ŻADNEGO podwójnego cudzysłowu (który rozbija argumenty w Windows Terminal)
+    assert '"' not in prompt
+    # Oryginalne cudzysłowy użytkownika zostały przekonwertowane na pojedyncze
+    assert "'Planer'" in prompt
+    assert "'definicja'" in prompt
+    assert "'zapisz'" in prompt
+
+
+def test_launch_planner_cli_disk_backup_and_preflight(tmp_path: Path, monkeypatch):
+    """Weryfikuje zapis kopii zapasowej na dysku (.last_planner_prompt.md) oraz pre-flight checki."""
+    import shutil
+    import subprocess
+    from src.task_manager import launch_planner_cli
+
+    sb_dir = tmp_path / "secound-brain"
+    sb_dir.mkdir()
+    target_repo = tmp_path / "target_repo"
+    target_repo.mkdir()
+
+    # 1. Błąd pre-flight: brak narzędzia w PATH
+    monkeypatch.setattr(shutil, "which", lambda cmd: None)
+    with pytest.raises(RuntimeError) as exc_tool:
+        launch_planner_cli(
+            feature_description="Nowy pomysł",
+            ai_tool="agy",
+            second_brain_dir=sb_dir,
+            target_repo_path=target_repo,
+            dry_run=False,
+        )
+    assert "nie zostało odnalezione w zmiennej PATH" in str(exc_tool.value)
+
+    # 2. Błąd pre-flight: brak katalogu Second Brain
+    monkeypatch.setattr(shutil, "which", lambda cmd: "C:\\bin\\agy.exe" if "agy" in cmd else None)
+    with pytest.raises(RuntimeError) as exc_dir:
+        launch_planner_cli(
+            feature_description="Nowy pomysł",
+            ai_tool="agy",
+            second_brain_dir=tmp_path / "nieistniejacy_katalog",
+            target_repo_path=target_repo,
+            dry_run=False,
+        )
+    assert "nie istnieje" in str(exc_dir.value)
+
+    # 3. Sukces: zapis kopii zapasowej na dysku i poprawne uruchomienie
+    class MockProcess:
+        def wait(self, timeout=None):
+            raise subprocess.TimeoutExpired(cmd="agy", timeout=timeout)
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: MockProcess())
+
+    res = launch_planner_cli(
+        feature_description="Opis ważnego feature z cudzysłowem \"test\"",
+        ai_tool="agy",
+        repo_name="AgentPulse",
+        repo_key="AGP",
+        second_brain_dir=sb_dir,
+        target_repo_path=target_repo,
+        dry_run=False,
+    )
+
+    assert res["status"] == "ok"
+    assert res["verified"] is True
+    assert "saved_to" in res
+
+    # Weryfikacja fizycznego pliku na dysku w Second Brain
+    backup_file_sb = sb_dir / "docs" / "plans" / ".last_planner_prompt.md"
+    assert backup_file_sb.is_file()
+    content_sb = backup_file_sb.read_text(encoding="utf-8")
+    assert "Ostatni prompt Planera Second Brain" in content_sb
+    assert "Opis ważnego feature z cudzysłowem \"test\"" in content_sb
+    assert "AgentPulse" in content_sb
+
+    # Weryfikacja fizycznego pliku na dysku w target_repo
+    backup_file_target = target_repo / "docs" / "plans" / ".last_planner_prompt.md"
+    assert backup_file_target.is_file()

@@ -445,6 +445,9 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 target_repo_path=repo_path,
             )
             self._send_json(200, result)
+        except RuntimeError as e:
+            logger.warning("Błąd walidacji launch-planner dla %s: %s", repo_id, e)
+            self._send_json(400, {"status": "error", "message": str(e)})
         except Exception as e:
             logger.exception("Błąd uruchamiania Planera CLI: %s", e)
             self._send_json(500, {"status": "error", "message": str(e)})

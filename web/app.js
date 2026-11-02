@@ -457,7 +457,12 @@ function openPlannerModal(defaultRepoName) {
 
   const desc = document.getElementById('planner-feature-desc');
   if (desc) {
-    desc.value = '';
+    try {
+      const savedDraft = localStorage.getItem('agentpulse_planner_draft');
+      if (savedDraft) {
+        desc.value = savedDraft;
+      }
+    } catch (e) {}
     setTimeout(() => desc.focus(), 50);
   }
 
@@ -469,6 +474,17 @@ function openPlannerModal(defaultRepoName) {
 
   const modal = document.getElementById('planner-modal');
   if (modal) modal.classList.remove('hidden');
+}
+
+function clearPlannerDraft() {
+  const desc = document.getElementById('planner-feature-desc');
+  if (desc) {
+    desc.value = '';
+    desc.focus();
+  }
+  try {
+    localStorage.removeItem('agentpulse_planner_draft');
+  } catch (e) {}
 }
 
 function closePlannerModal() {
@@ -514,6 +530,7 @@ async function submitPlanner(event) {
 
   try {
     localStorage.setItem('agentpulse_ai_tool', aiTool);
+    localStorage.setItem('agentpulse_planner_last_prompt', featureDescription);
   } catch (e) {}
 
   const originalText = btn ? btn.textContent : '🧠 Planuj w Second Brain';
@@ -650,6 +667,16 @@ function escapeHtml(str) {
 
 document.addEventListener('DOMContentLoaded', () => {
   fetchPulse();
+
+  const plannerDesc = document.getElementById('planner-feature-desc');
+  if (plannerDesc) {
+    plannerDesc.addEventListener('input', () => {
+      try {
+        localStorage.setItem('agentpulse_planner_draft', plannerDesc.value);
+      } catch (e) {}
+    });
+  }
+
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       closeTaskModal();

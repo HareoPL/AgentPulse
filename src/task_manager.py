@@ -600,6 +600,13 @@ def launch_planner_cli(
         cli_tool = "agy" if shutil.which("agy") else ("claude" if shutil.which("claude") else "agy")
 
     canon_file = "GEMINI.md" if cli_tool == "agy" else "CLAUDE.md"
+    # Pre-flight check narzędzia i katalogu Second Brain przed uruchomieniem
+    if not dry_run:
+        if not shutil.which(cli_tool):
+            raise RuntimeError(f"Narzędzie CLI '{cli_tool}' nie zostało odnalezione w zmiennej PATH systemu.")
+        if not sb_dir.is_dir():
+            raise RuntimeError(f"Katalog Second Brain '{sb_dir}' nie istnieje.")
+
     target_repo = repo_name or "projektu"
     key_info = f" (klucz: {repo_key})" if repo_key else ""
 
@@ -650,12 +657,12 @@ def launch_planner_cli(
             f"   * Rejestr decyzji: {decisions_target} (jeśli dotyczy).\n"
             f"3. Obustronny commit planistyczny (Hub & Spoke):\n"
             f"   a) W docelowym repozytorium (Spoke) wykonaj commit planowania na gałęzi main ze stopką bazową projektu:\n"
-            f"      git -C \"{target_path_str or '.'}\" add docs/tasks/ docs/plans/backlog.md {('docs/decisions.md' if target_path else '')}\n"
-            f"      git -C \"{target_path_str or '.'}\" commit -m \"docs(tasks): definicja zadan dla feature'a oraz aktualizacja backlogu\" --trailer \"Refs: {repo_key or 'KLUCZ'}-001\" --trailer \"Wyrocznia: standard-prowadzenia-projektu-1.8.5\"\n"
+            f"      git -C '{target_path_str or '.'}' add docs/tasks/ docs/plans/backlog.md {('docs/decisions.md' if target_path else '')}\n"
+            f"      git -C '{target_path_str or '.'}' commit -m 'docs(tasks): definicja zadan dla nowego feature oraz aktualizacja backlogu' --trailer 'Refs: {repo_key or 'KLUCZ'}-001' --trailer 'Wyrocznia: standard-prowadzenia-projektu-1.8.5'\n"
             f"      (PAMIĘTAJ: Commit planowania ZAWSZE ma stopkę Refs: {repo_key or 'KLUCZ'}-001, niezależnie od tego ile zadań powołał naraz).\n"
             f"   b) W repozytorium Second Brain (Hub) wykonaj commit aktualizacji notatki projektu:\n"
-            f"      git -C \"{sb_dir_str}\" add \"01_Projects/{target_repo}/README.md\"\n"
-            f"      git -C \"{sb_dir_str}\" commit -m \"docs(projects): synchronizacja zadan {target_repo} w Second Brain\"\n"
+            f"      git -C '{sb_dir_str}' add '01_Projects/{target_repo}/README.md'\n"
+            f"      git -C '{sb_dir_str}' commit -m 'docs(projects): synchronizacja zadan {target_repo} w Second Brain'\n"
             f"   (Dzięki temu oba repozytoria pozostają czyste i zsynchronizowane, bez niescommitowanych zmian!).\n\n"
             f"Zadaj Właścicielowi pierwsze ustrukturyzowane pytania precyzujące i rozpocznij wywiad architektoniczny."
         )
@@ -675,18 +682,48 @@ def launch_planner_cli(
             f"Zaplanujmy kolejny krok i zadanie architektoniczne dla projektu '{target_repo}'{key_info} metodą 3 Warstw (DLACZEGO -> CO -> JAK)."
         )
 
+    # Sanitizacja podwójnych cudzysłowów w prompcie: uniemożliwia rozbicie argumentów CLI przez CommandLineToArgvW
+    sanitized_prompt = prompt_text.replace('"', "'")
+
+    # Zapis dyskowy kopii promptu i opisu Właściciela (gwarancja braku utraty danych)
+    backup_file_sb = sb_dir / "docs" / "plans" / ".last_planner_prompt.md"
+    backup_file_target = (target_path / "docs" / "plans" / ".last_planner_prompt.md") if target_path and target_path.is_dir() else None
+
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    backup_content = (
+        f"# Ostatni prompt Planera Second Brain\n\n"
+        f"- **Data:** {timestamp}\n"
+        f"- **Projekt:** {target_repo}\n"
+        f"- **Narzędzie:** {cli_tool}\n"
+        f"- **Ticket:** {ticket or 'Nowy feature'}\n\n"
+        f"## Oryginalny opis Właściciela\n\n"
+        f"{feature_description.strip() or '(brak dodatkowego opisu)'}\n\n"
+        f"## Pełny wygenerowany prompt CLI\n\n"
+        f"```markdown\n{sanitized_prompt}\n```\n"
+    )
+
+    if not dry_run:
+        try:
+            backup_file_sb.parent.mkdir(parents=True, exist_ok=True)
+            backup_file_sb.write_text(backup_content, encoding="utf-8")
+            if backup_file_target:
+                backup_file_target.parent.mkdir(parents=True, exist_ok=True)
+                backup_file_target.write_text(backup_content, encoding="utf-8")
+        except Exception as e:
+            logger.warning("Nie udało się zapisać kopii zapasowej promptu na dysku: %s", e)
+
     wt_path = shutil.which("wt.exe") or shutil.which("wt")
 
     if wt_path:
         # Windows Terminal: wt.exe -d "<dir>" agy -i "<prompt>"
         if cli_tool == "agy":
-            cmd = [wt_path, "-d", str(sb_dir), cli_tool, "-i", prompt_text]
+            cmd = [wt_path, "-d", str(sb_dir), cli_tool, "-i", sanitized_prompt]
         else:
-            cmd = [wt_path, "-d", str(sb_dir), cli_tool, prompt_text]
+            cmd = [wt_path, "-d", str(sb_dir), cli_tool, sanitized_prompt]
     else:
         # Fallback: powershell.exe
         ps_path = shutil.which("powershell.exe") or "powershell"
-        escaped_prompt = prompt_text.replace("'", "''")
+        escaped_prompt = sanitized_prompt.replace("'", "''")
         if cli_tool == "agy":
             ps_command = f"cd '{sb_dir}'; {cli_tool} -i '{escaped_prompt}'"
         else:
@@ -695,20 +732,30 @@ def launch_planner_cli(
 
     if not dry_run:
         try:
-            # Uruchomienie jako proces potomny bez blokowania serwera
-            subprocess.Popen(cmd, cwd=str(sb_dir) if sb_dir.is_dir() else None)
+            proc = subprocess.Popen(cmd, cwd=str(sb_dir) if sb_dir.is_dir() else None)
+            try:
+                exit_code = proc.wait(timeout=0.2)
+                if exit_code != 0:
+                    raise RuntimeError(f"Proces terminala zakończył się błędem natychmiast po uruchomieniu (kod wyjścia: {exit_code}).")
+            except subprocess.TimeoutExpired:
+                pass
         except Exception as e:
             logger.warning("Nie udało się uruchomić procesu terminala planera: %s", e)
             return {
                 "status": "warning",
                 "command": cmd,
-                "message": f"Nie udało się otworzyć terminala: {e}",
+                "prompt": sanitized_prompt,
+                "saved_to": str(backup_file_sb),
+                "message": f"Nie udało się otworzyć terminala: {e}. Kopię prompta zachowano na dysku: {backup_file_sb}",
             }
 
     return {
         "status": "ok",
+        "verified": True,
         "command": cmd,
-        "message": f"Uruchomiono terminal Planera Second Brain dla {ticket or repo_name or 'nowego zadania'}.",
+        "prompt": sanitized_prompt,
+        "saved_to": str(backup_file_sb),
+        "message": f"Uruchomiono terminal Planera Second Brain dla {ticket or repo_name or 'nowego zadania'}. Kopia prompta została zachowana na dysku w docs/plans/.last_planner_prompt.md",
     }
 
 
