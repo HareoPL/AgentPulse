@@ -1063,7 +1063,7 @@ def test_launch_planner_cli_structured_interview_contract_agp019(tmp_path: Path)
 
 
 def test_launch_planner_cli_physical_write_instruction_agp019(tmp_path: Path):
-    """Weryfikuje AGP-019: Twardy nakaz fizycznego zapisu plików na dysku po zatwierdzeniu wywiadu."""
+    """Weryfikuje AGP-019: Twardy nakaz fizycznego zapisu plików i obustronnego commita planistycznego po zatwierdzeniu wywiadu."""
     res = launch_planner_cli(
         feature_description="Automatyczny rebase gałęzi",
         ai_tool="agy",
@@ -1076,9 +1076,11 @@ def test_launch_planner_cli_physical_write_instruction_agp019(tmp_path: Path):
     assert res["status"] == "ok"
     prompt = " ".join(res["command"])
 
-    # Weryfikacja instrukcji zapisu
-    assert "DETERMINISTYCZNY ZAPIS PO ZATWIERDZENIU:" in prompt
-    assert "FIZYCZNIE zapisać pliki na dysku przy użyciu narzędzi zapisu" in prompt
+    # Weryfikacja instrukcji zapisu i commita obustronnego
+    assert "KROK ZATWIERDZENIA I OBUSTRONNY COMMIT PLANISTY" in prompt
+    assert "FIZYCZNIE zapisz pliki na dysku" in prompt
     assert "Płot zadania:" in prompt
     assert "Backlog projektu:" in prompt
     assert "Rejestr w Second Brain:" in prompt
+    assert "Refs: AGP-001" in prompt
+    assert "synchronizacja zadan AgentPulse w Second Brain" in prompt
