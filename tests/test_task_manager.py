@@ -33,6 +33,7 @@ from src.task_manager import (
 
 def _init_git_repo(path: Path) -> None:
     """Helper tworzący działające lokalne repozytorium git w tmp_path."""
+    path.mkdir(parents=True, exist_ok=True)
     subprocess.run(["git", "init", "-b", "main"], cwd=str(path), check=True, capture_output=True)
     subprocess.run(["git", "config", "user.name", "Test User"], cwd=str(path), check=True)
     subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(path), check=True)
@@ -1345,3 +1346,105 @@ def test_ideas_crud_and_prompt(tmp_path: Path):
     # 10. Powtórne usunięcie zwraca False
     del_again = delete_idea(repo_name, idea1["id"], second_brain_dir=sb_dir)
     assert del_again is False
+def test_commit_second_brain_sync(tmp_path: Path):
+    """Weryfikuje AGP-022: commit_second_brain_sync tworzy Git commit w Second Brain ze stopką Refs:."""
+    from src.task_manager import commit_second_brain_sync, update_second_brain
+
+    sb_dir = tmp_path / "second_brain"
+    _init_git_repo(sb_dir)
+
+    # 1. Przygotowanie pliku README projektu w Second Brain
+    project_readme = sb_dir / "01_Projects" / "TestApp" / "README.md"
+    project_readme.parent.mkdir(parents=True, exist_ok=True)
+    project_readme.write_text("# TestApp\n- [ ] `AGP-022` (Auto commit)\n", encoding="utf-8")
+
+    subprocess.run(["git", "add", "."], cwd=str(sb_dir), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: init sb project"], cwd=str(sb_dir), check=True)
+
+    # 2. Aktualizacja notatki
+    updated = update_second_brain(project_readme, "AGP-022", commit_sha="abc1234", date_str="2026-11-02")
+    assert updated is True
+
+    # 3. Wywołanie commit_second_brain_sync
+    rel_path = project_readme.relative_to(sb_dir).as_posix()
+    committed = commit_second_brain_sync(sb_dir, rel_path, ticket="AGP-022", repo_name="TestApp")
+    assert committed is True
+
+    # 4. Sprawdzenie historii Gita w Second Brain
+    log_res = subprocess.run(
+        ["git", "log", "-1", "--pretty=format:%B"],
+        cwd=str(sb_dir),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    commit_msg = log_res.stdout
+    assert "docs(projects): synchronizacja odbioru zadania AGP-022 w TestApp" in commit_msg
+    assert "Refs: AGP-022" in commit_msg
+
+    # 5. Ponowne wywołanie bez zmian zwraca False (brak zmian do commitu)
+    committed_again = commit_second_brain_sync(sb_dir, rel_path, ticket="AGP-022", repo_name="TestApp")
+    assert committed_again is False
+
+    # 6. Wywołanie dla katalogu niebędącego repozytorium Gita zwraca False
+    no_git_dir = tmp_path / "no_git"
+    no_git_dir.mkdir(parents=True, exist_ok=True)
+    committed_no_git = commit_second_brain_sync(no_git_dir, "some/path.md", ticket="AGP-022", repo_name="TestApp")
+    assert committed_no_git is False
+
+
+def test_signoff_task_auto_commits_second_brain(tmp_path: Path):
+    """Weryfikuje AGP-022: pełna integracja signoff_task automatycznie commituje zmiany w Second Brain."""
+    _init_git_repo(tmp_path)
+
+    # Tworzymy gałąź zadania feat/AGP-077
+    subprocess.run(["git", "checkout", "-b", "feat/AGP-077-sync"], cwd=str(tmp_path), check=True)
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    task_file = tasks_dir / "AGP-077.md"
+    task_file.write_text("# AGP-077\n\n## Cel\nCel\n\n## Dozwolone ścieżki\n- `app.py`\n", encoding="utf-8")
+
+    plans_dir = tmp_path / "docs" / "plans"
+    plans_dir.mkdir(parents=True, exist_ok=True)
+    (plans_dir / "backlog.md").write_text("# Backlog\n| Ticket | Temat | Zakres | Kryterium |\n|---|---|---|---|\n| `AGP-077` | Sync | all | OK |\n", encoding="utf-8")
+
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "feat: code\n\nRefs: AGP-077"], cwd=str(tmp_path), check=True)
+
+    # Przygotowujemy repozytorium Second Brain
+    sb_dir = tmp_path.parent / f"sb_{tmp_path.name}"
+    _init_git_repo(sb_dir)
+    sb_readme = sb_dir / "01_Projects" / tmp_path.name / "README.md"
+    sb_readme.parent.mkdir(parents=True, exist_ok=True)
+    sb_readme.write_text(f"# {tmp_path.name}\n- [ ] `AGP-077` (Sync test)\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(sb_dir), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: init sb"], cwd=str(sb_dir), check=True)
+
+    # Wywołanie signoff_task
+    result = signoff_task(
+        repo_path=tmp_path,
+        ticket="AGP-077",
+        zmieniono="Zrealizowano moduł",
+        zmierzono="10/10 testów OK",
+        nie_uruchomiono="Brak",
+        co_by_to_obaliło="Błąd asercji",
+        second_brain_dir=sb_dir,
+    )
+
+    assert result["status"] == "ok"
+    assert result["second_brain_updated"] is True
+    assert result.get("second_brain_committed") is True
+
+    # Sprawdzenie commita w Second Brain
+    sb_log = subprocess.run(
+        ["git", "log", "-1", "--pretty=format:%B"],
+        cwd=str(sb_dir),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    ).stdout
+    assert f"docs(projects): synchronizacja odbioru zadania AGP-077 w {tmp_path.name}" in sb_log
+    assert "Refs: AGP-077" in sb_log

@@ -500,6 +500,66 @@ def update_second_brain(
     return updated
 
 
+def commit_second_brain_sync(
+    second_brain_dir: Path | str,
+    readme_rel_path: str,
+    ticket: str,
+    repo_name: str,
+) -> bool:
+    """Wykonuje git commit w repozytorium Second Brain synchronizujący zamknięcie zadania."""
+    sb_dir = Path(second_brain_dir).resolve()
+    if not (sb_dir / ".git").is_dir():
+        logger.info("Katalog %s nie jest repozytorium Gita, pomijam commit w Second Brain.", sb_dir)
+        return False
+
+    cmd_add = ["git", "-C", str(sb_dir), "add", str(readme_rel_path)]
+    res_add = subprocess.run(
+        cmd_add,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if res_add.returncode != 0:
+        err = (res_add.stderr or res_add.stdout or "").strip()
+        logger.warning("Błąd git add w Second Brain (%s): %s", sb_dir, err)
+        return False
+
+    cmd_diff = ["git", "-C", str(sb_dir), "diff", "--staged", "--name-only"]
+    res_diff = subprocess.run(
+        cmd_diff,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    staged = (res_diff.stdout or "").strip()
+    if not staged:
+        logger.info("Brak zmian do scommitowania w Second Brain dla %s (%s).", ticket, sb_dir)
+        return False
+
+    commit_subject = f"docs(projects): synchronizacja odbioru zadania {ticket} w {repo_name}"
+    commit_trailer = f"Refs: {ticket}"
+    cmd_commit = ["git", "-C", str(sb_dir), "commit", "-m", commit_subject, "-m", commit_trailer]
+    res_commit = subprocess.run(
+        cmd_commit,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if res_commit.returncode != 0:
+        err = (res_commit.stderr or res_commit.stdout or "").strip()
+        logger.warning("Błąd git commit w Second Brain (%s): %s", sb_dir, err)
+        return False
+
+    logger.info("Pomyślnie scommitowano synchronizację zadania %s w Second Brain (%s).", ticket, sb_dir)
+    return True
+
+
 def signoff_task(
     repo_path: Path,
     ticket: str,
@@ -603,10 +663,22 @@ def signoff_task(
     # 8. Dopiero po udanym commicie na gałęzi roboczej: przełączenie na bazę i git merge --ff-only
     merge_info = merge_to_main_if_needed(repo, branch_to_merge=task_branch or current_branch)
 
-    # 9. Na końcu: aktualizacja profilu projektu w Second Brain (01_Projects/<repo>/README.md)
-    sb_base = second_brain_dir or DEFAULT_SECOND_BRAIN_DIR
+    # 9. Na końcu: aktualizacja profilu projektu w Second Brain (01_Projects/<repo>/README.md) oraz Git commit
+    sb_base = Path(second_brain_dir or DEFAULT_SECOND_BRAIN_DIR).resolve()
     sb_project_readme = sb_base / "01_Projects" / repo.name / "README.md"
     sb_updated = update_second_brain(sb_project_readme, ticket, commit_sha, date_str=date_str)
+    sb_committed = False
+    if sb_updated and sb_project_readme.is_file():
+        try:
+            rel_readme = sb_project_readme.relative_to(sb_base).as_posix()
+            sb_committed = commit_second_brain_sync(
+                second_brain_dir=sb_base,
+                readme_rel_path=rel_readme,
+                ticket=ticket,
+                repo_name=repo.name,
+            )
+        except Exception as e:
+            logger.warning("Nie udało się scommitować zmian w Second Brain: %s", e)
 
     return {
         "status": "ok",
@@ -617,6 +689,7 @@ def signoff_task(
         "merged_branch": merge_info.get("merged_branch"),
         "backlog_updated": backlog_updated,
         "second_brain_updated": sb_updated,
+        "second_brain_committed": sb_committed,
         "message": f"Zadanie {ticket} zostało pomyślnie odebrane i zamknięte.",
     }
 
