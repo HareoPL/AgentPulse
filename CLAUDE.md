@@ -29,6 +29,7 @@ Procedura wdrożeniowa i operacyjna AI: [docs/Guide_Senior_Standard/DLA_AI.md](d
 9. **Odbiór autora w PR:** Sekcji `## Odbiór autora` w opisie PR asystent AI nigdy nie wypełnia.
 10. **Higiena Końców Plików (Brak zbędnych pustych linii na końcu EOF):** Każdy tworzony i edytowany plik tekstowy musi kończyć się **DOKŁADNIE JEDNYM** znakiem nowej linii (`\n`) wg standardu POSIX. Bezwzględny zakaz wielokrotnych pustych linii na końcu pliku.
 11. **Wzajemna Troska i Parzystość Kanonu (GEMINI.md ↔ CLAUDE.md):** Modele Google Gemini (`agy`) i Claude Code (`claude`) pracują w tym samym repozytorium. Każda zmiana reguł, procedur lub ról agentów w `GEMINI.md` musi być natychmiast odwzorowana w `CLAUDE.md` i odwrotnie. Zakaz asymetrii wiedzy między modelami.
+12. **Numer Referencyjny Commita dla Wprowadzania Nowych Zadań i Zmian Architektonicznych (`AGP-001`):** Wprowadzanie nowych zadań (tworzenie płotów `docs/tasks/AGP-NNN.md`), aktualizacje backlogu (`backlog.md`), szablonu `TEMPLATE.md`, profili architektonicznych oraz wprowadzanie nowych feature'ów na etapie planowania ZAWSZE commituj ze stopką bazową projektu: `Refs: AGP-001`. Bezwzględny zakaz commitowania z numerem referencyjnym kolejnego lub dopiero planowanego zadania (`Refs: AGP-00N`), dopóki nie zostanie ono oficjalnie zatwierdzone i uruchomione do implementacji.
 
 ## Role Agentów (Definicje Promptów w `.claude/agents/`)
 Gdy działasz jako subagent lub przyjmujesz wyspecjalizowaną rolę, ładuj instrukcje z odpowiedniego pliku:
