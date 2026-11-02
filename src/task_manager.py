@@ -512,7 +512,7 @@ def launch_planner_cli(
             f"Twoim zadaniem jest przeprowadzenie z Właścicielem ustrukturyzowanego wywiadu metodą 3 Warstw (DLACZEGO -> CO -> JAK):\n"
             f"1. WARSTWA 1 (DLACZEGO): Ustal cel biznesowy, kryteria sukcesu i zaproponuj wpis w rejestrze decyzji D-NN.\n"
             f"2. WARSTWA 2 (CO): Zaprojektuj lub zaktualizuj kontrakty maszynowe w contracts/*.json i ich schematy JSON Schema.\n"
-            f"3. WARSTWA 3 (JAK): Dokonaj dekompozycji na zadania w backlog.md i przygotuj Płot Zadania docs/tasks/{repo_key or 'KLUCZ'}-NNN.md z przypisaniem roli agenta wykonawczego (> **Rola:** <rola>) oraz pustą sekcją odbioru.\n\n"
+            f"3. WARSTWA 3 (JAK): Dokonaj dekompozycji na zadania w backlog.md i przygotuj Płot Zadania docs/tasks/{repo_key or 'KLUCZ'}-NNN.md z przypisaniem roli agenta wykonawczego (> **Rola:** <rola>), zależności (> **Wymaga:** <!-- WYPEŁNIJ: TICKET lub brak -->), dopisaniem `docs/CHANGELOG\\.md` do dozwolonych ścieżek oraz pustą sekcją odbioru.\n\n"
             f"Zadaj Właścicielowi pierwsze pytania precyzujące i rozpocznij wywiad architektoniczny."
         )
     elif ticket:
@@ -648,14 +648,15 @@ def build_agent_prompt(
     paths_str = ", ".join(f"`{p}`" for p in allowed_paths) if allowed_paths else f"zadeklarowanych w docs/tasks/{ticket}.md"
 
     prompt_text = (
-        f"Przełącz się na gałąź {target_branch} i zrealizuj zadanie zdefiniowane w płocie docs/tasks/{ticket}.md "
+        f"Zrealizuj zadanie zdefiniowane w płocie docs/tasks/{ticket}.md "
         f"zgodnie ze Standardem 1.8.5.\n\n"
         f"INSTRUKCJE ROLI I ZASADY:\n"
         f"1. Twoja rola to '{effective_role}'. Bezwzględnie załaduj i stosuj instrukcje z pliku profilu agenta: {agent_file_path} "
         f"oraz nadrzędne zasady z pliku kanonu: {canon_file}.\n"
         f"2. Płot zadania: Realizuj wyłącznie zadanie techniczne w ramach dozwolonych ścieżek: {paths_str}. Zmiany poza płotem zostaną odrzucone przez bramkę git!\n"
         f"3. Wyrocznia i testy: Upewnij się, że wszystkie testy jednostkowe/kontraktowe są w 100% zielone ('Wyrocznia').\n"
-        f"4. Commit: Wykonaj commit zmian na gałęzi {target_branch} ze sprawdzalnymi stopkami:\n"
+        f"4. Dokumentacja i Changelog: Przed wykonaniem commita bezwzględnie zaktualizuj `docs/CHANGELOG.md`, opisując wprowadzone zmiany wraz z identyfikatorem ticketu ({ticket}).\n"
+        f"5. Commit: Wykonaj commit zmian na gałęzi {target_branch} ze sprawdzalnymi stopkami:\n"
         f"   - Refs: {ticket}\n"
         f"   - Wyrocznia: <kontrakt | pomiar | norma | specyfikacja>\n"
         f"   - Mutacja: <opis próby zepsucia kodu i zachowania testu> (jeśli dodano lub zmodyfikowano testy)\n\n"

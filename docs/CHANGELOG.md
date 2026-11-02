@@ -4,10 +4,36 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
-## <komponent> X.Y.Z — 2026-10-29
-
-### Naprawiono
-- Opis zmiany zachowania widzianej z zewnątrz; przyczyna w jednym zdaniu. (`AGP-NNN`)
+## AgentPulse Core 0.2.0 — 2026-11-02
 
 ### Dodano
-- …
+- Zależności zadań w szablonie płotów: dodano pole `> **Wymaga:** <!-- WYPEŁNIJ: TICKET-1, TICKET-2 lub brak -->` oraz na stałe ścieżkę `- docs/CHANGELOG\.md` w sekcji `## Dozwolone ścieżki` szablonu `docs/tasks/TEMPLATE.md`. (`AGP-012`)
+- Wymóg aktualizacji dokumentacji: generator promptu agenta wykonawczego nakazuje bezwzględną aktualizację `docs/CHANGELOG.md` przed commitem z identyfikatorem ticketu w nawiasie, a launcher planera CLI wymaga uwzględnienia zależności (`> **Wymaga:**`) oraz pliku changeloga przy dekompozycji w Warstwie 3 (JAK). (`AGP-012`)
+- Pancerny prompt startowy agenta wykonawczego w `src/task_manager.py`: mechanizm `resolve_agent_file` lokalizuje profil agenta w `.claude/agents/`, wykrywa kanon (`GEMINI.md` / `CLAUDE.md`) i generuje twarde reguły ochronne (HARD GUARDRAILS) zabraniające wypełniania sekcji odbioru i zamykania ticketu w backlogu przez asystenta AI. (`AGP-011`)
+- Formularz planowania nowej funkcjonalności w GUI: interaktywny modal `#planner-modal` z wyborem repozytorium, powiększonym polem opisu pomysłu (min. 6 linii) oraz wyborem narzędzia CLI (`agy` / `claude`) budujący prompt wywiadu 3 Warstw (DLACZEGO -> CO -> JAK) dla Second Brain. (`AGP-010`)
+- Launcher Agenta Wykonawczego CLI: endpoint `POST /api/tasks/{repo_id}/{ticket}/launch-agent` weryfikuje czystość drzewa roboczego, automatycznie tworzy i przełącza na gałąź zadaniową `feat/<TICKET>-<slug>` od `main` oraz otwiera terminal z dedykowanym agentem. (`AGP-009`)
+- Czteroetapowy cykl życia zadań: rozróżnienie stanów `NEED_FENCE` (brak pliku płotu), `FENCED` (zapłotowane, brak kodu), `IN_PROGRESS` (commity implementacyjne w historii) oraz `CLOSED` (odebrane) wraz z detekcją ról wykonawczych (`extract_task_role`). (`AGP-009`)
+- Deterministyczny sign-off w GUI: interaktywny formularz 4 pytań odbioru Standardu 1.8.5, endpoint `POST /api/tasks/{repo_id}/{ticket}/signoff` zapisujący sekcję odbioru, wykonujący commit na gałęzi roboczej, fast-forward merge do `main`, aktualizację `docs/plans/backlog.md` i profilu w Second Brain bez modeli LLM. (`AGP-007`)
+- Launcher Planera Second Brain CLI: endpoint `POST /api/tasks/{repo_id}/launch-planner` uruchamiający okno terminala (`wt.exe` / `powershell.exe`) z agentem planującym w katalogu Second Brain. (`AGP-007`)
+
+### Zmieniono
+- Generator promptu agenta (`build_agent_prompt`): usunięto mylące polecenie przełączania gałęzi (ponieważ repozytorium jest już zacheckoutowane na gałąź zadania przez launcher przed otwarciem CLI). (`AGP-012`)
+- Weryfikacja commitów implementacyjnych (`is_fence_or_backlog_path` w `src/scanner.py`): rozszerzono ignorowanie commitów dotykających wyłącznie płotów, backlogu, changeloga (`docs/CHANGELOG.md`) i decyzji (`docs/decisions.md`), zapobiegając fałszywemu przejściu zadania w stan `IN_PROGRESS`. (`AGP-012`)
+- Refaktoryzacja UX panelu odbioru: przeniesiono przycisk launchera Planera do nagłówka głównego dashboardu obok wersji aplikacji, powiększono pola formularza odbioru do `rows="4"` (`min-height: 105px`), poszerzono modal do 760px i zaimplementowano automatyczne zamykanie okna po udanym odbiorze potwierdzonym commitem. (`AGP-008`)
+- Podbicie wersji bazowej komponentu do `0.2.0`. (`AGP-007`)
+
+## AgentPulse Core 0.1.0 — 2026-10-29
+
+### Dodano
+- Monitorowanie wielu repozytoriów: parametry CLI `--repos` oraz `--discover` do auto-discovery podkatalogów `.git`, plik konfiguracyjny `agentpulse.json` (wzorzec `agentpulse.example.json`) oraz wątek `BackgroundScanner` do cyklicznego odświeżania bazy SQLite WAL w tle. (`AGP-006`)
+- Dashboard WWW w architekturze zero-dependency: bezciężki interfejs użytkownika w `web/index.html`, `web/styles.css` i `web/app.js` (czysty HTML5, CSS3, Vanilla JS) konsumujący `GET /api/pulse` i prezentujący metryki, repozytoria, płoty zadań oraz kontrakty. (`AGP-005`)
+- Serwer HTTP REST w `src/server.py`: lekki serwer HTTP udostępniający endpoint `GET /api/pulse`, obsługę CORS dla żądań przeglądarkowych oraz serwowanie statycznych zasobów interfejsu WWW. (`AGP-004`)
+- Moduł bazy danych SQLite WAL (`src/db.py`): obsługa zapisu stanu workspace'u z wymuszonym trybem współbieżności WAL, `busy_timeout=5000` i `synchronous=NORMAL` (decyzja `D-02`). (`AGP-003`)
+- Skaner repozytoriów Git (`src/scanner.py`): automatyczna ekstrakcja płotów zadań `docs/tasks/*.md`, odchyleń w kontraktach maszynowych `contracts/*.json` oraz stopek nawyków seniora (`Wyrocznia:`, `Mutacja:`, `Na-stanowisku:`, `Nie-na-urządzeniu:`). (`AGP-003`)
+- Maszynowy kontrakt Pulse REST API: definicja kontraktu granicy `contracts/pulse-api.json`, schemat `contracts/pulse-api.schema.json` oraz testy parzystości producent-konsument w `tests/contract/test_pulse_contract.py`. (`AGP-002`)
+- Inicjalizacja repozytorium: struktura projektu w rygorze Standardu 1.8.5, bramki lokalne Git hooks (`scripts/hooks/pre-commit`, `commit-msg`), konfiguracja `gates.conf`, Orkiestra Agentów oraz przykładowy kontrakt `contracts/example-fields.json`. (`AGP-001`)
+
+### Naprawiono
+- Zamknięto zarejestrowane odstępstwa konsumenta w `contracts/pulse-api.json`, osiągając docelowy zerowy stan odchyleń (`"deviations": []`). (`AGP-005`)
+- Zamknięto odstępstwo producenta w `contracts/pulse-api.json` po implementacji endpointu `GET /api/pulse`. (`AGP-004`)
+- Wyrównano skalę pola 84 (0.1) w przykładowym konsumencie i usunięto startowe odstępstwo w `contracts/example-fields.json`. (`AGP-001`)

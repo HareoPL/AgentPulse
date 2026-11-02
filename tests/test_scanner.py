@@ -332,3 +332,62 @@ def test_scan_tasks_4_lifecycle_states_and_fence_only_commits(tmp_path: Path):
 
     assert by_ticket["AGP-073"]["status"] == "CLOSED"
     assert by_ticket["AGP-073"]["role"] == "architect-planner"
+
+
+def test_is_fence_or_backlog_path():
+    """Weryfikuje poprawne odróżnianie ścieżek płotów, backlogu, changeloga i decyzji od kodu produkcyjnego (AGP-012)."""
+    from src.scanner import is_fence_or_backlog_path
+
+    # Płoty i szablony
+    assert is_fence_or_backlog_path("docs/tasks/AGP-012.md") is True
+    assert is_fence_or_backlog_path("docs/tasks/TEMPLATE.md") is True
+    assert is_fence_or_backlog_path("docs\\tasks\\AGP-001.md") is True
+
+    # Backlog i plany
+    assert is_fence_or_backlog_path("docs/plans/backlog.md") is True
+    assert is_fence_or_backlog_path("./docs/plans/roadmap.md") is True
+
+    # Changelog i rejestr decyzji (dokumentacja/planowanie)
+    assert is_fence_or_backlog_path("docs/CHANGELOG.md") is True
+    assert is_fence_or_backlog_path("docs/changelog.md") is True
+    assert is_fence_or_backlog_path("docs/decisions.md") is True
+    assert is_fence_or_backlog_path("docs\\decisions.md") is True
+
+    # Kod produkcyjny, testy, konfiguracja, UI (implementacja)
+    assert is_fence_or_backlog_path("src/scanner.py") is False
+    assert is_fence_or_backlog_path("tests/test_scanner.py") is False
+    assert is_fence_or_backlog_path("web/app.js") is False
+    assert is_fence_or_backlog_path("contracts/pulse-api.json") is False
+
+
+def test_scan_tasks_changelog_only_commit_remains_fenced(tmp_path: Path):
+    """Weryfikuje, że commit modyfikujący wyłącznie docs/CHANGELOG.md nie przenosi zadania do IN_PROGRESS (AGP-012)."""
+    subprocess.run(["git", "init", "-b", "main"], cwd=str(tmp_path), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test User"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(tmp_path), check=True)
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    plans_dir = tmp_path / "docs" / "plans"
+    tasks_dir.mkdir(parents=True)
+    plans_dir.mkdir(parents=True)
+
+    (plans_dir / "backlog.md").write_text(
+        "# Backlog\n"
+        "| Ticket | Temat | Zakres | Kryterium |\n"
+        "|---|---|---|---|\n"
+        "| `AGP-080` | Zadanie z changelogiem | docs/ | Realizacja |\n",
+        encoding="utf-8",
+    )
+    (tasks_dir / "AGP-080.md").write_text(
+        "# AGP-080 — Test changeloga\n\n> **Rola:** `fw-core-developer`\n\n## Cel\nCel\n\n## Dozwolone ścieżki\n- `docs/CHANGELOG\\.md`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "docs" / "CHANGELOG.md").write_text("# Changelog\n", encoding="utf-8")
+
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "docs(changelog): wpis dla AGP-080\n\nRefs: AGP-080"], cwd=str(tmp_path), check=True)
+
+    tasks = scan_tasks(tmp_path)
+    by_ticket = {t["ticket"]: t for t in tasks}
+    # Commit dotykał wyłącznie docs/tasks, docs/plans i docs/CHANGELOG.md -> status pozostaje FENCED
+    assert by_ticket["AGP-080"]["status"] == "FENCED"

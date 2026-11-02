@@ -120,9 +120,14 @@ def scan_trailers(repo_path: Path, max_commits: int = 50) -> dict[str, int]:
 
 
 def is_fence_or_backlog_path(file_path: str) -> bool:
-    """Sprawdza, czy ścieżka dotyczy wyłącznie pliku płotu zadania lub backlogu."""
+    """Sprawdza, czy ścieżka dotyczy wyłącznie pliku płotu zadania, backlogu, changeloga lub decyzji architektonicznych."""
     norm = file_path.replace("\\", "/").strip().lstrip("./")
-    return norm.startswith("docs/tasks/") or norm.startswith("docs/plans/")
+    norm_lower = norm.lower()
+    return (
+        norm.startswith("docs/tasks/")
+        or norm.startswith("docs/plans/")
+        or norm_lower in ("docs/changelog.md", "docs/decisions.md")
+    )
 
 
 def extract_task_role(text: str, allowed_paths: list[str] | None = None) -> str:

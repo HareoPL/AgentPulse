@@ -742,9 +742,32 @@ def test_launch_agent_cli_hardened_prompt_and_guardrails(tmp_path: Path):
     assert "docs/tasks/AGP-063.md" in prompt
     assert "`src/logic\\.py`" in prompt
 
+    # Weryfikacja nakazu changeloga oraz braku mylącego polecenia przełączania gałęzi (AGP-012)
+    assert "Przełącz się na gałąź" not in prompt
+    assert "docs/CHANGELOG.md" in prompt
+    assert "(AGP-063)" in prompt
+
     # Weryfikacja twardych zakazów (HARD GUARDRAILS)
     assert "BEZWZGLĘDNE ZAKAZY DLA AGENTA WYKONAWCZEGO" in prompt
     assert "ZAKAZ wypełniania sekcji '## Odbiór (po zmianie, pisze człowiek)'" in prompt
     assert "ZAKAZ oznaczania zadania jako ZAMKNIĘTY w docs/plans/backlog.md" in prompt
     assert "ZAKAZ wykonywania commita ze stopką 'Wyrocznia: odbiór właściciela'" in prompt
     assert "ZAKAZ wychodzenia poza dozwolone ścieżki" in prompt
+
+
+def test_launch_planner_cli_layer3_prompt_structure_agp012(tmp_path: Path):
+    """Weryfikuje strukturę promptu planera CLI (Warstwa 3 JAK) z polem Wymaga i changelogiem (AGP-012)."""
+    res = launch_planner_cli(
+        feature_description="Nowy feature z obsługą DAG",
+        ai_tool="agy",
+        repo_name="AgentPulse",
+        repo_key="AGP",
+        second_brain_dir=tmp_path,
+        dry_run=True,
+    )
+    assert res["status"] == "ok"
+    cmd = res["command"]
+    prompt = " ".join(cmd)
+    assert "WARSTWA 3 (JAK)" in prompt
+    assert "> **Wymaga:**" in prompt
+    assert "docs/CHANGELOG" in prompt
