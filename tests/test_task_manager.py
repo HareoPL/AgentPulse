@@ -1254,3 +1254,94 @@ def test_commit_task_signoff_gate_error_formatting(tmp_path: Path, monkeypatch):
     assert "Diff poza płotem zadania MR-007" in err_msg
     assert "„Dozwolone ścieżki”" in err_msg
 
+
+def test_ideas_crud_and_prompt(tmp_path: Path):
+    """Weryfikuje AGP-021: operacje CRUD na skrzynce pomysłów w work/<repo>/inbox oraz budowanie promptu."""
+    from src.task_manager import (
+        build_idea_prompt,
+        delete_idea,
+        get_ideas_dir,
+        list_ideas,
+        save_idea,
+    )
+
+    sb_dir = tmp_path / "second-brain"
+    repo_name = "test_project"
+
+    # 1. get_ideas_dir tworzy katalog work/<repo>/inbox
+    inbox = get_ideas_dir(repo_name, second_brain_dir=sb_dir)
+    assert inbox.is_dir()
+    assert inbox == sb_dir / "work" / repo_name / "inbox"
+
+    # 2. Początkowo lista jest pusta
+    initial_ideas = list_ideas(repo_name, second_brain_dir=sb_dir)
+    assert initial_ideas == []
+
+    # 3. Zapis nowego pomysłu
+    idea1 = save_idea(
+        repo_name=repo_name,
+        title="Nowy Moduł Raportowania",
+        content="Chcę dodać eksport do PDF i CSV w jednym kliknięciu.",
+        second_brain_dir=sb_dir,
+    )
+    assert idea1["title"] == "Nowy Moduł Raportowania"
+    assert idea1["content"] == "Chcę dodać eksport do PDF i CSV w jednym kliknięciu."
+    assert idea1["id"].endswith(".md")
+    assert "Nowy Moduł Raportowania" in idea1["prompt"]
+    assert f"work/{repo_name}/inbox/{idea1['id']}" in idea1["prompt"]
+
+    # 4. Sprawdzenie fizycznego pliku na dysku
+    saved_file = inbox / idea1["id"]
+    assert saved_file.is_file()
+    saved_text = saved_file.read_text(encoding="utf-8")
+    assert "# Pomysł: Nowy Moduł Raportowania" in saved_text
+    assert f"- **Projekt:** {repo_name}" in saved_text
+    assert "## Opis Właściciela" in saved_text
+    assert "Chcę dodać eksport do PDF i CSV w jednym kliknięciu." in saved_text
+
+    # 5. Listowanie pomysłów
+    listed = list_ideas(repo_name, second_brain_dir=sb_dir)
+    assert len(listed) == 1
+    assert listed[0]["id"] == idea1["id"]
+    assert listed[0]["title"] == "Nowy Moduł Raportowania"
+    assert listed[0]["content"] == "Chcę dodać eksport do PDF i CSV w jednym kliknięciu."
+
+    # 6. Edycja istniejącego pomysłu (ten sam idea_id)
+    updated = save_idea(
+        repo_name=repo_name,
+        title="Nowy Moduł Raportowania v2",
+        content="Rozszerzona treść: dodano także eksport do XLSX.",
+        idea_id=idea1["id"],
+        second_brain_dir=sb_dir,
+    )
+    assert updated["id"] == idea1["id"]
+    assert updated["title"] == "Nowy Moduł Raportowania v2"
+    assert "eksport do XLSX" in updated["content"]
+
+    listed_after_edit = list_ideas(repo_name, second_brain_dir=sb_dir)
+    assert len(listed_after_edit) == 1
+    assert listed_after_edit[0]["title"] == "Nowy Moduł Raportowania v2"
+    assert "eksport do XLSX" in listed_after_edit[0]["content"]
+
+    # 7. Walidacja budowania promptu
+    prompt_direct = build_idea_prompt(repo_name, "Test Title", "2026-11-02_test.md")
+    assert "architect-planner.md" in prompt_direct
+    assert "Standardem 1.8.5" in prompt_direct
+    assert "3 Warstw (DLACZEGO -> CO -> JAK)" in prompt_direct
+    assert f"work/{repo_name}/inbox/2026-11-02_test.md" in prompt_direct
+
+    # 8. Walidacja błędów walidacji przy pustym tytule lub treści
+    with pytest.raises(ValueError):
+        save_idea(repo_name=repo_name, title="", content="opis", second_brain_dir=sb_dir)
+    with pytest.raises(ValueError):
+        save_idea(repo_name=repo_name, title="Tytuł", content="   ", second_brain_dir=sb_dir)
+
+    # 9. Usunięcie pomysłu
+    del_ok = delete_idea(repo_name, idea1["id"], second_brain_dir=sb_dir)
+    assert del_ok is True
+    assert not saved_file.exists()
+    assert list_ideas(repo_name, second_brain_dir=sb_dir) == []
+
+    # 10. Powtórne usunięcie zwraca False
+    del_again = delete_idea(repo_name, idea1["id"], second_brain_dir=sb_dir)
+    assert del_again is False

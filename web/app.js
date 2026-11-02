@@ -447,24 +447,8 @@ function openPlannerModal(defaultRepoName) {
     }
   }
 
-  const toolSelect = document.getElementById('planner-tool-select');
-  if (toolSelect) {
-    try {
-      const savedTool = localStorage.getItem('agentpulse_ai_tool');
-      if (savedTool) toolSelect.value = savedTool;
-    } catch (e) {}
-  }
-
-  const desc = document.getElementById('planner-feature-desc');
-  if (desc) {
-    try {
-      const savedDraft = localStorage.getItem('agentpulse_planner_draft');
-      if (savedDraft) {
-        desc.value = savedDraft;
-      }
-    } catch (e) {}
-    setTimeout(() => desc.focus(), 50);
-  }
+  // Wczytanie listy pomysłów dla wybranego repozytorium
+  loadIdeasForSelectedRepo();
 
   const feedback = document.getElementById('planner-feedback');
   if (feedback) {
@@ -476,12 +460,44 @@ function openPlannerModal(defaultRepoName) {
   if (modal) modal.classList.remove('hidden');
 }
 
-function clearPlannerDraft() {
-  const desc = document.getElementById('planner-feature-desc');
-  if (desc) {
-    desc.value = '';
-    desc.focus();
+function openIdeasModal(defaultRepoName) {
+  return openPlannerModal(defaultRepoName);
+}
+
+function toggleNewIdeaForm(show) {
+  const container = document.getElementById('idea-form-container');
+  if (!container) return;
+  if (typeof show === 'boolean') {
+    if (show) container.classList.remove('hidden');
+    else container.classList.add('hidden');
+  } else {
+    container.classList.toggle('hidden');
   }
+
+  if (!container.classList.contains('hidden')) {
+    const titleInput = document.getElementById('idea-title-input');
+    if (titleInput && !titleInput.value) titleInput.focus();
+  }
+}
+
+function cancelIdeaForm() {
+  clearPlannerDraft();
+  const editId = document.getElementById('idea-edit-id');
+  if (editId) editId.value = '';
+  const formTitle = document.getElementById('idea-form-title');
+  if (formTitle) formTitle.textContent = 'Dodaj nowy pomysł';
+  const submitBtn = document.getElementById('btn-submit-planner');
+  if (submitBtn) submitBtn.textContent = '💾 Zapisz w Second Brain';
+  toggleNewIdeaForm(false);
+}
+
+function clearPlannerDraft() {
+  const title = document.getElementById('idea-title-input');
+  if (title) title.value = '';
+  const desc = document.getElementById('planner-feature-desc');
+  if (desc) desc.value = '';
+  const editId = document.getElementById('idea-edit-id');
+  if (editId) editId.value = '';
   try {
     localStorage.removeItem('agentpulse_planner_draft');
   } catch (e) {}
@@ -492,10 +508,18 @@ function closePlannerModal() {
   if (modal) modal.classList.add('hidden');
 }
 
+function closeIdeasModal() {
+  closePlannerModal();
+}
+
 function handlePlannerBackdropClick(event) {
   if (event && event.target && event.target.id === 'planner-modal') {
     closePlannerModal();
   }
+}
+
+function handleIdeasBackdropClick(event) {
+  handlePlannerBackdropClick(event);
 }
 
 async function launchPlannerFromHeader() {
@@ -505,66 +529,121 @@ async function launchPlannerFromHeader() {
   openPlannerModal(defaultRepo);
 }
 
-async function submitPlanner(event) {
+async function loadIdeasForSelectedRepo() {
+  const select = document.getElementById('planner-repo-select');
+  const repoName = select ? select.value.trim() : (loadedRepositories && loadedRepositories.length > 0 ? loadedRepositories[0].name : 'AgentPulse');
+
+  const labelEl = document.getElementById('ideas-current-repo-label');
+  if (labelEl) labelEl.textContent = repoName;
+
+  const countBadge = document.getElementById('ideas-count-badge');
+  const container = document.getElementById('ideas-list-container');
+  if (!container) return;
+
+  container.innerHTML = '<div class="empty-state">Ładowanie pomysłów z Second Brain...</div>';
+
+  try {
+    const res = await fetch(`/api/ideas/${encodeURIComponent(repoName)}`);
+    const data = await res.json();
+    if (!res.ok || data.status !== 'ok') {
+      throw new Error(data.message || `HTTP ${res.status}`);
+    }
+
+    const ideas = data.ideas || [];
+    if (countBadge) countBadge.textContent = `${ideas.length} ${ideas.length === 1 ? 'pomysł' : (ideas.length >= 2 && ideas.length <= 4 ? 'pomysły' : 'pomysłów')}`;
+
+    if (ideas.length === 0) {
+      container.innerHTML = `<div class="empty-state">Brak zapisanych pomysłów w skrzynce <code>work/${escapeHtml(repoName)}/inbox</code>.<br>Kliknij <strong>+ Nowy pomysł</strong> powyżej, aby dodać pierwszy szkic.</div>`;
+      return;
+    }
+
+    container.innerHTML = '';
+    ideas.forEach(idea => {
+      const card = document.createElement('div');
+      card.className = 'idea-card';
+      card.innerHTML = `
+        <div class="idea-card-header">
+          <h5 class="idea-card-title">${escapeHtml(idea.title)}</h5>
+          <span class="idea-card-date">${escapeHtml(idea.date)}</span>
+        </div>
+        <div class="idea-card-body">${escapeHtml(idea.content)}</div>
+        <div class="idea-card-actions">
+          <button type="button" class="btn-idea-copy" title="Skopiuj gotowy prompt do czatu Second Brain" onclick="copyIdeaPrompt('${escapeHtml(idea.id)}')">📋 Kopiuj prompt do czatu</button>
+          <button type="button" class="btn-idea-edit" title="Edytuj pomysł" onclick="editIdea('${escapeHtml(idea.id)}')">✏️ Edytuj</button>
+          <button type="button" class="btn-idea-delete" title="Usuń pomysł ze skrzynki" onclick="deleteIdea('${escapeHtml(idea.id)}')">🗑️ Usuń</button>
+        </div>
+      `;
+      // Zapisujemy obiekt pomysłu na elemencie dla szybkiego dostępu
+      card._ideaData = idea;
+      container.appendChild(card);
+    });
+  } catch (err) {
+    console.error('Błąd pobierania pomysłów:', err);
+    container.innerHTML = `<div class="feedback-msg error">Błąd odczytu pomysłów: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function submitIdeaForm(event) {
   if (event) event.preventDefault();
 
   const repoSelect = document.getElementById('planner-repo-select');
+  const titleInput = document.getElementById('idea-title-input');
   const descEl = document.getElementById('planner-feature-desc');
-  const toolSelect = document.getElementById('planner-tool-select');
+  const editIdInput = document.getElementById('idea-edit-id');
   const btn = document.getElementById('btn-submit-planner');
   const feedback = document.getElementById('planner-feedback');
 
   const repoName = repoSelect ? repoSelect.value.trim() : 'AgentPulse';
-  const featureDescription = descEl ? descEl.value.trim() : '';
-  const aiTool = toolSelect ? toolSelect.value : 'agy';
+  const title = titleInput ? titleInput.value.trim() : '';
+  const content = descEl ? descEl.value.trim() : '';
+  const ideaId = editIdInput ? editIdInput.value.trim() : '';
 
-  if (!featureDescription) {
+  if (!title || !content) {
     if (feedback) {
-      feedback.textContent = 'Proszę wpisać opis nowego pomysłu / funkcjonalności.';
+      feedback.textContent = 'Proszę podać zarówno tytuł, jak i treść pomysłu.';
       feedback.className = 'feedback-msg error';
       feedback.classList.remove('hidden');
     }
-    if (descEl) descEl.focus();
     return;
   }
 
-  try {
-    localStorage.setItem('agentpulse_ai_tool', aiTool);
-    localStorage.setItem('agentpulse_planner_last_prompt', featureDescription);
-  } catch (e) {}
-
-  const originalText = btn ? btn.textContent : '🧠 Planuj w Second Brain';
+  const originalText = btn ? btn.textContent : '💾 Zapisz w Second Brain';
   if (btn) {
     btn.disabled = true;
-    btn.textContent = '⏳ Uruchamianie terminala...';
+    btn.textContent = 'Zapisywanie...';
   }
 
   try {
-    const url = `/api/tasks/${encodeURIComponent(repoName)}/launch-planner`;
-    const res = await fetch(url, {
+    const res = await fetch(`/api/ideas/${encodeURIComponent(repoName)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: jsonStringify({
-        feature_description: featureDescription,
-        ai_tool: aiTool,
+        title,
+        content,
+        idea_id: ideaId || null,
       }),
     });
 
     const data = await res.json();
-    if (!res.ok || data.status === 'error') {
+    if (!res.ok || data.status !== 'ok') {
       throw new Error(data.message || `HTTP ${res.status}`);
     }
 
-    closePlannerModal();
-    alert(data.message || `Uruchomiono terminal Planera Second Brain dla ${repoName}`);
+    if (feedback) {
+      feedback.textContent = `✅ Zapisano pomysł '${escapeHtml(title)}' w work/${escapeHtml(repoName)}/inbox! Możesz go teraz skopiować do czatu.`;
+      feedback.className = 'feedback-msg alert-success';
+      feedback.classList.remove('hidden');
+      setTimeout(() => feedback.classList.add('hidden'), 4000);
+    }
+
+    cancelIdeaForm();
+    await loadIdeasForSelectedRepo();
   } catch (err) {
-    console.error('Błąd launch-planner z formularza:', err);
+    console.error('Błąd zapisu pomysłu:', err);
     if (feedback) {
       feedback.textContent = `Błąd: ${err.message}`;
       feedback.className = 'feedback-msg error';
       feedback.classList.remove('hidden');
-    } else {
-      alert(`Błąd: ${err.message}`);
     }
   } finally {
     if (btn) {
@@ -574,9 +653,100 @@ async function submitPlanner(event) {
   }
 }
 
-// Alias kompatybilności wstecznej dla launchPlanner
-async function launchPlanner() {
-  return launchPlannerFromHeader();
+// Alias dla wstecznej kompatybilności submitPlanner
+async function submitPlanner(event) {
+  return submitIdeaForm(event);
+}
+
+function editIdea(ideaId) {
+  const container = document.getElementById('ideas-list-container');
+  if (!container) return;
+  const cards = container.querySelectorAll('.idea-card');
+  let targetIdea = null;
+  cards.forEach(c => {
+    if (c._ideaData && c._ideaData.id === ideaId) {
+      targetIdea = c._ideaData;
+    }
+  });
+
+  if (!targetIdea) return;
+
+  const titleInput = document.getElementById('idea-title-input');
+  const descEl = document.getElementById('planner-feature-desc');
+  const editIdInput = document.getElementById('idea-edit-id');
+  const formTitle = document.getElementById('idea-form-title');
+  const submitBtn = document.getElementById('btn-submit-planner');
+
+  if (titleInput) titleInput.value = targetIdea.title;
+  if (descEl) descEl.value = targetIdea.content;
+  if (editIdInput) editIdInput.value = targetIdea.id;
+  if (formTitle) formTitle.textContent = `Edycja pomysłu: ${targetIdea.title}`;
+  if (submitBtn) submitBtn.textContent = '💾 Zapisz zmiany';
+
+  toggleNewIdeaForm(true);
+  if (titleInput) titleInput.focus();
+}
+
+async function deleteIdea(ideaId) {
+  const select = document.getElementById('planner-repo-select');
+  const repoName = select ? select.value.trim() : 'AgentPulse';
+
+  if (!confirm(`Czy na pewno chcesz usunąć pomysł "${ideaId}" ze skrzynki Second Brain?`)) {
+    return;
+  }
+
+  try {
+    const res = await fetch(`/api/ideas/${encodeURIComponent(repoName)}/${encodeURIComponent(ideaId)}`, {
+      method: 'DELETE',
+    });
+    const data = await res.json();
+    if (!res.ok || data.status !== 'ok') {
+      throw new Error(data.message || `HTTP ${res.status}`);
+    }
+
+    const feedback = document.getElementById('planner-feedback');
+    if (feedback) {
+      feedback.textContent = `🗑️ Usunięto pomysł '${escapeHtml(ideaId)}'.`;
+      feedback.className = 'feedback-msg alert-success';
+      feedback.classList.remove('hidden');
+      setTimeout(() => feedback.classList.add('hidden'), 3000);
+    }
+
+    loadIdeasForSelectedRepo();
+  } catch (err) {
+    console.error('Błąd usuwania pomysłu:', err);
+    alert(`Nie udało się usunąć pomysłu: ${err.message}`);
+  }
+}
+
+async function copyIdeaPrompt(ideaId) {
+  const container = document.getElementById('ideas-list-container');
+  if (!container) return;
+  const cards = container.querySelectorAll('.idea-card');
+  let targetIdea = null;
+  cards.forEach(c => {
+    if (c._ideaData && c._ideaData.id === ideaId) {
+      targetIdea = c._ideaData;
+    }
+  });
+
+  if (!targetIdea || !targetIdea.prompt) return;
+
+  try {
+    await navigator.clipboard.writeText(targetIdea.prompt);
+    const feedback = document.getElementById('planner-feedback');
+    if (feedback) {
+      feedback.textContent = `📋 Skopiowano prompt dla Architekta do schowka! Wklej go w czacie Second Brain.`;
+      feedback.className = 'feedback-msg alert-success';
+      feedback.classList.remove('hidden');
+      setTimeout(() => feedback.classList.add('hidden'), 5000);
+    } else {
+      alert('Skopiowano prompt do schowka! Wklej go w czacie Second Brain.');
+    }
+  } catch (err) {
+    console.error('Błąd kopiowania do schowka:', err);
+    prompt('Skopiuj poniższy prompt i wklej w czacie Second Brain:', targetIdea.prompt);
+  }
 }
 
 async function launchAgentForTask(repoName, ticket) {

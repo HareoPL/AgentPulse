@@ -51,9 +51,12 @@ from src.scanner import (
     scan_multiple_repositories,
 )
 from src.task_manager import (
+    delete_idea,
     launch_agent_cli,
     launch_planner_cli,
+    list_ideas,
     parse_task_file,
+    save_idea,
     signoff_task,
 )
 
@@ -200,11 +203,18 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             self._handle_get_task(repo_id, ticket)
             return
 
+        # Lista pomysłów: GET /api/ideas/{repo_id}
+        m_ideas = re.match(r"^/api/ideas/([^/]+)/?$", parsed_path)
+        if m_ideas:
+            repo_id = m_ideas.group(1)
+            self._handle_list_ideas(repo_id)
+            return
+
         # Domyślne serwowanie plików statycznych z web/
         super().do_GET()
 
     def do_POST(self) -> None:
-        """Obsługuje zapytania POST do REST API (signoff, launcher)."""
+        """Obsługuje zapytania POST do REST API (signoff, launcher, ideas)."""
         parsed_path = self.path.split("?")[0]
 
         # 1. Signoff: POST /api/tasks/{repo_id}/{ticket}/signoff
@@ -215,14 +225,29 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             self._handle_task_signoff(repo_id, ticket)
             return
 
-        # 2. Launcher Planera: POST /api/tasks/{repo_id}/launch-planner
+        # 2. Zapis pomysłu: POST /api/ideas/{repo_id}
+        m_save_idea = re.match(r"^/api/ideas/([^/]+)/?$", parsed_path)
+        if m_save_idea:
+            repo_id = m_save_idea.group(1)
+            self._handle_save_idea(repo_id)
+            return
+
+        # 3. Alternatywne usunięcie pomysłu: POST /api/ideas/{repo_id}/{idea_id}/delete
+        m_del_post = re.match(r"^/api/ideas/([^/]+)/([^/]+)/delete/?$", parsed_path)
+        if m_del_post:
+            repo_id = m_del_post.group(1)
+            idea_id = m_del_post.group(2)
+            self._handle_delete_idea(repo_id, idea_id)
+            return
+
+        # 4. Launcher Planera: POST /api/tasks/{repo_id}/launch-planner
         m_launch = re.match(r"^/api/tasks/([^/]+)/launch-planner/?$", parsed_path)
         if m_launch:
             repo_id = m_launch.group(1)
             self._handle_launch_planner(repo_id)
             return
 
-        # 3. Launcher Agenta: POST /api/tasks/{repo_id}/{ticket}/launch-agent
+        # 5. Launcher Agenta: POST /api/tasks/{repo_id}/{ticket}/launch-agent
         m_agent = re.match(r"^/api/tasks/([^/]+)/([^/]+)/launch-agent/?$", parsed_path)
         if m_agent:
             repo_id = m_agent.group(1)
@@ -232,6 +257,18 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
 
         self._send_json(404, {"status": "error", "message": f"Nieznany endpoint POST: {parsed_path}"})
 
+    def do_DELETE(self) -> None:
+        """Obsługuje zapytania DELETE do REST API (usuwanie pomysłów)."""
+        parsed_path = self.path.split("?")[0]
+        m_del_idea = re.match(r"^/api/ideas/([^/]+)/([^/]+)/?$", parsed_path)
+        if m_del_idea:
+            repo_id = m_del_idea.group(1)
+            idea_id = m_del_idea.group(2)
+            self._handle_delete_idea(repo_id, idea_id)
+            return
+
+        self._send_json(404, {"status": "error", "message": f"Nieznany endpoint DELETE: {parsed_path}"})
+
     def do_OPTIONS(self) -> None:
         """Obsługa CORS preflight dla zapytań przeglądarkowych."""
         self.send_response(204)
@@ -240,7 +277,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
 
     def _send_cors_headers(self) -> None:
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
     def _send_json(self, status_code: int, data: dict[str, Any]) -> None:
@@ -474,6 +511,53 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             self._send_json(404, {"status": "error", "message": str(e)})
         except Exception as e:
             logger.exception("Błąd uruchamiania Agenta CLI: %s", e)
+            self._send_json(500, {"status": "error", "message": str(e)})
+
+    def _handle_list_ideas(self, repo_id: str) -> None:
+        """Obsługuje GET /api/ideas/{repo_id}."""
+        repo_path = self._resolve_repo_path(repo_id)
+        repo_name = repo_path.name if repo_path else repo_id
+        try:
+            ideas = list_ideas(repo_name)
+            self._send_json(200, {"status": "ok", "repo": repo_name, "ideas": ideas})
+        except Exception as e:
+            logger.exception("Błąd listowania pomysłów dla %s: %s", repo_name, e)
+            self._send_json(500, {"status": "error", "message": str(e)})
+
+    def _handle_save_idea(self, repo_id: str) -> None:
+        """Obsługuje POST /api/ideas/{repo_id}."""
+        repo_path = self._resolve_repo_path(repo_id)
+        repo_name = repo_path.name if repo_path else repo_id
+        body = self._read_json_body()
+        title = body.get("title", "")
+        content = body.get("content", "")
+        idea_id = body.get("idea_id", None)
+
+        if not (title.strip() and content.strip()):
+            self._send_json(400, {"status": "error", "message": "Wymagany jest tytuł i treść pomysłu."})
+            return
+
+        try:
+            saved = save_idea(repo_name, title=title, content=content, idea_id=idea_id)
+            self._send_json(200, {"status": "ok", "repo": repo_name, "idea": saved})
+        except ValueError as e:
+            self._send_json(400, {"status": "error", "message": str(e)})
+        except Exception as e:
+            logger.exception("Błąd zapisu pomysłu dla %s: %s", repo_name, e)
+            self._send_json(500, {"status": "error", "message": str(e)})
+
+    def _handle_delete_idea(self, repo_id: str, idea_id: str) -> None:
+        """Obsługuje DELETE /api/ideas/{repo_id}/{idea_id}."""
+        repo_path = self._resolve_repo_path(repo_id)
+        repo_name = repo_path.name if repo_path else repo_id
+        try:
+            deleted = delete_idea(repo_name, idea_id)
+            if deleted:
+                self._send_json(200, {"status": "ok", "message": f"Pomysł '{idea_id}' został usunięty."})
+            else:
+                self._send_json(404, {"status": "error", "message": f"Nie znaleziono pomysłu '{idea_id}'."})
+        except Exception as e:
+            logger.exception("Błąd usuwania pomysłu %s dla %s: %s", idea_id, repo_name, e)
             self._send_json(500, {"status": "error", "message": str(e)})
 
     def _handle_pulse(self) -> None:

@@ -311,6 +311,38 @@
         "status_code": 200,
         "content_type": "application/json"
       }
+    },
+    {
+      "path": "/api/ideas/{repo_id}",
+      "method": "GET",
+      "description": "Lista zapisanych szkiców pomysłów w skrzynce work/<repo_id>/inbox",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json"
+      }
+    },
+    {
+      "path": "/api/ideas/{repo_id}",
+      "method": "POST",
+      "description": "Zapis nowego lub aktualizacja istniejącego pomysłu w skrzynce work/<repo_id>/inbox",
+      "request": {
+        "content_type": "application/json",
+        "required_fields": ["title", "content"],
+        "optional_fields": ["idea_id"]
+      },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json"
+      }
+    },
+    {
+      "path": "/api/ideas/{repo_id}/{idea_id}",
+      "method": "DELETE",
+      "description": "Usunięcie pliku pomysłu ze skrzynki work/<repo_id>/inbox",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json"
+      }
     }
   ]
 }

@@ -703,3 +703,120 @@ def test_server_launch_agent_closed_returns_400(test_server):
     err = json.loads(exc_info.value.read().decode("utf-8"))
     assert err["status"] == "error"
     assert "CLOSED" in err["message"]
+
+
+def test_server_ideas_crud_lifecycle(test_server, monkeypatch, tmp_path: Path):
+    """Weryfikuje AGP-021: pełny cykl życia pomysłów przez REST API (GET, POST create, POST update, DELETE)."""
+    # Używamy izolowanego katalogu second-brain dla testów
+    fake_sb = tmp_path / "mock-second-brain"
+    import src.task_manager as tm
+    monkeypatch.setattr(tm, "DEFAULT_SECOND_BRAIN_DIR", fake_sb)
+
+    expected_repo_name = test_server["repo_path"].name
+
+    # 1. GET /api/ideas/AgentPulse początkowo zwraca pustą listę
+    url = f"{test_server['url']}/api/ideas/AgentPulse"
+    req = urllib.request.Request(url, method="GET")
+    with urllib.request.urlopen(req) as resp:
+        assert resp.status == 200
+        data = json.loads(resp.read().decode("utf-8"))
+        assert data["status"] == "ok"
+        assert data["repo"] == expected_repo_name
+        assert data["ideas"] == []
+
+    # 2. POST /api/ideas/AgentPulse tworzy nowy pomysł
+    post_payload = json.dumps({
+        "title": "Nowy Pomysł Testowy",
+        "content": "Opis architektury i założeń wstępnych.",
+    }).encode("utf-8")
+    req_post = urllib.request.Request(
+        url,
+        data=post_payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req_post) as resp:
+        assert resp.status == 200
+        created = json.loads(resp.read().decode("utf-8"))
+        assert created["status"] == "ok"
+        assert created["idea"]["title"] == "Nowy Pomysł Testowy"
+        assert created["idea"]["content"] == "Opis architektury i założeń wstępnych."
+        assert f"work/{expected_repo_name}/inbox" in created["idea"]["prompt"]
+        idea_id = created["idea"]["id"]
+
+    # 3. GET /api/ideas/AgentPulse zawiera utworzony pomysł
+    with urllib.request.urlopen(req) as resp:
+        assert resp.status == 200
+        data_after = json.loads(resp.read().decode("utf-8"))
+        assert len(data_after["ideas"]) == 1
+        assert data_after["ideas"][0]["id"] == idea_id
+
+    # 4. POST /api/ideas/AgentPulse z podanym idea_id aktualizuje pomysł
+    update_payload = json.dumps({
+        "idea_id": idea_id,
+        "title": "Nowy Pomysł Testowy - Po Edycji",
+        "content": "Zaktualizowany opis architektury.",
+    }).encode("utf-8")
+    req_update = urllib.request.Request(
+        url,
+        data=update_payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req_update) as resp:
+        assert resp.status == 200
+        updated = json.loads(resp.read().decode("utf-8"))
+        assert updated["idea"]["id"] == idea_id
+        assert updated["idea"]["title"] == "Nowy Pomysł Testowy - Po Edycji"
+        assert updated["idea"]["content"] == "Zaktualizowany opis architektury."
+
+    # 5. DELETE /api/ideas/AgentPulse/{idea_id} usuwa pomysł
+    del_url = f"{test_server['url']}/api/ideas/AgentPulse/{idea_id}"
+    req_del = urllib.request.Request(del_url, method="DELETE")
+    with urllib.request.urlopen(req_del) as resp:
+        assert resp.status == 200
+        del_resp = json.loads(resp.read().decode("utf-8"))
+        assert del_resp["status"] == "ok"
+
+    # 6. Ponowny DELETE zwraca 404
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(req_del)
+    assert exc_info.value.code == 404
+
+
+def test_server_ideas_errors(test_server):
+    """Weryfikuje AGP-021: obsługę błędów walidacji i nieistniejących repozytoriów."""
+    # 1. Pusty tytuł i treść przy POST zwraca 400
+    url = f"{test_server['url']}/api/ideas/AgentPulse"
+    req_invalid = urllib.request.Request(
+        url,
+        data=b'{"title": "", "content": ""}',
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(req_invalid)
+    assert exc_info.value.code == 400
+
+    # 2. Nieistniejące repozytorium przy GET zwraca 404
+    req_not_found = urllib.request.Request(f"{test_server['url']}/api/ideas/NieistniejacyProjekt", method="GET")
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(req_not_found)
+    assert exc_info.value.code == 404
+
+    # 3. Nieistniejące repozytorium przy POST zwraca 404
+    req_post_nf = urllib.request.Request(
+        f"{test_server['url']}/api/ideas/NieistniejacyProjekt",
+        data=b'{"title": "Test", "content": "Test"}',
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(req_post_nf)
+    assert exc_info.value.code == 404
+
+    # 4. Nieistniejące repozytorium przy DELETE zwraca 404
+    req_del_nf = urllib.request.Request(f"{test_server['url']}/api/ideas/NieistniejacyProjekt/test.md", method="DELETE")
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(req_del_nf)
+    assert exc_info.value.code == 404
