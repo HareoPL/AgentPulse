@@ -516,7 +516,10 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
     def _handle_list_ideas(self, repo_id: str) -> None:
         """Obsługuje GET /api/ideas/{repo_id}."""
         repo_path = self._resolve_repo_path(repo_id)
-        repo_name = repo_path.name if repo_path else repo_id
+        if not repo_path:
+            self._send_json(404, {"status": "error", "message": f"Repozytorium '{repo_id}' nie zostało znalezione."})
+            return
+        repo_name = repo_path.name
         try:
             ideas = list_ideas(repo_name)
             self._send_json(200, {"status": "ok", "repo": repo_name, "ideas": ideas})
@@ -527,7 +530,10 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
     def _handle_save_idea(self, repo_id: str) -> None:
         """Obsługuje POST /api/ideas/{repo_id}."""
         repo_path = self._resolve_repo_path(repo_id)
-        repo_name = repo_path.name if repo_path else repo_id
+        if not repo_path:
+            self._send_json(404, {"status": "error", "message": f"Repozytorium '{repo_id}' nie zostało znalezione."})
+            return
+        repo_name = repo_path.name
         body = self._read_json_body()
         title = body.get("title", "")
         content = body.get("content", "")
@@ -549,7 +555,10 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
     def _handle_delete_idea(self, repo_id: str, idea_id: str) -> None:
         """Obsługuje DELETE /api/ideas/{repo_id}/{idea_id}."""
         repo_path = self._resolve_repo_path(repo_id)
-        repo_name = repo_path.name if repo_path else repo_id
+        if not repo_path:
+            self._send_json(404, {"status": "error", "message": f"Repozytorium '{repo_id}' nie zostało znalezione."})
+            return
+        repo_name = repo_path.name
         try:
             deleted = delete_idea(repo_name, idea_id)
             if deleted:

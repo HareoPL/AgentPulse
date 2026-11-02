@@ -230,7 +230,7 @@
           </div>
 
           <!-- Formularz dodawania/edycji pomysłu -->
-          <div id="idea-form-container" class="idea-form-card">
+          <div id="idea-form-container" class="idea-form-card hidden">
             <div class="idea-form-header">
               <h4 id="idea-form-title">Dodaj nowy pomysł</h4>
               <button type="button" id="btn-clear-planner-draft" class="btn-clear-draft" onclick="clearPlannerDraft()" title="Wyczyść formularz">🗑️ Wyczyść</button>
@@ -256,7 +256,7 @@
           <div id="planner-feedback" class="feedback-msg hidden"></div>
 
           <!-- Lista zapisanych pomysłów w work/<repo>/inbox -->
-          <div class="ideas-list-section">
+          <div id="ideas-list-section" class="ideas-list-section">
             <div class="ideas-list-header">
               <h4>Zapisane szkice w <code>work/<span id="ideas-current-repo-label">—</span>/inbox</code></h4>
               <span class="ideas-count-badge" id="ideas-count-badge">0 pomysłów</span>

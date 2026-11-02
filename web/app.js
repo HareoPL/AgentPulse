@@ -447,7 +447,8 @@ function openPlannerModal(defaultRepoName) {
     }
   }
 
-  // Wczytanie listy pomysłów dla wybranego repozytorium
+  // Resetujemy formularz do trybu zwiniętego i wczytujemy listę szkiców
+  cancelIdeaForm();
   loadIdeasForSelectedRepo();
 
   const feedback = document.getElementById('planner-feedback');
@@ -465,18 +466,23 @@ function openIdeasModal(defaultRepoName) {
 }
 
 function toggleNewIdeaForm(show) {
-  const container = document.getElementById('idea-form-container');
-  if (!container) return;
-  if (typeof show === 'boolean') {
-    if (show) container.classList.remove('hidden');
-    else container.classList.add('hidden');
-  } else {
-    container.classList.toggle('hidden');
-  }
+  const formContainer = document.getElementById('idea-form-container');
+  const listSection = document.getElementById('ideas-list-section');
+  const toggleBtn = document.getElementById('btn-toggle-new-idea');
+  if (!formContainer) return;
 
-  if (!container.classList.contains('hidden')) {
+  const shouldShow = (typeof show === 'boolean') ? show : formContainer.classList.contains('hidden');
+
+  if (shouldShow) {
+    formContainer.classList.remove('hidden');
+    if (listSection) listSection.classList.add('hidden');
+    if (toggleBtn) toggleBtn.textContent = '📋 Pokaż listę szkiców';
     const titleInput = document.getElementById('idea-title-input');
     if (titleInput && !titleInput.value) titleInput.focus();
+  } else {
+    formContainer.classList.add('hidden');
+    if (listSection) listSection.classList.remove('hidden');
+    if (toggleBtn) toggleBtn.textContent = '+ Nowy pomysł';
   }
 }
 
@@ -559,23 +565,22 @@ async function loadIdeasForSelectedRepo() {
 
     container.innerHTML = '';
     ideas.forEach(idea => {
-      const card = document.createElement('div');
-      card.className = 'idea-card';
-      card.innerHTML = `
-        <div class="idea-card-header">
-          <h5 class="idea-card-title">${escapeHtml(idea.title)}</h5>
-          <span class="idea-card-date">${escapeHtml(idea.date)}</span>
+      const row = document.createElement('div');
+      row.className = 'idea-card idea-row';
+      row.title = idea.content;
+      row.innerHTML = `
+        <div class="idea-row-main" onclick="editIdea('${escapeHtml(idea.id)}')" title="Kliknij, aby edytować pomysł">
+          <span class="idea-row-date">${escapeHtml(idea.date)}</span>
+          <span class="idea-row-title">${escapeHtml(idea.title)}</span>
         </div>
-        <div class="idea-card-body">${escapeHtml(idea.content)}</div>
-        <div class="idea-card-actions">
-          <button type="button" class="btn-idea-copy" title="Skopiuj gotowy prompt do czatu Second Brain" onclick="copyIdeaPrompt('${escapeHtml(idea.id)}')">📋 Kopiuj prompt do czatu</button>
+        <div class="idea-row-actions">
+          <button type="button" class="btn-idea-copy" title="Skopiuj gotowy prompt do czatu Second Brain" onclick="copyIdeaPrompt('${escapeHtml(idea.id)}')">📋 Kopiuj prompt</button>
           <button type="button" class="btn-idea-edit" title="Edytuj pomysł" onclick="editIdea('${escapeHtml(idea.id)}')">✏️ Edytuj</button>
           <button type="button" class="btn-idea-delete" title="Usuń pomysł ze skrzynki" onclick="deleteIdea('${escapeHtml(idea.id)}')">🗑️ Usuń</button>
         </div>
       `;
-      // Zapisujemy obiekt pomysłu na elemencie dla szybkiego dostępu
-      card._ideaData = idea;
-      container.appendChild(card);
+      row._ideaData = idea;
+      container.appendChild(row);
     });
   } catch (err) {
     console.error('Błąd pobierania pomysłów:', err);
@@ -661,7 +666,7 @@ async function submitPlanner(event) {
 function editIdea(ideaId) {
   const container = document.getElementById('ideas-list-container');
   if (!container) return;
-  const cards = container.querySelectorAll('.idea-card');
+  const cards = container.querySelectorAll('.idea-card, .idea-row');
   let targetIdea = null;
   cards.forEach(c => {
     if (c._ideaData && c._ideaData.id === ideaId) {
