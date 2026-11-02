@@ -259,8 +259,58 @@ def commit_task_signoff(
     return full_sha[:7]
 
 
-def merge_to_main_if_needed(repo_path: Path) -> dict[str, Any]:
-    """Przełącza repozytorium na gałąź main i wykonuje git merge --ff-only, jeśli pracowano na feat/* lub fix/*."""
+def detect_base_branch(repo_path: Path) -> str:
+    """Deterministycznie wykrywa gałąź bazową repozytorium (main lub master)."""
+    res = subprocess.run(
+        ["git", "-C", str(repo_path), "branch", "--list"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode == 0:
+        branches = [
+            line.strip().lstrip("* ").strip()
+            for line in res.stdout.splitlines()
+            if line.strip()
+        ]
+        if "main" in branches:
+            return "main"
+        if "master" in branches:
+            return "master"
+    return "main"
+
+
+def find_task_branch(repo_path: Path, ticket: str) -> str | None:
+    """Odnajduje lokalną gałąź zadaniową dla danego ticketu (np. feat/{ticket}-*, fix/{ticket}-*)."""
+    res = subprocess.run(
+        ["git", "-C", str(repo_path), "branch", "--list"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return None
+    branches = [
+        line.strip().lstrip("* ").strip()
+        for line in res.stdout.splitlines()
+        if line.strip()
+    ]
+    # 1. Dokładne dopasowanie: (feat|fix|refactor|perf|chore)/<TICKET>(-.*)?
+    pattern = re.compile(rf"^(feat|fix|refactor|perf|chore)/{re.escape(ticket)}(-.*)?$", re.IGNORECASE)
+    for b in branches:
+        if pattern.match(b):
+            return b
+    # 2. Szersze dopasowanie: granica słowa z ticketem
+    for b in branches:
+        if re.search(rf"\b{re.escape(ticket)}\b", b, re.IGNORECASE):
+            return b
+    return None
+
+
+def merge_to_main_if_needed(repo_path: Path, branch_to_merge: str | None = None) -> dict[str, Any]:
+    """Przełącza repozytorium na gałąź bazową (main/master) i wykonuje git merge --ff-only, jeśli pracowano na gałęzi roboczej."""
+    base_branch = detect_base_branch(repo_path)
+
     res_branch = subprocess.run(
         ["git", "-C", str(repo_path), "rev-parse", "--abbrev-ref", "HEAD"],
         capture_output=True,
@@ -268,31 +318,36 @@ def merge_to_main_if_needed(repo_path: Path) -> dict[str, Any]:
         check=False,
     )
     current_branch = res_branch.stdout.strip() if res_branch.returncode == 0 else ""
+    target_branch = branch_to_merge or current_branch
 
-    if current_branch.startswith(("feat/", "fix/", "refactor/", "perf/", "chore/")):
-        # Przełączenie na main
-        res_checkout = subprocess.run(
-            ["git", "-C", str(repo_path), "checkout", "main"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if res_checkout.returncode != 0:
-            raise RuntimeError(f"Błąd 'git checkout main': {res_checkout.stderr.strip()}")
+    if target_branch and target_branch != base_branch and (
+        target_branch.startswith(("feat/", "fix/", "refactor/", "perf/", "chore/"))
+        or branch_to_merge is not None
+    ):
+        # Przełączenie na gałąź bazową, jeśli jeszcze na niej nie jesteśmy
+        if current_branch != base_branch:
+            res_checkout = subprocess.run(
+                ["git", "-C", str(repo_path), "checkout", base_branch],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if res_checkout.returncode != 0:
+                raise RuntimeError(f"Błąd 'git checkout {base_branch}': {res_checkout.stderr.strip()}")
 
         # Merge --ff-only
         res_merge = subprocess.run(
-            ["git", "-C", str(repo_path), "merge", "--ff-only", current_branch],
+            ["git", "-C", str(repo_path), "merge", "--ff-only", target_branch],
             capture_output=True,
             text=True,
             check=False,
         )
         if res_merge.returncode != 0:
-            raise RuntimeError(f"Błąd 'git merge --ff-only {current_branch}': {res_merge.stderr.strip()}")
+            raise RuntimeError(f"Błąd 'git merge --ff-only {target_branch}': {res_merge.stderr.strip()}")
 
         # Usunięcie scalonej gałęzi
         subprocess.run(
-            ["git", "-C", str(repo_path), "branch", "-d", current_branch],
+            ["git", "-C", str(repo_path), "branch", "-d", target_branch],
             capture_output=True,
             text=True,
             check=False,
@@ -300,14 +355,14 @@ def merge_to_main_if_needed(repo_path: Path) -> dict[str, Any]:
 
         return {
             "switched": True,
-            "merged_branch": current_branch,
-            "current_branch": "main",
+            "merged_branch": target_branch,
+            "current_branch": base_branch,
         }
 
     return {
         "switched": False,
         "merged_branch": None,
-        "current_branch": current_branch,
+        "current_branch": current_branch or base_branch,
     }
 
 
@@ -414,12 +469,48 @@ def signoff_task(
     second_brain_dir: Path | None = None,
     date_str: str | None = None,
 ) -> dict[str, Any]:
-    """W 100% deterministyczny proces odbioru i zamknięcia zadania wg decyzji D-05."""
+    """W 100% deterministyczny branch-aware proces odbioru i zamknięcia zadania wg decyzji D-05 oraz AGP-013."""
     repo = Path(repo_path).resolve()
     if not repo.is_dir():
         raise FileNotFoundError(f"Katalog repozytorium nie istnieje: {repo}")
 
-    # 1. Odnalezienie pliku zadania docs/tasks/<ticket>.md
+    # 1. Automatyczne odnalezienie lokalnej gałęzi zadaniowej (feat/{ticket}-*, fix/{ticket}-*)
+    task_branch = find_task_branch(repo, ticket)
+
+    # 2. Weryfikacja bieżącej gałęzi (git rev-parse --abbrev-ref HEAD)
+    res_curr = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    current_branch = res_curr.stdout.strip() if res_curr.returncode == 0 else ""
+
+    if task_branch and current_branch != task_branch:
+        # Sprawdzenie czy drzewo robocze bieżącej gałęzi jest czyste
+        res_status = subprocess.run(
+            ["git", "-C", str(repo), "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res_status.stdout.strip():
+            raise RuntimeError(
+                f"Bieżąca aktywna gałąź to '{current_branch}' i zawiera niezacommitowane zmiany. "
+                f"Wyczyść drzewo robocze przed odbiorem zadania {ticket} na gałęzi '{task_branch}'."
+            )
+        # Bezpieczne automatyczne przełączenie na gałąź zadania
+        res_co = subprocess.run(
+            ["git", "-C", str(repo), "checkout", task_branch],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res_co.returncode != 0:
+            raise RuntimeError(f"Błąd przełączania na gałąź zadania '{task_branch}': {res_co.stderr.strip()}")
+        current_branch = task_branch
+
+    # 3. Odnalezienie pliku zadania docs/tasks/<ticket>.md
     tasks_dir = repo / "docs" / "tasks"
     task_file = tasks_dir / f"{ticket}.md"
     if not task_file.is_file():
@@ -430,7 +521,12 @@ def signoff_task(
         else:
             raise FileNotFoundError(f"Nie znaleziono pliku zadania dla ticketu {ticket} w {tasks_dir}")
 
-    # 2. Przed commitem: Zapis sekcji ## Odbiór w pliku zadania
+    # 4. Walidacja stanu zadania: odrzucenie odbioru (RuntimeError), jeżeli zadanie posiada już status CLOSED
+    task_data = parse_task_file(task_file, repo_path=repo)
+    if task_data.get("status") == "CLOSED":
+        raise RuntimeError(f"Zadanie {ticket} jest już zamknięte (status: CLOSED).")
+
+    # 5. Przed commitem: Zapis sekcji ## Odbiór w pliku zadania
     write_task_signoff(
         task_file,
         zmieniono=zmieniono,
@@ -439,11 +535,11 @@ def signoff_task(
         co_by_to_obaliło=co_by_to_obaliło,
     )
 
-    # 3. Przed commitem: Aktualizacja docs/plans/backlog.md (wpis **ZAMKNIĘTY**)
+    # 6. Przed commitem: Aktualizacja docs/plans/backlog.md (wpis **ZAMKNIĘTY**)
     backlog_path = repo / "docs" / "plans" / "backlog.md"
     backlog_updated = update_backlog(backlog_path, ticket, date_str=date_str)
 
-    # 4. Wykonaj git commit na gałęzi roboczej dodając OBA te pliki
+    # 7. Wykonaj git commit na gałęzi roboczej dodając OBA te pliki
     rel_task_path = task_file.relative_to(repo).as_posix()
     extra_paths: list[str] = []
     if backlog_path.is_file():
@@ -456,10 +552,10 @@ def signoff_task(
         extra_paths=extra_paths,
     )
 
-    # 5. Dopiero po udanym commicie na gałęzi roboczej: przełączenie na main i git merge --ff-only
-    merge_info = merge_to_main_if_needed(repo)
+    # 8. Dopiero po udanym commicie na gałęzi roboczej: przełączenie na bazę i git merge --ff-only
+    merge_info = merge_to_main_if_needed(repo, branch_to_merge=task_branch or current_branch)
 
-    # 6. Na końcu: aktualizacja profilu projektu w Second Brain (01_Projects/<repo>/README.md)
+    # 9. Na końcu: aktualizacja profilu projektu w Second Brain (01_Projects/<repo>/README.md)
     sb_base = second_brain_dir or DEFAULT_SECOND_BRAIN_DIR
     sb_project_readme = sb_base / "01_Projects" / repo.name / "README.md"
     sb_updated = update_second_brain(sb_project_readme, ticket, commit_sha, date_str=date_str)
@@ -677,56 +773,40 @@ def launch_agent_cli(
     second_brain_dir: Path | str = DEFAULT_SECOND_BRAIN_DIR,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Weryfikuje czystość repozytorium, tworzy gałąź roboczą feat/<TICKET>-<slug> od main i uruchamia terminal agenta."""
+    """Weryfikuje stan zadania, czystość repozytorium, tworzy gałąź roboczą od bazy i uruchamia terminal agenta."""
     repo = Path(repo_path).resolve()
     if not repo.is_dir():
         raise FileNotFoundError(f"Katalog repozytorium nie istnieje: {repo}")
 
-    # 1. Wyszukanie pliku zadania lub wiersza w backlogu
+    # 1. Weryfikacja istnienia pliku płotu docs/tasks/<ticket>.md — blokada przy braku płotu (stan NEED_FENCE)
     tasks_dir = repo / "docs" / "tasks"
     task_file = tasks_dir / f"{ticket}.md"
-    title = ticket
-    allowed_paths: list[str] = []
-    task_role = role
-
-    if task_file.is_file():
-        text = task_file.read_text(encoding="utf-8")
-        task_data = parse_task_file(task_file, repo_path=repo)
-        title = task_data.get("title", ticket)
-        allowed_paths = task_data.get("allowed_paths", [])
-        if not task_role:
-            task_role = task_data.get("role") or extract_task_role(text, allowed_paths)
-    else:
+    if not task_file.is_file():
         candidates = list(tasks_dir.glob(f"*{ticket}*.md")) if tasks_dir.is_dir() else []
         if candidates:
             task_file = candidates[0]
-            text = task_file.read_text(encoding="utf-8")
-            task_data = parse_task_file(task_file, repo_path=repo)
-            title = task_data.get("title", ticket)
-            allowed_paths = task_data.get("allowed_paths", [])
-            if not task_role:
-                task_role = task_data.get("role") or extract_task_role(text, allowed_paths)
         else:
-            # Sprawdzenie backlog.md
-            backlog_path = repo / "docs" / "plans" / "backlog.md"
-            if backlog_path.is_file():
-                backlog_text = backlog_path.read_text(encoding="utf-8")
-                for line in backlog_text.splitlines():
-                    if "|" in line and re.search(rf"\|\s*`?{re.escape(ticket)}`?\s*\|", line):
-                        parts = [p.strip() for p in line.split("|") if p.strip()]
-                        if len(parts) > 1:
-                            title = parts[1].strip("`* ")
-                        break
-            if not task_role:
-                task_role = "architect-planner"
+            raise RuntimeError(
+                f"Zadanie {ticket} nie posiada pliku płotu (stan: NEED_FENCE). "
+                "Wymagane wcześniejsze zaplanowanie płotu przez Planera."
+            )
 
-    if not task_role:
-        task_role = "ui-developer"
+    # 2. Weryfikacja stanu zadania w oparciu o parse_task_file — blokada przy CLOSED
+    task_data = parse_task_file(task_file, repo_path=repo)
+    if task_data.get("status") == "CLOSED":
+        raise RuntimeError(
+            f"Zadanie {ticket} posiada już status CLOSED. Nie można uruchomić agenta."
+        )
+
+    text = task_file.read_text(encoding="utf-8")
+    title = task_data.get("title", ticket)
+    allowed_paths = task_data.get("allowed_paths", [])
+    task_role = role or task_data.get("role") or extract_task_role(text, allowed_paths) or "ui-developer"
 
     # Rozwiązanie roli i ścieżki do profilu agenta
     effective_role, agent_file_display = resolve_agent_file(repo, task_role, second_brain_dir=second_brain_dir)
 
-    # 2. Weryfikacja czystości drzewa roboczego Git
+    # 3. Weryfikacja czystości drzewa roboczego Git
     res_status = subprocess.run(
         ["git", "-C", str(repo), "status", "--porcelain"],
         capture_output=True,
@@ -741,7 +821,8 @@ def launch_agent_cli(
             "Zacommituj lub wycofaj zmiany przed uruchomieniem agenta."
         )
 
-    # 3. Sprawdzenie i przygotowanie gałęzi zadaniowej (feat/<TICKET>-<slug>)
+    # 4. Sprawdzenie i przygotowanie gałęzi zadaniowej (feat/<TICKET>-<slug> lub istniejącej gałęzi)
+    base_branch = detect_base_branch(repo)
     res_branches = subprocess.run(
         ["git", "-C", str(repo), "branch", "--list"],
         capture_output=True,
@@ -754,17 +835,12 @@ def launch_agent_cli(
         if line.strip()
     ]
 
-    target_branch = None
-    for b in existing_branches:
-        if re.search(rf"\b{re.escape(ticket)}\b", b, re.IGNORECASE) or ticket.lower() in b.lower():
-            target_branch = b
-            break
-
+    target_branch = find_task_branch(repo, ticket)
     if not target_branch:
         slug = slugify(title)
         target_branch = f"feat/{ticket}-{slug}"
 
-    # 4. Przełączenie / utworzenie gałęzi
+    # 5. Przełączenie / utworzenie gałęzi — twarde wyprowadzenie z bazy (base_branch)
     res_curr = subprocess.run(
         ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
         capture_output=True,
@@ -785,13 +861,10 @@ def launch_agent_cli(
                 if res_co.returncode != 0:
                     raise RuntimeError(f"Błąd 'git checkout {target_branch}': {res_co.stderr.strip()}")
             else:
-                base_branch = "main" if "main" in existing_branches else ""
-                cmd_co = ["git", "-C", str(repo), "checkout", "-b", target_branch]
-                if base_branch:
-                    cmd_co.append(base_branch)
+                cmd_co = ["git", "-C", str(repo), "checkout", "-b", target_branch, base_branch]
                 res_co = subprocess.run(cmd_co, capture_output=True, text=True, check=False)
                 if res_co.returncode != 0:
-                    raise RuntimeError(f"Błąd tworzenia gałęzi {target_branch}: {res_co.stderr.strip()}")
+                    raise RuntimeError(f"Błąd tworzenia gałęzi {target_branch} z {base_branch}: {res_co.stderr.strip()}")
 
     # 5. Przygotowanie polecenia terminala z promptem dedykowanego agenta
     requested_tool = ai_tool.strip().lower() if ai_tool else ""

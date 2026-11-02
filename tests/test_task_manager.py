@@ -17,7 +17,10 @@ import pytest
 
 from src.task_manager import (
     commit_task_signoff,
+    detect_base_branch,
+    find_task_branch,
     format_odbiór_section,
+    launch_agent_cli,
     launch_planner_cli,
     merge_to_main_if_needed,
     parse_task_file,
@@ -627,6 +630,10 @@ def test_launch_agent_cli_dirty_tree_fails(tmp_path: Path):
 
     _init_git_repo(tmp_path)
 
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    (tasks_dir / "AGP-061.md").write_text("# AGP-061 — Test\n\n## Cel\nCel\n", encoding="utf-8")
+
     # Tworzymy brudny plik w drzewie roboczym
     (tmp_path / "dirty.txt").write_text("niezacommitowane zmiany", encoding="utf-8")
 
@@ -771,3 +778,234 @@ def test_launch_planner_cli_layer3_prompt_structure_agp012(tmp_path: Path):
     assert "WARSTWA 3 (JAK)" in prompt
     assert "> **Wymaga:**" in prompt
     assert "docs/CHANGELOG" in prompt
+
+
+def test_detect_base_branch_main_and_master(tmp_path: Path):
+    """Weryfikuje AGP-013: poprawną detekcję gałęzi bazowej (main lub master)."""
+    # 1. Repozytorium z gałęzią main
+    repo_main = tmp_path / "repo_main"
+    repo_main.mkdir()
+    subprocess.run(["git", "init", "-b", "main"], cwd=str(repo_main), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=str(repo_main), check=True)
+    subprocess.run(["git", "config", "user.email", "test@test.pl"], cwd=str(repo_main), check=True)
+    (repo_main / "README.md").write_text("main", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(repo_main), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: init main"], cwd=str(repo_main), check=True)
+    assert detect_base_branch(repo_main) == "main"
+
+    # 2. Repozytorium z gałęzią master
+    repo_master = tmp_path / "repo_master"
+    repo_master.mkdir()
+    subprocess.run(["git", "init", "-b", "master"], cwd=str(repo_master), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=str(repo_master), check=True)
+    subprocess.run(["git", "config", "user.email", "test@test.pl"], cwd=str(repo_master), check=True)
+    (repo_master / "README.md").write_text("master", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(repo_master), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: init master"], cwd=str(repo_master), check=True)
+    assert detect_base_branch(repo_master) == "master"
+
+
+def test_find_task_branch(tmp_path: Path):
+    """Weryfikuje AGP-013: automatyczne odnajdywanie gałęzi zadaniowej (feat/*, fix/*)."""
+    _init_git_repo(tmp_path)
+
+    subprocess.run(["git", "checkout", "-b", "feat/AGP-070-nowy-modul"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "checkout", "-b", "fix/AGP-071-poprawka"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "checkout", "-b", "feat/AGP-072"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "checkout", "main"], cwd=str(tmp_path), check=True)
+
+    assert find_task_branch(tmp_path, "AGP-070") == "feat/AGP-070-nowy-modul"
+    assert find_task_branch(tmp_path, "AGP-071") == "fix/AGP-071-poprawka"
+    assert find_task_branch(tmp_path, "AGP-072") == "feat/AGP-072"
+    assert find_task_branch(tmp_path, "AGP-999") is None
+
+
+def test_signoff_task_already_closed_fails(tmp_path: Path):
+    """Weryfikuje AGP-013: blokadę odbioru dla zadania o statusie CLOSED."""
+    _init_git_repo(tmp_path)
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    task_file = tasks_dir / "AGP-080.md"
+    task_file.write_text(
+        "# AGP-080 — Zamknięte zadanie\n\n"
+        "## Cel\nCel\n\n"
+        "## Odbiór (po zmianie, pisze człowiek)\n"
+        "- zmieniono: Zaimplementowano moduł X\n"
+        "- zmierzono: Pytest: 5/5 zielone\n"
+        "- nie uruchomiono: Testów na mikrokontrolerze\n"
+        "- co by to obaliło: Błąd parsowania\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "docs(tasks): dodanie AGP-080"], cwd=str(tmp_path), check=True)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        signoff_task(
+            repo_path=tmp_path,
+            ticket="AGP-080",
+            zmieniono="Nowa zmiana",
+            zmierzono="Nowy pomiar",
+            nie_uruchomiono="Brak",
+            co_by_to_obaliło="Awaria",
+        )
+
+    assert "jest już zamknięte" in str(exc_info.value)
+    assert "CLOSED" in str(exc_info.value)
+
+
+def test_signoff_task_dirty_current_branch_blocks_with_runtime_error(tmp_path: Path):
+    """Weryfikuje AGP-013: blokadę odbioru przy obecności niezacommitowanych zmian na bieżącej gałęzi."""
+    _init_git_repo(tmp_path)
+
+    # Gałąź zadaniowa feat/AGP-081-test
+    subprocess.run(["git", "checkout", "-b", "feat/AGP-081-test"], cwd=str(tmp_path), check=True)
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    task_file = tasks_dir / "AGP-081.md"
+    task_file.write_text("# AGP-081 — Test\n\n## Cel\nCel\n\n## Dozwolone ścieżki\n- `src/`\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "docs(tasks): AGP-081"], cwd=str(tmp_path), check=True)
+
+    # Przełączenie z powrotem na main
+    subprocess.run(["git", "checkout", "main"], cwd=str(tmp_path), check=True)
+
+    # Tworzymy niezacommitowane zmiany na main
+    (tmp_path / "dirty_on_main.txt").write_text("niezacommitowane", encoding="utf-8")
+
+    with pytest.raises(RuntimeError) as exc_info:
+        signoff_task(
+            repo_path=tmp_path,
+            ticket="AGP-081",
+            zmieniono="Zrobiono",
+            zmierzono="Zmierzono",
+            nie_uruchomiono="Nic",
+            co_by_to_obaliło="Awaria",
+        )
+
+    assert "zawiera niezacommitowane zmiany" in str(exc_info.value)
+    assert "main" in str(exc_info.value)
+
+
+def test_signoff_task_switches_to_task_branch_and_merges(tmp_path: Path):
+    """Weryfikuje AGP-013: bezpieczne przełączenie na gałąź zadania, commit odbioru na niej oraz fast-forward merge do bazy."""
+    _init_git_repo(tmp_path)
+
+    # Tworzymy gałąź zadania feat/AGP-082-feature
+    subprocess.run(["git", "checkout", "-b", "feat/AGP-082-feature"], cwd=str(tmp_path), check=True)
+    (tmp_path / "feature.txt").write_text("nowy feature", encoding="utf-8")
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    task_file = tasks_dir / "AGP-082.md"
+    task_file.write_text("# AGP-082 — Feature\n\n## Cel\nCel\n\n## Dozwolone ścieżki\n- `feature.txt`\n", encoding="utf-8")
+
+    plans_dir = tmp_path / "docs" / "plans"
+    plans_dir.mkdir(parents=True, exist_ok=True)
+    (plans_dir / "backlog.md").write_text("# Backlog\n| Ticket | Temat | Zakres | Kryterium |\n|---|---|---|---|\n| `AGP-082` | Feature | all | test |\n", encoding="utf-8")
+
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "feat: implementacja feature\n\nRefs: AGP-082"], cwd=str(tmp_path), check=True)
+
+    # Przełączamy się na main (drzewo czyste)
+    subprocess.run(["git", "checkout", "main"], cwd=str(tmp_path), check=True)
+    assert not (tmp_path / "feature.txt").exists()
+
+    result = signoff_task(
+        repo_path=tmp_path,
+        ticket="AGP-082",
+        zmieniono="Dodano feature.txt",
+        zmierzono="10/10 testów zielonych",
+        nie_uruchomiono="Brak",
+        co_by_to_obaliło="Awaria modułu",
+    )
+
+    assert result["status"] == "ok"
+    assert result["branch"] == "main"
+    assert result["merged_branch"] == "feat/AGP-082-feature"
+
+    # Weryfikacja: jesteśmy na main, plik feature.txt istnieje po merge
+    res_curr = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=str(tmp_path), capture_output=True, text=True, check=True)
+    assert res_curr.stdout.strip() == "main"
+    assert (tmp_path / "feature.txt").is_file()
+
+    # Gałąź lokalna feat/AGP-082-feature została usunięta
+    res_branches = subprocess.run(["git", "branch", "--list"], cwd=str(tmp_path), capture_output=True, text=True, check=True)
+    assert "feat/AGP-082-feature" not in res_branches.stdout
+
+
+def test_launch_agent_cli_need_fence_fails(tmp_path: Path):
+    """Weryfikuje AGP-013: blokadę uruchomienia agenta gdy plik płotu nie istnieje (stan NEED_FENCE)."""
+    _init_git_repo(tmp_path)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        launch_agent_cli(tmp_path, "AGP-083")
+
+    assert "NEED_FENCE" in str(exc_info.value)
+    assert "nie posiada pliku płotu" in str(exc_info.value)
+
+
+def test_launch_agent_cli_already_closed_fails(tmp_path: Path):
+    """Weryfikuje AGP-013: blokadę uruchomienia agenta gdy zadanie posiada status CLOSED."""
+    _init_git_repo(tmp_path)
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    task_file = tasks_dir / "AGP-084.md"
+    task_file.write_text(
+        "# AGP-084 — Zamknięte\n\n"
+        "## Cel\nCel\n\n"
+        "## Odbiór (po zmianie, pisze człowiek)\n"
+        "- zmieniono: Gotowe i przetestowane\n"
+        "- zmierzono: 100% testów OK\n"
+        "- nie uruchomiono: Brak\n"
+        "- co by to obaliło: Błąd\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "docs(tasks): dodanie AGP-084"], cwd=str(tmp_path), check=True)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        launch_agent_cli(tmp_path, "AGP-084")
+
+    assert "CLOSED" in str(exc_info.value)
+
+
+def test_launch_agent_cli_branches_out_from_base_branch(tmp_path: Path):
+    """Weryfikuje AGP-013: twarde wyprowadzanie nowej gałęzi z bazy (main) bez dziedziczenia commitów z innej gałęzi."""
+    _init_git_repo(tmp_path)
+
+    # 1. Tworzymy i commitujemy plik płotu AGP-086 na gałęzi main
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    (tasks_dir / "AGP-086.md").write_text(
+        "# AGP-086 — Nowe niezależne zadanie\n\n"
+        "> **Rola:** `fw-core-developer`\n\n"
+        "## Cel\nCel\n\n"
+        "## Dozwolone ścieżki\n- `src/`\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "docs(tasks): AGP-086 na main"], cwd=str(tmp_path), check=True)
+
+    # 2. Tworzymy gałąź innego zadania feat/AGP-085-other i robimy na niej commit z unikalnym plikiem
+    subprocess.run(["git", "checkout", "-b", "feat/AGP-085-other"], cwd=str(tmp_path), check=True)
+    (tmp_path / "other_exclusive.txt").write_text("unikalna treść innej gałęzi", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "feat: prace na innej gałęzi AGP-085"], cwd=str(tmp_path), check=True)
+
+    # Upewniamy się, że aktualny HEAD jest na feat/AGP-085-other
+    res_head = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=str(tmp_path), capture_output=True, text=True, check=True)
+    assert res_head.stdout.strip() == "feat/AGP-085-other"
+    assert (tmp_path / "other_exclusive.txt").is_file()
+
+    # 3. Uruchamiamy launch_agent_cli dla AGP-086 będąc na innej gałęzi zadaniowej
+    res = launch_agent_cli(tmp_path, "AGP-086")
+    assert res["status"] == "ok"
+    assert res["branch"] == "feat/AGP-086-nowe-niezalezne-zadanie"
+
+    # Weryfikacja: nowa gałąź została wyprowadzona z main, a nie z feat/AGP-085-other
+    res_new_head = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=str(tmp_path), capture_output=True, text=True, check=True)
+    assert res_new_head.stdout.strip() == "feat/AGP-086-nowe-niezalezne-zadanie"
+
+    # Plik other_exclusive.txt NIE MOŻE istnieć na nowej gałęzi!
+    assert not (tmp_path / "other_exclusive.txt").exists(), "Nowa gałąź odziedziczyła plik z innej gałęzi roboczej!"

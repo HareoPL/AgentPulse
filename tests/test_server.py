@@ -572,3 +572,132 @@ def test_agp009_ui_ux_launch_agent_and_4_states():
     assert "⏳ DO ZAPLANOWANIA" in app_js
     assert "🟡 DO ODBIORU" in app_js
     assert "✓ ZAMKNIĘTE" in app_js
+
+
+def test_server_task_signoff_already_closed_returns_409(test_server):
+    """Weryfikuje AGP-013: signoff dla zamkniętego zadania zwraca kod błędu HTTP 409."""
+    url = f"{test_server['url']}/api/tasks/AgentPulse/AGP-001/signoff"
+    payload = {
+        "zmieniono": "Zmiany w kodzie",
+        "zmierzono": "Wynik testu: OK",
+        "nie_uruchomiono": "Testów HIL",
+        "co_by_to_obaliło": "Brak asercji",
+    }
+    data_bytes = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data_bytes,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    # Pierwszy odbiór zamyka zadanie
+    with urllib.request.urlopen(req) as resp:
+        assert resp.status == 200
+
+    # Drugi odbiór tego samego zadania musi zostać odrzucony z kodem 409 Conflict
+    req2 = urllib.request.Request(
+        url,
+        data=data_bytes,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(req2)
+
+    assert exc_info.value.code == 409
+    err = json.loads(exc_info.value.read().decode("utf-8"))
+    assert err["status"] == "error"
+    assert "CLOSED" in err["message"]
+
+
+def test_server_task_signoff_dirty_tree_returns_409(test_server):
+    """Weryfikuje AGP-013: signoff przy brudnej aktywnej gałęzi zwraca HTTP 409."""
+    repo = test_server["repo_path"]
+
+    # Tworzymy osobną gałąź zadaniową
+    subprocess.run(["git", "checkout", "-b", "feat/AGP-002-feature"], cwd=str(repo), check=True)
+    tasks_dir = repo / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    (tasks_dir / "AGP-002.md").write_text("# AGP-002\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(repo), check=True)
+    subprocess.run(["git", "commit", "-m", "docs(tasks): AGP-002"], cwd=str(repo), check=True)
+
+    # Wracamy na main i brudzimy drzewo robocze
+    subprocess.run(["git", "checkout", "main"], cwd=str(repo), check=True)
+    dirty_file = repo / "dirty_signoff.txt"
+    dirty_file.write_text("brudny plik", encoding="utf-8")
+
+    try:
+        url = f"{test_server['url']}/api/tasks/AgentPulse/AGP-002/signoff"
+        payload = {
+            "zmieniono": "Zmiany w kodzie",
+            "zmierzono": "Wynik testu: OK",
+            "nie_uruchomiono": "Testów HIL",
+            "co_by_to_obaliło": "Brak asercji",
+        }
+        data_bytes = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=data_bytes,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            urllib.request.urlopen(req)
+
+        assert exc_info.value.code == 409
+        err = json.loads(exc_info.value.read().decode("utf-8"))
+        assert "zawiera niezacommitowane zmiany" in err["message"]
+    finally:
+        if dirty_file.exists():
+            dirty_file.unlink()
+
+
+def test_server_launch_agent_need_fence_returns_400(test_server):
+    """Weryfikuje AGP-013: launch-agent dla zadania bez płotu (NEED_FENCE) zwraca HTTP 400."""
+    url = f"{test_server['url']}/api/tasks/AgentPulse/AGP-999/launch-agent"
+    req = urllib.request.Request(
+        url,
+        data=b"{}",
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(req)
+
+    assert exc_info.value.code == 400
+    err = json.loads(exc_info.value.read().decode("utf-8"))
+    assert err["status"] == "error"
+    assert "NEED_FENCE" in err["message"]
+
+
+def test_server_launch_agent_closed_returns_400(test_server):
+    """Weryfikuje AGP-013: launch-agent dla zadania o statusie CLOSED zwraca HTTP 400."""
+    repo = test_server["repo_path"]
+    tasks_dir = repo / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    (tasks_dir / "AGP-004.md").write_text(
+        "# AGP-004 — Zamknięte\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono: Zrealizowano moduł\n- zmierzono: 10/10 testów OK\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=str(repo), check=True)
+    subprocess.run(["git", "commit", "-m", "docs(tasks): AGP-004 CLOSED"], cwd=str(repo), check=True)
+
+    url = f"{test_server['url']}/api/tasks/AgentPulse/AGP-004/launch-agent"
+    req = urllib.request.Request(
+        url,
+        data=b"{}",
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(req)
+
+    assert exc_info.value.code == 400
+    err = json.loads(exc_info.value.read().decode("utf-8"))
+    assert err["status"] == "error"
+    assert "CLOSED" in err["message"]

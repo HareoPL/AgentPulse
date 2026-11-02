@@ -406,6 +406,12 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                     conn.close()
 
             self._send_json(200, result)
+        except RuntimeError as e:
+            logger.warning("Błąd walidacji odbioru dla zadania %s w %s: %s", ticket, repo_id, e)
+            self._send_json(409, {"status": "error", "message": str(e)})
+        except FileNotFoundError as e:
+            logger.warning("Nie znaleziono pliku zadania %s w %s: %s", ticket, repo_id, e)
+            self._send_json(404, {"status": "error", "message": str(e)})
         except Exception as e:
             logger.exception("Błąd podczas realizacji odbioru zadania %s w %s: %s", ticket, repo_id, e)
             self._send_json(500, {"status": "error", "message": str(e)})
@@ -459,6 +465,9 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         except RuntimeError as e:
             logger.warning("Błąd walidacji launch-agent dla %s w %s: %s", ticket, repo_id, e)
             self._send_json(400, {"status": "error", "message": str(e)})
+        except FileNotFoundError as e:
+            logger.warning("Nie znaleziono repozytorium lub zadania %s w %s: %s", ticket, repo_id, e)
+            self._send_json(404, {"status": "error", "message": str(e)})
         except Exception as e:
             logger.exception("Błąd uruchamiania Agenta CLI: %s", e)
             self._send_json(500, {"status": "error", "message": str(e)})
