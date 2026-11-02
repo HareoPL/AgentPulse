@@ -1009,3 +1009,76 @@ def test_launch_agent_cli_branches_out_from_base_branch(tmp_path: Path):
 
     # Plik other_exclusive.txt NIE MOŻE istnieć na nowej gałęzi!
     assert not (tmp_path / "other_exclusive.txt").exists(), "Nowa gałąź odziedziczyła plik z innej gałęzi roboczej!"
+
+
+def test_launch_planner_cli_hub_and_spoke_paths_agp019(tmp_path: Path):
+    """Weryfikuje AGP-019: Wstrzykiwanie bezwzględnych ścieżek Hub (Second Brain) i Spoke (Repozytorium docelowe)."""
+    sb_dir = tmp_path / "second-brain"
+    target_repo = tmp_path / "target_repo"
+    sb_dir.mkdir()
+    target_repo.mkdir()
+
+    res = launch_planner_cli(
+        feature_description="Podgląd ofert pracy w oknie popup",
+        ai_tool="agy",
+        repo_name="monthly_report",
+        repo_key="MR",
+        second_brain_dir=sb_dir,
+        target_repo_path=target_repo,
+        dry_run=True,
+    )
+    assert res["status"] == "ok"
+    prompt = " ".join(res["command"])
+
+    # Weryfikacja Hub-and-Spoke
+    assert "WZORZEC HUB-AND-SPOKE (ŚCIEŻKI BEZWZGLĘDNE):" in prompt
+    assert target_repo.as_posix() in prompt
+    assert sb_dir.as_posix() in prompt
+    assert f"{target_repo.as_posix()}/docs/tasks/MR-NNN.md" in prompt
+    assert f"{target_repo.as_posix()}/docs/plans/backlog.md" in prompt
+    assert f"{target_repo.as_posix()}/contracts/" in prompt
+    assert f"{target_repo.as_posix()}/docs/decisions.md" in prompt
+    assert f"{sb_dir.as_posix()}/01_Projects/monthly_report/README.md" in prompt
+
+
+def test_launch_planner_cli_structured_interview_contract_agp019(tmp_path: Path):
+    """Weryfikuje AGP-019: Kontrakt wywiadu architektonicznego (pola wyboru, (Zalecane), kryteria D-NN)."""
+    res = launch_planner_cli(
+        feature_description="Nowy moduł telemetrii",
+        ai_tool="claude",
+        repo_name="AgentPulse",
+        repo_key="AGP",
+        second_brain_dir=tmp_path,
+        target_repo_path=tmp_path / "agentpulse",
+        dry_run=True,
+    )
+    assert res["status"] == "ok"
+    prompt = " ".join(res["command"])
+
+    # Weryfikacja formatu pytań i kryteriów D-NN
+    assert "KONTRAKT WYWIADU ARCHITEKTONICZNEGO:" in prompt
+    assert "(Zalecane)" in prompt
+    assert "pole wyboru (opcje A, B, C...)" in prompt
+    assert "Zwykłe zadania i ulepszenia NIE wymagają wpisu D-NN" in prompt
+
+
+def test_launch_planner_cli_physical_write_instruction_agp019(tmp_path: Path):
+    """Weryfikuje AGP-019: Twardy nakaz fizycznego zapisu plików na dysku po zatwierdzeniu wywiadu."""
+    res = launch_planner_cli(
+        feature_description="Automatyczny rebase gałęzi",
+        ai_tool="agy",
+        repo_name="AgentPulse",
+        repo_key="AGP",
+        second_brain_dir=tmp_path,
+        target_repo_path=tmp_path / "agentpulse",
+        dry_run=True,
+    )
+    assert res["status"] == "ok"
+    prompt = " ".join(res["command"])
+
+    # Weryfikacja instrukcji zapisu
+    assert "DETERMINISTYCZNY ZAPIS PO ZATWIERDZENIU:" in prompt
+    assert "FIZYCZNIE zapisać pliki na dysku przy użyciu narzędzi zapisu" in prompt
+    assert "Płot zadania:" in prompt
+    assert "Backlog projektu:" in prompt
+    assert "Rejestr w Second Brain:" in prompt

@@ -442,6 +442,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 ai_tool=ai_tool,
                 repo_name=repo_name,
                 repo_key=repo_key,
+                target_repo_path=repo_path,
             )
             self._send_json(200, result)
         except Exception as e:

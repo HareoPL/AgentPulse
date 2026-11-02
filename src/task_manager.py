@@ -580,13 +580,17 @@ def launch_planner_cli(
     repo_name: str = "",
     repo_key: str = "",
     second_brain_dir: Path | str = DEFAULT_SECOND_BRAIN_DIR,
+    target_repo_path: Path | str | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Uruchamia terminal Planera Second Brain (CLI) w nowym oknie.
+    """Uruchamia terminal Planera Second Brain (CLI) w nowym oknie (wzorzec Hub-and-Spoke, AGP-019).
 
     Preferuje wt.exe (Windows Terminal), a w razie jego braku uruchamia powershell.exe.
     """
     sb_dir = Path(second_brain_dir).resolve()
+    target_path = Path(target_repo_path).resolve() if target_repo_path else None
+    target_path_str = target_path.as_posix() if target_path else ""
+    sb_dir_str = sb_dir.as_posix()
 
     # Wybór narzędzia: jawny parametr ai_tool lub autodetekcja
     requested_tool = ai_tool.strip().lower() if ai_tool else ""
@@ -599,29 +603,65 @@ def launch_planner_cli(
     target_repo = repo_name or "projektu"
     key_info = f" (klucz: {repo_key})" if repo_key else ""
 
+    sb_note_target = f"{sb_dir_str}/01_Projects/{target_repo}/README.md"
+    task_file_target = f"{target_path_str}/docs/tasks/{repo_key or 'KLUCZ'}-NNN.md" if target_path else f"docs/tasks/{repo_key or 'KLUCZ'}-NNN.md"
+    backlog_target = f"{target_path_str}/docs/plans/backlog.md" if target_path else "docs/plans/backlog.md"
+    contracts_target = f"{target_path_str}/contracts/*.json" if target_path else "contracts/*.json"
+    decisions_target = f"{target_path_str}/docs/decisions.md" if target_path else "docs/decisions.md"
+
+    if target_path:
+        spoke_section = (
+            f"WZORZEC HUB-AND-SPOKE (ŚCIEŻKI BEZWZGLĘDNE):\n"
+            f"- HUB (Centrala Second Brain): '{sb_dir_str}'\n"
+            f"- NOTATKA ARCHITEKTONICZNA PROJEKTU: '{sb_note_target}'\n"
+            f"- REPOZYTORIUM DOCELOWE (SPOKE): '{target_path_str}'\n"
+            f"- DOCELOWY PŁOT ZADANIA: '{task_file_target}'\n"
+            f"- DOCELOWY BACKLOG: '{backlog_target}'\n"
+            f"- DOCELOWE KONTRAKTY: '{contracts_target}'\n"
+            f"- DOCELOWY REJESTR DECYZJI: '{decisions_target}'\n\n"
+        )
+    else:
+        spoke_section = (
+            f"KONTEKST PROJEKTU:\n"
+            f"- Centrala Second Brain: '{sb_dir_str}'\n"
+            f"- Profil projektu: '{sb_note_target}'\n\n"
+        )
+
     if feature_description.strip():
         prompt_text = (
             f"Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. "
-            f"Przeczytaj najpierw {canon_file} w repozytorium Second Brain oraz profil projektu 01_Projects/{target_repo}/README.md. "
+            f"Przeczytaj najpierw {canon_file} w repozytorium Second Brain oraz profil projektu 01_Projects/{target_repo}/README.md.\n\n"
+            f"{spoke_section}"
             f"Właściciel zgłasza nowy pomysł / feature dla projektu '{target_repo}'{key_info}:\n\n"
             f"POMYSŁ WŁAŚCICIELA:\n{feature_description.strip()}\n\n"
             f"Twoim zadaniem jest przeprowadzenie z Właścicielem ustrukturyzowanego wywiadu metodą 3 Warstw (DLACZEGO -> CO -> JAK):\n"
-            f"1. WARSTWA 1 (DLACZEGO): Ustal cel biznesowy, kryteria sukcesu i zaproponuj wpis w rejestrze decyzji D-NN.\n"
-            f"2. WARSTWA 2 (CO): Zaprojektuj lub zaktualizuj kontrakty maszynowe w contracts/*.json i ich schematy JSON Schema.\n"
-            f"3. WARSTWA 3 (JAK): Dokonaj dekompozycji na zadania w backlog.md i przygotuj Płot Zadania docs/tasks/{repo_key or 'KLUCZ'}-NNN.md z przypisaniem roli agenta wykonawczego (> **Rola:** <rola>), zależności (> **Wymaga:** <!-- WYPEŁNIJ: TICKET lub brak -->), dopisaniem `docs/CHANGELOG\\.md` do dozwolonych ścieżek oraz pustą sekcją odbioru.\n\n"
-            f"Zadaj Właścicielowi pierwsze pytania precyzujące i rozpocznij wywiad architektoniczny."
+            f"1. WARSTWA 1 (DLACZEGO): Ustal cel biznesowy i kryteria sukcesu. Wpis D-NN w {decisions_target} zaproponuj WYŁĄCZNIE, jeśli feature wymaga nietrywialnego wyboru technologicznego (alternatywy o wysokim koszcie zmiany), nowego kontraktu lub zmiany procesu Git. Zwykłe zadania i ulepszenia NIE wymagają wpisu D-NN.\n"
+            f"2. WARSTWA 2 (CO): Zaprojektuj lub zaktualizuj kontrakty maszynowe w {contracts_target} i ich schematy JSON Schema wraz z testami parzystości.\n"
+            f"3. WARSTWA 3 (JAK): Dokonaj dekompozycji na zadania w {backlog_target} i przygotuj Płot Zadania {task_file_target} z przypisaniem roli agenta wykonawczego (> **Rola:** <rola>), zależności (> **Wymaga:** <!-- WYPEŁNIJ: TICKET lub brak -->), dopisaniem `docs/CHANGELOG\\.md` do dozwolonych ścieżek oraz pustą sekcją odbioru.\n\n"
+            f"KONTRAKT WYWIADU ARCHITEKTONICZNEGO:\n"
+            f"- Zadając pytania doprecyzowujące, KAŻDE pytanie techniczne i UX sformatuj jako pole wyboru (opcje A, B, C...). Przy najbardziej optymalnej technicznie opcji ZAWSZE dodaj adnotację `(Zalecane)` wraz z 1-zdaniowym uzasadnieniem dlaczego.\n"
+            f"- Pytania otwarte umieszczaj na samym końcu i tylko jeśli są absolutnie niezbędne.\n\n"
+            f"DETERMINISTYCZNY ZAPIS PO ZATWIERDZENIU:\n"
+            f"- Po zaakceptowaniu ustaleń wywiadu przez Właściciela masz bezwzględny obowiązek FIZYCZNIE zapisać pliki na dysku przy użyciu narzędzi zapisu (nie tylko wyświetlić markdown w oknie czatu!):\n"
+            f"  * Płot zadania: {task_file_target}\n"
+            f"  * Backlog projektu: {backlog_target}\n"
+            f"  * Rejestr w Second Brain: {sb_note_target} (sekcja Warstwa 3)\n"
+            f"  * Rejestr decyzji: {decisions_target} (jeśli dotyczy).\n\n"
+            f"Zadaj Właścicielowi pierwsze ustrukturyzowane pytania precyzujące i rozpocznij wywiad architektoniczny."
         )
     elif ticket:
         repo_ctx = f" dla projektu '{target_repo}'" if repo_name else ""
         prompt_text = (
             f"Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. "
-            f"Przeczytaj najpierw {canon_file} w repozytorium Second Brain oraz profil projektu 01_Projects/{target_repo}/README.md. "
-            f"Zadanie {ticket} zostało zamknięte{repo_ctx}. Zaplanujmy kolejny krok i następne zadanie w backlogu."
+            f"Przeczytaj najpierw {canon_file} w repozytorium Second Brain oraz profil projektu 01_Projects/{target_repo}/README.md.\n\n"
+            f"{spoke_section}"
+            f"Zadanie {ticket} zostało zamknięte{repo_ctx}. Zaplanujmy kolejny krok i następne zadanie w backlogu metodą 3 Warstw."
         )
     else:
         prompt_text = (
             f"Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. "
-            f"Przeczytaj najpierw {canon_file} w repozytorium Second Brain oraz profil projektu 01_Projects/{target_repo}/README.md. "
+            f"Przeczytaj najpierw {canon_file} w repozytorium Second Brain oraz profil projektu 01_Projects/{target_repo}/README.md.\n\n"
+            f"{spoke_section}"
             f"Zaplanujmy kolejny krok i zadanie architektoniczne dla projektu '{target_repo}'{key_info} metodą 3 Warstw (DLACZEGO -> CO -> JAK)."
         )
 

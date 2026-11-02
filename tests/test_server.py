@@ -396,6 +396,8 @@ def test_server_launch_planner_with_feature_description(test_server):
     cmd_str = " ".join(result["command"])
     assert "GEMINI.md" in cmd_str
     assert "Interaktywny formularz planowania w UI" in cmd_str
+    assert "WZORZEC HUB-AND-SPOKE" in cmd_str
+    assert "(Zalecane)" in cmd_str
 
     # Weryfikacja obecności modala planera w web/index.html
     html_path = Path("web/index.html")
