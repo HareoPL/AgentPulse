@@ -13,6 +13,7 @@ i odrzuca diff poza sekcją „Dozwolone ścieżki”. Rozszerzenie płotu = zmi
 - `<!-- WYPEŁNIJ: ERE ścieżki, np. app/src/parser\.py -->`
 - `<!-- WYPEŁNIJ: test, np. app/tests/test_parser\.py -->`
 - `docs/CHANGELOG\.md`
+- `docs/plans/backlog\.md`
 
 ## Decyzje, których asystent nie podejmuje
 - kolejna funkcja / rozszerzenie zakresu

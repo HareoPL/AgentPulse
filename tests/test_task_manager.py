@@ -1177,3 +1177,80 @@ def test_launch_planner_cli_disk_backup_and_preflight(tmp_path: Path, monkeypatc
     # Weryfikacja fizycznego pliku na dysku w target_repo
     backup_file_target = target_repo / "docs" / "plans" / ".last_planner_prompt.md"
     assert backup_file_target.is_file()
+
+
+def test_ensure_backlog_in_task_fence(tmp_path: Path):
+    """Weryfikuje automatyczne dopisywanie docs/plans/backlog.md do dozwolonych ścieżek podczas odbioru."""
+    from src.task_manager import ensure_backlog_in_task_fence, write_task_signoff
+
+    task_file = tmp_path / "TEST-001.md"
+    task_file.write_text(
+        "# TEST-001 — Zadanie testowe\n\n"
+        "## Dozwolone ścieżki\n"
+        "- `src/app\\.py`\n\n"
+        "## Odbiór\n- zmieniono:\n- zmierzono:\n- nie uruchomiono:\n- co by to obaliło:\n",
+        encoding="utf-8",
+    )
+
+    # 1. ensure_backlog_in_task_fence dopisuje wpis
+    added = ensure_backlog_in_task_fence(task_file)
+    assert added is True
+    content = task_file.read_text(encoding="utf-8")
+    assert "- `docs/plans/backlog\\.md`" in content
+
+    # 2. Ponowne wywołanie jest idempotentne (nie dubluje wpisu)
+    added_again = ensure_backlog_in_task_fence(task_file)
+    assert added_again is False
+
+    # 3. write_task_signoff również automatycznie zabezpiecza wpis backlogu
+    task_file2 = tmp_path / "TEST-002.md"
+    task_file2.write_text(
+        "# TEST-002 — Drugie zadanie\n\n"
+        "## Dozwolone ścieżki\n"
+        "- `src/other\\.py`\n\n"
+        "## Odbiór\n- zmieniono:\n- zmierzono:\n- nie uruchomiono:\n- co by to obaliło:\n",
+        encoding="utf-8",
+    )
+    write_task_signoff(
+        task_file2,
+        zmieniono="Zmieniono plik",
+        zmierzono="Testy zielone",
+        nie_uruchomiono="Brak",
+        co_by_to_obaliło="Błąd asercji",
+    )
+    content2 = task_file2.read_text(encoding="utf-8")
+    assert "- `docs/plans/backlog\\.md`" in content2
+    assert "- zmieniono: Zmieniono plik" in content2
+
+
+def test_commit_task_signoff_gate_error_formatting(tmp_path: Path, monkeypatch):
+    """Weryfikuje, że błędy bramek Gita z polskimi znakami i cudzysłowami UTF-8 są czytelnie zwracane bez wywalania Pythona."""
+    from src.task_manager import commit_task_signoff
+
+    _init_git_repo(tmp_path)
+    task_file = tmp_path / "docs" / "tasks" / "MR-007.md"
+    task_file.parent.mkdir(parents=True, exist_ok=True)
+    task_file.write_text("# MR-007\n", encoding="utf-8")
+
+    class MockFailedCommit:
+        returncode = 1
+        stdout = ""
+        stderr = "✗ Diff poza płotem zadania MR-007 (docs/tasks/MR-007.md, sekcja „Dozwolone ścieżki”):\n    docs/plans/backlog.md"
+
+    real_run = subprocess.run
+
+    def mock_run(cmd, *args, **kwargs):
+        if "commit" in cmd:
+            return MockFailedCommit()
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", mock_run)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        commit_task_signoff(tmp_path, "MR-007")
+
+    err_msg = str(exc_info.value)
+    assert "Bramka Gita odrzuciła commit odbioru" in err_msg
+    assert "Diff poza płotem zadania MR-007" in err_msg
+    assert "„Dozwolone ścieżki”" in err_msg
+

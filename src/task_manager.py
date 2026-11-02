@@ -159,6 +159,22 @@ def parse_task_file(task_path: Path, repo_path: Path | None = None) -> dict[str,
     }
 
 
+def ensure_backlog_in_task_fence(task_path: Path) -> bool:
+    """Upewnia się, że docs/plans/backlog\\.md znajduje się w sekcji ## Dozwolone ścieżki płotu zadania."""
+    if not task_path.is_file():
+        return False
+    text = task_path.read_text(encoding="utf-8")
+    if re.search(r"-\s*`[^`]*backlog[^`]*`", text):
+        return False
+    m = re.search(r"^## Dozwolone ścieżki\s*$", text, re.MULTILINE)
+    if not m:
+        return False
+    insert_pos = m.end()
+    updated_text = text[:insert_pos] + "\n- `docs/plans/backlog\\.md`" + text[insert_pos:]
+    task_path.write_text(updated_text, encoding="utf-8")
+    return True
+
+
 def write_task_signoff(
     task_path: Path,
     zmieniono: str,
@@ -185,6 +201,7 @@ def write_task_signoff(
         updated_text = text.rstrip() + "\n\n" + new_section
 
     task_path.write_text(updated_text, encoding="utf-8")
+    ensure_backlog_in_task_fence(task_path)
 
 
 def commit_task_signoff(
@@ -214,10 +231,13 @@ def commit_task_signoff(
         ["git", "-C", str(repo_path), "add"] + paths_to_add,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     if res_add.returncode != 0:
-        raise RuntimeError(f"Błąd 'git add': {res_add.stderr.strip()}")
+        err_msg = (res_add.stderr or res_add.stdout or "").strip()
+        raise RuntimeError(f"Błąd 'git add': {err_msg}")
 
     # 2. Sformatowanie wiadomości commita zgodnej ze Standardem 1.8.5
     commit_msg = f"docs(tasks): odbior wlasciciela i zamkniecie zadania {ticket}"
@@ -239,23 +259,30 @@ def commit_task_signoff(
         cmd,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
+    stdout = res_commit.stdout or ""
+    stderr = res_commit.stderr or ""
     if res_commit.returncode != 0:
         # Jeśli nic się nie zmieniło, pobierz obecny HEAD
-        if "nothing to commit" in res_commit.stdout or "nothing to commit" in res_commit.stderr:
+        if "nothing to commit" in stdout or "nothing to commit" in stderr:
             pass
         else:
-            raise RuntimeError(f"Błąd 'git commit': {res_commit.stderr.strip() or res_commit.stdout.strip()}")
+            raw_err = stderr.strip() or stdout.strip()
+            raise RuntimeError(f"Bramka Gita odrzuciła commit odbioru zadania {ticket}:\n{raw_err}")
 
     # 3. Pobranie SHA commita
     res_sha = subprocess.run(
         ["git", "-C", str(repo_path), "rev-parse", "HEAD"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     )
-    full_sha = res_sha.stdout.strip()
+    full_sha = (res_sha.stdout or "").strip()
     return full_sha[:7]
 
 
@@ -265,9 +292,11 @@ def detect_base_branch(repo_path: Path) -> str:
         ["git", "-C", str(repo_path), "branch", "--list"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
-    if res.returncode == 0:
+    if res.returncode == 0 and res.stdout:
         branches = [
             line.strip().lstrip("* ").strip()
             for line in res.stdout.splitlines()
@@ -286,9 +315,11 @@ def find_task_branch(repo_path: Path, ticket: str) -> str | None:
         ["git", "-C", str(repo_path), "branch", "--list"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
-    if res.returncode != 0:
+    if res.returncode != 0 or not res.stdout:
         return None
     branches = [
         line.strip().lstrip("* ").strip()
@@ -315,9 +346,11 @@ def merge_to_main_if_needed(repo_path: Path, branch_to_merge: str | None = None)
         ["git", "-C", str(repo_path), "rev-parse", "--abbrev-ref", "HEAD"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
-    current_branch = res_branch.stdout.strip() if res_branch.returncode == 0 else ""
+    current_branch = (res_branch.stdout or "").strip() if res_branch.returncode == 0 else ""
     target_branch = branch_to_merge or current_branch
 
     if target_branch and target_branch != base_branch and (
@@ -330,26 +363,34 @@ def merge_to_main_if_needed(repo_path: Path, branch_to_merge: str | None = None)
                 ["git", "-C", str(repo_path), "checkout", base_branch],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=False,
             )
             if res_checkout.returncode != 0:
-                raise RuntimeError(f"Błąd 'git checkout {base_branch}': {res_checkout.stderr.strip()}")
+                err = (res_checkout.stderr or res_checkout.stdout or "").strip()
+                raise RuntimeError(f"Błąd 'git checkout {base_branch}': {err}")
 
         # Merge --ff-only
         res_merge = subprocess.run(
             ["git", "-C", str(repo_path), "merge", "--ff-only", target_branch],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
         if res_merge.returncode != 0:
-            raise RuntimeError(f"Błąd 'git merge --ff-only {target_branch}': {res_merge.stderr.strip()}")
+            err = (res_merge.stderr or res_merge.stdout or "").strip()
+            raise RuntimeError(f"Błąd 'git merge --ff-only {target_branch}': {err}")
 
         # Usunięcie scalonej gałęzi
         subprocess.run(
             ["git", "-C", str(repo_path), "branch", "-d", target_branch],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
 
@@ -482,9 +523,11 @@ def signoff_task(
         ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
-    current_branch = res_curr.stdout.strip() if res_curr.returncode == 0 else ""
+    current_branch = (res_curr.stdout or "").strip() if res_curr.returncode == 0 else ""
 
     if task_branch and current_branch != task_branch:
         # Sprawdzenie czy drzewo robocze bieżącej gałęzi jest czyste
@@ -492,9 +535,11 @@ def signoff_task(
             ["git", "-C", str(repo), "status", "--porcelain"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
-        if res_status.stdout.strip():
+        if (res_status.stdout or "").strip():
             raise RuntimeError(
                 f"Bieżąca aktywna gałąź to '{current_branch}' i zawiera niezacommitowane zmiany. "
                 f"Wyczyść drzewo robocze przed odbiorem zadania {ticket} na gałęzi '{task_branch}'."
@@ -504,10 +549,13 @@ def signoff_task(
             ["git", "-C", str(repo), "checkout", task_branch],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
         if res_co.returncode != 0:
-            raise RuntimeError(f"Błąd przełączania na gałąź zadania '{task_branch}': {res_co.stderr.strip()}")
+            err = (res_co.stderr or res_co.stdout or "").strip()
+            raise RuntimeError(f"Błąd przełączania na gałąź zadania '{task_branch}': {err}")
         current_branch = task_branch
 
     # 3. Odnalezienie pliku zadania docs/tasks/<ticket>.md
@@ -644,7 +692,7 @@ def launch_planner_cli(
             f"Twoim zadaniem jest przeprowadzenie z Właścicielem ustrukturyzowanego wywiadu metodą 3 Warstw (DLACZEGO -> CO -> JAK):\n"
             f"1. WARSTWA 1 (DLACZEGO): Ustal cel biznesowy i kryteria sukcesu. Wpis D-NN w {decisions_target} zaproponuj WYŁĄCZNIE, jeśli feature wymaga nietrywialnego wyboru technologicznego (alternatywy o wysokim koszcie zmiany), nowego kontraktu lub zmiany procesu Git. Zwykłe zadania i ulepszenia NIE wymagają wpisu D-NN.\n"
             f"2. WARSTWA 2 (CO): Zaprojektuj lub zaktualizuj kontrakty maszynowe w {contracts_target} i ich schematy JSON Schema wraz z testami parzystości.\n"
-            f"3. WARSTWA 3 (JAK): Dokonaj dekompozycji na zadania w {backlog_target} i przygotuj Płot Zadania {task_file_target} z przypisaniem roli agenta wykonawczego (> **Rola:** <rola>), zależności (> **Wymaga:** <!-- WYPEŁNIJ: TICKET lub brak -->), dopisaniem `docs/CHANGELOG\\.md` do dozwolonych ścieżek oraz pustą sekcją odbioru.\n\n"
+            f"3. WARSTWA 3 (JAK): Dokonaj dekompozycji na zadania w {backlog_target} i przygotuj Płot Zadania {task_file_target} z przypisaniem roli agenta wykonawczego (> **Rola:** <rola>), zależności (> **Wymaga:** <!-- WYPEŁNIJ: TICKET lub brak -->), bezwzględnym wpisaniem do sekcji '## Dozwolone ścieżki' ścieżek `docs/CHANGELOG\\.md` oraz `docs/plans/backlog\\.md` (ponieważ procedura odbioru w AgentPulse aktualizuje status w backlogu pod stopką Refs: <TICKET>) oraz pustą sekcją odbioru.\n\n"
             f"KONTRAKT WYWIADU ARCHITEKTONICZNEGO:\n"
             f"- Zadając pytania doprecyzowujące, KAŻDE pytanie techniczne i UX sformatuj jako pole wyboru (opcje A, B, C...). Przy najbardziej optymalnej technicznie opcji ZAWSZE dodaj adnotację `(Zalecane)` wraz z 1-zdaniowym uzasadnieniem dlaczego.\n"
             f"- Pytania otwarte umieszczaj na samym końcu i tylko jeśli są absolutnie niezbędne.\n\n"
@@ -908,11 +956,14 @@ def launch_agent_cli(
         ["git", "-C", str(repo), "status", "--porcelain"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     if res_status.returncode != 0:
-        raise RuntimeError(f"Błąd 'git status': {res_status.stderr.strip()}")
-    if res_status.stdout.strip():
+        err = (res_status.stderr or res_status.stdout or "").strip()
+        raise RuntimeError(f"Błąd 'git status': {err}")
+    if (res_status.stdout or "").strip():
         raise RuntimeError(
             f"Drzewo robocze repozytorium '{repo.name}' nie jest czyste (uncommitted changes). "
             "Zacommituj lub wycofaj zmiany przed uruchomieniem agenta."
@@ -924,11 +975,13 @@ def launch_agent_cli(
         ["git", "-C", str(repo), "branch", "--list"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     existing_branches = [
         line.strip().lstrip("* ").strip()
-        for line in res_branches.stdout.splitlines()
+        for line in (res_branches.stdout or "").splitlines()
         if line.strip()
     ]
 
@@ -942,9 +995,11 @@ def launch_agent_cli(
         ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
-    current_branch = res_curr.stdout.strip() if res_curr.returncode == 0 else ""
+    current_branch = (res_curr.stdout or "").strip() if res_curr.returncode == 0 else ""
 
     if current_branch != target_branch:
         if not dry_run:
@@ -953,15 +1008,26 @@ def launch_agent_cli(
                     ["git", "-C", str(repo), "checkout", target_branch],
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     check=False,
                 )
                 if res_co.returncode != 0:
-                    raise RuntimeError(f"Błąd 'git checkout {target_branch}': {res_co.stderr.strip()}")
+                    err = (res_co.stderr or res_co.stdout or "").strip()
+                    raise RuntimeError(f"Błąd 'git checkout {target_branch}': {err}")
             else:
                 cmd_co = ["git", "-C", str(repo), "checkout", "-b", target_branch, base_branch]
-                res_co = subprocess.run(cmd_co, capture_output=True, text=True, check=False)
+                res_co = subprocess.run(
+                    cmd_co,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    check=False,
+                )
                 if res_co.returncode != 0:
-                    raise RuntimeError(f"Błąd tworzenia gałęzi {target_branch} z {base_branch}: {res_co.stderr.strip()}")
+                    err = (res_co.stderr or res_co.stdout or "").strip()
+                    raise RuntimeError(f"Błąd tworzenia gałęzi {target_branch} z {base_branch}: {err}")
 
     # 5. Przygotowanie polecenia terminala z promptem dedykowanego agenta
     requested_tool = ai_tool.strip().lower() if ai_tool else ""

@@ -31,9 +31,11 @@ def scan_git_status(repo_path: Path) -> tuple[str, bool]:
             ["git", "-C", str(repo_path), "rev-parse", "--abbrev-ref", "HEAD"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
-        if res_branch.returncode == 0 and res_branch.stdout.strip():
+        if res_branch.returncode == 0 and res_branch.stdout and res_branch.stdout.strip():
             branch = res_branch.stdout.strip()
     except Exception:
         # Fallback bezpośrednio do odczytu .git/HEAD
@@ -48,9 +50,11 @@ def scan_git_status(repo_path: Path) -> tuple[str, bool]:
             ["git", "-C", str(repo_path), "status", "--porcelain"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
-        if res_status.returncode == 0:
+        if res_status.returncode == 0 and res_status.stdout is not None:
             clean = len(res_status.stdout.strip()) == 0
     except Exception:
         clean = True
@@ -293,9 +297,11 @@ def has_ticket_commits(repo_path: Path, ticket: str, max_commits: int = 200) -> 
             ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
-        return bool(res.returncode == 0 and res.stdout.strip())
+        return bool(res.returncode == 0 and res.stdout and res.stdout.strip())
     except Exception:
         return False
 
