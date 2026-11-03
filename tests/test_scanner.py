@@ -567,3 +567,45 @@ def test_scan_tasks_path_conflicts(tmp_path: Path):
     assert "AGP-020" in by_ticket["AGP-022"]["path_conflicts_with"]
     # AGP-023 ma tylko web/app.js i docs/CHANGELOG.md (metadane pomijane) -> brak konfliktu!
     assert by_ticket["AGP-023"]["path_conflicts_with"] == []
+
+
+def test_scan_worktrees_detection(tmp_path: Path):
+    """Weryfikuje odczyt aktywnych worktrees oraz kojarzenie ze statusem zadania i worktree_path (AGP-015)."""
+    subprocess.run(["git", "init", "-b", "main"], cwd=str(tmp_path), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test User"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(tmp_path), check=True)
+
+    # Initial commit so HEAD exists
+    readme = tmp_path / "README.md"
+    readme.write_text("# Test\n", encoding="utf-8")
+    subprocess.run(["git", "add", "README.md"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=str(tmp_path), check=True)
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+    (tasks_dir / "AGP-015.md").write_text(
+        "# AGP-015 — Zadanie w worktree\n\n> **Wymaga:** brak\n\n## Dozwolone ścieżki\n- `src/`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+
+    # Stworzenie worktree dla AGP-015
+    wt_dir = tmp_path.parent / f"{tmp_path.name}-AGP-015"
+    subprocess.run(
+        ["git", "worktree", "add", "-b", "feat/AGP-015-worktree-test", str(wt_dir), "main"],
+        cwd=str(tmp_path),
+        check=True,
+        capture_output=True,
+    )
+
+    try:
+        from src.scanner import scan_worktrees
+        wt_map = scan_worktrees(tmp_path)
+        assert "AGP-015" in wt_map
+        assert Path(wt_map["AGP-015"]).resolve() == wt_dir.resolve()
+
+        tasks = scan_tasks(tmp_path)
+        by_ticket = {t["ticket"]: t for t in tasks}
+        assert by_ticket["AGP-015"]["status"] == "IN_PROGRESS"
+        assert by_ticket["AGP-015"]["worktree_path"] == wt_dir.resolve().as_posix()
+    finally:
+        subprocess.run(["git", "worktree", "remove", "--force", str(wt_dir)], cwd=str(tmp_path), capture_output=True)

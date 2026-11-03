@@ -220,6 +220,9 @@
                         "type": "string",
                         "pattern": "^[A-Z][A-Z0-9]+-[0-9]+$"
                       }
+                    },
+                    "worktree_path": {
+                      "type": ["string", "null"]
                     }
                   },
                   "additionalProperties": false

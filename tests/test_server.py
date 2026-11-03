@@ -905,3 +905,62 @@ def test_agp014_ui_ux_elements():
     assert "blocked_by" in app_js
     assert "depends_on" in app_js
     assert "disabled" in app_js
+
+
+def test_server_launch_agent_worktree(test_server, monkeypatch):
+    """Weryfikuje AGP-015: endpoint launch-agent z parametrem use_worktree."""
+    orig_popen = subprocess.Popen
+    popen_called = []
+
+    def mock_popen(cmd, *args, **kwargs):
+        if isinstance(cmd, list) and cmd and cmd[0] != "git":
+            popen_called.append((cmd, kwargs.get("cwd")))
+
+            class MockProc:
+                pid = 4321
+
+            return MockProc()
+        return orig_popen(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", mock_popen)
+
+    url = f"{test_server['url']}/api/tasks/AgentPulse/AGP-001/launch-agent"
+    payload = {"role": "ui-developer", "use_worktree": True}
+    data_bytes = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data_bytes,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    repo_path = test_server["repo_path"]
+    wt_path = repo_path.parent / ".worktrees" / f"{repo_path.name}-AGP-001"
+    try:
+        with urllib.request.urlopen(req) as resp:
+            assert resp.status == 200
+            result = json.loads(resp.read().decode("utf-8"))
+
+        assert result["status"] == "ok"
+        assert result["ticket"] == "AGP-001"
+        assert result["worktree_path"] is not None
+        assert ".worktrees" in result["worktree_path"]
+    finally:
+        if wt_path.exists():
+            subprocess.run(["git", "-C", str(repo_path), "worktree", "remove", "--force", str(wt_path)], capture_output=True)
+
+
+def test_server_pulse_includes_worktree_field(test_server):
+    """Weryfikuje AGP-015: endpoint GET /api/pulse zwraca pole worktree_path w zadaniach."""
+    url = f"{test_server['url']}/api/pulse"
+    with urllib.request.urlopen(url) as resp:
+        assert resp.status == 200
+        data = json.loads(resp.read().decode("utf-8"))
+
+    repos = data.get("repositories", [])
+    assert len(repos) > 0
+    tasks = repos[0].get("tasks", [])
+    assert len(tasks) > 0
+
+    for t in tasks:
+        assert "worktree_path" in t, f"Zadanie {t.get('ticket')} nie zawiera pola worktree_path"

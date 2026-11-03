@@ -62,6 +62,59 @@ def scan_git_status(repo_path: Path) -> tuple[str, bool]:
     return branch, clean
 
 
+def scan_worktrees(repo_path: Path) -> dict[str, str]:
+    """Ekstrahuje mapowanie ticket -> ścieżka odizolowanego drzewa roboczego (git worktree).
+
+    Pomiary i odczyt przez 'git worktree list --porcelain'.
+    Pomija główne drzewo robocze repozytorium.
+    """
+    worktrees: dict[str, str] = {}
+    main_repo_resolved = Path(repo_path).resolve()
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(repo_path), "worktree", "list", "--porcelain"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        if res.returncode != 0 or not res.stdout:
+            return worktrees
+
+        blocks = res.stdout.strip().split("\n\n")
+        for block in blocks:
+            lines = [line.strip() for line in block.splitlines() if line.strip()]
+            wt_path_str = ""
+            branch_ref = ""
+            for line in lines:
+                if line.startswith("worktree "):
+                    wt_path_str = line[len("worktree "):].strip()
+                elif line.startswith("branch "):
+                    branch_ref = line[len("branch "):].strip()
+
+            if not wt_path_str:
+                continue
+
+            wt_path = Path(wt_path_str).resolve()
+            if wt_path == main_repo_resolved:
+                # Główne drzewo robocze repozytorium — pomijamy
+                continue
+
+            # Skojarzenie z ticketem:
+            ticket_match = re.search(r"([A-Z][A-Z0-9]+-\d+)", branch_ref)
+            if not ticket_match:
+                ticket_match = re.search(r"([A-Z][A-Z0-9]+-\d+)", wt_path.name)
+
+            if ticket_match:
+                ticket = ticket_match.group(1)
+                worktrees[ticket] = wt_path.as_posix()
+    except Exception:
+        pass
+
+    return worktrees
+
+
 def scan_trailers(repo_path: Path, max_commits: int = 50) -> dict[str, int]:
     """Ekstrahuje i agreguje stopki nawyków seniora z historii Git."""
     oracle_count = 0
@@ -428,6 +481,7 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
     backlog_text = backlog_path.read_text(encoding="utf-8") if backlog_path.is_file() else ""
     backlog_tasks = parse_backlog_tasks(backlog_text) if backlog_text else {}
 
+    worktrees = scan_worktrees(repo_path)
     implementation_tickets = scan_implementation_tickets(repo_path, max_commits=200)
 
     tasks_dir = repo_path / "docs" / "tasks"
@@ -503,7 +557,7 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
         depends_on = extract_task_dependencies(text)
         if is_closed:
             status = "CLOSED"
-        elif ticket in implementation_tickets or has_implementation_commits(repo_path, ticket):
+        elif ticket in implementation_tickets or has_implementation_commits(repo_path, ticket) or ticket in worktrees:
             status = "IN_PROGRESS"
         else:
             status = "FENCED"
@@ -517,6 +571,7 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
                 "role": role,
                 "allowed_paths": allowed_paths,
                 "depends_on": depends_on,
+                "worktree_path": worktrees.get(ticket, None),
             }
         )
 
@@ -528,7 +583,7 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
 
         if b_info["is_closed"]:
             status = "CLOSED"
-        elif b_ticket in implementation_tickets or has_implementation_commits(repo_path, b_ticket):
+        elif b_ticket in implementation_tickets or has_implementation_commits(repo_path, b_ticket) or b_ticket in worktrees:
             status = "IN_PROGRESS"
         else:
             status = "NEED_FENCE"
@@ -541,6 +596,7 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
                 "role": "architect-planner",
                 "allowed_paths": [],
                 "depends_on": [],
+                "worktree_path": worktrees.get(b_ticket, None),
             }
         )
 

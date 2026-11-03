@@ -500,16 +500,17 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         body = self._read_json_body()
         role = body.get("role", "")
         ai_tool = body.get("ai_tool", "")
+        use_worktree = bool(body.get("use_worktree", False))
 
         try:
-            result = launch_agent_cli(repo_path, ticket, role=role, ai_tool=ai_tool)
+            result = launch_agent_cli(repo_path, ticket, role=role, ai_tool=ai_tool, use_worktree=use_worktree)
             self._send_json(200, result)
         except TaskBlockedError as e:
             logger.warning("Zadanie %s w %s jest zablokowane: %s", ticket, repo_id, e)
             self._send_json(409, {"status": "error", "message": str(e), "is_blocked": True})
         except RuntimeError as e:
             err_msg = str(e)
-            if "zablokowan" in err_msg.lower() or "cykl" in err_msg.lower():
+            if "zablokowan" in err_msg.lower() or "cykl" in err_msg.lower() or "konflikt" in err_msg.lower():
                 self._send_json(409, {"status": "error", "message": err_msg, "is_blocked": True})
             else:
                 logger.warning("Błąd walidacji launch-agent dla %s w %s: %s", ticket, repo_id, e)

@@ -4,9 +4,18 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
-## AgentPulse Core 0.2.0 — 2026-11-02
+## AgentPulse Core 0.2.0 — 2026-11-03
 
 ### Dodano
+- Izolacja równoległych agentów przez Git Worktree i automatyczne sprzątanie podczas odbioru (`AGP-015`):
+  - Automatyczne tworzenie i zarządzanie odizolowanymi drzewami roboczymi w `<repo_parent>/.worktrees/<repo_name>-<TICKET>` w `launch_agent_cli` (`src/task_manager.py`), gdy główne drzewo robocze repozytorium realizuje inne zadanie w stanie `IN_PROGRESS` lub przekazano parametr `use_worktree=True`.
+  - Wyprowadzanie odizolowanego drzewa roboczego z gałęzi bazowej `main` za pomocą `git worktree add -b feat/{ticket}-{slug} <worktree_path> <base_branch>`.
+  - Konfiguracja hooków Git Standardu 1.8.5 (`core.hooksPath` oraz `pull.rebase`) w nowo utworzonym drzewie roboczym (`configure_worktree_hooks`).
+  - Uruchamianie terminala CLI agenta wykonawczego z katalogiem roboczym ustawionym na `cwd=<worktree_path>`.
+  - Detekcja aktywnych drzew roboczych (`scan_worktrees` w `src/scanner.py`) na podstawie odczytu `git worktree list --porcelain` i kojarzenie ścieżki `worktree_path` z odpowiednim ticketem zadania.
+  - Deterministyczny branch-aware sign-off z auto-cleanupem w `signoff_task` (`src/task_manager.py`): zapis sekcji `## Odbiór`, aktualizacja `docs/plans/backlog.md` i commit `commit_task_signoff` wewnątrz `<worktree_path>`, usunięcie drzewa roboczego (`git worktree remove`), przełączenie głównego repozytorium na gałąź bazową `main`, scalenie `git merge --ff-only <task_branch>` oraz usunięcie gałęzi lokalnej `git branch -d <task_branch>`.
+  - Rozszerzenie schematu kontraktu `contracts/pulse-api.schema.json`, kontraktu `contracts/pulse-api.json` oraz schematu bazy danych SQLite `src/db.py` (tabela `tasks`, migracja kolumny `worktree_path`).
+  - Blokada uruchomienia agenta (`TaskBlockedError` / HTTP 409) przy próbie startu zadania posiadającego kolizje dozwolonych ścieżek (`path_conflicts_with`) z aktywnym zadaniem `IN_PROGRESS`.
 - Deterministyczny graf zależności zadań (DAG) i blokady wykonawcze (`AGP-014`):
   - Ekstrakcja listy ticketów zależności z nagłówka `> **Wymaga:** <TICKET-1, TICKET-2>` w plikach płotów zadań `docs/tasks/*.md` (`extract_task_dependencies` w `src/scanner.py`).
   - Dynamiczne wyznaczanie flagi `is_blocked: True` oraz listy ticketów `blocked_by: [...]` w `src/scanner.py` (`scan_tasks`) dla każdego zadania, którego jakiekolwiek zadanie nadrzędne nie ma statusu `CLOSED`.

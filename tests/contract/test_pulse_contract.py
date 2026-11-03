@@ -238,3 +238,18 @@ def test_task_dependency_fields_in_contract_and_code(contract, schema):
     app_source = CONSUMER_PATH.read_text(encoding="utf-8")
     assert "is_blocked" in app_source, "web/app.js nie obsługuje flagi is_blocked"
     assert "depends_on" in app_source, "web/app.js nie obsługuje pola depends_on"
+
+
+def test_task_worktree_field_in_contract_and_code(contract, schema):
+    """Weryfikuje parzystość atrybutu worktree_path i obsługi worktree w kontrakcie i serwerze (AGP-015)."""
+    field_ids = {f["id"] for f in contract.get("fields", [])}
+    assert "repositories[].tasks[].worktree_path" in field_ids, (
+        "Kontrakt pulse-api.json nie zawiera wymaganego pola repositories[].tasks[].worktree_path"
+    )
+
+    task_props = schema["$defs"]["pulse_response"]["properties"]["repositories"]["items"]["properties"]["tasks"]["items"]["properties"]
+    assert "worktree_path" in task_props, "Schemat pulse-api.schema.json nie definiuje właściwości 'worktree_path'"
+
+    # Weryfikacja kodu producenta (src/server.py)
+    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    assert "use_worktree" in server_source, "Serwer nie obsługuje parametru use_worktree"

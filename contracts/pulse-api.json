@@ -63,7 +63,8 @@
               "depends_on": [],
               "is_blocked": false,
               "blocked_by": [],
-              "path_conflicts_with": []
+              "path_conflicts_with": [],
+              "worktree_path": null
             },
             {
               "ticket": "AGP-002",
@@ -82,7 +83,8 @@
               ],
               "is_blocked": false,
               "blocked_by": [],
-              "path_conflicts_with": []
+              "path_conflicts_with": [],
+              "worktree_path": null
             },
             {
               "ticket": "AGP-009",
@@ -103,7 +105,8 @@
               ],
               "is_blocked": false,
               "blocked_by": [],
-              "path_conflicts_with": []
+              "path_conflicts_with": [],
+              "worktree_path": null
             }
           ],
           "contracts": [
@@ -312,6 +315,14 @@
       "consumer_property": "path_conflicts_with"
     },
     {
+      "id": "repositories[].tasks[].worktree_path",
+      "name": "worktree_path",
+      "type": "string",
+      "description": "Ścieżka do odizolowanego drzewa roboczego git worktree skojarzonego z zadaniem",
+      "producer_key": "worktree_path",
+      "consumer_property": "worktree_path"
+    },
+    {
       "id": "repositories[].contracts",
       "name": "contracts",
       "type": "array",
@@ -354,7 +365,7 @@
       "description": "Weryfikacja czystości drzewa roboczego, utworzenie gałęzi roboczej feat/<TICKET>-<slug> od main oraz uruchomienie okna terminala Agenta Wykonawczego (CLI)",
       "request": {
         "content_type": "application/json",
-        "optional_fields": ["role"]
+        "optional_fields": ["role", "ai_tool", "use_worktree"]
       },
       "response": {
         "status_code": 200,

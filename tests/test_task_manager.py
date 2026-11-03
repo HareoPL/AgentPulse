@@ -1624,3 +1624,219 @@ def test_signoff_task_auto_rebases_when_main_diverged(tmp_path: Path):
     # Po odbiorze jesteśmy na main i historia jest liniowa (fast-forward)
     res_head = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=str(tmp_path), capture_output=True, text=True, check=True)
     assert res_head.stdout.strip() == "main"
+
+
+def test_launch_agent_cli_path_conflicts_raises_task_blocked_error(tmp_path: Path):
+    """Weryfikuje AGP-015: blokadę uruchomienia agenta w przypadku kolizji dozwolonych ścieżek płotu."""
+    _init_git_repo(tmp_path)
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+
+    # Aktywne zadanie 1 modyfikujące src/
+    (tasks_dir / "AGP-101.md").write_text(
+        "# AGP-101 — Aktywne\n\n> **Wymaga:** brak\n\n## Dozwolone ścieżki\n- `src/`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+    src_dir = tmp_path / "src"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    (src_dir / "app.py").write_text("# app\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "feat(app): AGP-101\n\nRefs: AGP-101"], cwd=str(tmp_path), check=True)
+
+    # Zadanie 2 kolidujące z AGP-101 na src/
+    (tasks_dir / "AGP-102.md").write_text(
+        "# AGP-102 — Kolidujące\n\n> **Wymaga:** brak\n\n## Dozwolone ścieżki\n- `src/app\\.py`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: setup AGP-102"], cwd=str(tmp_path), check=True)
+
+    with pytest.raises(TaskBlockedError) as exc_info:
+        launch_agent_cli(tmp_path, "AGP-102", dry_run=True)
+
+    assert "konflikt dozwolonych ścieżek" in str(exc_info.value).lower()
+    assert "AGP-101" in str(exc_info.value)
+
+
+def test_launch_agent_cli_creates_worktree_when_requested(tmp_path: Path, monkeypatch):
+    """Weryfikuje AGP-015: tworzenie izolowanego drzewa roboczego worktree i konfigurację hooków."""
+    _init_git_repo(tmp_path)
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+
+    (tasks_dir / "AGP-103.md").write_text(
+        "# AGP-103 — Zadanie w worktree\n\n> **Wymaga:** brak\n\n## Dozwolone ścieżki\n- `web/`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: setup AGP-103"], cwd=str(tmp_path), check=True)
+
+    expected_wt = tmp_path.parent / ".worktrees" / f"{tmp_path.name}-AGP-103"
+
+    popen_called = []
+    orig_popen = subprocess.Popen
+
+    def mock_popen(cmd, *args, **kwargs):
+        if isinstance(cmd, list) and cmd and cmd[0] != "git":
+            popen_called.append((cmd, kwargs.get("cwd")))
+
+            class MockProc:
+                pid = 1234
+
+            return MockProc()
+        return orig_popen(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", mock_popen)
+
+    try:
+        res = launch_agent_cli(tmp_path, "AGP-103", use_worktree=True, dry_run=False)
+        assert res["status"] == "ok"
+        assert res["worktree_path"] == expected_wt.as_posix()
+        assert expected_wt.is_dir()
+        assert len(popen_called) == 1
+        assert popen_called[0][1] == str(expected_wt)
+
+        # Sprawdzenie konfiguracji hooków
+        res_cfg = subprocess.run(
+            ["git", "-C", str(expected_wt), "config", "core.hooksPath"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert res_cfg.stdout.strip() == "scripts/hooks"
+
+        # Sprawdzenie czy w głównym repozytorium worktree jest widoczny
+        from src.scanner import scan_worktrees
+        wt_map = scan_worktrees(tmp_path)
+        assert "AGP-103" in wt_map
+    finally:
+        subprocess.run(["git", "-C", str(tmp_path), "worktree", "remove", "--force", str(expected_wt)], capture_output=True)
+
+
+def test_signoff_task_with_dedicated_worktree_cleans_up_and_merges(tmp_path: Path, monkeypatch):
+    """Weryfikuje AGP-015: pełny cykl sign-off dla zadania w dedykowanym worktree (commit w worktree, usunięcie worktree, ff-only merge)."""
+    _init_git_repo(tmp_path)
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+
+    (tasks_dir / "AGP-104.md").write_text(
+        "# AGP-104 — Worktree signoff\n\n> **Wymaga:** brak\n\n## Dozwolone ścieżki\n- `src/wt\\.py`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+    backlog_path = tmp_path / "docs" / "plans" / "backlog.md"
+    backlog_path.parent.mkdir(parents=True, exist_ok=True)
+    backlog_path.write_text(
+        "# Backlog\n\n| Ticket | Tytuł | Status | Kryterium zamknięcia |\n|---|---|---|---|\n| `AGP-104` | Worktree signoff | FENCED | Test |\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: setup AGP-104"], cwd=str(tmp_path), check=True)
+
+    popen_called = []
+    orig_popen = subprocess.Popen
+
+    def mock_popen(cmd, *args, **kwargs):
+        if isinstance(cmd, list) and cmd and cmd[0] != "git":
+            popen_called.append((cmd, kwargs.get("cwd")))
+
+            class MockProc:
+                pid = 1234
+
+            return MockProc()
+        return orig_popen(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", mock_popen)
+
+    # Uruchomienie w worktree
+    res_launch = launch_agent_cli(tmp_path, "AGP-104", use_worktree=True, dry_run=False)
+    wt_path = Path(res_launch["worktree_path"])
+    assert wt_path.is_dir()
+
+    # Symulacja pracy agenta wewnątrz worktree
+    (wt_path / "src").mkdir(parents=True, exist_ok=True)
+    (wt_path / "src" / "wt.py").write_text("# implementacja w worktree\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(wt_path), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(wt_path), "commit", "-m", "feat: praca w worktree\n\nRefs: AGP-104"], check=True)
+
+    # Wykonanie signoff_task
+    res_signoff = signoff_task(
+        repo_path=tmp_path,
+        ticket="AGP-104",
+        zmieniono="Zaimplementowano w worktree",
+        zmierzono="100% testów OK",
+        nie_uruchomiono="Brak",
+        co_by_to_obaliło="Brak testów",
+    )
+
+    assert res_signoff["status"] == "ok"
+    assert res_signoff["branch"] == "main"
+    # Worktree zostało usunięte
+    assert not wt_path.exists()
+
+    # Gałąź została scalona i usunięta
+    res_br = subprocess.run(["git", "-C", str(tmp_path), "branch", "--list"], capture_output=True, text=True, check=True)
+    assert "feat/AGP-104" not in res_br.stdout
+
+    # Zmiany z worktree są obecne na main
+    assert (tmp_path / "src" / "wt.py").is_file()
+    assert (tmp_path / "src" / "wt.py").read_text(encoding="utf-8") == "# implementacja w worktree\n"
+
+    # Backlog zaktualizowany na main
+    assert "**ZAMKNIĘTY" in (tmp_path / "docs" / "plans" / "backlog.md").read_text(encoding="utf-8")
+
+
+def test_launch_agent_cli_auto_worktree_when_main_busy(tmp_path: Path, monkeypatch):
+    """Weryfikuje AGP-015: automatyczne utworzenie worktree, gdy główne drzewo realizuje inne zadanie IN_PROGRESS."""
+    _init_git_repo(tmp_path)
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+
+    # Zadanie 1 (IN_PROGRESS)
+    (tasks_dir / "AGP-105.md").write_text(
+        "# AGP-105 — Aktywne w głównym drzewie\n\n> **Wymaga:** brak\n\n## Dozwolone ścieżki\n- `src/a\\.py`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: setup AGP-105"], cwd=str(tmp_path), check=True)
+
+    # Przełączamy główne drzewo na gałąź feat/AGP-105-task i robimy commit (staje się IN_PROGRESS)
+    subprocess.run(["git", "checkout", "-b", "feat/AGP-105-task"], cwd=str(tmp_path), check=True)
+    src_dir = tmp_path / "src"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    (src_dir / "a.py").write_text("# a\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "feat: AGP-105 in progress\n\nRefs: AGP-105"], cwd=str(tmp_path), check=True)
+
+    # Zadanie 2 (FENCED, bez kolizji, np. web/)
+    (tasks_dir / "AGP-106.md").write_text(
+        "# AGP-106 — Równoległe zadanie\n\n> **Wymaga:** brak\n\n## Dozwolone ścieżki\n- `web/`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: setup AGP-106"], cwd=str(tmp_path), check=True)
+
+    popen_called = []
+    orig_popen = subprocess.Popen
+
+    def mock_popen(cmd, *args, **kwargs):
+        if isinstance(cmd, list) and cmd and cmd[0] != "git":
+            popen_called.append((cmd, kwargs.get("cwd")))
+
+            class MockProc:
+                pid = 1234
+
+            return MockProc()
+        return orig_popen(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", mock_popen)
+
+    expected_wt = tmp_path.parent / ".worktrees" / f"{tmp_path.name}-AGP-106"
+    try:
+        # Uruchamiamy AGP-106 bez jawnego use_worktree=True — powinno wykryć zajęte główne drzewo i utworzyć worktree!
+        res = launch_agent_cli(tmp_path, "AGP-106", dry_run=False)
+        assert res["status"] == "ok"
+        assert res["worktree_path"] == expected_wt.as_posix()
+        assert expected_wt.is_dir()
+    finally:
+        if expected_wt.exists():
+            subprocess.run(["git", "-C", str(tmp_path), "worktree", "remove", "--force", str(expected_wt)], capture_output=True)

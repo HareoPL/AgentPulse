@@ -76,6 +76,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
                 is_blocked INTEGER NOT NULL DEFAULT 0,
                 blocked_by TEXT NOT NULL DEFAULT '[]',
                 path_conflicts_with TEXT NOT NULL DEFAULT '[]',
+                worktree_path TEXT,
                 UNIQUE (repo_name, ticket),
                 FOREIGN KEY (repo_name) REFERENCES repositories (name) ON DELETE CASCADE
             );
@@ -104,6 +105,8 @@ def init_schema(conn: sqlite3.Connection) -> None:
             conn.execute("ALTER TABLE tasks ADD COLUMN blocked_by TEXT NOT NULL DEFAULT '[]';")
         if "path_conflicts_with" not in task_cols:
             conn.execute("ALTER TABLE tasks ADD COLUMN path_conflicts_with TEXT NOT NULL DEFAULT '[]';")
+        if "worktree_path" not in task_cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN worktree_path TEXT;")
 
 
 def save_repository_scan(conn: sqlite3.Connection, repo_data: dict[str, Any]) -> None:
@@ -157,8 +160,8 @@ def save_repository_scan(conn: sqlite3.Connection, repo_data: dict[str, Any]) ->
         for task in repo_data.get("tasks", []):
             conn.execute(
                 """
-                INSERT INTO tasks (repo_name, ticket, title, status, allowed_paths, depends_on, is_blocked, blocked_by, path_conflicts_with)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+                INSERT INTO tasks (repo_name, ticket, title, status, allowed_paths, depends_on, is_blocked, blocked_by, path_conflicts_with, worktree_path)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
                 (
                     repo_name,
@@ -170,6 +173,7 @@ def save_repository_scan(conn: sqlite3.Connection, repo_data: dict[str, Any]) ->
                     1 if task.get("is_blocked", False) else 0,
                     json.dumps(task.get("blocked_by", []), ensure_ascii=False),
                     json.dumps(task.get("path_conflicts_with", []), ensure_ascii=False),
+                    task.get("worktree_path"),
                 ),
             )
 
@@ -235,6 +239,7 @@ def get_all_repositories(conn: sqlite3.Connection) -> list[dict[str, Any]]:
                 "is_blocked": bool(t["is_blocked"]) if "is_blocked" in row_keys else False,
                 "blocked_by": json.loads(t["blocked_by"]) if "blocked_by" in row_keys and t["blocked_by"] else [],
                 "path_conflicts_with": json.loads(t["path_conflicts_with"]) if "path_conflicts_with" in row_keys and t["path_conflicts_with"] else [],
+                "worktree_path": t["worktree_path"] if "worktree_path" in row_keys else None,
             }
             tasks.append(item)
 
