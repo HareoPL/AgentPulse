@@ -109,6 +109,31 @@ def test_write_task_signoff_validation_error(tmp_path: Path):
     assert "Wszystkie 4 pola odbioru są wymagane" in str(exc.value)
 
 
+def test_write_task_signoff_with_regex_escape_characters(tmp_path: Path):
+    """Weryfikuje, że tekst odbioru zawierający znaki ucieczki (\\d, \\s, ścieżki Windows) nie powoduje błędu re.PatternError."""
+    task_file = tmp_path / "AGP-102.md"
+    task_file.write_text(
+        "# AGP-102 — Test znaków specjalnych\n\n"
+        "## Odbiór (po zmianie, pisze człowiek)\n"
+        "- zmieniono:\n"
+        "- zmierzono:\n",
+        encoding="utf-8",
+    )
+
+    write_task_signoff(
+        task_file,
+        zmieniono=r"Wdrożono wzorce \d+ oraz \s+ i ścieżkę C:\Users\Jan\file",
+        zmierzono="10/10 testów zielonych",
+        nie_uruchomiono="Środowiska CI",
+        co_by_to_obaliło=r"Pojawienie się wzorca [A-Z]+-\d+ poza formatem",
+    )
+
+    parsed = parse_task_file(task_file)
+    assert parsed["status"] == "CLOSED"
+    assert r"\d+" in parsed["receipt"]["zmieniono"]
+    assert r"[A-Z]+-\d+" in parsed["receipt"]["co_by_to_obaliło"]
+
+
 def test_update_backlog(tmp_path: Path):
     """Weryfikuje aktualizację tabeli w docs/plans/backlog.md."""
     backlog = tmp_path / "backlog.md"

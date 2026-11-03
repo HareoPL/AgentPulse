@@ -40,6 +40,7 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 - Podbicie wersji bazowej komponentu do `0.2.0`. (`AGP-007`)
 
 ### Naprawiono
+- Obsługa znaków ucieczki w sekcji odbioru zadania (`write_task_signoff` w `src/task_manager.py`): zastosowano funkcję lambda (`lambda _: new_section`) jako zamiennik w `re.sub`, co eliminuje błąd `re.PatternError: bad escape \d` przy wprowadzaniu w formularzu odbioru sekwencji regex (np. `\d`, `\s`) oraz ścieżek z ukośnikami odwrotnymi. (`AGP-014`)
 - Obsługa kodowania UTF-8 i eliminacja błędu NoneType w procedurze odbioru zadań: dodano parametry `encoding="utf-8"` i `errors="replace"` oraz asekurację przed `None` do wszystkich wywołań `subprocess.run` w `src/task_manager.py` i `src/scanner.py`, zabezpieczono automatyczne dopisywanie `docs/plans/backlog.md` do płotu zadania (`ensure_backlog_in_task_fence`) oraz poprawiono formatowanie komunikatów odrzucenia commita przez bramki Gita w panelu GUI AgentPulse. (`AGP-021`)
 - Sanitizacja cytatów CLI w launcherze Planera: automatyczna konwersja podwójnych cudzysłowów `"` na pojedyncze `'` w generowanym prompcie planisty (`sanitized_prompt = prompt_text.replace('"', "'")`), eliminująca błąd podziału parametrów przez `CommandLineToArgvW` w Windows Terminal skutkujący awarią `Error: unexpected argument "definicja"` w `agy.exe`. (`AGP-020`)
 

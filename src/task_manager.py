@@ -228,7 +228,8 @@ def write_task_signoff(
     # Sprawdzenie czy sekcja ## Odbiór już istnieje
     odbiór_pattern = re.compile(r"## Odbiór\s*(?:\([^)]+\))?\s*\n(?:[ \t]*- [^\n]*\n*)*", re.MULTILINE)
     if odbiór_pattern.search(text):
-        updated_text = odbiór_pattern.sub(new_section, text)
+        # Użycie funkcji lambda zapobiega interpretacji ukośników odwrotnych (\d, \s, ścieżek Windows) jako szablonów re.sub
+        updated_text = odbiór_pattern.sub(lambda _: new_section, text)
     else:
         # Dołączenie na końcu pliku
         updated_text = text.rstrip() + "\n\n" + new_section
