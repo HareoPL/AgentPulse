@@ -7,6 +7,16 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 ## AgentPulse Core 0.2.0 — 2026-11-02
 
 ### Dodano
+- Deterministyczny graf zależności zadań (DAG) i blokady wykonawcze (`AGP-014`):
+  - Ekstrakcja listy ticketów zależności z nagłówka `> **Wymaga:** <TICKET-1, TICKET-2>` w plikach płotów zadań `docs/tasks/*.md` (`extract_task_dependencies` w `src/scanner.py`).
+  - Dynamiczne wyznaczanie flagi `is_blocked: True` oraz listy ticketów `blocked_by: [...]` w `src/scanner.py` (`scan_tasks`) dla każdego zadania, którego jakiekolwiek zadanie nadrzędne nie ma statusu `CLOSED`.
+  - Wykrywanie cykli w grafie zależności za pomocą przeszukiwania w głąb DFS (`detect_task_cycles`, flaga `has_dependency_cycle: True`).
+  - Detekcja nakładania się dozwolonych ścieżek płotu (`path_conflicts_with: [...]`) względem zadań będących w stanie `IN_PROGRESS` z pominięciem wspólnych plików metadanych `docs/plans/backlog.md` oraz `docs/CHANGELOG.md`.
+  - Twarda blokada uruchomienia agenta w `src/task_manager.py` (`launch_agent_cli`) rzucająca wyjątek `TaskBlockedError` (będący `RuntimeError`) przy próbie startu zadania zablokowanego lub z cyklem zależności.
+  - Obsługa kodu błędu HTTP 409 (Conflict) w endpoincie `POST /api/tasks/{repo_id}/{ticket}/launch-agent` w `src/server.py` z czytelnym komunikatem o wymaganych poprzednikach.
+  - Rozszerzenie schematu `contracts/pulse-api.schema.json` oraz instancji kontraktu `contracts/pulse-api.json` o atrybuty `depends_on`, `is_blocked`, `blocked_by`, `path_conflicts_with`.
+  - Aktualizacja schematu i zapytań bazy SQLite w `src/db.py` (kolumny `depends_on`, `is_blocked`, `blocked_by`, `path_conflicts_with` w tabeli `tasks` z automatyczną migracją).
+  - Prezentacja stanu blokad w interfejsie GUI: wizualizacja badge'y zależności (`🔒 Wymaga: ...`), kolizji ścieżek oraz automatyczna blokada (`disabled`) przycisku realizacji zadania w widoku listy oraz modalu szczegółów (`web/index.html`, `web/styles.css`, `web/app.js`).
 - Automatyczny Git Commit w Second Brain (`commit_second_brain_sync` w `src/task_manager.py`): deterministyczne wykonanie `git add` oraz `git commit` dla zaktualizowanego profilu projektu `01_Projects/<repo>/README.md` w repozytorium Second Brain po zatwierdzeniu odbioru zadania w AgentPulse ze stopką `Refs: <TICKET>`. (`AGP-022`)
 - Skrzynka Pomysłów Quick Capture (AGP-021): zastąpiono launcher terminala Planera modułem szybkiej rejestracji, edycji i usuwania pomysłów w Second Brain (`work/<repo>/inbox/*.md`). Dodano endpointy REST API `GET /api/ideas/{repo_id}`, `POST /api/ideas/{repo_id}` oraz `DELETE /api/ideas/{repo_id}/{idea_id}`, przycisk w nagłówku `💡 Nowy Pomysł`, interaktywny modal z listą szkiców oraz funkcję kopiowania ustrukturyzowanego promptu do czatu Architekta (`[📋 Kopiuj prompt do czatu]`). (`AGP-021`)
 - Ochrona szkicu i kopia zapasowa prompta Planera: automatyczny zapis wprowadzanego opisu pomysłu w `localStorage` przeglądarki (`agentpulse_planner_draft`) ze zdarzeniem `input`, zapamiętanie ostatniego prompta (`agentpulse_planner_last_prompt`), przycisk czyszczenia szkicu w modalu (`btn-clear-draft`) oraz deterministyczny zapis oryginalnego opisu i pełnego wygenerowanego promptu na dysku w `docs/plans/.last_planner_prompt.md` przed uruchomieniem procesu CLI. (`AGP-020`)

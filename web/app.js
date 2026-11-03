@@ -149,7 +149,9 @@ function renderTasksAndContracts(repositories) {
           actionBtn = `<button class="btn btn-sm btn-action-review" onclick="event.stopPropagation(); openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">✍️ Odbierz zadanie</button>`;
         } else if (task.status === 'FENCED') {
           statusBadge = '<span class="pill pill-fenced">🛡️ ZAPŁOTOWANE</span>';
-          actionBtn = `<button class="btn btn-sm btn-action-launch" onclick="event.stopPropagation(); launchAgentForTask('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">🚀 Realizuj zadanie</button>`;
+          const isBlocked = Boolean(task.is_blocked);
+          const disabledAttr = isBlocked ? 'disabled title="Zadanie zablokowane przez: ' + escapeHtml((task.blocked_by || []).join(', ')) + '"' : '';
+          actionBtn = `<button class="btn btn-sm btn-action-launch" ${disabledAttr} onclick="event.stopPropagation(); launchAgentForTask('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">🚀 Realizuj zadanie</button>`;
         } else {
           statusBadge = '<span class="pill pill-need-fence">⏳ DO ZAPLANOWANIA</span>';
           actionBtn = `<button class="btn btn-sm btn-action-plan" onclick="event.stopPropagation(); launchPlannerForTask('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">🧠 Zaplanuj płot</button>`;
@@ -158,6 +160,20 @@ function renderTasksAndContracts(repositories) {
         const roleBadge = task.role
           ? `<span class="pill pill-role">🤖 ${escapeHtml(task.role)}</span>`
           : '<span style="color: var(--text-muted); font-size: 0.75rem;">—</span>';
+
+        let depsBadge = '';
+        if (task.depends_on && task.depends_on.length > 0) {
+          if (task.is_blocked) {
+            depsBadge = `<div class="task-deps-badge"><span class="pill pill-blocked" title="Zablokowane przez: ${escapeHtml((task.blocked_by || []).join(', '))}">🔒 Wymaga: ${escapeHtml(task.depends_on.join(', '))}</span></div>`;
+          } else {
+            depsBadge = `<div class="task-deps-badge"><span class="pill pill-dep" title="Wszystkie wymagane zadania zamknięte">✓ Wymaga: ${escapeHtml(task.depends_on.join(', '))}</span></div>`;
+          }
+        }
+
+        let conflictBadge = '';
+        if (task.path_conflicts_with && task.path_conflicts_with.length > 0) {
+          conflictBadge = `<div class="task-deps-badge"><span class="pill pill-conflict" title="Kolizja ścieżek z zadaniem IN_PROGRESS">⚠️ Kolizja: ${escapeHtml(task.path_conflicts_with.join(', '))}</span></div>`;
+        }
 
         const paths = (task.allowed_paths || []).slice(0, 3).map(p => `<div><code>${escapeHtml(p)}</code></div>`).join('');
         const morePaths = (task.allowed_paths || []).length > 3
@@ -170,6 +186,8 @@ function renderTasksAndContracts(repositories) {
             <td>
               ${escapeHtml(task.title)}
               <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 0.5rem;">(${escapeHtml(task.repoName)})</span>
+              ${depsBadge}
+              ${conflictBadge}
             </td>
             <td>${roleBadge}</td>
             <td>${statusBadge}</td>
@@ -282,9 +300,26 @@ async function openTaskModal(repoName, ticket) {
         currentTask.status = details.status;
         updateBadge(details.status);
       }
+      if (details.depends_on !== undefined) currentTask.depends_on = details.depends_on;
+      if (details.is_blocked !== undefined) currentTask.is_blocked = details.is_blocked;
+      if (details.blocked_by !== undefined) currentTask.blocked_by = details.blocked_by;
+      if (details.path_conflicts_with !== undefined) currentTask.path_conflicts_with = details.path_conflicts_with;
     }
   } catch (err) {
     console.warn('Nie udało się pobrać szczegółów zadania:', err);
+  }
+
+  const depsEl = document.getElementById('modal-task-deps');
+  if (depsEl) {
+    if (currentTask.depends_on && currentTask.depends_on.length > 0) {
+      if (currentTask.is_blocked) {
+        depsEl.innerHTML = `<span class="pill pill-blocked">🔒 Wymaga: ${escapeHtml(currentTask.depends_on.join(', '))} (blokuje: ${escapeHtml((currentTask.blocked_by || []).join(', '))})</span>`;
+      } else {
+        depsEl.innerHTML = `<span class="pill pill-dep">✓ Wymaga: ${escapeHtml(currentTask.depends_on.join(', '))}</span>`;
+      }
+    } else {
+      depsEl.innerHTML = '<span style="color: var(--text-muted); font-size: 0.75rem;">brak</span>';
+    }
   }
 
   updateModalViewByStatus(currentTask.status);
@@ -327,7 +362,16 @@ function updateModalViewByStatus(status) {
   if (agentActions) {
     if (status === 'FENCED') {
       agentActions.classList.remove('hidden');
-      if (btnLaunchAgent) btnLaunchAgent.classList.remove('hidden');
+      if (btnLaunchAgent) {
+        btnLaunchAgent.classList.remove('hidden');
+        if (currentTask && currentTask.is_blocked) {
+          btnLaunchAgent.disabled = true;
+          btnLaunchAgent.title = `Zadanie zablokowane przez: ${(currentTask.blocked_by || []).join(', ')}`;
+        } else {
+          btnLaunchAgent.disabled = false;
+          btnLaunchAgent.title = '';
+        }
+      }
       if (btnLaunchPlanner) btnLaunchPlanner.classList.add('hidden');
     } else if (status === 'NEED_FENCE' || status === 'OPEN') {
       agentActions.classList.remove('hidden');
@@ -344,8 +388,13 @@ function updateModalViewByStatus(status) {
       feedback.className = 'feedback-msg alert-warning';
       feedback.textContent = '🟡 Zadanie posiada commity w Git — jest gotowe do odbioru technicznego.';
     } else if (status === 'FENCED') {
-      feedback.className = 'feedback-msg alert-info';
-      feedback.textContent = `🛡️ Zadanie posiada zdefiniowany płot i rolę (${currentTask?.role || 'agent'}). Użyj przycisku, aby uruchomić realizację w terminalu.`;
+      if (currentTask && currentTask.is_blocked) {
+        feedback.className = 'feedback-msg alert-warning';
+        feedback.textContent = `🔒 Zadanie jest zablokowane przez niezamknięte zadania: ${(currentTask.blocked_by || []).join(', ')}. Wymagane wcześniejsze zamknięcie poprzedników.`;
+      } else {
+        feedback.className = 'feedback-msg alert-info';
+        feedback.textContent = `🛡️ Zadanie posiada zdefiniowany płot i rolę (${currentTask?.role || 'agent'}). Użyj przycisku, aby uruchomić realizację w terminalu.`;
+      }
     } else {
       feedback.className = 'feedback-msg alert-info';
       feedback.textContent = `⏳ Zadanie wymaga zaplanowania płotu w docs/tasks/${currentTask?.ticket || ''}.md.`;

@@ -214,3 +214,27 @@ def test_task_endpoints_parity(contract):
     assert "signoff" in app_source, "Frontend nie zawiera odwołania do signoff"
     assert "launch-planner" in app_source, "Frontend nie zawiera odwołania do launch-planner"
     assert "launch-agent" in app_source, "Frontend nie zawiera odwołania do launch-agent"
+
+
+def test_task_dependency_fields_in_contract_and_code(contract, schema):
+    """Weryfikuje parzystość nowych atrybutów DAG zależności zadań (AGP-014)."""
+    field_ids = {f["id"] for f in contract.get("fields", [])}
+    expected_new_fields = {
+        "repositories[].tasks[].depends_on",
+        "repositories[].tasks[].is_blocked",
+        "repositories[].tasks[].blocked_by",
+        "repositories[].tasks[].path_conflicts_with",
+    }
+    assert expected_new_fields.issubset(field_ids), (
+        f"Kontrakt pulse-api.json nie zawiera wymaganych pól zależności: {expected_new_fields - field_ids}"
+    )
+
+    # Weryfikacja schematu
+    task_props = schema["$defs"]["pulse_response"]["properties"]["repositories"]["items"]["properties"]["tasks"]["items"]["properties"]
+    for prop in ("depends_on", "is_blocked", "blocked_by", "path_conflicts_with"):
+        assert prop in task_props, f"Schemat pulse-api.schema.json nie definiuje właściwości '{prop}'"
+
+    # Weryfikacja kodu konsumenta (web/app.js)
+    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    assert "is_blocked" in app_source, "web/app.js nie obsługuje flagi is_blocked"
+    assert "depends_on" in app_source, "web/app.js nie obsługuje pola depends_on"

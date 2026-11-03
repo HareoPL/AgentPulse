@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from src.task_manager import (
+    TaskBlockedError,
     commit_task_signoff,
     detect_base_branch,
     find_task_branch,
@@ -1448,3 +1449,113 @@ def test_signoff_task_auto_commits_second_brain(tmp_path: Path):
     ).stdout
     assert f"docs(projects): synchronizacja odbioru zadania AGP-077 w {tmp_path.name}" in sb_log
     assert "Refs: AGP-077" in sb_log
+
+
+def test_parse_task_file_with_dependencies(tmp_path: Path):
+    """Weryfikuje AGP-014: parsowanie nagłówka Wymaga: oraz metryk blokad w parse_task_file."""
+    _init_git_repo(tmp_path)
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+
+    (tasks_dir / "AGP-090.md").write_text(
+        "# AGP-090 — Zadanie pierwsze\n\n"
+        "> **Rola:** fw-core-developer\n"
+        "> **Wymaga:** brak\n\n"
+        "## Dozwolone ścieżki\n- `src/a\\.py`\n\n"
+        "## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+    (tasks_dir / "AGP-091.md").write_text(
+        "# AGP-091 — Zadanie drugie\n\n"
+        "> **Rola:** ui-developer\n"
+        "> **Wymaga:** AGP-090\n\n"
+        "## Dozwolone ścieżki\n- `web/b\\.js`\n\n"
+        "## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+
+    t90 = parse_task_file(tasks_dir / "AGP-090.md", repo_path=tmp_path)
+    assert t90["depends_on"] == []
+    assert t90["is_blocked"] is False
+    assert t90["blocked_by"] == []
+
+    t91 = parse_task_file(tasks_dir / "AGP-091.md", repo_path=tmp_path)
+    assert t91["depends_on"] == ["AGP-090"]
+    assert t91["is_blocked"] is True
+    assert t91["blocked_by"] == ["AGP-090"]
+
+
+def test_launch_agent_cli_blocked_task_raises_task_blocked_error(tmp_path: Path):
+    """Weryfikuje AGP-014: rzucenie wyjątku TaskBlockedError/RuntimeError przy próbie startu zadania zablokowanego."""
+    _init_git_repo(tmp_path)
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+
+    # AGP-092 jest FENCED i nie ma commitów (nie jest CLOSED)
+    (tasks_dir / "AGP-092.md").write_text(
+        "# AGP-092 — Poprzednik\n\n> **Wymaga:** brak\n\n## Dozwolone ścieżki\n- `src/`\n",
+        encoding="utf-8",
+    )
+    (tasks_dir / "AGP-093.md").write_text(
+        "# AGP-093 — Zablokowany następnik\n\n> **Wymaga:** AGP-092\n\n## Dozwolone ścieżki\n- `web/`\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: setup tasks"], cwd=str(tmp_path), check=True)
+
+    with pytest.raises(TaskBlockedError) as exc_info:
+        launch_agent_cli(tmp_path, "AGP-093", dry_run=True)
+
+    assert "AGP-093" in str(exc_info.value)
+    assert "AGP-092" in str(exc_info.value)
+    assert "zablokowane" in str(exc_info.value).lower()
+    # TaskBlockedError dziedziczy po RuntimeError
+    assert isinstance(exc_info.value, RuntimeError)
+
+
+def test_launch_agent_cli_cycle_raises_task_blocked_error(tmp_path: Path):
+    """Weryfikuje AGP-014: twardą blokadę uruchomienia agenta w przypadku wykrycia cyklu zależności."""
+    _init_git_repo(tmp_path)
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+
+    (tasks_dir / "AGP-094.md").write_text(
+        "# AGP-094 — Cykl 1\n\n> **Wymaga:** AGP-095\n\n## Dozwolone ścieżki\n- `src/`\n",
+        encoding="utf-8",
+    )
+    (tasks_dir / "AGP-095.md").write_text(
+        "# AGP-095 — Cykl 2\n\n> **Wymaga:** AGP-094\n\n## Dozwolone ścieżki\n- `web/`\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: setup cycle tasks"], cwd=str(tmp_path), check=True)
+
+    with pytest.raises(TaskBlockedError) as exc_info:
+        launch_agent_cli(tmp_path, "AGP-094", dry_run=True)
+
+    assert "cykl" in str(exc_info.value).lower()
+
+
+def test_launch_agent_cli_unblocked_task_succeeds(tmp_path: Path):
+    """Weryfikuje AGP-014: pomyślne uruchomienie agenta, gdy wszystkie zależności zadania są w stanie CLOSED."""
+    _init_git_repo(tmp_path)
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+
+    # Poprzednik zamknięty (posiada odbiór)
+    (tasks_dir / "AGP-096.md").write_text(
+        "# AGP-096 — Zamknięty\n\n> **Wymaga:** brak\n\n## Dozwolone ścieżki\n- `src/`\n\n"
+        "## Odbiór\n- zmieniono: zrobione\n- zmierzono: testy zaliczone\n",
+        encoding="utf-8",
+    )
+    # Następnik zależny od AGP-096
+    (tasks_dir / "AGP-097.md").write_text(
+        "# AGP-097 — Odblokowane zadanie\n\n> **Wymaga:** AGP-096\n\n## Dozwolone ścieżki\n- `src/`\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: setup tasks"], cwd=str(tmp_path), check=True)
+
+    res = launch_agent_cli(tmp_path, "AGP-097", dry_run=True)
+    assert res["status"] == "ok"
+    assert res["ticket"] == "AGP-097"

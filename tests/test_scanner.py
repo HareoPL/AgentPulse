@@ -16,7 +16,10 @@ import pytest
 
 from src.db import build_pulse_payload, init_schema, open_db
 from src.scanner import (
+    detect_task_cycles,
     discover_repositories,
+    extract_task_dependencies,
+    paths_overlap,
     scan_and_save,
     scan_contracts,
     scan_git_status,
@@ -391,3 +394,176 @@ def test_scan_tasks_changelog_only_commit_remains_fenced(tmp_path: Path):
     by_ticket = {t["ticket"]: t for t in tasks}
     # Commit dotykał wyłącznie docs/tasks, docs/plans i docs/CHANGELOG.md -> status pozostaje FENCED
     assert by_ticket["AGP-080"]["status"] == "FENCED"
+
+
+def test_extract_task_dependencies_cases():
+    """Weryfikuje ekstrakcję zależności z nagłówków płotów (AGP-014)."""
+    assert extract_task_dependencies("> **Wymaga:** AGP-013") == ["AGP-013"]
+    assert extract_task_dependencies("> **Wymaga:** AGP-012, AGP-013") == ["AGP-012", "AGP-013"]
+    assert extract_task_dependencies("> **Wymaga:** brak") == []
+    assert extract_task_dependencies("> **Wymaga:** -") == []
+    assert extract_task_dependencies("> **Wymaga:** <!-- WYPELNIJ: TICKET-1, TICKET-2 lub brak -->") == []
+    assert extract_task_dependencies("# Tytuł bez nagłówka wymaga") == []
+
+
+def test_scan_tasks_dag_blocking(tmp_path: Path):
+    """Weryfikuje deterministyczne wyznaczanie flagi is_blocked oraz blocked_by (AGP-014)."""
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+
+    # 1. Zadanie A - zamknięte
+    (tasks_dir / "AGP-001.md").write_text(
+        "# AGP-001 — Zadanie nadrzędne zamknięte\n\n"
+        "> **Wymaga:** brak\n\n"
+        "## Dozwolone ścieżki\n- `src/a\\.py`\n\n"
+        "## Odbiór\n- zmieniono: zaimplementowano A\n- zmierzono: testy zaliczone 100%\n",
+        encoding="utf-8",
+    )
+
+    # 2. Zadanie B - zależne od A (powinno być odblokowane, bo A jest CLOSED)
+    (tasks_dir / "AGP-002.md").write_text(
+        "# AGP-002 — Zadanie zależne od A\n\n"
+        "> **Wymaga:** AGP-001\n\n"
+        "## Dozwolone ścieżki\n- `src/b\\.py`\n\n"
+        "## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+
+    # 3. Zadanie C - zależne od B (powinno być zablokowane, bo B jest FENCED)
+    (tasks_dir / "AGP-003.md").write_text(
+        "# AGP-003 — Zadanie zależne od B\n\n"
+        "> **Wymaga:** AGP-002\n\n"
+        "## Dozwolone ścieżki\n- `src/c\\.py`\n\n"
+        "## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+
+    # 4. Zadanie D - zależne od nieistniejącego zadania
+    (tasks_dir / "AGP-004.md").write_text(
+        "# AGP-004 — Zadanie zależne od nieistniejącego\n\n"
+        "> **Wymaga:** AGP-999\n\n"
+        "## Dozwolone ścieżki\n- `src/d\\.py`\n\n"
+        "## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+
+    tasks = scan_tasks(tmp_path)
+    by_ticket = {t["ticket"]: t for t in tasks}
+
+    # AGP-001: CLOSED, brak zależności
+    assert by_ticket["AGP-001"]["status"] == "CLOSED"
+    assert by_ticket["AGP-001"]["depends_on"] == []
+    assert by_ticket["AGP-001"]["is_blocked"] is False
+    assert by_ticket["AGP-001"]["blocked_by"] == []
+
+    # AGP-002: FENCED, wymaga AGP-001 (CLOSED) -> odblokowane!
+    assert by_ticket["AGP-002"]["status"] == "FENCED"
+    assert by_ticket["AGP-002"]["depends_on"] == ["AGP-001"]
+    assert by_ticket["AGP-002"]["is_blocked"] is False
+    assert by_ticket["AGP-002"]["blocked_by"] == []
+
+    # AGP-003: FENCED, wymaga AGP-002 (FENCED) -> zablokowane!
+    assert by_ticket["AGP-003"]["status"] == "FENCED"
+    assert by_ticket["AGP-003"]["depends_on"] == ["AGP-002"]
+    assert by_ticket["AGP-003"]["is_blocked"] is True
+    assert by_ticket["AGP-003"]["blocked_by"] == ["AGP-002"]
+
+    # AGP-004: FENCED, wymaga AGP-999 (brak) -> zablokowane!
+    assert by_ticket["AGP-004"]["status"] == "FENCED"
+    assert by_ticket["AGP-004"]["depends_on"] == ["AGP-999"]
+    assert by_ticket["AGP-004"]["is_blocked"] is True
+    assert by_ticket["AGP-004"]["blocked_by"] == ["AGP-999"]
+
+
+def test_scan_tasks_cycle_detection(tmp_path: Path):
+    """Weryfikuje detekcję cykli w zależnościach zadań metodą DFS (AGP-014)."""
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+
+    # Cykl A <-> B
+    (tasks_dir / "AGP-010.md").write_text(
+        "# AGP-010 — Cykliczne A\n\n> **Wymaga:** AGP-011\n\n## Dozwolone ścieżki\n- `src/a\\.py`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+    (tasks_dir / "AGP-011.md").write_text(
+        "# AGP-011 — Cykliczne B\n\n> **Wymaga:** AGP-010\n\n## Dozwolone ścieżki\n- `src/b\\.py`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+
+    tasks = scan_tasks(tmp_path)
+    by_ticket = {t["ticket"]: t for t in tasks}
+
+    assert by_ticket["AGP-010"]["has_dependency_cycle"] is True
+    assert by_ticket["AGP-010"]["is_blocked"] is True
+    assert by_ticket["AGP-011"]["has_dependency_cycle"] is True
+    assert by_ticket["AGP-011"]["is_blocked"] is True
+
+
+def test_scan_tasks_path_conflicts(tmp_path: Path):
+    """Weryfikuje wykrywanie kolizji nakładających się ścieżek z zadaniem IN_PROGRESS (AGP-014)."""
+    subprocess.run(["git", "init", "-b", "main"], cwd=str(tmp_path), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test User"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(tmp_path), check=True)
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+
+    # Zadanie 1: w stanie IN_PROGRESS (posiada commit w Git)
+    (tasks_dir / "AGP-020.md").write_text(
+        "# AGP-020 — Zadanie aktywne\n\n"
+        "> **Wymaga:** brak\n\n"
+        "## Dozwolone ścieżki\n"
+        "- `src/server\\.py`\n"
+        "- `docs/CHANGELOG\\.md`\n"
+        "- `docs/plans/backlog\\.md`\n\n"
+        "## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+
+    # Zadanie 2: nakłada się na src/server.py
+    (tasks_dir / "AGP-021.md").write_text(
+        "# AGP-021 — Konflikt bezpośredni\n\n"
+        "> **Wymaga:** brak\n\n"
+        "## Dozwolone ścieżki\n"
+        "- `src/server\\.py`\n\n"
+        "## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+
+    # Zadanie 3: nakłada się przez katalog nadrzędny src/
+    (tasks_dir / "AGP-022.md").write_text(
+        "# AGP-022 — Konflikt katalogu\n\n"
+        "> **Wymaga:** brak\n\n"
+        "## Dozwolone ścieżki\n"
+        "- `src/`\n\n"
+        "## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+
+    # Zadanie 4: bezpieczne (inny plik, np. web/app.js)
+    (tasks_dir / "AGP-023.md").write_text(
+        "# AGP-023 — Brak konfliktu\n\n"
+        "> **Wymaga:** brak\n\n"
+        "## Dozwolone ścieżki\n"
+        "- `web/app\\.js`\n"
+        "- `docs/CHANGELOG\\.md`\n\n"
+        "## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    (src_dir / "server.py").write_text("# code\n", encoding="utf-8")
+    (tmp_path / "docs" / "CHANGELOG.md").write_text("# cl\n", encoding="utf-8")
+
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "feat(server): praca nad AGP-020\n\nRefs: AGP-020"], cwd=str(tmp_path), check=True)
+
+    tasks = scan_tasks(tmp_path)
+    by_ticket = {t["ticket"]: t for t in tasks}
+
+    assert by_ticket["AGP-020"]["status"] == "IN_PROGRESS"
+    assert "AGP-020" in by_ticket["AGP-021"]["path_conflicts_with"]
+    assert "AGP-020" in by_ticket["AGP-022"]["path_conflicts_with"]
+    # AGP-023 ma tylko web/app.js i docs/CHANGELOG.md (metadane pomijane) -> brak konfliktu!
+    assert by_ticket["AGP-023"]["path_conflicts_with"] == []

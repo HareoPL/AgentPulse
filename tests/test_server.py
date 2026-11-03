@@ -820,3 +820,88 @@ def test_server_ideas_errors(test_server):
     with pytest.raises(urllib.error.HTTPError) as exc_info:
         urllib.request.urlopen(req_del_nf)
     assert exc_info.value.code == 404
+
+
+def test_server_launch_agent_blocked_returns_409(test_server):
+    """Weryfikuje AGP-014: POST launch-agent dla zablokowanego zadania zwraca kod błędu HTTP 409 Conflict."""
+    repo = test_server["repo_path"]
+    tasks_dir = repo / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+
+    # Zadanie nadrzędne nieodebrane (FENCED)
+    (tasks_dir / "AGP-030.md").write_text(
+        "# AGP-030 — Wymagany poprzednik\n\n> **Wymaga:** brak\n\n## Dozwolone ścieżki\n- `src/`\n",
+        encoding="utf-8",
+    )
+    # Zadanie zależne
+    (tasks_dir / "AGP-031.md").write_text(
+        "# AGP-031 — Następnik zablokowany\n\n> **Wymaga:** AGP-030\n\n## Dozwolone ścieżki\n- `web/`\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=str(repo), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: setup dag tasks"], cwd=str(repo), check=True)
+
+    url = f"{test_server['url']}/api/tasks/AgentPulse/AGP-031/launch-agent"
+    req = urllib.request.Request(
+        url,
+        data=b"{}",
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(req)
+
+    assert exc_info.value.code == 409
+    err = json.loads(exc_info.value.read().decode("utf-8"))
+    assert err["status"] == "error"
+    assert "AGP-030" in err["message"]
+    assert "zablokowane" in err["message"].lower() or "poprzednik" in err["message"].lower()
+
+
+def test_server_pulse_includes_dag_fields(test_server):
+    """Weryfikuje AGP-014: endpoint GET /api/pulse zwraca atrybuty DAG w zadaniach."""
+    url = f"{test_server['url']}/api/pulse"
+    with urllib.request.urlopen(url) as resp:
+        assert resp.status == 200
+        data = json.loads(resp.read().decode("utf-8"))
+
+    repos = data.get("repositories", [])
+    assert len(repos) > 0
+    tasks = repos[0].get("tasks", [])
+    assert len(tasks) > 0
+
+    for t in tasks:
+        assert "depends_on" in t, f"Zadanie {t.get('ticket')} nie zawiera pola depends_on"
+        assert "is_blocked" in t, f"Zadanie {t.get('ticket')} nie zawiera pola is_blocked"
+        assert "blocked_by" in t, f"Zadanie {t.get('ticket')} nie zawiera pola blocked_by"
+        assert "path_conflicts_with" in t, f"Zadanie {t.get('ticket')} nie zawiera pola path_conflicts_with"
+        assert isinstance(t["depends_on"], list)
+        assert isinstance(t["is_blocked"], bool)
+        assert isinstance(t["blocked_by"], list)
+        assert isinstance(t["path_conflicts_with"], list)
+
+
+def test_agp014_ui_ux_elements():
+    """Weryfikuje elementy UI dla zadania AGP-014 (badge zależności, blokada disabled)."""
+    root = Path(__file__).resolve().parents[1]
+    index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
+    styles_css = (root / "web" / "styles.css").read_text(encoding="utf-8")
+    app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
+
+    # 1. Pole wymagań w modalu
+    assert 'id="modal-task-deps"' in index_html
+
+    # 2. Style CSS dla blokad i zależności
+    assert ".pill-blocked" in styles_css
+    assert ".pill-dep" in styles_css
+    assert ".pill-conflict" in styles_css
+    assert ".task-deps-badge" in styles_css
+    assert ".btn-action-launch:disabled" in styles_css
+
+    # 3. Logika JS w app.js dla flagi is_blocked i blokady przycisku
+    assert "pill-blocked" in app_js
+    assert "is_blocked" in app_js
+    assert "blocked_by" in app_js
+    assert "depends_on" in app_js
+    assert "disabled" in app_js

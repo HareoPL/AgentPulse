@@ -339,6 +339,34 @@ body {
   border: 1px solid rgba(16, 185, 129, 0.3);
 }
 
+.pill-blocked {
+  background-color: rgba(239, 68, 68, 0.18);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  font-weight: 600;
+}
+
+.pill-dep {
+  background-color: rgba(59, 130, 246, 0.15);
+  color: #93c5fd;
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  font-weight: 500;
+}
+
+.pill-conflict {
+  background-color: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  font-weight: 600;
+}
+
+.task-deps-badge {
+  margin-top: 0.35rem;
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
 .btn-action-review {
   background-color: rgba(245, 158, 11, 0.18);
   color: #fbbf24;
@@ -365,6 +393,19 @@ body {
   background-color: #3b82f6;
   color: #ffffff;
   box-shadow: 0 2px 8px rgba(59, 130, 246, 0.35);
+}
+
+.btn-action-launch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  filter: grayscale(0.5);
+  pointer-events: auto;
+}
+
+.btn-action-launch:disabled:hover {
+  background-color: rgba(59, 130, 246, 0.2);
+  color: #60a5fa;
+  box-shadow: none;
 }
 
 .btn-action-plan {

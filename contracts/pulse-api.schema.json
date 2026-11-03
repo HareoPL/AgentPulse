@@ -193,6 +193,33 @@
                     "allowed_paths": {
                       "type": "array",
                       "items": { "type": "string" }
+                    },
+                    "depends_on": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[A-Z][A-Z0-9]+-[0-9]+$"
+                      }
+                    },
+                    "is_blocked": {
+                      "type": "boolean"
+                    },
+                    "blocked_by": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[A-Z][A-Z0-9]+-[0-9]+$"
+                      }
+                    },
+                    "has_dependency_cycle": {
+                      "type": "boolean"
+                    },
+                    "path_conflicts_with": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[A-Z][A-Z0-9]+-[0-9]+$"
+                      }
                     }
                   },
                   "additionalProperties": false

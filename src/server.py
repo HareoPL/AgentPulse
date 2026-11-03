@@ -51,6 +51,7 @@ from src.scanner import (
     scan_multiple_repositories,
 )
 from src.task_manager import (
+    TaskBlockedError,
     delete_idea,
     launch_agent_cli,
     launch_planner_cli,
@@ -503,9 +504,16 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         try:
             result = launch_agent_cli(repo_path, ticket, role=role, ai_tool=ai_tool)
             self._send_json(200, result)
+        except TaskBlockedError as e:
+            logger.warning("Zadanie %s w %s jest zablokowane: %s", ticket, repo_id, e)
+            self._send_json(409, {"status": "error", "message": str(e), "is_blocked": True})
         except RuntimeError as e:
-            logger.warning("Błąd walidacji launch-agent dla %s w %s: %s", ticket, repo_id, e)
-            self._send_json(400, {"status": "error", "message": str(e)})
+            err_msg = str(e)
+            if "zablokowan" in err_msg.lower() or "cykl" in err_msg.lower():
+                self._send_json(409, {"status": "error", "message": err_msg, "is_blocked": True})
+            else:
+                logger.warning("Błąd walidacji launch-agent dla %s w %s: %s", ticket, repo_id, e)
+                self._send_json(400, {"status": "error", "message": err_msg})
         except FileNotFoundError as e:
             logger.warning("Nie znaleziono repozytorium lub zadania %s w %s: %s", ticket, repo_id, e)
             self._send_json(404, {"status": "error", "message": str(e)})

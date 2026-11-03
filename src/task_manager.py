@@ -20,11 +20,20 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from src.scanner import extract_task_role, has_implementation_commits
+from src.scanner import (
+    extract_task_dependencies,
+    extract_task_role,
+    has_implementation_commits,
+    scan_tasks,
+)
 
 logger = logging.getLogger("agentpulse.task_manager")
 
 DEFAULT_SECOND_BRAIN_DIR = Path(r"C:\.Code\0_AI_Workspace\secound-brain")
+
+
+class TaskBlockedError(RuntimeError):
+    """Wyjątek rzucany przy próbie uruchomienia zadania zablokowanego przez zależności lub cykl."""
 
 
 def slugify(text: str, max_words: int = 4, max_len: int = 35) -> str:
@@ -137,6 +146,25 @@ def parse_task_file(task_path: Path, repo_path: Path | None = None) -> dict[str,
     # Ekstrakcja roli agenta
     role = extract_task_role(text, allowed_paths)
 
+    # Ekstrakcja zależności zadania (AGP-014)
+    depends_on = extract_task_dependencies(text)
+    is_blocked = False
+    blocked_by: list[str] = []
+    has_cycle = False
+    path_conflicts: list[str] = []
+
+    if target_repo and target_repo.is_dir():
+        try:
+            repo_tasks = scan_tasks(target_repo)
+            found = next((t for t in repo_tasks if t["ticket"] == ticket), None)
+            if found:
+                is_blocked = bool(found.get("is_blocked", False))
+                blocked_by = found.get("blocked_by", [])
+                has_cycle = bool(found.get("has_dependency_cycle", False))
+                path_conflicts = found.get("path_conflicts_with", [])
+        except Exception:
+            pass
+
     is_closed = is_closed_in_backlog or is_closed_by_receipt
 
     if is_closed:
@@ -154,6 +182,11 @@ def parse_task_file(task_path: Path, repo_path: Path | None = None) -> dict[str,
         "status": status,
         "role": role,
         "allowed_paths": allowed_paths,
+        "depends_on": depends_on,
+        "is_blocked": is_blocked,
+        "blocked_by": blocked_by,
+        "has_dependency_cycle": has_cycle,
+        "path_conflicts_with": path_conflicts,
         "receipt": receipt,
         "content": text,
     }
@@ -1144,6 +1177,19 @@ def launch_agent_cli(
     if task_data.get("status") == "CLOSED":
         raise RuntimeError(
             f"Zadanie {ticket} posiada już status CLOSED. Nie można uruchomić agenta."
+        )
+
+    # Weryfikacja blokad zależności grafu DAG oraz cykli (AGP-014)
+    if task_data.get("has_dependency_cycle"):
+        raise TaskBlockedError(
+            f"Zadanie {ticket} posiada cykl w grafie zależności. Nie można uruchomić agenta."
+        )
+    if task_data.get("is_blocked"):
+        blocked_by = task_data.get("blocked_by", [])
+        blocked_str = ", ".join(blocked_by) if blocked_by else "niezamknięte zadania nadrzędne"
+        raise TaskBlockedError(
+            f"Zadanie {ticket} jest zablokowane przez niezamknięte zadania: {blocked_str}. "
+            "Wymagane wcześniejsze zamknięcie poprzedników."
         )
 
     text = task_file.read_text(encoding="utf-8")

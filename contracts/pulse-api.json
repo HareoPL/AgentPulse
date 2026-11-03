@@ -3,7 +3,7 @@
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
   "version": "1.0.0",
-  "updated": "2026-10-30",
+  "updated": "2026-11-03",
   "endpoint": "/api/pulse",
   "method": "GET",
   "producer": "src/server.py",
@@ -59,7 +59,11 @@
                 "MANIFEST.generic",
                 ".gitignore",
                 ".gitattributes"
-              ]
+              ],
+              "depends_on": [],
+              "is_blocked": false,
+              "blocked_by": [],
+              "path_conflicts_with": []
             },
             {
               "ticket": "AGP-002",
@@ -72,7 +76,13 @@
                 "contracts/README.md",
                 "tests/contract/test_pulse_contract.py",
                 "docs/plans/backlog.md"
-              ]
+              ],
+              "depends_on": [
+                "AGP-001"
+              ],
+              "is_blocked": false,
+              "blocked_by": [],
+              "path_conflicts_with": []
             },
             {
               "ticket": "AGP-009",
@@ -86,7 +96,14 @@
                 "src/server.py",
                 "src/task_manager.py",
                 "web/app.js"
-              ]
+              ],
+              "depends_on": [
+                "AGP-001",
+                "AGP-002"
+              ],
+              "is_blocked": false,
+              "blocked_by": [],
+              "path_conflicts_with": []
             }
           ],
           "contracts": [
@@ -261,6 +278,38 @@
       "description": "Rola dedykowanego agenta wykonawczego (np. ui-developer, fw-core-developer, architect-planner)",
       "producer_key": "role",
       "consumer_property": "role"
+    },
+    {
+      "id": "repositories[].tasks[].depends_on",
+      "name": "depends_on",
+      "type": "array",
+      "description": "Lista identyfikatorów ticketów wymaganych do zakończenia przed startem tego zadania",
+      "producer_key": "depends_on",
+      "consumer_property": "depends_on"
+    },
+    {
+      "id": "repositories[].tasks[].is_blocked",
+      "name": "is_blocked",
+      "type": "boolean",
+      "description": "Flaga oznaczająca czy zadanie jest zablokowane przez niezamknięte zadania nadrzędne lub cykl zależności",
+      "producer_key": "is_blocked",
+      "consumer_property": "is_blocked"
+    },
+    {
+      "id": "repositories[].tasks[].blocked_by",
+      "name": "blocked_by",
+      "type": "array",
+      "description": "Lista identyfikatorów ticketów, które aktualnie blokują realizację tego zadania",
+      "producer_key": "blocked_by",
+      "consumer_property": "blocked_by"
+    },
+    {
+      "id": "repositories[].tasks[].path_conflicts_with",
+      "name": "path_conflicts_with",
+      "type": "array",
+      "description": "Lista ticketów w stanie IN_PROGRESS, z którymi to zadanie posiada nakładające się ścieżki w płocie",
+      "producer_key": "path_conflicts_with",
+      "consumer_property": "path_conflicts_with"
     },
     {
       "id": "repositories[].contracts",

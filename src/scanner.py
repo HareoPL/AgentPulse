@@ -164,6 +164,90 @@ def extract_task_role(text: str, allowed_paths: list[str] | None = None) -> str:
     return "ui-developer"
 
 
+def extract_task_dependencies(text: str) -> list[str]:
+    """Ekstrahuje listę ticketów z nagłówka '> **Wymaga:** <TICKET-1, TICKET-2>'.
+
+    Zwraca pustą listę w przypadku braku pola lub wartości 'brak', 'none', '-'.
+    """
+    m = re.search(r">\s*\*\*Wymaga:\*\*\s*(.*)$", text, re.MULTILINE | re.IGNORECASE)
+    if not m:
+        return []
+    val = m.group(1).strip()
+    val = re.sub(r"<!--.*?-->", "", val).strip()
+    if not val or val.lower() in ("brak", "none", "-", "n/a"):
+        return []
+    tickets = re.findall(r"\b([A-Z][A-Z0-9]+-\d+)\b", val)
+    result: list[str] = []
+    for t in tickets:
+        if t not in result:
+            result.append(t)
+    return result
+
+
+def normalize_fence_path(path_str: str) -> str:
+    """Normalizuje ścieżkę z sekcji dozwolonych ścieżek płotu do jednolitej postaci POSIX."""
+    p = path_str.strip().strip("`").replace(r"\.", ".").replace("\\", "/")
+    return p.strip("/")
+
+
+def is_metadata_path(norm_path: str) -> bool:
+    """Sprawdza, czy ścieżka jest wspólnym plikiem metadanych pomijanym w analizie kolizji."""
+    p_lower = norm_path.lower()
+    return p_lower in ("docs/plans/backlog.md", "docs/changelog.md")
+
+
+def paths_overlap(paths1: list[str], paths2: list[str]) -> bool:
+    """Sprawdza, czy dwa zbiory ścieżek nakładają się na siebie (z pominięciem plików metadanych)."""
+    norm_paths1 = [normalize_fence_path(p) for p in paths1]
+    norm_paths2 = [normalize_fence_path(p) for p in paths2]
+
+    filtered1 = [p for p in norm_paths1 if p and not is_metadata_path(p)]
+    filtered2 = [p for p in norm_paths2 if p and not is_metadata_path(p)]
+
+    for p1 in filtered1:
+        p1_lower = p1.lower()
+        p1_prefix = p1_lower + "/"
+        for p2 in filtered2:
+            p2_lower = p2.lower()
+            p2_prefix = p2_lower + "/"
+            if p1_lower == p2_lower or p2_lower.startswith(p1_prefix) or p1_lower.startswith(p2_prefix):
+                return True
+    return False
+
+
+def detect_task_cycles(adj: dict[str, list[str]]) -> set[str]:
+    """Wykrywa cykle w grafie zależności za pomocą algorytmu DFS (3-kolorowanie).
+
+    Zwraca zbiór ticketów, które biorą udział w cyklu lub od niego zależą.
+    """
+    state: dict[str, int] = {}  # 0: UNVISITED, 1: VISITING, 2: VISITED
+    nodes_with_cycles: set[str] = set()
+
+    def dfs(node: str) -> bool:
+        state[node] = 1
+        has_cycle = False
+        for dep in adj.get(node, []):
+            dep_state = state.get(dep, 0)
+            if dep_state == 1:
+                # Krawędź wsteczna — natrafiono na węzeł będący na bieżącym stosie rekurencji
+                has_cycle = True
+            elif dep_state == 0:
+                if dfs(dep):
+                    has_cycle = True
+            elif dep in nodes_with_cycles:
+                has_cycle = True
+        state[node] = 2
+        if has_cycle:
+            nodes_with_cycles.add(node)
+        return has_cycle
+
+    for ticket in list(adj.keys()):
+        if state.get(ticket, 0) == 0:
+            dfs(ticket)
+
+    return nodes_with_cycles
+
+
 def scan_implementation_tickets(repo_path: Path, max_commits: int = 200) -> set[str]:
     """Ekstrahuje identyfikatory ticketów ze stopek Refs:, które posiadają commity ze zmianami poza płotami/backlogiem."""
     tickets: set[str] = set()
@@ -416,6 +500,7 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
 
         # 2. Ustalenie statusu (CLOSED, IN_PROGRESS, FENCED) oraz roli agenta
         role = extract_task_role(text, allowed_paths)
+        depends_on = extract_task_dependencies(text)
         if is_closed:
             status = "CLOSED"
         elif ticket in implementation_tickets or has_implementation_commits(repo_path, ticket):
@@ -431,6 +516,7 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
                 "status": status,
                 "role": role,
                 "allowed_paths": allowed_paths,
+                "depends_on": depends_on,
             }
         )
 
@@ -454,8 +540,34 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
                 "status": status,
                 "role": "architect-planner",
                 "allowed_paths": [],
+                "depends_on": [],
             }
         )
+
+    # 4. Obliczenie DAG zależności, detekcja cykli (DFS) oraz kolizji ścieżek
+    status_by_ticket = {t["ticket"]: t["status"] for t in tasks}
+    adj = {t["ticket"]: t.get("depends_on", []) for t in tasks}
+    cycle_tickets = detect_task_cycles(adj)
+    in_progress_tasks = [t for t in tasks if t.get("status") == "IN_PROGRESS"]
+
+    for t in tasks:
+        blocked_by = [
+            dep for dep in t.get("depends_on", [])
+            if status_by_ticket.get(dep) != "CLOSED"
+        ]
+        has_cycle = t["ticket"] in cycle_tickets
+        t["blocked_by"] = blocked_by
+        t["has_dependency_cycle"] = has_cycle
+        t["is_blocked"] = bool(blocked_by) or has_cycle
+
+        # Kolizje dozwolonych ścieżek względem zadań IN_PROGRESS
+        conflicts: list[str] = []
+        for other in in_progress_tasks:
+            if other["ticket"] != t["ticket"] and paths_overlap(
+                t.get("allowed_paths", []), other.get("allowed_paths", [])
+            ):
+                conflicts.append(other["ticket"])
+        t["path_conflicts_with"] = sorted(conflicts)
 
     # Sortowanie wg kolejności w backlog.md (o ile istnieje backlog.md)
     if backlog_tasks:
