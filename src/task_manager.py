@@ -416,6 +416,8 @@ def merge_to_main_if_needed(repo_path: Path, branch_to_merge: str | None = None)
         )
         if res_merge.returncode != 0:
             err = (res_merge.stderr or res_merge.stdout or "").strip()
+            # Zabezpieczenie: przy błędzie powrót na gałąź zadania, aby repozytorium nie zostało na gałęzi bazowej
+            subprocess.run(["git", "-C", str(repo_path), "checkout", target_branch], capture_output=True)
             raise RuntimeError(f"Błąd 'git merge --ff-only {target_branch}': {err}")
 
         # Usunięcie scalonej gałęzi
@@ -651,6 +653,44 @@ def signoff_task(
             err = (res_co.stderr or res_co.stdout or "").strip()
             raise RuntimeError(f"Błąd przełączania na gałąź zadania '{task_branch}': {err}")
         current_branch = task_branch
+
+    # Automatyczna synchronizacja gałęzi zadaniowej z bazową (rebase), gdy gałąź bazowa poszła do przodu
+    base_branch = detect_base_branch(repo)
+    if task_branch and task_branch != base_branch:
+        res_mb = subprocess.run(
+            ["git", "-C", str(repo), "merge-base", task_branch, base_branch],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        res_base_rev = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", base_branch],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        mb = (res_mb.stdout or "").strip()
+        base_rev = (res_base_rev.stdout or "").strip()
+        if mb and base_rev and mb != base_rev:
+            res_rb = subprocess.run(
+                ["git", "-C", str(repo), "rebase", base_branch],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            if res_rb.returncode != 0:
+                subprocess.run(["git", "-C", str(repo), "rebase", "--abort"], capture_output=True)
+                err_rb = (res_rb.stderr or res_rb.stdout or "").strip()
+                raise RuntimeError(
+                    f"Gałąź bazowa '{base_branch}' posiada nowe commity, a automatyczny rebase "
+                    f"gałęzi '{task_branch}' napotkał konflikt:\n{err_rb}"
+                )
 
     # 3. Odnalezienie pliku zadania docs/tasks/<ticket>.md
     tasks_dir = repo / "docs" / "tasks"

@@ -1584,3 +1584,43 @@ def test_launch_agent_cli_unblocked_task_succeeds(tmp_path: Path):
     res = launch_agent_cli(tmp_path, "AGP-097", dry_run=True)
     assert res["status"] == "ok"
     assert res["ticket"] == "AGP-097"
+
+
+def test_signoff_task_auto_rebases_when_main_diverged(tmp_path: Path):
+    """Weryfikuje automatyczny rebase gałęzi zadaniowej na main i udany fast-forward merge, gdy main poszedł do przodu."""
+    _init_git_repo(tmp_path)
+
+    # 1. Tworzymy gałąź zadania feat/AGP-098-diverge od początkowego stanu main
+    subprocess.run(["git", "checkout", "-b", "feat/AGP-098-diverge"], cwd=str(tmp_path), check=True)
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    task_file = tasks_dir / "AGP-098.md"
+    task_file.write_text("# AGP-098 — Zadanie\n\n> **Wymaga:** brak\n\n## Dozwolone ścieżki\n- `src/feat\\.py`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n", encoding="utf-8")
+    src_dir = tmp_path / "src"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    (src_dir / "feat.py").write_text("# kod zadania\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "feat: implementacja AGP-098\n\nRefs: AGP-098"], cwd=str(tmp_path), check=True)
+
+    # 2. Przełączamy z powrotem na main i tworzymy commit bezpośrednio na main (rozjechanie gałęzi)
+    subprocess.run(["git", "checkout", "main"], cwd=str(tmp_path), check=True)
+    (tmp_path / "other_doc.md").write_text("# Inny commit na main\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "docs: commit na main w międzyczasie"], cwd=str(tmp_path), check=True)
+
+    # 3. Wywołanie signoff_task dla AGP-098 (powinno wykonać automatyczny rebase na main i udany merge --ff-only)
+    res = signoff_task(
+        repo_path=tmp_path,
+        ticket="AGP-098",
+        zmieniono="Zrealizowano feat.py",
+        zmierzono="Testy OK",
+        nie_uruchomiono="Brak",
+        co_by_to_obaliło="Brak testów",
+    )
+
+    assert res["status"] == "ok"
+    assert res["branch"] == "main"
+    assert res["merged_branch"] == "feat/AGP-098-diverge"
+    # Po odbiorze jesteśmy na main i historia jest liniowa (fast-forward)
+    res_head = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=str(tmp_path), capture_output=True, text=True, check=True)
+    assert res_head.stdout.strip() == "main"
