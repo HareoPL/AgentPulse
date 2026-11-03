@@ -56,6 +56,64 @@ def configure_worktree_hooks(worktree_path: Path) -> None:
         logger.warning("Nie udało się skonfigurować hooków w worktree %s: %s", worktree_path, e)
 
 
+def cleanup_worktree(repo_path: Path | str, ticket: str) -> dict[str, Any]:
+    """Usuwa odizolowany katalog worktree oraz gałąź zadaniową po zwolnieniu blokad procesów w Windows."""
+    repo = Path(repo_path).resolve()
+    if (repo / ".git").is_file():
+        try:
+            res_gcd = subprocess.run(
+                ["git", "-C", str(repo), "rev-parse", "--git-common-dir"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            if res_gcd.returncode == 0 and res_gcd.stdout:
+                gcd = Path(res_gcd.stdout.strip())
+                if not gcd.is_absolute():
+                    gcd = (repo / gcd).resolve()
+                if gcd.name == ".git":
+                    repo = gcd.parent
+        except Exception:
+            pass
+
+    worktrees_parent = repo.parent / ".worktrees"
+    worktree_path = worktrees_parent / f"{repo.name}-{ticket}"
+
+    # Próba usunięcia przez git worktree remove
+    subprocess.run(
+        ["git", "-C", str(repo), "worktree", "remove", "--force", str(worktree_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if worktree_path.exists():
+        try:
+            shutil.rmtree(worktree_path, ignore_errors=True)
+        except Exception as e:
+            logger.warning("Nie udało się usunąć resztek worktree %s: %s", worktree_path, e)
+
+    subprocess.run(["git", "-C", str(repo), "worktree", "prune"], capture_output=True, check=False)
+
+    still_exists = worktree_path.exists()
+    task_branch = find_task_branch(repo, ticket)
+    if not still_exists and task_branch:
+        subprocess.run(["git", "-C", str(repo), "branch", "-d", task_branch], capture_output=True, check=False)
+
+    if still_exists:
+        raise RuntimeError(
+            f"Katalog worktree '{worktree_path.name}' nadal jest zablokowany. "
+            "Upewnij się, że okno terminala lub edytor korzystający z tego folderu zostały zamknięte."
+        )
+
+    return {
+        "status": "ok",
+        "ticket": ticket,
+        "message": f"Drzewo robocze dla zadania {ticket} zostało pomyślnie usunięte.",
+    }
+
+
 def slugify(text: str, max_words: int = 4, max_len: int = 35) -> str:
     """Konwertuje tekst tytułu zadania na bezpieczny slug gałęzi Git."""
     tr = str.maketrans("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ", "acelnoszzACELNOSZZ")
@@ -667,6 +725,21 @@ def signoff_task(
 
     if task_worktree_path is not None:
         # --- ŚCIEŻKA DEDYKOWANEGO DRZEWA ROBOCZEGO (GIT WORKTREE) ---
+        # Pre-flight check: sprawdzamy czy główne repozytorium jest czyste przed modyfikacją jakichkolwiek plików w worktree
+        res_status_main = subprocess.run(
+            ["git", "-C", str(main_repo), "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        if (res_status_main.stdout or "").strip():
+            raise RuntimeError(
+                f"Główne drzewo robocze repozytorium '{main_repo.name}' posiada niezatwierdzone zmiany (uncommitted changes). "
+                "Uporządkuj lub zabezpiecz zmiany w głównym repozytorium (git stash / commit) przed scaleniem zadania."
+            )
+
         task_branch = find_task_branch(main_repo, ticket)
         if not task_branch:
             res_wt_br = subprocess.run(
@@ -757,47 +830,23 @@ def signoff_task(
                         f"gałęzi '{task_branch}' w worktree napotkał konflikt:\n{err_rb}"
                     )
 
-        # 5. Usunięcie drzewa roboczego (git worktree remove)
-        res_wt_rm = subprocess.run(
-            ["git", "-C", str(main_repo), "worktree", "remove", str(task_worktree_path)],
+        # 5. Bezpieczne scalenie do gałęzi bazowej w głównym repozytorium (PRZED usunięciem worktree!)
+        # Sprawdzenie czy główne drzewo robocze repozytorium jest czyste
+        res_status_main = subprocess.run(
+            ["git", "-C", str(main_repo), "status", "--porcelain"],
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             check=False,
         )
-        if res_wt_rm.returncode != 0:
-            err_first = (res_wt_rm.stderr or res_wt_rm.stdout or "").strip()
-            if "not a working tree" not in err_first.lower():
-                res_wt_rm = subprocess.run(
-                    ["git", "-C", str(main_repo), "worktree", "remove", "--force", str(task_worktree_path)],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    check=False,
-                )
-                if res_wt_rm.returncode != 0:
-                    err_wt = (res_wt_rm.stderr or res_wt_rm.stdout or "").strip()
-                    if "not a working tree" not in err_wt.lower():
-                        raise RuntimeError(f"Błąd usuwania drzewa roboczego worktree '{task_worktree_path}': {err_wt}")
+        if (res_status_main.stdout or "").strip():
+            raise RuntimeError(
+                f"Główne drzewo robocze repozytorium '{main_repo.name}' posiada niezatwierdzone zmiany (uncommitted changes). "
+                "Uporządkuj lub zabezpiecz zmiany w głównym repozytorium (git stash / commit) przed scaleniem zadania."
+            )
 
-        # Czyszczenie rejestru worktrees (prune) w razie potrzeby
-        subprocess.run(
-            ["git", "-C", str(main_repo), "worktree", "prune"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-
-        # Ewentualne sprzątnięcie katalogu w razie potrzeby
-        if task_worktree_path.exists():
-            try:
-                shutil.rmtree(task_worktree_path, ignore_errors=True)
-            except Exception as e_rm:
-                logger.warning("Nie udało się usunąć resztek katalogu worktree %s: %s", task_worktree_path, e_rm)
-
-        # 6. W głównym repozytorium: przejście na gałąź bazową i merge --ff-only
+        # Weryfikacja i bezpieczne przełączenie na gałąź bazową main
         res_curr_main = subprocess.run(
             ["git", "-C", str(main_repo), "rev-parse", "--abbrev-ref", "HEAD"],
             capture_output=True,
@@ -833,17 +882,64 @@ def signoff_task(
             err_mg = (res_merge.stderr or res_merge.stdout or "").strip()
             raise RuntimeError(f"Błąd 'git merge --ff-only {task_branch}': {err_mg}")
 
-        # Usunięcie gałęzi lokalnej
-        res_del = subprocess.run(
-            ["git", "-C", str(main_repo), "branch", "-d", task_branch],
+        # 6. Usunięcie drzewa roboczego worktree po udanym scaleniu do main
+        cleanup_pending = False
+        cleanup_msg = ""
+        res_wt_rm = subprocess.run(
+            ["git", "-C", str(main_repo), "worktree", "remove", str(task_worktree_path)],
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             check=False,
         )
-        if res_del.returncode != 0:
-            subprocess.run(["git", "-C", str(main_repo), "branch", "-D", task_branch], capture_output=True)
+        if res_wt_rm.returncode != 0:
+            err_first = (res_wt_rm.stderr or res_wt_rm.stdout or "").strip()
+            if "not a working tree" not in err_first.lower():
+                res_wt_rm = subprocess.run(
+                    ["git", "-C", str(main_repo), "worktree", "remove", "--force", str(task_worktree_path)],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    check=False,
+                )
+
+        # Czyszczenie rejestru worktrees (prune)
+        subprocess.run(
+            ["git", "-C", str(main_repo), "worktree", "prune"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        # Sprzątnięcie katalogu w razie potrzeby
+        if task_worktree_path.exists():
+            try:
+                shutil.rmtree(task_worktree_path, ignore_errors=True)
+            except Exception as e_rm:
+                logger.warning("Nie udało się usunąć resztek katalogu worktree %s: %s", task_worktree_path, e_rm)
+
+        if task_worktree_path.exists():
+            cleanup_pending = True
+            cleanup_msg = (
+                f"Zadanie zostało pomyślnie scalone do '{base_branch}', lecz katalog worktree "
+                f"'{task_worktree_path.name}' jest zablokowany przez otwarty terminal lub proces w systemie Windows. "
+                "Zamknij okno terminala agenta i dokończ sprzątanie w AgentPulse."
+            )
+            logger.warning(cleanup_msg)
+        else:
+            # Usunięcie gałęzi lokalnej skoro worktree zostało usunięte
+            res_del = subprocess.run(
+                ["git", "-C", str(main_repo), "branch", "-d", task_branch],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            if res_del.returncode != 0:
+                subprocess.run(["git", "-C", str(main_repo), "branch", "-D", task_branch], capture_output=True)
 
         # 7. Aktualizacja Second Brain
         sb_base = Path(second_brain_dir or DEFAULT_SECOND_BRAIN_DIR).resolve()
@@ -869,11 +965,13 @@ def signoff_task(
             "commit_sha": commit_sha,
             "branch": base_branch,
             "merged_branch": task_branch,
-            "worktree_removed": str(task_worktree_path),
+            "worktree_removed": str(task_worktree_path) if not cleanup_pending else None,
+            "worktree_cleanup_pending": cleanup_pending,
+            "cleanup_message": cleanup_msg,
             "backlog_updated": backlog_updated,
             "second_brain_updated": sb_updated,
             "second_brain_committed": sb_committed,
-            "message": f"Zadanie {ticket} zostało pomyślnie odebrane i zamknięte (worktree posprzątane, gałąź scalona).",
+            "message": cleanup_msg or f"Zadanie {ticket} zostało pomyślnie odebrane i zamknięte (worktree posprzątane, gałąź scalona).",
         }
 
     # --- ŚCIEŻKA GŁÓWNEGO DRZEWA ROBOCZEGO (DOTYCHCZASOWA) ---
@@ -1460,7 +1558,7 @@ def launch_agent_cli(
     ai_tool: str = "",
     second_brain_dir: Path | str = DEFAULT_SECOND_BRAIN_DIR,
     dry_run: bool = False,
-    use_worktree: bool = False,
+    use_worktree: bool = True,
 ) -> dict[str, Any]:
     """Weryfikuje stan zadania, izoluje w git worktree lub weryfikuje czystość repozytorium, tworzy gałąź roboczą i uruchamia terminal agenta."""
     repo = Path(repo_path).resolve()
@@ -1537,25 +1635,25 @@ def launch_agent_cli(
     ]
     in_progress_tickets = {t["ticket"] for t in other_in_progress}
 
-    is_main_busy = False
-    if in_progress_tickets:
-        for other_t in in_progress_tickets:
-            if current_branch and other_t in current_branch:
-                is_main_busy = True
-                break
-        if not is_main_busy:
-            res_status_check = subprocess.run(
-                ["git", "-C", str(repo), "status", "--porcelain"],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-            )
-            if (res_status_check.stdout or "").strip():
-                is_main_busy = True
+    # Sprawdzenie czy główne drzewo robocze repozytorium posiada niezatwierdzone zmiany (uncommitted changes)
+    res_status_check = subprocess.run(
+        ["git", "-C", str(repo), "status", "--porcelain"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    is_main_dirty = bool((res_status_check.stdout or "").strip())
 
-    should_use_worktree = bool(use_worktree or is_main_busy)
+    is_other_task_branch = bool(current_branch and any(t in current_branch for t in in_progress_tickets))
+    is_main_busy = bool(is_main_dirty or is_other_task_branch or (current_branch and current_branch != base_branch and ticket not in current_branch))
+
+    # Domyślna izolacja zadania w dedykowanym git worktree (lub praca w głównym drzewie przy jawnym use_worktree=False)
+    if use_worktree is False:
+        should_use_worktree = False
+    else:
+        should_use_worktree = True
 
     # 4. Sprawdzenie i przygotowanie nazwy gałęzi zadaniowej
     target_branch = find_task_branch(repo, ticket)
@@ -1746,5 +1844,9 @@ def launch_agent_cli(
         "prompt": prompt_text,
         "command": cmd,
         "worktree_path": str(worktree_path.as_posix()) if worktree_path else None,
-        "message": f"Uruchomiono terminal Agenta Wykonawczego ({effective_role}) dla zadania {ticket} na gałęzi {target_branch}.",
+        "message": (
+            f"Uruchomiono terminal Agenta Wykonawczego ({effective_role}) dla zadania {ticket} w dedykowanym worktree ({worktree_path.name})."
+            if should_use_worktree and worktree_path
+            else f"Uruchomiono terminal Agenta Wykonawczego ({effective_role}) dla zadania {ticket} na gałęzi {target_branch}."
+        ),
     }

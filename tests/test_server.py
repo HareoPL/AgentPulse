@@ -504,21 +504,34 @@ def test_server_launch_agent_endpoint(test_server, monkeypatch):
 
 
 def test_server_launch_agent_dirty_tree(test_server):
-    """Weryfikuje, że endpoint POST launch-agent zwraca błąd HTTP 400 przy brudnym repozytorium."""
+    """Weryfikuje AGP-023: endpoint POST launch-agent izoluje w worktree lub blokuje przy use_worktree=False."""
     dirty_file = test_server["repo_path"] / "dirty_uncommitted.txt"
     dirty_file.write_text("niezacommitowane zmiany", encoding="utf-8")
 
     try:
         url = f"{test_server['url']}/api/tasks/AgentPulse/AGP-001/launch-agent"
-        req = urllib.request.Request(
+        # 1. Domyślnie na brudnym drzewie następuje automatyczna bezpieczna izolacja w worktree (HTTP 200)
+        req_default = urllib.request.Request(
             url,
             data=b"{}",
             headers={"Content-Type": "application/json"},
             method="POST",
         )
+        res_default = urllib.request.urlopen(req_default)
+        assert res_default.status == 200
+        body_default = json.loads(res_default.read().decode("utf-8"))
+        assert body_default["status"] == "ok"
+        assert body_default["worktree_path"] is not None
 
+        # 2. Przy jawnym use_worktree=False następuje twarda blokada (HTTP 400)
+        req_explicit_false = urllib.request.Request(
+            url,
+            data=json.dumps({"use_worktree": False}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
         with pytest.raises(urllib.error.HTTPError) as exc_info:
-            urllib.request.urlopen(req)
+            urllib.request.urlopen(req_explicit_false)
 
         assert exc_info.value.code == 400
         err_body = json.loads(exc_info.value.read().decode("utf-8"))
@@ -964,3 +977,28 @@ def test_server_pulse_includes_worktree_field(test_server):
 
     for t in tasks:
         assert "worktree_path" in t, f"Zadanie {t.get('ticket')} nie zawiera pola worktree_path"
+
+
+def test_server_cleanup_worktree_endpoint(test_server):
+    """Weryfikuje AGP-023: endpoint POST /api/tasks/{repo_id}/{ticket}/cleanup-worktree."""
+    repo_path = test_server["repo_path"]
+    wt_path = repo_path.parent / ".worktrees" / f"{repo_path.name}-AGP-001"
+    wt_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # Tworzymy tymczasowe worktree
+    subprocess.run(["git", "worktree", "add", "-b", "feat/AGP-001-cleanup-test", str(wt_path), "main"], cwd=str(repo_path), check=True)
+    assert wt_path.is_dir()
+
+    url = f"{test_server['url']}/api/tasks/AgentPulse/AGP-001/cleanup-worktree"
+    req = urllib.request.Request(
+        url,
+        data=b"{}",
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req) as resp:
+        assert resp.status == 200
+        result = json.loads(resp.read().decode("utf-8"))
+
+    assert result["status"] == "ok"
+    assert not wt_path.exists()

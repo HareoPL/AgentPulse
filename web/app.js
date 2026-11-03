@@ -329,10 +329,16 @@ async function openTaskModal(repoName, ticket) {
 function updateModalViewByStatus(status) {
   const isClosed = status === 'CLOSED';
   const submitBtn = document.getElementById('btn-submit-signoff');
+  const cleanupBtn = document.getElementById('btn-cleanup-worktree');
   const closedSection = document.getElementById('closed-task-section');
   const agentActions = document.getElementById('modal-agent-actions');
   const btnLaunchAgent = document.getElementById('btn-modal-launch-agent');
   const btnLaunchPlanner = document.getElementById('btn-modal-launch-planner');
+
+  if (cleanupBtn) {
+    cleanupBtn.classList.add('hidden');
+    cleanupBtn.style.display = 'none';
+  }
 
   const textareas = [
     'signoff-zmieniono',
@@ -420,6 +426,7 @@ async function submitSignoff(event) {
 
   const feedback = document.getElementById('signoff-feedback');
   const submitBtn = document.getElementById('btn-submit-signoff');
+  const cleanupBtn = document.getElementById('btn-cleanup-worktree');
 
   const zmieniono = getVal('signoff-zmieniono').trim();
   const zmierzono = getVal('signoff-zmierzono').trim();
@@ -461,6 +468,20 @@ async function submitSignoff(event) {
       throw new Error('Brak potwierdzenia zatwierdzenia commita w Git (brak commit_sha).');
     }
 
+    if (data.worktree_cleanup_pending) {
+      if (feedback) {
+        feedback.className = 'feedback-msg alert-warning';
+        feedback.textContent = `✅ Zadanie odebrane i scalone do main! ${data.cleanup_message || 'Zamknij okno terminala agenta i dokończ sprzątanie.'}`;
+      }
+      if (submitBtn) submitBtn.style.display = 'none';
+      if (cleanupBtn) {
+        cleanupBtn.classList.remove('hidden');
+        cleanupBtn.style.display = 'inline-block';
+      }
+      fetchPulse();
+      return;
+    }
+
     // Sukces sign-off — natychmiast zamykamy modal i odświeżamy pulpit
     closeTaskModal();
     fetchPulse();
@@ -470,8 +491,12 @@ async function submitSignoff(event) {
       feedback.className = 'feedback-msg error';
       feedback.textContent = `Błąd zapisu odbioru: ${err.message}`;
     }
-  } finally {
     if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = '🔄 Spróbuj ponownie zatwierdzić odbiór';
+    }
+  } finally {
+    if (submitBtn && submitBtn.textContent === 'Zapisywanie odbioru...') {
       submitBtn.disabled = false;
       submitBtn.textContent = '✅ Zapisz odbiór i zamknij zadanie';
     }
@@ -810,7 +835,7 @@ async function launchAgentForTask(repoName, ticket) {
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: jsonStringify({ ai_tool: aiTool }),
+      body: jsonStringify({ ai_tool: aiTool, use_worktree: true }),
     });
 
     const data = await res.json();
@@ -823,6 +848,32 @@ async function launchAgentForTask(repoName, ticket) {
   } catch (err) {
     console.error('Błąd uruchamiania agenta:', err);
     alert(`Błąd uruchamiania agenta: ${err.message}`);
+  }
+}
+
+async function cleanupWorktree(repoName, ticket) {
+  try {
+    const url = `/api/tasks/${encodeURIComponent(repoName)}/${encodeURIComponent(ticket)}/cleanup-worktree`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    const data = await res.json();
+    if (!res.ok || data.status !== 'ok') {
+      throw new Error(data.message || `HTTP ${res.status}`);
+    }
+    alert(data.message || `Posprzątano drzewo robocze dla zadania ${ticket}`);
+    closeTaskModal();
+    fetchPulse();
+  } catch (err) {
+    console.error('Błąd czyszczenia worktree:', err);
+    alert(`Nie udało się posprzątać worktree: ${err.message}`);
+  }
+}
+
+function cleanupWorktreeFromModal() {
+  if (currentTask) {
+    cleanupWorktree(currentTask.repoName, currentTask.ticket);
   }
 }
 

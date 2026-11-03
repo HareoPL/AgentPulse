@@ -52,6 +52,7 @@ from src.scanner import (
 )
 from src.task_manager import (
     TaskBlockedError,
+    cleanup_worktree,
     delete_idea,
     launch_agent_cli,
     launch_planner_cli,
@@ -254,6 +255,14 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             repo_id = m_agent.group(1)
             ticket = m_agent.group(2)
             self._handle_launch_agent(repo_id, ticket)
+            return
+
+        # 6. Sprzątanie worktree: POST /api/tasks/{repo_id}/{ticket}/cleanup-worktree
+        m_cleanup_wt = re.match(r"^/api/tasks/([^/]+)/([^/]+)/cleanup-worktree/?$", parsed_path)
+        if m_cleanup_wt:
+            repo_id = m_cleanup_wt.group(1)
+            ticket = m_cleanup_wt.group(2)
+            self._handle_cleanup_worktree(repo_id, ticket)
             return
 
         self._send_json(404, {"status": "error", "message": f"Nieznany endpoint POST: {parsed_path}"})
@@ -500,7 +509,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         body = self._read_json_body()
         role = body.get("role", "")
         ai_tool = body.get("ai_tool", "")
-        use_worktree = bool(body.get("use_worktree", False))
+        use_worktree = bool(body.get("use_worktree", True))
 
         try:
             result = launch_agent_cli(repo_path, ticket, role=role, ai_tool=ai_tool, use_worktree=use_worktree)
@@ -520,6 +529,23 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             self._send_json(404, {"status": "error", "message": str(e)})
         except Exception as e:
             logger.exception("Błąd uruchamiania Agenta CLI: %s", e)
+            self._send_json(500, {"status": "error", "message": str(e)})
+
+    def _handle_cleanup_worktree(self, repo_id: str, ticket: str) -> None:
+        """Obsługuje POST /api/tasks/{repo_id}/{ticket}/cleanup-worktree."""
+        repo_path = self._resolve_repo_path(repo_id)
+        if not repo_path:
+            self._send_json(404, {"status": "error", "message": f"Repozytorium '{repo_id}' nie zostało znalezione."})
+            return
+
+        try:
+            result = cleanup_worktree(repo_path, ticket)
+            self._send_json(200, result)
+        except RuntimeError as e:
+            logger.warning("Błąd czyszczenia worktree dla %s w %s: %s", ticket, repo_id, e)
+            self._send_json(409, {"status": "error", "message": str(e)})
+        except Exception as e:
+            logger.exception("Błąd czyszczenia worktree: %s", e)
             self._send_json(500, {"status": "error", "message": str(e)})
 
     def _handle_list_ideas(self, repo_id: str) -> None:

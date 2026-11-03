@@ -624,7 +624,7 @@ def test_launch_agent_cli_creates_branch_and_command(tmp_path: Path, monkeypatch
 
     monkeypatch.setattr(subprocess, "Popen", mock_popen)
 
-    res = launch_agent_cli(tmp_path, "AGP-060")
+    res = launch_agent_cli(tmp_path, "AGP-060", use_worktree=False)
     assert res["status"] == "ok"
     assert res["ticket"] == "AGP-060"
     assert res["role"] == "ui-developer"
@@ -651,8 +651,8 @@ def test_launch_agent_cli_creates_branch_and_command(tmp_path: Path, monkeypatch
     assert res2["branch"] == "feat/AGP-060-implementacja-nowego-komponentu-ui"
 
 
-def test_launch_agent_cli_dirty_tree_fails(tmp_path: Path):
-    """Weryfikuje, że launch_agent_cli blokuje start przy brudnym drzewie roboczym."""
+def test_launch_agent_cli_dirty_tree_auto_worktree_or_explicit_fail(tmp_path: Path):
+    """Weryfikuje AGP-023: launch_agent_cli przy brudnym repo automatycznie izoluje w worktree, a przy use_worktree=False blokuje."""
     from src.task_manager import launch_agent_cli
 
     _init_git_repo(tmp_path)
@@ -664,8 +664,15 @@ def test_launch_agent_cli_dirty_tree_fails(tmp_path: Path):
     # Tworzymy brudny plik w drzewie roboczym
     (tmp_path / "dirty.txt").write_text("niezacommitowane zmiany", encoding="utf-8")
 
+    # 1. Domyślne uruchomienie — płynna izolacja w dedykowanym worktree
+    res = launch_agent_cli(tmp_path, "AGP-061", dry_run=True)
+    assert res["status"] == "ok"
+    assert res["worktree_path"] is not None
+    assert "AGP-061" in res["worktree_path"]
+
+    # 2. Jawne wyłączenie use_worktree na brudnym drzewie — blokada błędem
     with pytest.raises(RuntimeError) as exc_info:
-        launch_agent_cli(tmp_path, "AGP-061")
+        launch_agent_cli(tmp_path, "AGP-061", dry_run=True, use_worktree=False)
 
     assert "nie jest czyste" in str(exc_info.value)
 
@@ -1025,8 +1032,8 @@ def test_launch_agent_cli_branches_out_from_base_branch(tmp_path: Path):
     assert res_head.stdout.strip() == "feat/AGP-085-other"
     assert (tmp_path / "other_exclusive.txt").is_file()
 
-    # 3. Uruchamiamy launch_agent_cli dla AGP-086 będąc na innej gałęzi zadaniowej
-    res = launch_agent_cli(tmp_path, "AGP-086")
+    # 3. Uruchamiamy launch_agent_cli dla AGP-086 będąc na innej gałęzi zadaniowej w trybie głównego drzewa
+    res = launch_agent_cli(tmp_path, "AGP-086", use_worktree=False)
     assert res["status"] == "ok"
     assert res["branch"] == "feat/AGP-086-nowe-niezalezne-zadanie"
 
@@ -1840,3 +1847,86 @@ def test_launch_agent_cli_auto_worktree_when_main_busy(tmp_path: Path, monkeypat
     finally:
         if expected_wt.exists():
             subprocess.run(["git", "-C", str(tmp_path), "worktree", "remove", "--force", str(expected_wt)], capture_output=True)
+
+
+def test_signoff_task_aborts_when_main_dirty_without_destroying_worktree(tmp_path: Path):
+    """Weryfikuje AGP-023: signoff_task nie niszczy worktree gdy główne drzewo robocze posiada uncommitted changes."""
+    from src.task_manager import cleanup_worktree, launch_agent_cli, signoff_task
+
+    _init_git_repo(tmp_path)
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    (tasks_dir / "AGP-201.md").write_text(
+        "# AGP-201 — Zadanie w worktree\n\n> **Wymaga:** brak\n\n## Dozwolone ścieżki\n- `src/feat201\\.py`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: setup AGP-201"], cwd=str(tmp_path), check=True)
+
+    # Uruchamiamy zadanie w worktree
+    res_launch = launch_agent_cli(tmp_path, "AGP-201", dry_run=True, use_worktree=True)
+    assert res_launch["status"] == "ok"
+    wt_path = Path(res_launch["worktree_path"])
+
+    # Tworzymy faktyczne worktree
+    subprocess.run(["git", "worktree", "add", "-b", "feat/AGP-201-zadanie-w-worktree", str(wt_path), "main"], cwd=str(tmp_path), check=True)
+    try:
+        # Tworzymy commit wewnątrz worktree
+        src_wt = wt_path / "src"
+        src_wt.mkdir(parents=True, exist_ok=True)
+        (src_wt / "feat201.py").write_text("# kod w worktree\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=str(wt_path), check=True)
+        subprocess.run(["git", "commit", "-m", "feat: implementacja AGP-201\n\nRefs: AGP-201"], cwd=str(wt_path), check=True)
+
+        # Zabrudzamy główne drzewo robocze
+        (tmp_path / "dirty_on_main.txt").write_text("robocze notatki czlowieka", encoding="utf-8")
+
+        # Próba odbioru — powinna zakończyć się błędem z powodu brudnego głównego drzewa
+        with pytest.raises(RuntimeError) as exc_info:
+            signoff_task(
+                repo_path=tmp_path,
+                ticket="AGP-201",
+                zmieniono="Dodano feat201.py",
+                zmierzono="Testy OK",
+                nie_uruchomiono="Brak",
+                co_by_to_obaliło="Brak",
+            )
+        assert "posiada niezatwierdzone zmiany" in str(exc_info.value)
+
+        # KLUCZOWA ASERCJA AGP-023: worktree NIE zostało usunięte!
+        assert wt_path.is_dir(), "Worktree nie powinno zostać usunięte po błędzie scalenia!"
+
+        # Uporządkowanie głównego drzewa (usunięcie pliku roboczego)
+        (tmp_path / "dirty_on_main.txt").unlink()
+
+        # Ponowna próba odbioru — teraz powinna zakończyć się sukcesem i usunąć worktree
+        res_signoff = signoff_task(
+            repo_path=tmp_path,
+            ticket="AGP-201",
+            zmieniono="Dodano feat201.py",
+            zmierzono="Testy OK",
+            nie_uruchomiono="Brak",
+            co_by_to_obaliło="Brak",
+        )
+        assert res_signoff["status"] == "ok"
+        assert res_signoff["merged_branch"] == "feat/AGP-201-zadanie-w-worktree"
+        assert not wt_path.exists(), "Worktree powinno zostać pomyślnie posprzątane po udanym scaleniu do main!"
+    finally:
+        if wt_path.exists():
+            subprocess.run(["git", "worktree", "remove", "--force", str(wt_path)], cwd=str(tmp_path), capture_output=True)
+
+
+def test_cleanup_worktree_function(tmp_path: Path):
+    """Weryfikuje AGP-023: funkcję cleanup_worktree do sprzątania zablokowanych worktrees."""
+    from src.task_manager import cleanup_worktree
+
+    _init_git_repo(tmp_path)
+    wt_path = tmp_path.parent / ".worktrees" / f"{tmp_path.name}-AGP-202"
+    wt_path.parent.mkdir(parents=True, exist_ok=True)
+
+    subprocess.run(["git", "worktree", "add", "-b", "feat/AGP-202-cleanup", str(wt_path), "main"], cwd=str(tmp_path), check=True)
+    assert wt_path.is_dir()
+
+    res = cleanup_worktree(tmp_path, "AGP-202")
+    assert res["status"] == "ok"
+    assert not wt_path.exists()

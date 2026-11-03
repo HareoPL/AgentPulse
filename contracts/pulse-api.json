@@ -362,11 +362,20 @@
     {
       "path": "/api/tasks/{repo_id}/{ticket}/launch-agent",
       "method": "POST",
-      "description": "Weryfikacja czystości drzewa roboczego, utworzenie gałęzi roboczej feat/<TICKET>-<slug> od main oraz uruchomienie okna terminala Agenta Wykonawczego (CLI)",
+      "description": "Domyślna izolacja zadania w dedykowanym git worktree (.worktrees/) lub weryfikacja czystości głównego drzewa roboczego, utworzenie gałęzi roboczej feat/<TICKET>-<slug> od main oraz uruchomienie okna terminala Agenta Wykonawczego (CLI)",
       "request": {
         "content_type": "application/json",
         "optional_fields": ["role", "ai_tool", "use_worktree"]
       },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json"
+      }
+    },
+    {
+      "path": "/api/tasks/{repo_id}/{ticket}/cleanup-worktree",
+      "method": "POST",
+      "description": "Sprzątnięcie zablokowanego wcześniej przez procesy Windows katalogu roboczego worktree po zakończeniu zadania",
       "response": {
         "status_code": 200,
         "content_type": "application/json"

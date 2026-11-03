@@ -4,6 +4,16 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.2.1 — 2026-11-03
+
+### Dodano
+- Domyślna izolacja zadań w `git worktree`, bezpieczny sign-off do `main` i odporność na blokady Windows (`AGP-023`):
+  - Domyślne tworzenie i konfiguracja odizolowanego drzewa roboczego `.worktrees/<repo>-<TICKET>` w `launch_agent_cli` (`src/task_manager.py`) przy każdym uruchomieniu agenta (`use_worktree=True`), chroniące główne drzewo robocze repozytorium przed modyfikacjami i blokadami.
+  - Automatyczny fallback na `git worktree`, gdy główne repozytorium posiada niezatwierdzone zmiany (`is_main_dirty = True`) lub znajduje się na innej gałęzi zadaniowej, eliminujący błędy walidacji 400 przy brudnym repozytorium.
+  - Bezpieczny i atomowy sign-off do `main` w `signoff_task` (`src/task_manager.py`): weryfikacja czystości głównego drzewa przed próbą scalenia (błąd HTTP 409 z zachowaniem wpisanych danych w formularzu odbioru w GUI) oraz odwrócenie kolejności operacji — usunięcie worktree następuje wyłącznie po udanym i zweryfikowanym `git merge --ff-only` do gałęzi bazowej `main`.
+  - Odporność na blokady plików Windows i endpoint sprzątania `POST /api/tasks/{repo_id}/{ticket}/cleanup-worktree` w `src/server.py`: obsługa sytuacji, gdy otwarty terminal blokuje usunięcie katalogu worktree, z dedykowanym przyciskiem dokończenia sprzątania w GUI (`web/index.html`, `web/app.js`).
+  - Rozszerzenie kontraktu maszynowego `contracts/pulse-api.json`, testu parzystości `tests/contract/test_pulse_contract.py` oraz zestawu testów w `tests/test_task_manager.py` i `tests/test_server.py`.
+
 ## AgentPulse Core 0.2.0 — 2026-11-03
 
 ### Dodano
