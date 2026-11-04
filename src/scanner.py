@@ -246,7 +246,11 @@ def normalize_fence_path(path_str: str) -> str:
 def is_metadata_path(norm_path: str) -> bool:
     """Sprawdza, czy ścieżka jest wspólnym plikiem metadanych pomijanym w analizie kolizji."""
     p_lower = norm_path.lower()
-    return p_lower in ("docs/plans/backlog.md", "docs/changelog.md")
+    if p_lower in ("docs/plans/backlog.md", "docs/changelog.md"):
+        return True
+    if p_lower.startswith("docs/tasks/") and p_lower.endswith(".md"):
+        return True
+    return False
 
 
 def paths_overlap(paths1: list[str], paths2: list[str]) -> bool:
@@ -617,13 +621,17 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
         t["is_blocked"] = bool(blocked_by) or has_cycle
 
         # Kolizje dozwolonych ścieżek względem zadań IN_PROGRESS
-        conflicts: list[str] = []
-        for other in in_progress_tasks:
-            if other["ticket"] != t["ticket"] and paths_overlap(
-                t.get("allowed_paths", []), other.get("allowed_paths", [])
-            ):
-                conflicts.append(other["ticket"])
-        t["path_conflicts_with"] = sorted(conflicts)
+        # Zadania o statusie CLOSED są bezwzględnie wykluczone z badania i raportowania kolizji (AGP-025)
+        if t.get("status") == "CLOSED":
+            t["path_conflicts_with"] = []
+        else:
+            conflicts: list[str] = []
+            for other in in_progress_tasks:
+                if other["ticket"] != t["ticket"] and paths_overlap(
+                    t.get("allowed_paths", []), other.get("allowed_paths", [])
+                ):
+                    conflicts.append(other["ticket"])
+            t["path_conflicts_with"] = sorted(conflicts)
 
     # Sortowanie wg kolejności w backlog.md (o ile istnieje backlog.md)
     if backlog_tasks:

@@ -1709,8 +1709,8 @@ def test_signoff_task_auto_rebases_when_main_diverged(tmp_path: Path):
     assert res_head.stdout.strip() == "main"
 
 
-def test_launch_agent_cli_path_conflicts_raises_task_blocked_error(tmp_path: Path):
-    """Weryfikuje AGP-015: blokadę uruchomienia agenta w przypadku kolizji dozwolonych ścieżek płotu."""
+def test_launch_agent_cli_path_conflicts_warning_only_agp025(tmp_path: Path, caplog):
+    """Weryfikuje AGP-025: kolizja dozwolonych ścieżek jest ostrzeżeniem w logach, a nie twardą blokadą."""
     _init_git_repo(tmp_path)
     tasks_dir = tmp_path / "docs" / "tasks"
     tasks_dir.mkdir(parents=True, exist_ok=True)
@@ -1734,11 +1734,12 @@ def test_launch_agent_cli_path_conflicts_raises_task_blocked_error(tmp_path: Pat
     subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
     subprocess.run(["git", "commit", "-m", "chore: setup AGP-102"], cwd=str(tmp_path), check=True)
 
-    with pytest.raises(TaskBlockedError) as exc_info:
-        launch_agent_cli(tmp_path, "AGP-102", dry_run=True)
+    with caplog.at_level("WARNING"):
+        res = launch_agent_cli(tmp_path, "AGP-102", dry_run=True)
 
-    assert "konflikt dozwolonych ścieżek" in str(exc_info.value).lower()
-    assert "AGP-101" in str(exc_info.value)
+    assert res["status"] == "ok"
+    assert "AGP-101" in caplog.text
+    assert "współdzieli ścieżki" in caplog.text
 
 
 def test_launch_agent_cli_creates_worktree_when_requested(tmp_path: Path, monkeypatch):
@@ -2135,3 +2136,83 @@ def test_launch_planner_cli_with_model_mode_effort_flags(tmp_path: Path, monkeyp
     assert "--effort" in cmd
     assert cmd[cmd.index("--effort") + 1] == "max"
     assert "--sandbox" in cmd
+
+
+def test_atomic_write_utils_agp025(tmp_path: Path):
+    """Weryfikuje AGP-025: atomowy zapis tekstu i JSON z tworzeniem katalogów nadrzędnych."""
+    import json
+    from src.io_utils import atomic_write_json, atomic_write_text
+
+    nested_file = tmp_path / "subdir" / "nested" / "test.txt"
+    atomic_write_text(nested_file, "Zawartość testowa UTF-8: zażółć gęślą jaźń")
+    assert nested_file.exists()
+    assert nested_file.read_text(encoding="utf-8") == "Zawartość testowa UTF-8: zażółć gęślą jaźń"
+
+    # Nadpisanie
+    atomic_write_text(nested_file, "Nowa zawartość")
+    assert nested_file.read_text(encoding="utf-8") == "Nowa zawartość"
+
+    # Atomowy JSON
+    json_file = tmp_path / "subdir" / "data.json"
+    test_obj = {"ticket": "AGP-025", "done": False, "tags": ["refactor", "arch"]}
+    atomic_write_json(json_file, test_obj)
+    assert json_file.exists()
+    with open(json_file, "r", encoding="utf-8") as f:
+        loaded = json.load(f)
+    assert loaded == test_obj
+
+
+def test_git_ops_port_protocol_agp025(tmp_path: Path):
+    """Weryfikuje AGP-025: implementację kontraktu GitOpsPort przez SubprocessGitAdapter."""
+    from src.git_ops import GitOpsPort, SubprocessGitAdapter
+
+    adapter = SubprocessGitAdapter()
+    assert isinstance(adapter, GitOpsPort)
+
+    _init_git_repo(tmp_path)
+    clean = adapter.is_tree_clean(tmp_path)
+    assert clean is True
+
+    # Dirty repo check
+    dirty_file = tmp_path / "dirty.txt"
+    dirty_file.write_text("mod", encoding="utf-8")
+    assert adapter.is_tree_clean(tmp_path) is False
+
+
+def test_task_manager_facade_reexports_agp025():
+    """Weryfikuje AGP-025: fasada task_manager re-eksportuje wszystkie wymagane symbole domenowe."""
+    import src.task_manager as tm
+
+    expected_symbols = [
+        "atomic_write_text",
+        "atomic_write_json",
+        "GitOpsPort",
+        "SubprocessGitAdapter",
+        "is_tree_clean",
+        "detect_base_branch",
+        "find_task_branch",
+        "cleanup_worktree",
+        "prepare_worktree",
+        "prepare_branch",
+        "merge_to_main_if_needed",
+        "commit_task_signoff",
+        "format_odbiór_section",
+        "parse_task_file",
+        "write_task_signoff",
+        "ensure_backlog_in_task_fence",
+        "update_backlog",
+        "get_ideas_dir",
+        "build_idea_prompt",
+        "list_ideas",
+        "save_idea",
+        "delete_idea",
+        "update_second_brain",
+        "commit_second_brain_sync",
+        "AgentCommandBuilder",
+        "launch_agent_cli",
+        "launch_planner_cli",
+        "signoff_task",
+    ]
+    for sym in expected_symbols:
+        assert hasattr(tm, sym), f"Brak symbolu {sym} w fasadzie src.task_manager"
+

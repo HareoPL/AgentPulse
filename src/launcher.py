@@ -1,0 +1,398 @@
+"""Moduł budowania poleceń CLI oraz uruchamiania procesów Agenta i Planera.
+
+Zgodny ze Standardem Architektury Second Brain (Python_Architecture_Standards.md):
+- Wzorzec AgentCommandBuilder dla bezpiecznego składania argumentów CLI
+- Odblokowanie równoległości w odizolowanych git worktree (AGP-025)
+- Brak print(), logowanie wyłącznie przez moduł logging
+"""
+from __future__ import annotations
+
+import logging
+import shutil
+import subprocess
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from src.fence_parser import parse_task_file
+from src.git_ops import detect_base_branch, prepare_branch, prepare_worktree
+from src.scanner import extract_task_role
+from src.second_brain_sync import DEFAULT_SECOND_BRAIN_DIR
+
+logger = logging.getLogger("agentpulse.launcher")
+
+DEFAULT_AGY_MODELS: list[dict[str, str]] = [
+    {"id": "gemini-4-argon-medium", "name": "Gemini 4 Argon (Medium)"}, {"id": "gemini-4-argon-high", "name": "Gemini 4 Argon (High)"},
+    {"id": "gemini-4-argon-low", "name": "Gemini 4 Argon (Low)"}, {"id": "gemini-3.8-flash-high", "name": "Gemini 3.8 Flash (High)"},
+    {"id": "gemini-3.8-flash-medium", "name": "Gemini 3.8 Flash (Medium)"}, {"id": "gemini-3.8-flash-low", "name": "Gemini 3.8 Flash (Low)"},
+    {"id": "claude-sonnet-5-5-high", "name": "Claude Sonnet 5.5 (High)"}, {"id": "claude-opus-5-5-high", "name": "Claude Opus 5.5 (High)"},
+]
+
+DEFAULT_CLAUDE_MODELS: list[dict[str, str]] = [
+    {"id": "claude-3-7-sonnet", "name": "Claude 3.7 Sonnet"}, {"id": "claude-3-5-sonnet", "name": "Claude 3.5 Sonnet"}, {"id": "claude-3-5-haiku", "name": "Claude 3.5 Haiku"},
+]
+
+ROLE_ALIASES: dict[str, str] = {
+    "studio-backend-developer": "fw-core-developer", "backend-developer": "fw-core-developer",
+    "studio-ui-developer": "studio-ui-developer", "frontend-developer": "ui-developer",
+    "embedded-developer": "fw-core-developer", "bsp-developer": "fw-bsp-developer",
+    "qa-engineer": "qa-hil-engineer", "hil-engineer": "qa-hil-engineer",
+    "planner": "architect-planner", "reviewer": "contract-fence-reviewer",
+}
+
+
+class TaskBlockedError(RuntimeError):
+    """Wyjątek rzucany przy próbie uruchomienia zadania zablokowanego przez zależności DAG lub cykl."""
+
+
+class AgentCommandBuilder:
+    """Wzorzec Builder do ustandaryzowanego składania poleceń CLI agentów i terminala."""
+
+    def __init__(self, tool: str = "agy") -> None:
+        self.tool = (tool or "agy").strip().lower()
+        self.model: str | None = None; self.effort: str | None = None; self.mode: str | None = None
+        self.sandbox: bool = False; self.skip_permissions: bool = False; self.interactive: bool = True
+        self.prompt: str = ""; self.work_dir: Path | None = None
+
+    def with_model(self, model: str | None) -> AgentCommandBuilder:
+        if model: self.model = model.strip()
+        return self
+
+    def with_effort(self, effort: str | None) -> AgentCommandBuilder:
+        if effort: self.effort = effort.strip()
+        return self
+
+    def with_mode(self, mode: str | None) -> AgentCommandBuilder:
+        if mode: self.mode = mode.strip()
+        return self
+
+    def with_sandbox(self, sandbox: bool) -> AgentCommandBuilder:
+        self.sandbox = bool(sandbox); return self
+
+    def with_skip_permissions(self, skip: bool) -> AgentCommandBuilder:
+        self.skip_permissions = bool(skip); return self
+
+    def with_interactive(self, interactive: bool) -> AgentCommandBuilder:
+        self.interactive = bool(interactive); return self
+
+    def with_prompt(self, prompt: str) -> AgentCommandBuilder:
+        self.prompt = prompt.replace('"', "'"); return self
+
+    def with_work_dir(self, work_dir: Path | str | None) -> AgentCommandBuilder:
+        self.work_dir = Path(work_dir).resolve() if work_dir else None; return self
+
+    def build_flags(self) -> list[str]:
+        flags: list[str] = []
+        if self.model: flags.extend(["--model", self.model])
+        if self.mode: flags.extend(["--mode", self.mode])
+        if self.effort: flags.extend(["--effort", self.effort])
+        if self.sandbox: flags.append("--sandbox")
+        if self.skip_permissions: flags.append("--dangerously-skip-permissions")
+        return flags
+
+    def build_terminal_command(self) -> list[str]:
+        extra_flags = self.build_flags()
+        target_dir = self.work_dir or Path.cwd()
+        wt_path = shutil.which("wt.exe") or shutil.which("wt")
+
+        if wt_path:
+            cmd = [wt_path, "-d", str(target_dir), self.tool] + extra_flags
+            cmd.extend(["-i" if self.interactive else "-p", self.prompt] if self.tool == "agy" else [self.prompt])
+            return cmd
+
+        ps_path = shutil.which("powershell.exe") or "powershell"
+        escaped = self.prompt.replace("'", "''")
+        flags_str = (" " + " ".join(extra_flags)) if extra_flags else ""
+        arg_part = f"{'-i' if self.interactive else '-p'} '{escaped}'" if self.tool == "agy" else f"'{escaped}'"
+        return [ps_path, "-NoExit", "-Command", f"cd '{target_dir}'; {self.tool}{flags_str} {arg_part}"]
+
+
+def fetch_available_models(cli_tool: str = "agy") -> list[dict[str, str]]:
+    """Zwraca listę dostępnych modeli AI dla wskazanego narzędzia CLI (agy / claude)."""
+    tool = (cli_tool or "agy").strip().lower()
+    if tool == "claude":
+        return list(DEFAULT_CLAUDE_MODELS)
+    agy_path = shutil.which("agy")
+    if not agy_path:
+        return list(DEFAULT_AGY_MODELS)
+    try:
+        res = subprocess.run([agy_path, "models"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, check=False)
+        if res.returncode == 0 and res.stdout:
+            models = []
+            for line in res.stdout.splitlines():
+                l = line.strip()
+                if not l or l.startswith(("Fetching", "Loading")): continue
+                parts = l.split("\t", 1) if "\t" in l else l.split(None, 1)
+                if parts:
+                    m_id = parts[0].strip()
+                    models.append({"id": m_id, "name": parts[1].strip() if len(parts) > 1 else m_id})
+            if models: return models
+    except Exception as e:
+        logger.warning("Błąd podczas pobierania modeli agy: %s", e)
+    return list(DEFAULT_AGY_MODELS)
+
+
+def resolve_agent_file(repo: Path, role: str, second_brain_dir: Path | str = DEFAULT_SECOND_BRAIN_DIR) -> tuple[str, str]:
+    """Rozwiązuje nazwę roli do efektywnej roli oraz czytelnej ścieżki do profilu agenta."""
+    clean_role = role.strip().strip("`* ") or "ui-developer"
+    alias_role = ROLE_ALIASES.get(clean_role.lower(), clean_role)
+
+    repo_dir = repo / ".claude" / "agents"
+    sb_dir = Path(second_brain_dir).resolve() / ".claude" / "agents"
+    candidates = [(clean_role, repo_dir / f"{clean_role}.md"), (alias_role, repo_dir / f"{alias_role}.md"), (clean_role, sb_dir / f"{clean_role}.md"), (alias_role, sb_dir / f"{alias_role}.md")]
+    if clean_role == "studio-ui-developer":
+        candidates.extend([("ui-developer", repo_dir / "ui-developer.md"), ("ui-developer", sb_dir / "ui-developer.md")])
+
+    for eff, p in candidates:
+        if p.is_file():
+            try:
+                return eff, (p.relative_to(repo).as_posix() if repo in p.parents else f".claude/agents/{p.name}")
+            except ValueError:
+                return eff, p.as_posix()
+
+    effective = alias_role or clean_role or "ui-developer"
+    return effective, f".claude/agents/{effective}.md"
+
+
+def build_agent_prompt(ticket: str, target_branch: str, effective_role: str, agent_file_path: str, canon_file: str, allowed_paths: list[str] | None = None) -> str:
+    """Buduje ustrukturyzowany prompt dla agenta wykonawczego zgodny ze Standardem 1.8.5."""
+    paths_str = ", ".join(f"`{p}`" for p in allowed_paths) if allowed_paths else f"zadeklarowanych w docs/tasks/{ticket}.md"
+    return (
+        f"Zrealizuj zadanie zdefiniowane w płocie docs/tasks/{ticket}.md zgodnie ze Standardem 1.8.5.\n\n"
+        f"INSTRUKCJE ROLI I ZASADY:\n"
+        f"1. Twoja rola to '{effective_role}'. Bezwzględnie załaduj i stosuj instrukcje z pliku profilu agenta: {agent_file_path} oraz nadrzędne zasady z pliku kanonu: {canon_file}.\n"
+        f"2. Płot zadania: Realizuj wyłącznie zadanie techniczne w ramach dozwolonych ścieżek: {paths_str}. Zmiany poza płotem zostaną odrzucone przez bramkę git!\n"
+        f"3. Wyrocznia i testy: Upewnij się, że wszystkie testy jednostkowe/kontraktowe są w 100% zielone ('Wyrocznia').\n"
+        f"4. Dokumentacja i Changelog: Przed wykonaniem commita bezwzględnie zaktualizuj `docs/CHANGELOG.md`, opisując wprowadzone zmiany wraz z identyfikatorem ticketu ({ticket}).\n"
+        f"5. Commit: Wykonaj commit zmian na gałęzi {target_branch} ze sprawdzalnymi stopkami:\n"
+        f"   - Refs: {ticket}\n   - Wyrocznia: <kontrakt | pomiar | norma | specyfikacja>\n"
+        f"   - Mutacja: <opis próby zepsucia kodu i zachowania testu> (jeśli dodano lub zmodyfikowano testy)\n\n"
+        f"BEZWZGLĘDNE ZAKAZY DLA AGENTA WYKONAWCZEGO (STANDARD 1.8.5, REGUŁA 8):\n"
+        f"- ZAKAZ wypełniania sekcji '## Odbiór (po zmianie, pisze człowiek)' w docs/tasks/{ticket}.md — tę sekcję wypełnia WYŁĄCZNIE CZŁOWIEK w panelu GUI AgentPulse!\n"
+        f"- ZAKAZ oznaczania zadania jako ZAMKNIĘTY w docs/plans/backlog.md — zamknięcia dokonuje wyłącznie Właściciel podczas odbioru technicznego w AgentPulse!\n"
+        f"- ZAKAZ wykonywania commita ze stopką 'Wyrocznia: odbiór właściciela' — to prawo przysługuje wyłącznie człowiekowi.\n"
+        f"- ZAKAZ wychodzenia poza dozwolone ścieżki płotu zadania."
+    )
+
+
+def launch_planner_cli(
+    ticket: str = "",
+    feature_description: str = "",
+    ai_tool: str = "",
+    model: str = "",
+    mode: str = "",
+    effort: str = "",
+    interactive: bool = True,
+    sandbox: bool = False,
+    skip_permissions: bool = False,
+    repo_name: str = "",
+    repo_key: str = "",
+    second_brain_dir: Path | str = DEFAULT_SECOND_BRAIN_DIR,
+    target_repo_path: Path | str | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Uruchamia terminal Planera Second Brain (CLI) w oparciu o wzorzec AgentCommandBuilder."""
+    sb_dir = Path(second_brain_dir).resolve()
+    target_path = Path(target_repo_path).resolve() if target_repo_path else None
+    t_str = target_path.as_posix() if target_path else ""
+    sb_str = sb_dir.as_posix()
+
+    req_tool = (ai_tool or "").strip().lower()
+    cli_tool = req_tool if req_tool in ("agy", "claude") else ("agy" if shutil.which("agy") else ("claude" if shutil.which("claude") else "agy"))
+    canon_file = "GEMINI.md" if cli_tool == "agy" else "CLAUDE.md"
+
+    if not dry_run:
+        if not shutil.which(cli_tool):
+            raise RuntimeError(f"Narzędzie CLI '{cli_tool}' nie zostało odnalezione w zmiennej PATH systemu.")
+        if not sb_dir.is_dir():
+            raise RuntimeError(f"Katalog Second Brain '{sb_dir}' nie istnieje.")
+
+    target_repo = repo_name or "projektu"
+    key_info = f" (klucz: {repo_key})" if repo_key else ""
+    sb_note = f"{sb_str}/01_Projects/{target_repo}/README.md"
+    task_target = f"{t_str}/docs/tasks/{repo_key or 'KLUCZ'}-NNN.md" if target_path else f"docs/tasks/{repo_key or 'KLUCZ'}-NNN.md"
+    backlog_target = f"{t_str}/docs/plans/backlog.md" if target_path else "docs/plans/backlog.md"
+    contracts_target = f"{t_str}/contracts/*.json" if target_path else "contracts/*.json"
+    decisions_target = f"{t_str}/docs/decisions.md" if target_path else "docs/decisions.md"
+
+    if target_path:
+        spoke_section = (
+            f"WZORZEC HUB-AND-SPOKE (ŚCIEŻKI BEZWZGLĘDNE):\n"
+            f"- HUB (Centrala Second Brain): '{sb_str}'\n"
+            f"- NOTATKA ARCHITEKTONICZNA PROJEKTU: '{sb_note}'\n"
+            f"- REPOZYTORIUM DOCELOWE (SPOKE): '{t_str}'\n"
+            f"- DOCELOWY PŁOT ZADANIA: '{task_target}'\n"
+            f"- DOCELOWY BACKLOG: '{backlog_target}'\n"
+            f"- DOCELOWE KONTRAKTY: '{contracts_target}'\n"
+            f"- DOCELOWY REJESTR DECYZJI: '{decisions_target}'\n\n"
+        )
+    else:
+        spoke_section = f"KONTEKST PROJEKTU:\n- Centrala Second Brain: '{sb_str}'\n- Profil projektu: '{sb_note}'\n\n"
+
+    if feature_description.strip():
+        prompt_text = (
+            f"Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. "
+            f"Przeczytaj najpierw {canon_file} w repozytorium Second Brain oraz profil projektu 01_Projects/{target_repo}/README.md.\n\n"
+            f"{spoke_section}Właściciel zgłasza nowy pomysł / feature dla projektu '{target_repo}'{key_info}:\n\n"
+            f"POMYSŁ WŁAŚCICIELA:\n{feature_description.strip()}\n\n"
+            f"Twoim zadaniem jest przeprowadzenie z Właścicielem ustrukturyzowanego wywiadu metodą 3 Warstw (DLACZEGO -> CO -> JAK):\n"
+            f"1. WARSTWA 1 (DLACZEGO): Ustal cel biznesowy i kryteria sukcesu. Wpis D-NN w {decisions_target} zaproponuj WYŁĄCZNIE, jeśli feature wymaga nietrywialnego wyboru technologicznego (alternatywy o wysokim koszcie zmiany), nowego kontraktu lub zmiany procesu Git. Zwykłe zadania i ulepszenia NIE wymagają wpisu D-NN.\n"
+            f"2. WARSTWA 2 (CO): Zaprojektuj lub zaktualizuj kontrakty maszynowe w {contracts_target} i ich schematy JSON Schema wraz z testami parzystości.\n"
+            f"3. WARSTWA 3 (JAK): Dokonaj dekompozycji na zadania w {backlog_target} i przygotuj Płot Zadania {task_target} z przypisaniem roli agenta wykonawczego (> **Rola:** <rola>), zależności (> **Wymaga:** <!-- WYPEŁNIJ: TICKET lub brak -->), bezwzględnym wpisaniem do sekcji '## Dozwolone ścieżki' ścieżek `docs/CHANGELOG\\.md` oraz `docs/plans/backlog\\.md` (ponieważ procedura odbioru w AgentPulse aktualizuje status w backlogu pod stopką Refs: <TICKET>) oraz pustą sekcją odbioru.\n\n"
+            f"KONTRAKT WYWIADU ARCHITEKTONICZNEGO:\n"
+            f"- Zadając pytania doprecyzowujące, KAŻDE pytanie techniczne i UX sformatuj jako pole wyboru (opcje A, B, C...). Przy najbardziej optymalnej technicznie opcji ZAWSZE dodaj adnotację `(Zalecane)` wraz z 1-zdaniowym uzasadnieniem dlaczego.\n"
+            f"- Pytania otwarte umieszczaj na samym końcu i tylko jeśli są absolutnie niezbędne.\n\n"
+            f"KROK ZATWIERDZENIA I OBUSTRONNY COMMIT PLANISTY (ZASADA REFS: <KLUCZ>-001):\n"
+            f"1. Czekaj na człowieka: W trakcie wywiadu NIE commituj samowolnie. Zaproponuj architekturę i czekaj, aż Właściciel napisze 'Zatwierdzam' (lub wskaże wybrane opcje).\n"
+            f"2. Zapis dyskowy: Po uzyskaniu zatwierdzenia FIZYCZNIE zapisz pliki na dysku przy użyciu narzędzi zapisu (nie tylko wyświetl markdown w czacie!):\n"
+            f"   * Płot zadania: {task_target}\n"
+            f"   * Backlog projektu: {backlog_target}\n"
+            f"   * Rejestr w Second Brain: {sb_note} (sekcja Warstwa 3)\n"
+            f"   * Rejestr decyzji: {decisions_target} (jeśli dotyczy).\n"
+            f"3. Obustronny commit planistyczny (Hub & Spoke):\n"
+            f"   a) W docelowym repozytorium (Spoke) wykonaj commit planowania na gałęzi main ze stopką bazową projektu:\n"
+            f"      git -C '{t_str or '.'}' add docs/tasks/ docs/plans/backlog.md {('docs/decisions.md' if t_str else '')}\n"
+            f"      git -C '{t_str or '.'}' commit -m 'docs(tasks): definicja zadan dla nowego feature oraz aktualizacja backlogu' --trailer 'Refs: {repo_key or 'KLUCZ'}-001' --trailer 'Wyrocznia: standard-prowadzenia-projektu-1.8.5'\n"
+            f"      (PAMIĘTAJ: Commit planowania ZAWSZE ma stopkę Refs: {repo_key or 'KLUCZ'}-001, niezależnie od tego ile zadań powołał naraz).\n"
+            f"   b) W repozytorium Second Brain (Hub) wykonaj commit aktualizacji notatki projektu:\n"
+            f"      git -C '{sb_str}' add '01_Projects/{target_repo}/README.md'\n"
+            f"      git -C '{sb_str}' commit -m 'docs(projects): synchronizacja zadan {target_repo} w Second Brain'\n"
+            f"   (Dzięki temu oba repozytoria pozostają czyste i zsynchronizowane, bez niescommitowanych zmian!).\n\n"
+            f"Zadaj Właścicielowi pierwsze ustrukturyzowane pytania precyzujące i rozpocznij wywiad architektoniczny."
+        )
+    elif ticket:
+        repo_ctx = f" dla projektu '{target_repo}'" if target_repo else ""
+        prompt_text = (
+            f"Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. "
+            f"Przeczytaj najpierw {canon_file} w repozytorium Second Brain oraz profil projektu 01_Projects/{target_repo}/README.md.\n\n"
+            f"{spoke_section}Zadanie {ticket} zostało zamknięte{repo_ctx}. Zaplanujmy kolejny krok i następne zadanie w backlogu metodą 3 Warstw."
+        )
+    else:
+        prompt_text = (
+            f"Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. "
+            f"Przeczytaj najpierw {canon_file} w repozytorium Second Brain oraz profil projektu 01_Projects/{target_repo}/README.md.\n\n"
+            f"{spoke_section}Zaplanujmy kolejny krok i zadanie architektoniczne dla projektu '{target_repo}'{key_info} metodą 3 Warstw (DLACZEGO -> CO -> JAK)."
+        )
+
+    builder = AgentCommandBuilder(cli_tool).with_model(model).with_effort(effort).with_mode(mode).with_sandbox(sandbox).with_skip_permissions(skip_permissions).with_interactive(interactive).with_prompt(prompt_text).with_work_dir(sb_dir)
+
+    backup_sb = sb_dir / "docs" / "plans" / ".last_planner_prompt.md"
+    backup_target_f = (target_path / "docs" / "plans" / ".last_planner_prompt.md") if target_path and target_path.is_dir() else None
+    if not dry_run:
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        content = (
+            f"# Ostatni prompt Planera Second Brain\n\n"
+            f"- **Data:** {ts}\n- **Projekt:** {target_repo}\n- **Narzędzie:** {cli_tool}\n- **Ticket:** {ticket or 'Nowy feature'}\n\n"
+            f"## Oryginalny opis Właściciela\n\n{feature_description.strip() or '(brak dodatkowego opisu)'}\n\n"
+            f"## Pełny wygenerowany prompt CLI\n\n```markdown\n{builder.prompt}\n```\n"
+        )
+        try:
+            backup_sb.parent.mkdir(parents=True, exist_ok=True)
+            backup_sb.write_text(content, encoding="utf-8")
+            if backup_target_f:
+                backup_target_f.parent.mkdir(parents=True, exist_ok=True)
+                backup_target_f.write_text(content, encoding="utf-8")
+        except Exception as e:
+            logger.warning("Nie udało się zapisać backupu promptu: %s", e)
+
+    cmd = builder.build_terminal_command()
+    if not dry_run:
+        try:
+            proc = subprocess.Popen(cmd, cwd=str(sb_dir))
+            try:
+                if proc.wait(timeout=0.2) != 0:
+                    raise RuntimeError(f"Terminal zakończył się błędem (kod: {proc.returncode}).")
+            except subprocess.TimeoutExpired:
+                pass
+        except Exception as e:
+            logger.warning("Nie udało się uruchomić terminala planera: %s", e)
+            return {"status": "warning", "command": cmd, "prompt": builder.prompt, "saved_to": str(backup_sb), "message": f"Błąd otwarcia terminala: {e}"}
+
+    return {"status": "ok", "verified": True, "command": cmd, "prompt": builder.prompt, "saved_to": str(backup_sb), "message": f"Uruchomiono terminal Planera dla {ticket or target_repo}."}
+
+
+def launch_agent_cli(
+    repo_path: Path | str,
+    ticket: str,
+    role: str = "",
+    ai_tool: str = "",
+    model: str = "",
+    mode: str = "",
+    effort: str = "",
+    interactive: bool = True,
+    sandbox: bool = False,
+    skip_permissions: bool = False,
+    second_brain_dir: Path | str = DEFAULT_SECOND_BRAIN_DIR,
+    dry_run: bool = False,
+    use_worktree: bool = True,
+) -> dict[str, Any]:
+    """Weryfikuje stan zadania, izoluje w git worktree lub gałęzi roboczej i uruchamia terminal agenta."""
+    repo = Path(repo_path).resolve()
+    if not repo.is_dir():
+        raise FileNotFoundError(f"Katalog repozytorium nie istnieje: {repo}")
+
+    tasks_dir = repo / "docs" / "tasks"
+    task_file = tasks_dir / f"{ticket}.md"
+    if not task_file.is_file():
+        candidates = list(tasks_dir.glob(f"*{ticket}*.md")) if tasks_dir.is_dir() else []
+        if candidates:
+            task_file = candidates[0]
+        else:
+            raise RuntimeError(f"Zadanie {ticket} nie posiada pliku płotu (stan: NEED_FENCE).")
+
+    task_data = parse_task_file(task_file, repo_path=repo)
+    if task_data.get("status") == "CLOSED":
+        raise RuntimeError(f"Zadanie {ticket} posiada już status CLOSED. Nie można uruchomić agenta.")
+    if task_data.get("has_dependency_cycle"):
+        raise TaskBlockedError(f"Zadanie {ticket} posiada cykl w grafie zależności. Nie można uruchomić agenta.")
+    if task_data.get("is_blocked"):
+        blocked_by = task_data.get("blocked_by", [])
+        raise TaskBlockedError(f"Zadanie {ticket} jest zablokowane przez niezamknięte zadania: {', '.join(blocked_by) or 'poprzednicy'}.")
+
+    conflicts = task_data.get("path_conflicts_with", [])
+    if conflicts:
+        logger.warning("Zadanie %s współdzieli ścieżki z aktywnym zadaniem: %s. Izolacja worktree odblokowana.", ticket, ", ".join(conflicts))
+
+    title = task_data.get("title", ticket)
+    allowed_paths = task_data.get("allowed_paths", [])
+    task_role = role or task_data.get("role") or extract_task_role(task_file.read_text(encoding="utf-8"), allowed_paths) or "ui-developer"
+    effective_role, agent_file = resolve_agent_file(repo, task_role, second_brain_dir=second_brain_dir)
+    base_branch = detect_base_branch(repo)
+
+    should_worktree = use_worktree is not False
+    if should_worktree:
+        target_dir, target_branch = prepare_worktree(repo, ticket, title, base_branch, dry_run=dry_run)
+        worktree_path: Path | None = target_dir
+    else:
+        worktree_path, target_dir = None, repo
+        target_branch = prepare_branch(repo, ticket, title, base_branch, dry_run=dry_run)
+
+    req_tool = (ai_tool or "").strip().lower()
+    cli_tool = req_tool if req_tool in ("agy", "claude") else ("agy" if shutil.which("agy") else ("claude" if shutil.which("claude") else "agy"))
+    canon = "GEMINI.md" if (cli_tool == "agy" and (target_dir / "GEMINI.md").is_file()) else ("CLAUDE.md" if (target_dir / "CLAUDE.md").is_file() else "GEMINI.md")
+
+    prompt_text = build_agent_prompt(ticket, target_branch, effective_role, agent_file, canon, allowed_paths)
+    builder = AgentCommandBuilder(cli_tool).with_model(model).with_effort(effort).with_mode(mode).with_sandbox(sandbox).with_skip_permissions(skip_permissions).with_interactive(interactive).with_prompt(prompt_text).with_work_dir(target_dir)
+
+    cmd = builder.build_terminal_command()
+    if not dry_run:
+        try:
+            subprocess.Popen(cmd, cwd=str(target_dir))
+        except Exception as e:
+            logger.warning("Nie udało się uruchomić terminala: %s", e)
+            return {"status": "warning", "ticket": ticket, "repo": repo.name, "branch": target_branch, "role": effective_role, "command": cmd, "worktree_path": str(worktree_path.as_posix()) if worktree_path else None, "message": f"Błąd otwarcia terminala: {e}"}
+
+    return {
+        "status": "ok",
+        "ticket": ticket,
+        "repo": repo.name,
+        "branch": target_branch,
+        "role": effective_role,
+        "agent_file": agent_file,
+        "canon_file": canon,
+        "cli_tool": cli_tool,
+        "prompt": prompt_text,
+        "command": cmd,
+        "worktree_path": str(worktree_path.as_posix()) if worktree_path else None,
+        "message": f"Uruchomiono terminal Agenta Wykonawczego ({effective_role}) dla zadania {ticket}.",
+    }

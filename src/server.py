@@ -43,6 +43,7 @@ if sys.stderr and hasattr(sys.stderr, "reconfigure"):
 
 from src.__version__ import __version__
 from src.db import build_pulse_payload, init_schema, open_db
+from src.io_utils import atomic_write_json
 from src.scanner import (
     discover_repositories,
     extract_task_role,
@@ -120,8 +121,7 @@ def save_config(config_data: dict[str, Any], config_path: str | Path | None = No
     merged.update(existing)
     merged.update(config_data)
 
-    target_file.parent.mkdir(parents=True, exist_ok=True)
-    target_file.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_json(target_file, merged)
     return merged
 
 
@@ -229,112 +229,103 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
     def do_GET(self) -> None:
         """Obsługuje zapytania GET do REST API oraz plików statycznych."""
         parsed_path = self.path.split("?")[0]
-
         if parsed_path in ("/api/pulse", "/api/pulse/"):
             self._handle_pulse()
             return
-
-        # Odczyt konfiguracji: GET /api/config
-        if parsed_path in ("/api/config", "/api/config/"):
-            self._handle_get_config()
+        if self._handle_config("GET", parsed_path):
             return
-
-        # Dostępne modele AI: GET /api/models/available
-        if parsed_path in ("/api/models/available", "/api/models/available/"):
-            self._handle_get_available_models()
+        if self._handle_models("GET", parsed_path):
             return
-
-        # Szczegóły pojedynczego zadania GET /api/tasks/{repo_id}/{ticket}
-        m_task = re.match(r"^/api/tasks/([^/]+)/([^/]+)/?$", parsed_path)
-        if m_task:
-            repo_id = m_task.group(1)
-            ticket = m_task.group(2)
-            self._handle_get_task(repo_id, ticket)
+        if self._handle_tasks("GET", parsed_path):
             return
-
-        # Lista pomysłów: GET /api/ideas/{repo_id}
-        m_ideas = re.match(r"^/api/ideas/([^/]+)/?$", parsed_path)
-        if m_ideas:
-            repo_id = m_ideas.group(1)
-            self._handle_list_ideas(repo_id)
+        if self._handle_ideas("GET", parsed_path):
             return
-
-        # Domyślne serwowanie plików statycznych z web/
         super().do_GET()
 
     def do_POST(self) -> None:
         """Obsługuje zapytania POST do REST API (signoff, launcher, ideas, config, models)."""
         parsed_path = self.path.split("?")[0]
-
-        # Konfiguracja: POST /api/config
-        if parsed_path in ("/api/config", "/api/config/"):
-            self._handle_save_config()
+        if self._handle_config("POST", parsed_path):
             return
-
-        # Pobieranie modeli: POST /api/models/available lub /api/models/fetch
-        if parsed_path in ("/api/models/available", "/api/models/available/", "/api/models/fetch", "/api/models/fetch/"):
-            self._handle_get_available_models()
+        if self._handle_models("POST", parsed_path):
             return
-
-        # 1. Signoff: POST /api/tasks/{repo_id}/{ticket}/signoff
-        m_signoff = re.match(r"^/api/tasks/([^/]+)/([^/]+)/signoff/?$", parsed_path)
-        if m_signoff:
-            repo_id = m_signoff.group(1)
-            ticket = m_signoff.group(2)
-            self._handle_task_signoff(repo_id, ticket)
+        if self._handle_tasks("POST", parsed_path):
             return
-
-        # 2. Zapis pomysłu: POST /api/ideas/{repo_id}
-        m_save_idea = re.match(r"^/api/ideas/([^/]+)/?$", parsed_path)
-        if m_save_idea:
-            repo_id = m_save_idea.group(1)
-            self._handle_save_idea(repo_id)
+        if self._handle_launch("POST", parsed_path):
             return
-
-        # 3. Alternatywne usunięcie pomysłu: POST /api/ideas/{repo_id}/{idea_id}/delete
-        m_del_post = re.match(r"^/api/ideas/([^/]+)/([^/]+)/delete/?$", parsed_path)
-        if m_del_post:
-            repo_id = m_del_post.group(1)
-            idea_id = m_del_post.group(2)
-            self._handle_delete_idea(repo_id, idea_id)
+        if self._handle_ideas("POST", parsed_path):
             return
-
-        # 4. Launcher Planera: POST /api/tasks/{repo_id}/launch-planner
-        m_launch = re.match(r"^/api/tasks/([^/]+)/launch-planner/?$", parsed_path)
-        if m_launch:
-            repo_id = m_launch.group(1)
-            self._handle_launch_planner(repo_id)
-            return
-
-        # 5. Launcher Agenta: POST /api/tasks/{repo_id}/{ticket}/launch-agent
-        m_agent = re.match(r"^/api/tasks/([^/]+)/([^/]+)/launch-agent/?$", parsed_path)
-        if m_agent:
-            repo_id = m_agent.group(1)
-            ticket = m_agent.group(2)
-            self._handle_launch_agent(repo_id, ticket)
-            return
-
-        # 6. Sprzątanie worktree: POST /api/tasks/{repo_id}/{ticket}/cleanup-worktree
-        m_cleanup_wt = re.match(r"^/api/tasks/([^/]+)/([^/]+)/cleanup-worktree/?$", parsed_path)
-        if m_cleanup_wt:
-            repo_id = m_cleanup_wt.group(1)
-            ticket = m_cleanup_wt.group(2)
-            self._handle_cleanup_worktree(repo_id, ticket)
-            return
-
         self._send_json(404, {"status": "error", "message": f"Nieznany endpoint POST: {parsed_path}"})
 
     def do_DELETE(self) -> None:
         """Obsługuje zapytania DELETE do REST API (usuwanie pomysłów)."""
         parsed_path = self.path.split("?")[0]
-        m_del_idea = re.match(r"^/api/ideas/([^/]+)/([^/]+)/?$", parsed_path)
-        if m_del_idea:
-            repo_id = m_del_idea.group(1)
-            idea_id = m_del_idea.group(2)
-            self._handle_delete_idea(repo_id, idea_id)
+        if self._handle_ideas("DELETE", parsed_path):
             return
-
         self._send_json(404, {"status": "error", "message": f"Nieznany endpoint DELETE: {parsed_path}"})
+
+    def _handle_tasks(self, method: str, parsed_path: str) -> bool:
+        """Dedykowany handler domenowy dla endpointów zadań (/api/tasks/...)."""
+        if method == "GET":
+            if m := re.match(r"^/api/tasks/([^/]+)/([^/]+)/?$", parsed_path):
+                self._handle_get_task(m.group(1), m.group(2))
+                return True
+        elif method == "POST":
+            if m := re.match(r"^/api/tasks/([^/]+)/([^/]+)/signoff/?$", parsed_path):
+                self._handle_task_signoff(m.group(1), m.group(2))
+                return True
+            if m := re.match(r"^/api/tasks/([^/]+)/([^/]+)/cleanup-worktree/?$", parsed_path):
+                self._handle_cleanup_worktree(m.group(1), m.group(2))
+                return True
+        return False
+
+    def _handle_ideas(self, method: str, parsed_path: str) -> bool:
+        """Dedykowany handler domenowy dla skrzynki pomysłów (/api/ideas/...)."""
+        if method == "GET":
+            if m := re.match(r"^/api/ideas/([^/]+)/?$", parsed_path):
+                self._handle_list_ideas(m.group(1))
+                return True
+        elif method == "POST":
+            if m := re.match(r"^/api/ideas/([^/]+)/?$", parsed_path):
+                self._handle_save_idea(m.group(1))
+                return True
+            if m := re.match(r"^/api/ideas/([^/]+)/([^/]+)/delete/?$", parsed_path):
+                self._handle_delete_idea(m.group(1), m.group(2))
+                return True
+        elif method == "DELETE":
+            if m := re.match(r"^/api/ideas/([^/]+)/([^/]+)/?$", parsed_path):
+                self._handle_delete_idea(m.group(1), m.group(2))
+                return True
+        return False
+
+    def _handle_launch(self, method: str, parsed_path: str) -> bool:
+        """Dedykowany handler domenowy dla operacji uruchamiania agenta i planera."""
+        if method == "POST":
+            if m := re.match(r"^/api/tasks/([^/]+)/launch-planner/?$", parsed_path):
+                self._handle_launch_planner(m.group(1))
+                return True
+            if m := re.match(r"^/api/tasks/([^/]+)/([^/]+)/launch-agent/?$", parsed_path):
+                self._handle_launch_agent(m.group(1), m.group(2))
+                return True
+        return False
+
+    def _handle_config(self, method: str, parsed_path: str) -> bool:
+        """Dedykowany handler domenowy dla konfiguracji (/api/config)."""
+        if parsed_path in ("/api/config", "/api/config/"):
+            if method == "GET":
+                self._handle_get_config()
+                return True
+            if method == "POST":
+                self._handle_save_config()
+                return True
+        return False
+
+    def _handle_models(self, method: str, parsed_path: str) -> bool:
+        """Dedykowany handler domenowy dla modeli AI (/api/models/...)."""
+        if parsed_path in ("/api/models/available", "/api/models/available/", "/api/models/fetch", "/api/models/fetch/"):
+            self._handle_get_available_models()
+            return True
+        return False
 
     def do_OPTIONS(self) -> None:
         """Obsługa CORS preflight dla zapytań przeglądarkowych."""

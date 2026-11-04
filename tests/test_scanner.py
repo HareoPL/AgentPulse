@@ -609,3 +609,66 @@ def test_scan_worktrees_detection(tmp_path: Path):
         assert by_ticket["AGP-015"]["worktree_path"] == wt_dir.resolve().as_posix()
     finally:
         subprocess.run(["git", "worktree", "remove", "--force", str(wt_dir)], cwd=str(tmp_path), capture_output=True)
+
+
+def test_is_metadata_path_agp025():
+    """Weryfikuje AGP-025: traktowanie docs/tasks/*.md, backlogu i changelogu jako metadanych wykluczonych z kolizji."""
+    from src.scanner import is_metadata_path
+
+    assert is_metadata_path("docs/plans/backlog.md") is True
+    assert is_metadata_path("docs/CHANGELOG.md") is True
+    assert is_metadata_path("docs/changelog.md") is True
+    assert is_metadata_path("docs/tasks/AGP-025.md") is True
+    assert is_metadata_path("docs/tasks/sub/any_task.md") is True
+    assert is_metadata_path("src/server.py") is False
+    assert is_metadata_path("web/app.js") is False
+
+
+def test_scan_tasks_closed_tasks_excluded_from_collisions_agp025(tmp_path: Path):
+    """Weryfikuje AGP-025: zadania CLOSED są wykluczone z badania kolizji i nie generują ostrzeżeń."""
+    subprocess.run(["git", "init", "-b", "main"], cwd=str(tmp_path), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test User"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(tmp_path), check=True)
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+
+    # Zadanie zamknięte (CLOSED) modyfikujące src/
+    (tasks_dir / "AGP-030.md").write_text(
+        "# AGP-030 — Zamknięte zadanie\n\n## Dozwolone ścieżki\n- `src/`\n\n## Odbiór (po zmianie, pisze człowiek)\n- zmieniono: zaimplementowano funkcjonalność bazową\n- zmierzono: testy jednostkowe 100% zielone\n",
+        encoding="utf-8",
+    )
+
+    # Zadanie w trakcie (IN_PROGRESS) modyfikujące src/
+    (tasks_dir / "AGP-031.md").write_text(
+        "# AGP-031 — W toku\n\n## Dozwolone ścieżki\n- `src/`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+
+    # Zadanie w kolejce (FENCED) modyfikujące src/
+    (tasks_dir / "AGP-032.md").write_text(
+        "# AGP-032 — Oczekujące\n\n## Dozwolone ścieżki\n- `src/`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    (src_dir / "core.py").write_text("# core\n", encoding="utf-8")
+
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "feat: start AGP-031\n\nRefs: AGP-031"], cwd=str(tmp_path), check=True)
+
+    tasks = scan_tasks(tmp_path)
+    by_ticket = {t["ticket"]: t for t in tasks}
+
+    assert by_ticket["AGP-030"]["status"] == "CLOSED"
+    assert by_ticket["AGP-030"]["path_conflicts_with"] == []
+
+    assert by_ticket["AGP-031"]["status"] == "IN_PROGRESS"
+    # AGP-031 nie koliduje z AGP-030, bo AGP-030 jest CLOSED
+    assert by_ticket["AGP-031"]["path_conflicts_with"] == []
+
+    assert by_ticket["AGP-032"]["status"] == "FENCED"
+    # AGP-032 koliduje wyłącznie z aktywnym AGP-031, a nie z CLOSED AGP-030
+    assert by_ticket["AGP-032"]["path_conflicts_with"] == ["AGP-031"]
+

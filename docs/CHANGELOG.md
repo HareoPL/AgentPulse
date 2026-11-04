@@ -4,6 +4,22 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.2.2 — 2026-11-04
+
+### Zmieniono
+- Modułowa dekompozycja architektury Core i odblokowanie równoległości Git Worktree (`AGP-025`):
+  - Dekompozycja monolitycznego modułu `src/task_manager.py` (~1980 linii) na wyspecjalizowane moduły domenowe spełniające standard granulacji (150–350 linii, twardy limit <= 400 linii):
+    - `src/io_utils.py` (57 linii) — atomowy zapis tekstu i JSON (`atomic_write_text`, `atomic_write_json`) z bezpieczną podmianą pliku `.tmp` przez `os.replace`.
+    - `src/git_ops.py` (391 linii) — definicja kontraktu `GitOpsPort` (runtime-checkable Protocol), adapter `SubprocessGitAdapter`, przygotowanie gałęzi i drzew roboczych (`prepare_worktree`, `prepare_branch`), obsługa `slugify`, `is_tree_clean`, hooków i sprzątania worktree.
+    - `src/ideas.py` (189 linii) — operacje skrzynki Quick Capture (`get_ideas_dir`, `build_idea_prompt`, `list_ideas`, `save_idea`, `delete_idea`) z niemutowalną klasą danych `IdeaItem`.
+    - `src/fence_parser.py` (263 linii) — parsowanie płotów zadań Markdown (`parse_task_file`, `format_odbiór_section`, `write_task_signoff`, `ensure_backlog_in_task_fence`, `update_backlog`).
+    - `src/second_brain_sync.py` (128 linii) — synchronizacja i zatwierdzanie notatek projektu w Second Brain (`update_second_brain`, `commit_second_brain_sync`).
+    - `src/launcher.py` (398 linii) — budowanie komend CLI agenta (`AgentCommandBuilder`), rozwiązywanie ról i promptów (`build_agent_prompt`, `resolve_agent_file`), dynamiczne pobieranie modeli AI oraz uruchamianie agenta i planera (`launch_agent_cli`, `launch_planner_cli`).
+    - `src/task_manager.py` (360 linii) — kompatybilna wstecznie fasada re-eksportująca symbole oraz koordynator procedury odbioru i scalenia `signoff_task`.
+  - Dekompozycja serwera HTTP `src/server.py` poprzez wydzielenie domenowych metod dispatchingu (`_handle_tasks`, `_handle_ideas`, `_handle_launch`, `_handle_config`, `_handle_models`) oraz atomowy zapis konfiguracji `save_config`.
+  - Odblokowanie równoległości agentów wykonawczych: usunięcie blokującego `TaskBlockedError` / HTTP 409 w `launch_agent_cli` dla kolizji ścieżek `path_conflicts_with` — w trybie worktree kolizja ścieżek traktowana jest jako ostrzeżenie w logach, a w GUI jako ostrzegawcza pigułka informacyjna bez blokowania przycisku uruchomienia.
+  - Naprawa algorytmu kolizji w `src/scanner.py`: wykluczenie zadań w stanie `CLOSED` z badania kolizji ścieżek (`path_conflicts_with = []`) oraz traktowanie plików płotów zadań `docs/tasks/*.md` jako metadanych wykluczonych z konfliktów (`is_metadata_path`).
+
 ## AgentPulse Core 0.2.1 — 2026-11-03
 
 ### Dodano

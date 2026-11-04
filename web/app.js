@@ -522,6 +522,9 @@ async function openTaskModal(repoName, ticket) {
     } else {
       depsEl.innerHTML = '<span style="color: var(--text-muted); font-size: 0.75rem;">brak</span>';
     }
+    if (currentTask.path_conflicts_with && currentTask.path_conflicts_with.length > 0) {
+      depsEl.innerHTML += ` <span class="pill pill-conflict" title="Współdzielenie ścieżek z zadaniem IN_PROGRESS (praca w worktree odblokowana)">⚠️ Kolizja: ${escapeHtml(currentTask.path_conflicts_with.join(', '))}</span>`;
+    }
   }
 
   updateModalViewByStatus(currentTask.status);
@@ -599,6 +602,9 @@ function updateModalViewByStatus(status) {
       if (currentTask && currentTask.is_blocked) {
         feedback.className = 'feedback-msg alert-warning';
         feedback.textContent = `🔒 Zadanie jest zablokowane przez niezamknięte zadania: ${(currentTask.blocked_by || []).join(', ')}. Wymagane wcześniejsze zamknięcie poprzedników.`;
+      } else if (currentTask && currentTask.path_conflicts_with && currentTask.path_conflicts_with.length > 0) {
+        feedback.className = 'feedback-msg alert-warning';
+        feedback.textContent = `⚠️ Zadanie współdzieli ścieżki z aktywnym zadaniem: ${currentTask.path_conflicts_with.join(', ')}. Izolacja w worktree zapewnia bezpieczeństwo — możesz uruchomić realizację w terminalu.`;
       } else {
         feedback.className = 'feedback-msg alert-info';
         feedback.textContent = `🛡️ Zadanie posiada zdefiniowany płot i rolę (${currentTask?.role || 'agent'}). Użyj przycisku, aby uruchomić realizację w terminalu.`;
