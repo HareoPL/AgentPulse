@@ -19,6 +19,7 @@ from src.scanner import (
     extract_task_dependencies,
     extract_task_role,
     has_implementation_commits,
+    scan_task_branches,
     scan_tasks,
 )
 
@@ -134,6 +135,7 @@ def parse_task_file(task_path: Path, repo_path: Path | None = None) -> dict[str,
     has_cycle = False
     path_conflicts: list[str] = []
     worktree_path: str | None = None
+    found: dict[str, Any] | None = None
 
     if target_repo and target_repo.is_dir():
         try:
@@ -153,12 +155,25 @@ def parse_task_file(task_path: Path, repo_path: Path | None = None) -> dict[str,
     if is_closed:
         status = "CLOSED"
         path_conflicts = []
+    elif found and "status" in found:
+        status = found["status"]
     else:
         has_impl_commits = False
+        is_in_branch_or_wt = bool(worktree_path)
         if target_repo and target_repo.is_dir():
             has_impl_commits = has_implementation_commits(target_repo, ticket)
+            if not is_in_branch_or_wt:
+                try:
+                    is_in_branch_or_wt = ticket in scan_task_branches(target_repo)
+                except Exception:
+                    pass
 
-        status = "IN_PROGRESS" if (has_impl_commits or worktree_path) else "FENCED"
+        if has_impl_commits:
+            status = "READY_FOR_REVIEW"
+        elif is_in_branch_or_wt:
+            status = "IN_PROGRESS"
+        else:
+            status = "FENCED"
 
     return {
         "ticket": ticket,

@@ -591,9 +591,9 @@ def test_git_log_all_detects_commits_on_feature_branch(tmp_path: Path):
     by_ticket = {t["ticket"]: t for t in tasks}
     assert by_ticket["AGP-055"]["status"] == "READY_FOR_REVIEW"
 
-    # parse_task_file z repo_path rowniez musi widziec IN_PROGRESS
+    # parse_task_file z repo_path rowniez musi widziec READY_FOR_REVIEW (poniewaz posiada commit implementacyjny)
     parsed = parse_task_file(tasks_dir / "AGP-055.md", repo_path=tmp_path)
-    assert parsed["status"] == "IN_PROGRESS"
+    assert parsed["status"] == "READY_FOR_REVIEW"
 
 
 def test_launch_agent_cli_creates_branch_and_command(tmp_path: Path, monkeypatch):
@@ -2439,4 +2439,3 @@ def test_signoff_task_recovery_mode_agp026(tmp_path: Path):
     finally:
         if wt_dir.exists():
             subprocess.run(["git", "worktree", "remove", "--force", str(wt_dir)], cwd=str(tmp_path), capture_output=True)
-

@@ -50,6 +50,8 @@ from src.scanner import (
     has_implementation_commits,
     scan_and_save,
     scan_multiple_repositories,
+    scan_task_branches,
+    scan_worktrees,
 )
 from src.task_manager import (
     RebaseConflictError,
@@ -422,9 +424,15 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                             title = parts[1].strip("`* ") if len(parts) > 1 else ticket
                             is_closed = bool(re.search(r"\*\*ZAMKNIĘT", line, re.IGNORECASE))
                             has_impl_commits = False
+                            is_in_progress = False
                             if not is_closed:
                                 has_impl_commits = has_implementation_commits(repo_path, ticket)
-                            status = "CLOSED" if is_closed else ("IN_PROGRESS" if has_impl_commits else "NEED_FENCE")
+                                if not has_impl_commits:
+                                    try:
+                                        is_in_progress = (ticket in scan_worktrees(repo_path)) or (ticket in scan_task_branches(repo_path))
+                                    except Exception:
+                                        pass
+                            status = "CLOSED" if is_closed else ("READY_FOR_REVIEW" if has_impl_commits else ("IN_PROGRESS" if is_in_progress else "NEED_FENCE"))
                             self._send_json(200, {
                                 "ticket": ticket,
                                 "title": title,
