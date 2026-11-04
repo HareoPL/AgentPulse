@@ -65,7 +65,7 @@ def herdr_has_terminal(name: str) -> bool:
         return False
     hc = get_herdr_bin()
     try:
-        res = subprocess.run([hc, "get", name], capture_output=True, text=True, check=False)
+        res = subprocess.run([hc, "get", name], capture_output=True, text=True, check=False, timeout=3.0)
         if res.returncode == 0:
             if res.stdout.strip().startswith("{"):
                 data = json.loads(res.stdout)
@@ -88,7 +88,7 @@ def ensure_herdr_supervisor(workspace: Path | str | None = None) -> bool:
     try:
         cmd_args = [hc, "run", "--bg", "--name", "supervisor", "--cwd", str(ws)]
         cmd_args.extend(shlex.split(herder_cmd, posix=(sys.platform != "win32")))
-        res = subprocess.run(cmd_args, capture_output=True, check=False)
+        res = subprocess.run(cmd_args, capture_output=True, check=False, timeout=5.0)
         return res.returncode == 0
     except Exception as e:
         logger.warning("Błąd uruchamiania Zarządcy w Herdr: %s", e)
@@ -120,7 +120,7 @@ def herdr_open_worker(ticket: str, work_dir: Path | str, command: str | None = N
     else:
         cmd_args.append("bash" if sys.platform != "win32" else "cmd.exe")
     try:
-        res = subprocess.run(cmd_args, capture_output=True, check=False)
+        res = subprocess.run(cmd_args, capture_output=True, check=False, timeout=5.0)
         return res.returncode == 0
     except Exception as e:
         logger.warning("Błąd uruchamiania workera %s w Herdr: %s", ticket, e)
@@ -133,8 +133,8 @@ def herdr_close_worker(ticket: str) -> bool:
         return False
     hc = get_herdr_bin()
     try:
-        subprocess.run([hc, "kill", ticket], capture_output=True, check=False)
-        subprocess.run([hc, "rm", ticket], capture_output=True, check=False)
+        subprocess.run([hc, "kill", ticket], capture_output=True, check=False, timeout=3.0)
+        subprocess.run([hc, "rm", ticket], capture_output=True, check=False, timeout=3.0)
         return True
     except Exception as e:
         logger.warning("Błąd zamykania workera %s w Herdr: %s", ticket, e)
@@ -147,7 +147,7 @@ def herdr_list_terminals() -> list[dict[str, Any]]:
         return []
     hc = get_herdr_bin()
     try:
-        res = subprocess.run([hc, "ls"], capture_output=True, text=True, check=False)
+        res = subprocess.run([hc, "ls"], capture_output=True, text=True, check=False, timeout=3.0)
         if res.returncode == 0 and res.stdout.strip().startswith("{"):
             data = json.loads(res.stdout)
             return data.get("terminals", [])

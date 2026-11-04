@@ -38,7 +38,7 @@ RUN apt-get update \
 
 # Instalacja oficjalnego Herdr Core (hc) — dedykowany runtime i menedżer terminala agentów AI (herdr.dev)
 RUN curl -fsSL https://releases.herdr.dev/core/install.sh | HC_INSTALL_DIR=/usr/local/bin sh \
-    && ln -sf /usr/local/bin/herdr-core /usr/local/bin/herder 2>/dev/null || true
+    && ln -sf /usr/local/bin/hc /usr/local/bin/herder 2>/dev/null || true
 
 # Instalacja silników agentów AI w Linuksie: Claude Code oraz Antigravity CLI (agy)
 RUN npm install -g @anthropic-ai/claude-code \
@@ -65,10 +65,6 @@ COPY web/ /app/web/
 COPY agentpulse.example.json /app/agentpulse.example.json
 COPY CLAUDE.md /app/CLAUDE.md
 COPY GEMINI.md /app/GEMINI.md
-
-# Skrypt wejściowy dla Agenta Zarządcy w Herdr
-RUN printf '#!/bin/sh\nif [ $# -eq 0 ]; then\n  if command -v hc >/dev/null 2>&1; then\n    hc get supervisor >/dev/null 2>&1 || hc run --bg --name supervisor --cwd "${AGENTPULSE_WORKSPACE_ROOT:-/workspace}" python -m src.terminal_bridge --herder\n    exec hc attach supervisor\n  else\n    exec python -m src.terminal_bridge --herder\n  fi\nfi\nexec hc "$@"\n' > /usr/local/bin/herder \
-    && chmod +x /usr/local/bin/herder
 
 RUN mkdir -p /workspace
 
