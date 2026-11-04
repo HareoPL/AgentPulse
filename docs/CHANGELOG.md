@@ -8,6 +8,12 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
 ### Dodano
 - Herder Multi-Agent Grid (Tmux & Kafelki Terminala dla Nadzorcy i Workerów) (`AGP-029`):
+  - Integracja oficjalnego Herdr Core (`herdr.dev` / `hc`) oraz Silników Agentów AI w Appliance (`AGP-029`):
+    - Wbudowanie binarza `herdr-core` (`hc`) do `docker/appliance.Dockerfile` ze skryptu instalacyjnego `releases.herdr.dev/core/install.sh` jako dedykowanego menedżera procesów i terminali agentów AI.
+    - Instalacja Claude Code (`@anthropic-ai/claude-code`) poprzez Node.js i npm oraz Google Antigravity CLI (`agy`) wewnątrz kontenera Linuksowego.
+    - Propagacja sesji i tokenów uwierzytelnienia z Windows do kontenera w `docker/docker-compose.yml`: montowanie `~/.gemini`, `~/.claude`, `~/.config` oraz przekazywanie zmiennych `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`.
+    - Dedykowany skrypt startowy `/usr/local/bin/herder` w kontenerze automatycznie tworzący lub dołączający się do sesji `supervisor` w `hc`.
+    - Wsparcie dla Herdr w `src/terminal_bridge.py` (`is_herdr_available`, `herdr_open_worker`, `herdr_close_worker`, `herdr_list_terminals`, `build_herdr_start_command`) oraz `src/launcher.py` przy powoływaniu workerów.
   - Konfiguracja i integracja `tmux` w kontenerze Linuksowym (`docker/appliance.Dockerfile`, `docker/docker-compose.yml`, `docker/.tmux.conf`):
     - Dedykowany plik konfiguracyjny `docker/.tmux.conf` zoptymalizowany pod xterm.js i ciemny motyw AgentPulse (`#121721`, akcenty `#38bdf8`, `#4ade80`).
     - Pełna obsługa myszy (`set -g mouse on`): aktywacja kafelków kliknięciem, płynna zmiana rozmiaru paneli przeciąganiem ramek, zaznaczanie tekstu.

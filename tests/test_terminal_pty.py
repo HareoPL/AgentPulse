@@ -25,11 +25,18 @@ from src.server import create_server
 from src.terminal_bridge import (
     TerminalBridgeManager,
     TerminalSession,
+    build_herdr_start_command,
     build_tmux_start_command,
     compute_accept_key,
+    ensure_herdr_supervisor,
     get_default_shell,
     get_terminal_status,
     get_workspace_root,
+    herdr_close_worker,
+    herdr_has_terminal,
+    herdr_list_terminals,
+    herdr_open_worker,
+    is_herdr_available,
     is_pty_available,
     is_tmux_available,
     read_websocket_frame,
@@ -595,3 +602,93 @@ def test_terminal_pane_action_api_endpoint(terminal_server: str):
         data = json.loads(resp.read().decode("utf-8"))
         assert "action" in data
         assert data["action"] == "next"
+
+
+def test_herdr_helpers_lifecycle(tmp_path: Path):
+    """Weryfikuje AGP-029: helpery cyklu życia i poleceń Herdr (hc / herdr-core)."""
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        m = MagicMock()
+        m.returncode = 0
+        if cmd[1] == "ls":
+            m.stdout = json.dumps({"terminals": [{"address": "t1", "name": "supervisor", "state": "live"}]})
+        elif cmd[1] == "get":
+            m.stdout = json.dumps({"address": "t1", "name": "supervisor", "state": "live"})
+        else:
+            m.stdout = ""
+        return m
+
+    with patch("src.terminal_bridge.is_herdr_available", return_value=True), \
+         patch("src.terminal_bridge.get_herdr_bin", return_value="hc"), \
+         patch("subprocess.run", side_effect=fake_run):
+
+        # 1. Sprawdzenie obecności terminala
+        assert herdr_has_terminal("supervisor") is True
+        assert any(c[0] == "hc" and c[1] == "get" and "supervisor" in c for c in calls)
+
+        # 2. Uruchomienie Zarządcy w tle
+        assert ensure_herdr_supervisor(tmp_path) is True
+
+        # 3. Polecenie startowe
+        cmd_str = build_herdr_start_command("supervisor")
+        assert "hc" in cmd_str
+        assert "supervisor" in cmd_str
+        assert "--herder" in cmd_str
+
+        # 4. Uruchomienie workera
+        assert herdr_open_worker("AGP-029", tmp_path, "python -m pytest") is True
+        assert any(c[0] == "hc" and c[1] == "run" and "--name" in c and "AGP-029" in c for c in calls)
+
+        # 5. Zamknięcie workera
+        assert herdr_close_worker("AGP-029") is True
+        assert any(c[0] == "hc" and c[1] == "kill" and "AGP-029" in c for c in calls)
+        assert any(c[0] == "hc" and c[1] == "rm" and "AGP-029" in c for c in calls)
+
+        # 6. Lista terminali
+        terms = herdr_list_terminals()
+        assert len(terms) == 1
+        assert terms[0]["name"] == "supervisor"
+
+
+def test_launch_agent_cli_with_herdr(tmp_path: Path):
+    """Weryfikuje uruchomienie Agenta Wykonawczego przez Herdr (hc run) w worktree."""
+    from src.launcher import launch_agent_cli
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+    (tasks_dir / "AGP-029.md").write_text("# AGP-029\n## Cel\nCel testu Herdr\n", encoding="utf-8")
+
+    fake_workers = []
+
+    def mock_herdr_worker(ticket, work_dir, command=None):
+        fake_workers.append((ticket, str(work_dir), command))
+        return True
+
+    with patch("src.launcher.is_herdr_available", return_value=True), \
+         patch("src.launcher.herdr_open_worker", side_effect=mock_herdr_worker), \
+         patch("src.launcher.prepare_worktree", return_value=(tmp_path, "feat/AGP-029-herdr")):
+
+        res = launch_agent_cli(tmp_path, "AGP-029", dry_run=False)
+        assert res["status"] == "ok"
+        assert res["herdr_pane"] is True
+        assert "Herdr" in res["message"]
+        assert len(fake_workers) == 1
+        assert fake_workers[0][0] == "AGP-029"
+
+
+def test_docker_appliance_and_compose_herdr_integration():
+    """Weryfikuje AGP-029: instalację Herdr Core, Claude, agy oraz montowanie poświadczeń w appliance."""
+    dockerfile = (ROOT / "docker" / "appliance.Dockerfile").read_text(encoding="utf-8")
+    assert "releases.herdr.dev/core/install.sh" in dockerfile
+    assert "claude-code" in dockerfile
+    assert "antigravity.google/cli/install.sh" in dockerfile
+    assert "/usr/local/bin/herder" in dockerfile
+
+    compose = (ROOT / "docker" / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "~/.gemini:/root/.gemini:rw" in compose
+    assert "~/.claude:/root/.claude:rw" in compose
+    assert "~/.config:/root/.config:rw" in compose
+    assert "GEMINI_API_KEY" in compose
+    assert "ANTHROPIC_API_KEY" in compose

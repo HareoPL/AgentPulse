@@ -15,8 +15,13 @@ services:
     environment:
       - AGENTPULSE_WORKSPACE_ROOT=/workspace
       - PYTHONUNBUFFERED=1
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
     volumes:
       - ${WORKSPACE_ROOT:-C:/.Code/0_AI_Workspace}:/workspace
       - ~/.gitconfig:/root/.gitconfig:ro
+      - ~/.gemini:/root/.gemini:rw
+      - ~/.claude:/root/.claude:rw
+      - ~/.config:/root/.config:rw
       - ./.tmux.conf:/root/.tmux.conf:ro
     working_dir: /workspace

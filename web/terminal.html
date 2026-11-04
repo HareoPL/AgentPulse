@@ -294,7 +294,22 @@
       <section class="drawer-section">
         <h4 class="drawer-section-title">⚡ Akcje Agenta Zarządcy (Herder)</h4>
         <div class="drawer-btn-list">
-          <button id="drawer-herder-refresh" class="btn-drawer-action btn-drawer-highlight" title="Odśwież stan demona, workerów i zadań">
+          <button id="drawer-herder-attach" class="btn-drawer-action btn-drawer-highlight" title="Dołącz bezpośrednio do sesji Agenta Zarządcy w Herdr (hc attach supervisor)">
+            <span class="btn-icon">🎯</span>
+            <span class="btn-label">Dołącz do Zarządcy</span>
+            <span class="btn-shortcut">hc attach</span>
+          </button>
+          <button id="drawer-herder-ls" class="btn-drawer-action" title="Wyświetl listę wszystkich aktywnych sesji i agentów (hc ls)">
+            <span class="btn-icon">📋</span>
+            <span class="btn-label">Lista Sesji Herdr</span>
+            <span class="btn-shortcut">hc ls</span>
+          </button>
+          <button id="drawer-herder-detach" class="btn-drawer-action" title="Odłącz od bieżącej sesji terminala (pozostawiając agenta w tle)">
+            <span class="btn-icon">🔌</span>
+            <span class="btn-label">Odłącz (Detach)</span>
+            <span class="btn-shortcut">Ctrl+\</span>
+          </button>
+          <button id="drawer-herder-refresh" class="btn-drawer-action" title="Odśwież stan demona, workerów i zadań">
             <span class="btn-icon">🔄</span>
             <span class="btn-label">Odśwież Herdera</span>
             <span class="btn-shortcut">1 / Enter</span>
@@ -658,11 +673,17 @@
       if (dPaneNext) dPaneNext.addEventListener('click', () => sendPaneAction('next'));
       if (dPaneKill) dPaneKill.addEventListener('click', () => sendPaneAction('kill'));
 
+      const dHerderAttach = document.getElementById('drawer-herder-attach');
+      const dHerderLs = document.getElementById('drawer-herder-ls');
+      const dHerderDetach = document.getElementById('drawer-herder-detach');
       const dHerderRefresh = document.getElementById('drawer-herder-refresh');
       const dDaemonToggle = document.getElementById('drawer-daemon-toggle');
       const dDaemonPause = document.getElementById('drawer-daemon-pause');
       const dHerderBash = document.getElementById('drawer-herder-bash');
 
+      if (dHerderAttach) dHerderAttach.addEventListener('click', () => sendInputToTerminal('hc attach supervisor\r'));
+      if (dHerderLs) dHerderLs.addEventListener('click', () => sendInputToTerminal('hc ls\r'));
+      if (dHerderDetach) dHerderDetach.addEventListener('click', () => sendInputToTerminal('\x1c'));
       if (dHerderRefresh) dHerderRefresh.addEventListener('click', () => sendInputToTerminal('1\r'));
       if (dDaemonToggle) dDaemonToggle.addEventListener('click', () => sendInputToTerminal('2\r'));
       if (dDaemonPause) dDaemonPause.addEventListener('click', () => sendInputToTerminal('3\r'));

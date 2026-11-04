@@ -42,6 +42,120 @@ def is_pty_available() -> bool:
     return PTY_AVAILABLE and (hasattr(os, "openpty") or hasattr(pty, "openpty"))
 
 
+def is_herdr_available() -> bool:
+    """Sprawdza czy oficjalne narzędzie Herdr (hc / herdr-core / herder) jest zainstalowane i dostępne w systemie."""
+    if os.environ.get("AGENTPULSE_NO_HERDR") == "1":
+        return False
+    if os.environ.get("AGENTPULSE_FORCE_HERDR") == "1":
+        return True
+    return any(shutil.which(cmd) is not None for cmd in ("hc", "herdr-core", "herder"))
+
+
+def get_herdr_bin() -> str:
+    """Zwraca dostępny binarz Herdr (hc, herdr-core lub herder)."""
+    for cmd in ("hc", "herdr-core", "herder"):
+        if shutil.which(cmd):
+            return cmd
+    return "hc"
+
+
+def herdr_has_terminal(name: str) -> bool:
+    """Sprawdza czy w Herdr istnieje aktywny terminal o zadanej nazwie/identyfikatorze."""
+    if not is_herdr_available():
+        return False
+    hc = get_herdr_bin()
+    try:
+        res = subprocess.run([hc, "get", name], capture_output=True, text=True, check=False)
+        if res.returncode == 0:
+            if res.stdout.strip().startswith("{"):
+                data = json.loads(res.stdout)
+                return data.get("state") != "finished"
+            return True
+        return False
+    except Exception:
+        return False
+
+
+def ensure_herdr_supervisor(workspace: Path | str | None = None) -> bool:
+    """Uruchamia proces Agenta Zarządcy (supervisor) wewnątrz Herdr w tle, jeśli jeszcze nie działa."""
+    if not is_herdr_available():
+        return False
+    if herdr_has_terminal("supervisor"):
+        return True
+    ws = Path(workspace or get_workspace_root()).resolve()
+    hc = get_herdr_bin()
+    herder_cmd = f'"{sys.executable}" -m src.terminal_bridge --herder'
+    try:
+        cmd_args = [hc, "run", "--bg", "--name", "supervisor", "--cwd", str(ws)]
+        cmd_args.extend(shlex.split(herder_cmd, posix=(sys.platform != "win32")))
+        res = subprocess.run(cmd_args, capture_output=True, check=False)
+        return res.returncode == 0
+    except Exception as e:
+        logger.warning("Błąd uruchamiania Zarządcy w Herdr: %s", e)
+        return False
+
+
+def build_herdr_start_command(terminal_name: str = "supervisor") -> str:
+    """Buduje polecenie powłoki podpinające Web Terminal pod Zarządcę w Herdr (hc attach)."""
+    hc = get_herdr_bin()
+    herder_cmd = f'"{sys.executable}" -m src.terminal_bridge --herder'
+    if sys.platform != "win32":
+        return (
+            f"bash -c '{hc} get {terminal_name} >/dev/null 2>&1 || "
+            f"{hc} run --bg --name {terminal_name} --cwd \"${{AGENTPULSE_WORKSPACE_ROOT:-/workspace}}\" {herder_cmd}; "
+            f"exec {hc} attach {terminal_name}'"
+        )
+    return f"{hc} attach {terminal_name} || {herder_cmd}"
+
+
+def herdr_open_worker(ticket: str, work_dir: Path | str, command: str | None = None) -> bool:
+    """Uruchamia nowego workera w Herdr w tle (hc run --bg) w dedykowanym katalogu worktree."""
+    if not is_herdr_available():
+        return False
+    hc = get_herdr_bin()
+    wpath = str(Path(work_dir).resolve())
+    cmd_args = [hc, "run", "--bg", "--name", ticket, "--cwd", wpath]
+    if command:
+        cmd_args.extend(shlex.split(command, posix=(sys.platform != "win32")))
+    else:
+        cmd_args.append("bash" if sys.platform != "win32" else "cmd.exe")
+    try:
+        res = subprocess.run(cmd_args, capture_output=True, check=False)
+        return res.returncode == 0
+    except Exception as e:
+        logger.warning("Błąd uruchamiania workera %s w Herdr: %s", ticket, e)
+        return False
+
+
+def herdr_close_worker(ticket: str) -> bool:
+    """Kończy proces workera w Herdr i usuwa jego terminal (hc kill && hc rm)."""
+    if not is_herdr_available():
+        return False
+    hc = get_herdr_bin()
+    try:
+        subprocess.run([hc, "kill", ticket], capture_output=True, check=False)
+        subprocess.run([hc, "rm", ticket], capture_output=True, check=False)
+        return True
+    except Exception as e:
+        logger.warning("Błąd zamykania workera %s w Herdr: %s", ticket, e)
+        return False
+
+
+def herdr_list_terminals() -> list[dict[str, Any]]:
+    """Pobiera listę aktywnych terminali zarządzanych przez Herdr (hc ls)."""
+    if not is_herdr_available():
+        return []
+    hc = get_herdr_bin()
+    try:
+        res = subprocess.run([hc, "ls"], capture_output=True, text=True, check=False)
+        if res.returncode == 0 and res.stdout.strip().startswith("{"):
+            data = json.loads(res.stdout)
+            return data.get("terminals", [])
+        return []
+    except Exception:
+        return []
+
+
 def is_tmux_available() -> bool:
     """Sprawdza czy narzędzie tmux jest zainstalowane i dostępne w systemie."""
     if os.environ.get("AGENTPULSE_NO_TMUX") == "1":
@@ -172,10 +286,20 @@ def tmux_list_panes(session_name: str = "herder-grid") -> list[dict[str, Any]]:
 
 
 def sync_herder_grid(session_name: str = "herder-grid") -> dict[str, Any]:
-    """Wymusza synchronizację siatki kafelków tmux i układu tiled."""
+    """Wymusza synchronizację siatki kafelków Herdr lub tmux."""
+    if is_herdr_available():
+        terminals = herdr_list_terminals()
+        return {
+            "status": "ok",
+            "mode": "herdr",
+            "terminals_count": len(terminals),
+            "terminals": terminals,
+            "panes_count": len(terminals),
+            "layout": "herdr",
+        }
     ok = tmux_select_layout("tiled", session_name)
     panes = tmux_list_panes(session_name)
-    return {"status": "ok" if ok else "warning", "panes_count": len(panes), "layout": "tiled"}
+    return {"status": "ok" if ok else "warning", "mode": "tmux", "panes_count": len(panes), "layout": "tiled"}
 
 
 def tmux_split_window(direction: str = "h", session_name: str = "herder-grid") -> bool:
@@ -230,10 +354,12 @@ def tmux_enter_copy_mode(session_name: str = "herder-grid") -> bool:
 
 
 def get_default_shell() -> str:
-    """Zwraca domyślną powłokę lub komendę Agenta Zarządcy (Herder TUI)."""
+    """Zwraca domyślną powłokę lub komendę Agenta Zarządcy (Herdr / tmux)."""
     env_cmd = os.environ.get("AGENTPULSE_TERMINAL_CMD")
     if env_cmd:
         return env_cmd
+    if is_herdr_available() and is_pty_available():
+        return build_herdr_start_command("supervisor")
     if is_tmux_available() and is_pty_available():
         return build_tmux_start_command()
     return f'"{sys.executable}" -m src.terminal_bridge --herder'
@@ -313,6 +439,11 @@ class TerminalSession:
 
     def start(self) -> None:
         """Inicjalizuje deskryptory PTY lub proces potomny."""
+        if is_herdr_available():
+            try:
+                ensure_herdr_supervisor(self.workspace)
+            except Exception as e:
+                logger.debug("Błąd ensure_herdr_supervisor: %s", e)
         cmd_str = get_default_shell()
         env = {**os.environ, "TERM": "xterm-256color", "COLORTERM": "truecolor", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
         if is_pty_available() and pty:

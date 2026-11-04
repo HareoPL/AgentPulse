@@ -18,7 +18,13 @@ from src.fence_parser import parse_task_file
 from src.git_ops import detect_base_branch, prepare_branch, prepare_worktree
 from src.scanner import extract_task_role
 from src.second_brain_sync import DEFAULT_SECOND_BRAIN_DIR
-from src.terminal_bridge import is_tmux_available, tmux_has_session, tmux_open_worker_pane
+from src.terminal_bridge import (
+    herdr_open_worker,
+    is_herdr_available,
+    is_tmux_available,
+    tmux_has_session,
+    tmux_open_worker_pane,
+)
 
 logger = logging.getLogger("agentpulse.launcher")
 
@@ -385,28 +391,35 @@ def launch_agent_cli(
     builder = AgentCommandBuilder(cli_tool).with_model(model).with_effort(effort).with_mode(mode).with_sandbox(sandbox).with_skip_permissions(skip_permissions).with_interactive(interactive).with_prompt(prompt_text).with_work_dir(target_dir)
 
     cmd = builder.build_terminal_command()
+    should_use_herdr = is_herdr_available()
     should_use_tmux = use_tmux is True or (
         use_tmux is None
         and is_tmux_available()
         and (tmux_has_session("herder-grid") or os.environ.get("AGENTPULSE_HERDER_GRID") == "1")
     )
+    herdr_opened = False
     tmux_opened = False
-    if not dry_run and should_use_tmux:
+    if not dry_run:
         worker_cmd = builder.build_worker_cli_command()
-        tmux_opened = tmux_open_worker_pane(ticket=ticket, work_dir=target_dir, command=worker_cmd)
+        if should_use_herdr:
+            herdr_opened = herdr_open_worker(ticket=ticket, work_dir=target_dir, command=worker_cmd)
+        if not herdr_opened and should_use_tmux:
+            tmux_opened = tmux_open_worker_pane(ticket=ticket, work_dir=target_dir, command=worker_cmd)
 
-    if not dry_run and not tmux_opened:
+    if not dry_run and not herdr_opened and not tmux_opened:
         try:
             subprocess.Popen(cmd, cwd=str(target_dir))
         except Exception as e:
             logger.warning("Nie udało się uruchomić terminala: %s", e)
             return {"status": "warning", "ticket": ticket, "repo": repo.name, "branch": target_branch, "role": effective_role, "command": cmd, "worktree_path": str(worktree_path.as_posix()) if worktree_path else None, "message": f"Błąd otwarcia terminala: {e}"}
 
-    msg = (
-        f"Otwarto kafelek tmux dla Agenta Wykonawczego ({effective_role}) dla zadania {ticket} w siatce herder-grid."
-        if tmux_opened
-        else f"Uruchomiono terminal Agenta Wykonawczego ({effective_role}) dla zadania {ticket}."
-    )
+    if herdr_opened:
+        msg = f"Uruchomiono terminal w Herdr (hc run) dla Agenta Wykonawczego ({effective_role}) dla zadania {ticket}."
+    elif tmux_opened:
+        msg = f"Otwarto kafelek tmux dla Agenta Wykonawczego ({effective_role}) dla zadania {ticket} w siatce herder-grid."
+    else:
+        msg = f"Uruchomiono terminal Agenta Wykonawczego ({effective_role}) dla zadania {ticket}."
+
     return {
         "status": "ok",
         "ticket": ticket,
@@ -419,6 +432,7 @@ def launch_agent_cli(
         "prompt": prompt_text,
         "command": cmd,
         "worktree_path": str(worktree_path.as_posix()) if worktree_path else None,
+        "herdr_pane": herdr_opened,
         "tmux_pane": tmux_opened,
         "message": msg,
     }

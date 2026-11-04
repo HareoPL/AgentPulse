@@ -75,6 +75,8 @@ from src.task_manager import (
 from src.terminal_bridge import (
     get_terminal_status,
     handle_websocket,
+    herdr_list_terminals,
+    is_herdr_available,
     is_tmux_available,
     sync_herder_grid,
     tmux_close_worker_pane,
@@ -384,7 +386,15 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 return True
             if parsed_path in ("/api/terminal/grid", "/api/terminal/grid/"):
                 panes = tmux_list_panes()
-                self._send_json(200, {"status": "ok", "tmux_available": is_tmux_available(), "panes": panes})
+                herdr_avail = is_herdr_available()
+                terminals = herdr_list_terminals() if herdr_avail else []
+                self._send_json(200, {
+                    "status": "ok",
+                    "tmux_available": is_tmux_available(),
+                    "herdr_available": herdr_avail,
+                    "panes": panes,
+                    "terminals": terminals,
+                })
                 return True
             if parsed_path in ("/ws/terminal", "/ws/terminal/"):
                 upgrade = self.headers.get("Upgrade", "").strip().lower()
