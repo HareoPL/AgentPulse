@@ -178,6 +178,57 @@ def sync_herder_grid(session_name: str = "herder-grid") -> dict[str, Any]:
     return {"status": "ok" if ok else "warning", "panes_count": len(panes), "layout": "tiled"}
 
 
+def tmux_split_window(direction: str = "h", session_name: str = "herder-grid") -> bool:
+    """Otwiera nowy kafelek w zadanym kierunku (h=podział pionowy obok, v=podział poziomy)."""
+    if not is_tmux_available() or not tmux_has_session(session_name):
+        return False
+    flag = "-h" if direction == "h" else "-v"
+    try:
+        res = subprocess.run(
+            ["tmux", "split-window", flag, "-t", session_name, "-c", str(get_workspace_root())],
+            capture_output=True,
+            check=False,
+        )
+        tmux_select_layout("tiled", session_name)
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def tmux_kill_current_pane(session_name: str = "herder-grid") -> bool:
+    """Zamyka aktualnie aktywny kafelek i reorganizuje siatkę."""
+    if not is_tmux_available() or not tmux_has_session(session_name):
+        return False
+    try:
+        res = subprocess.run(["tmux", "kill-pane", "-t", session_name], capture_output=True, check=False)
+        tmux_select_layout("tiled", session_name)
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def tmux_select_next_pane(session_name: str = "herder-grid") -> bool:
+    """Przełącza fokus na kolejny kafelek."""
+    if not is_tmux_available() or not tmux_has_session(session_name):
+        return False
+    try:
+        res = subprocess.run(["tmux", "select-pane", "-t", session_name, "-t", ":.+"], capture_output=True, check=False)
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def tmux_enter_copy_mode(session_name: str = "herder-grid") -> bool:
+    """Włącza tryb copy-mode/scrollback pozwalający na swobodne przewijanie historii wyjścia."""
+    if not is_tmux_available() or not tmux_has_session(session_name):
+        return False
+    try:
+        res = subprocess.run(["tmux", "copy-mode", "-t", session_name], capture_output=True, check=False)
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
 def get_default_shell() -> str:
     """Zwraca domyślną powłokę lub komendę Agenta Zarządcy (Herder TUI)."""
     env_cmd = os.environ.get("AGENTPULSE_TERMINAL_CMD")
@@ -416,6 +467,24 @@ class TerminalBridgeManager:
                                     continue
                                 if msg.get("type") == "grid_sync":
                                     sync_herder_grid()
+                                    continue
+                                if msg.get("type") == "pane_action":
+                                    act = str(msg.get("action", ""))
+                                    if act == "split_h":
+                                        tmux_split_window("h")
+                                    elif act == "split_v":
+                                        tmux_split_window("v")
+                                    elif act == "kill":
+                                        tmux_kill_current_pane()
+                                    elif act == "next":
+                                        tmux_select_next_pane()
+                                    elif act == "copy_mode":
+                                        tmux_enter_copy_mode()
+                                    continue
+                                if msg.get("type") == "send_input":
+                                    text_inp = str(msg.get("data", ""))
+                                    if text_inp:
+                                        session.write(text_inp.encode("utf-8"))
                                     continue
                         except Exception:
                             pass

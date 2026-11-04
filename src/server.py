@@ -78,8 +78,12 @@ from src.terminal_bridge import (
     is_tmux_available,
     sync_herder_grid,
     tmux_close_worker_pane,
+    tmux_enter_copy_mode,
+    tmux_kill_current_pane,
     tmux_list_panes,
     tmux_select_layout,
+    tmux_select_next_pane,
+    tmux_split_window,
 )
 
 logger = logging.getLogger("agentpulse.server")
@@ -419,6 +423,22 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             if parsed_path in ("/api/terminal/grid/sync", "/api/terminal/grid/sync/"):
                 res = sync_herder_grid()
                 self._send_json(200, res)
+                return True
+            if parsed_path in ("/api/terminal/pane/action", "/api/terminal/pane/action/"):
+                body = self._read_json_body()
+                act = str(body.get("action", "")) if isinstance(body, dict) else ""
+                ok = False
+                if act == "split_h":
+                    ok = tmux_split_window("h")
+                elif act == "split_v":
+                    ok = tmux_split_window("v")
+                elif act == "kill":
+                    ok = tmux_kill_current_pane()
+                elif act == "next":
+                    ok = tmux_select_next_pane()
+                elif act == "copy_mode":
+                    ok = tmux_enter_copy_mode()
+                self._send_json(200, {"status": "ok" if ok else "warning", "action": act, "applied": ok})
                 return True
         return False
 

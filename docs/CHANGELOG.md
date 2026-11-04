@@ -22,6 +22,7 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   - Interakcja i Sterowanie w Herderze oraz Web Terminalu (`web/terminal.html`, `web/app.js`):
     - Nowa opcja w menu pulpitu Herdera: `[5/grid]` (oraz klawisz skrótu `g`) wymuszająca wyrównanie/odświeżenie siatki kafelków.
     - Przyciski szybkiego przełączania układów w pasku narzędziowym Web Terminala: `[🪟 Siatka 2x2]`, `[═ Układ Poziomy]`, `[║ Układ Pionowy]`, `[🔍 Powiększ Kafelek (Alt+Z)]`.
+    - Wysuwany boczny panel narzędzi Herder Grid z prawej strony ekranu (Right Drawer): pogrupowane sekcje (Układy siatki, Zarządzanie kafelkami, Akcje Herdera, Bufor i narzędzia), boczny uchwyt krawędziowy, skróty klawiszowe F2 / Alt+M / Esc, obsługa akcji kafelków (`split_h`, `split_v`, `kill`, `next`, `copy_mode`) oraz pobieranie logów (.txt) i tryb pełnoekranowy F11.
     - Obsługa zdarzeń klawiatury dla nawigacji `Alt + Strzałki` i powiększania `Alt + Z` bez przechwytywania przez przeglądarkę.
     - Endpointy REST `POST /api/terminal/layout`, `POST /api/terminal/grid/sync` oraz `GET /api/terminal/grid`.
   - Zestaw testów jednostkowych w `tests/test_terminal_pty.py`:

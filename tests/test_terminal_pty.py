@@ -37,10 +37,14 @@ from src.terminal_bridge import (
     send_websocket_frame,
     sync_herder_grid,
     tmux_close_worker_pane,
+    tmux_enter_copy_mode,
     tmux_has_session,
+    tmux_kill_current_pane,
     tmux_list_panes,
     tmux_open_worker_pane,
     tmux_select_layout,
+    tmux_select_next_pane,
+    tmux_split_window,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -541,3 +545,53 @@ def test_launch_agent_cli_with_tmux_pane(tmp_path: Path):
         assert "kafelek tmux" in res["message"]
         assert len(fake_opened) == 1
         assert fake_opened[0][0] == "AGP-029"
+
+
+def test_tmux_pane_actions_helpers():
+    """Weryfikuje AGP-029: helpery akcji kafelków (split_window, kill, next, copy_mode)."""
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        m = MagicMock()
+        m.returncode = 0
+        return m
+
+    with patch("src.terminal_bridge.is_tmux_available", return_value=True), \
+         patch("src.terminal_bridge.tmux_has_session", return_value=True), \
+         patch("subprocess.run", side_effect=fake_run):
+
+        # 1. Split horizontal (side by side)
+        assert tmux_split_window("h") is True
+        assert any(c[0] == "tmux" and c[1] == "split-window" and "-h" in c for c in calls)
+
+        # 2. Split vertical (top/bottom)
+        assert tmux_split_window("v") is True
+        assert any(c[0] == "tmux" and c[1] == "split-window" and "-v" in c for c in calls)
+
+        # 3. Kill pane
+        assert tmux_kill_current_pane() is True
+        assert any(c[0] == "tmux" and c[1] == "kill-pane" for c in calls)
+
+        # 4. Select next pane
+        assert tmux_select_next_pane() is True
+        assert any(c[0] == "tmux" and c[1] == "select-pane" and ":.+" in c for c in calls)
+
+        # 5. Copy mode
+        assert tmux_enter_copy_mode() is True
+        assert any(c[0] == "tmux" and c[1] == "copy-mode" for c in calls)
+
+
+def test_terminal_pane_action_api_endpoint(terminal_server: str):
+    """Weryfikuje AGP-029: endpoint POST /api/terminal/pane/action."""
+    url = f"{terminal_server}/api/terminal/pane/action"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps({"action": "next"}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req) as resp:
+        assert resp.status == 200
+        data = json.loads(resp.read().decode("utf-8"))
+        assert "action" in data
+        assert data["action"] == "next"
