@@ -296,3 +296,37 @@ def test_config_and_models_endpoints_parity(contract):
     app_source = CONSUMER_PATH.read_text(encoding="utf-8")
     assert "/api/config" in app_source, "web/app.js nie odpytuje /api/config"
     assert "/api/models/available" in app_source, "web/app.js nie odpytuje /api/models/available"
+
+
+def test_signoff_conflict_response_contract_parity(contract, schema):
+    """Weryfikuje parzystość obsługi konfliktu signoff w kontrakcie, schemacie, serwerze i UI (AGP-017)."""
+    endpoints = contract.get("additional_endpoints", [])
+    signoff_ep = next((e for e in endpoints if e["path"] == "/api/tasks/{repo_id}/{ticket}/signoff"), None)
+    assert signoff_ep is not None, "Brak endpointu /signoff w additional_endpoints"
+
+    resp = signoff_ep.get("response", {})
+    assert resp.get("conflict_status_code") == 409, "Endpoint /signoff musi definiować conflict_status_code: 409"
+    assert "conflict_response" in resp, "Endpoint /signoff musi definiować conflict_response"
+    assert resp["conflict_response"].get("status") == "conflict"
+
+    # Weryfikacja schematu $defs/signoff_conflict_response
+    assert "signoff_conflict_response" in schema.get("$defs", {}), "Brak definicji signoff_conflict_response w $defs schematu"
+    conflict_schema = schema["$defs"]["signoff_conflict_response"]
+
+    sample_conflict = {
+        "status": "conflict",
+        "is_conflict": True,
+        "ticket": "AGP-017",
+        "conflicted_files": ["src/calc.py"],
+        "message": "Zadanie AGP-017 ukończone, konflikt w plikach do zatwierdzenia przez człowieka.",
+    }
+    jsonschema.validate(instance=sample_conflict, schema=conflict_schema)
+
+    # Parzystość serwera (producent) i frontendu (konsument)
+    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    assert "RebaseConflictError" in server_source, "src/server.py musi obsługiwać RebaseConflictError"
+    assert "conflicted_files" in server_source, "src/server.py musi przekazywać conflicted_files"
+
+    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    assert "signoff-conflict-box" in app_source, "web/app.js musi obsługiwać signoff-conflict-box"
+    assert "conflicted_files" in app_source, "web/app.js musi obsługiwać listę skonfliktowanych plików"

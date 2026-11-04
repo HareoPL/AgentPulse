@@ -52,6 +52,7 @@ from src.scanner import (
     scan_multiple_repositories,
 )
 from src.task_manager import (
+    RebaseConflictError,
     TaskBlockedError,
     cleanup_worktree,
     delete_idea,
@@ -507,6 +508,18 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                     conn.close()
 
             self._send_json(200, result)
+        except RebaseConflictError as e:
+            logger.warning("Konflikt merge/rebase podczas odbioru dla zadania %s w %s: %s", ticket, repo_id, e)
+            self._send_json(
+                409,
+                {
+                    "status": "conflict",
+                    "is_conflict": True,
+                    "ticket": ticket,
+                    "conflicted_files": e.conflicted_files,
+                    "message": str(e),
+                },
+            )
         except RuntimeError as e:
             logger.warning("Błąd walidacji odbioru dla zadania %s w %s: %s", ticket, repo_id, e)
             self._send_json(409, {"status": "error", "message": str(e)})

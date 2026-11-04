@@ -199,6 +199,21 @@
                 <textarea id="signoff-co-by-to-obalilo" required rows="4" placeholder="Co mogłoby obalić lub sfalsyfikować to rozwiązanie..."></textarea>
               </div>
               <div id="signoff-feedback" class="feedback-msg hidden"></div>
+              <!-- Ostrzeżenie o konflikcie merge/rebase (AGP-017) -->
+              <div id="signoff-conflict-box" class="alert-box alert-conflict hidden">
+                <div class="conflict-header">
+                  <span class="conflict-icon">⚠️</span>
+                  <span class="conflict-title">Wykryto konflikt Git (Merge / Rebase Conflict)</span>
+                </div>
+                <div id="signoff-conflict-message" class="conflict-message"></div>
+                <div class="conflict-files-section">
+                  <div class="conflict-files-label">Skonfliktowane pliki do weryfikacji przez człowieka:</div>
+                  <ul id="signoff-conflict-list" class="conflict-files-list"></ul>
+                </div>
+                <div class="conflict-guide">
+                  <strong>Instrukcja dla człowieka:</strong> Przejdź do katalogu repozytorium/worktree, rozwiąż konflikty w plikach kodu, zatwierdź zmiany (<code>git add &lt;pliki&gt;</code> i <code>git rebase --continue</code>), a następnie ponownie kliknij zatwierdzenie odbioru.
+                </div>
+              </div>
               <div class="form-actions">
                 <button type="submit" id="btn-submit-signoff" class="btn btn-success">
                   ✅ Zapisz odbiór i zamknij zadanie

@@ -1264,3 +1264,68 @@ def test_ui_agp_024_components_and_dom_ids():
     assert "setIdeaStatusFilter" in js_content
     assert "matchesIdeaFilter" in js_content
     assert "renderIdeasList" in js_content
+
+
+def test_server_task_signoff_rebase_conflict_returns_409(test_server, monkeypatch):
+    """Weryfikuje AGP-017: serwer zwraca kod HTTP 409 i strukturę konfliktu przy RebaseConflictError."""
+    import src.server
+    from src.git_ops import RebaseConflictError
+
+    def mock_signoff(*args, **kwargs):
+        raise RebaseConflictError(
+            "Zadanie AGP-017 ukończone, konflikt w plikach (src/calc.py) do zatwierdzenia przez człowieka.",
+            conflicted_files=["src/calc.py"],
+            ticket="AGP-017",
+        )
+
+    monkeypatch.setattr(src.server, "signoff_task", mock_signoff)
+
+    url = f"{test_server['url']}/api/tasks/AgentPulse/AGP-017/signoff"
+    payload = {
+        "zmieniono": "Implementacja kalkulatora",
+        "zmierzono": "Pytest 10/10",
+        "nie_uruchomiono": "Brak",
+        "co_by_to_obaliło": "Brak",
+    }
+    data_bytes = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data_bytes,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(req)
+
+    assert exc_info.value.code == 409
+    body = json.loads(exc_info.value.read().decode("utf-8"))
+    assert body["status"] == "conflict"
+    assert body["is_conflict"] is True
+    assert body["ticket"] == "AGP-017"
+    assert body["conflicted_files"] == ["src/calc.py"]
+    assert "src/calc.py" in body["message"]
+
+
+def test_agp017_ui_conflict_elements_and_styles():
+    """Weryfikuje AGP-017: obecność kontenera ostrzeżenia o konflikcie, stylów CSS i obsługi w JS."""
+    web_dir = Path(__file__).resolve().parents[1] / "web"
+    html = (web_dir / "index.html").read_text(encoding="utf-8")
+    css = (web_dir / "styles.css").read_text(encoding="utf-8")
+    js = (web_dir / "app.js").read_text(encoding="utf-8")
+
+    # 1. HTML
+    assert 'id="signoff-conflict-box"' in html
+    assert 'id="signoff-conflict-message"' in html
+    assert 'id="signoff-conflict-list"' in html
+
+    # 2. CSS
+    assert ".alert-conflict" in css
+    assert ".conflict-title" in css
+    assert ".conflict-files-list" in css
+    assert ".conflict-file-item" in css
+    assert ".conflict-guide" in css
+
+    # 3. JS
+    assert "signoff-conflict-box" in js
+    assert "conflicted_files" in js

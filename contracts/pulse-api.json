@@ -336,14 +336,22 @@
     {
       "path": "/api/tasks/{repo_id}/{ticket}/signoff",
       "method": "POST",
-      "description": "Zapisanie sekcji odbioru w pliku zadania, commit Git, merge do main, aktualizacja backlogu i Second Brain",
+      "description": "Zapisanie sekcji odbioru w pliku zadania, commit Git, automatyczny rebase z semantycznym scalaniem CHANGELOG.md, merge do main, aktualizacja backlogu i Second Brain",
       "request": {
         "content_type": "application/json",
         "required_fields": ["zmieniono", "zmierzono", "nie_uruchomiono", "co_by_to_obaliło"]
       },
       "response": {
         "status_code": 200,
-        "content_type": "application/json"
+        "content_type": "application/json",
+        "conflict_status_code": 409,
+        "conflict_response": {
+          "status": "conflict",
+          "is_conflict": true,
+          "ticket": "string",
+          "conflicted_files": ["string"],
+          "message": "string"
+        }
       }
     },
     {

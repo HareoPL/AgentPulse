@@ -1,0 +1,334 @@
+"""Zestaw testów jednostkowych modułu src/git_ops.py oraz semantycznego scalania (AGP-017)."""
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from src.git_ops import (
+    RebaseConflictError,
+    abort_rebase,
+    detect_base_branch,
+    find_task_branch,
+    get_conflicted_files,
+    is_ancestor,
+    is_rebase_in_progress,
+    is_tree_clean,
+    merge_changelog_contents,
+    parse_changelog,
+    rebase_onto_base,
+    render_changelog,
+    resolve_changelog_conflict,
+    slugify,
+)
+
+
+def _init_repo(path: Path) -> None:
+    """Helper tworzący lokalne repozytorium git w ścieżce tymczasowej."""
+    subprocess.run(["git", "init", str(path)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(path), "config", "user.name", "Tester"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(path), "config", "user.email", "tester@example.com"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(path), "config", "commit.gpgsign", "false"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(path), "config", "core.hooksPath", "no-hooks"], check=True, capture_output=True)
+
+
+def test_slugify():
+    """Weryfikuje bezpieczne konwertowanie tytułu na slug gałęzi."""
+    assert slugify("Automatyczny Rebase i Scalanie") == "automatyczny-rebase-i-scalanie"
+    assert slugify("Zażółć gęślą jaźń") == "zazolc-gesla-jazn"
+    assert slugify("   ") == "work"
+    assert len(slugify("Bardzo długi tytuł zadania z wieloma wyrazami w tekście", max_len=20)) <= 20
+
+
+def test_is_tree_clean_and_base_branch(tmp_path: Path):
+    """Weryfikuje wykrywanie czystości drzewa roboczego oraz gałęzi bazowej."""
+    _init_repo(tmp_path)
+    (tmp_path / "README.md").write_text("# Hello\n", encoding="utf-8")
+    assert not is_tree_clean(tmp_path)
+
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-m", "init"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "branch", "-M", "main"], check=True)
+    assert is_tree_clean(tmp_path)
+    assert detect_base_branch(tmp_path) == "main"
+
+
+def test_find_task_branch(tmp_path: Path):
+    """Weryfikuje wyszukiwanie gałęzi zadaniowej po tickecie."""
+    _init_repo(tmp_path)
+    (tmp_path / "init.txt").write_text("x", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-m", "init"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "branch", "-M", "main"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "branch", "feat/AGP-017-rebase"], check=True)
+
+    assert find_task_branch(tmp_path, "AGP-017") == "feat/AGP-017-rebase"
+    assert find_task_branch(tmp_path, "AGP-999") is None
+
+
+def test_is_ancestor(tmp_path: Path):
+    """Weryfikuje badanie relacji przodka (merge-base --is-ancestor)."""
+    _init_repo(tmp_path)
+    (tmp_path / "init.txt").write_text("1", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-m", "commit 1"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "branch", "-M", "main"], check=True)
+
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "-b", "feat/branch-1"], check=True)
+    (tmp_path / "feat.txt").write_text("f1", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-m", "feat commit"], check=True)
+
+    # main jest przodkiem feat/branch-1
+    assert is_ancestor(tmp_path, "main", "feat/branch-1") is True
+    # feat/branch-1 NIE jest przodkiem main
+    assert is_ancestor(tmp_path, "feat/branch-1", "main") is False
+
+    # Nowy commit na main powoduje, że main nie jest przodkiem dopóki nie ma rebase
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "main"], check=True)
+    (tmp_path / "main2.txt").write_text("2", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-m", "main commit 2"], check=True)
+
+    assert is_ancestor(tmp_path, "main", "feat/branch-1") is False
+
+
+def test_parse_and_render_changelog():
+    """Weryfikuje parsowanie i rekonstrukcję changeloga bez utraty danych."""
+    sample = (
+        "# Historia zmian\n\n"
+        "Wstęp do pliku zmian.\n\n"
+        "## AgentPulse 0.2.0 — 2026-11-04\n\n"
+        "### Dodano\n"
+        "- Nowy feature (`AGP-001`):\n"
+        "  - Podpunkt A\n"
+        "  - Podpunkt B\n\n"
+        "### Zmieniono\n"
+        "- Zmiana konfiguracji (`AGP-002`)\n"
+    )
+    preamble, versions = parse_changelog(sample)
+    assert "Wstęp do pliku zmian." in preamble
+    assert len(versions) == 1
+    assert versions[0]["version_key"] == "0.2.0"
+    assert len(versions[0]["categories"]) == 2
+
+    rendered = render_changelog(preamble, versions)
+    assert rendered.endswith("\n")
+    assert "## AgentPulse 0.2.0 — 2026-11-04" in rendered
+    assert "- Nowy feature (`AGP-001`):" in rendered
+    assert "  - Podpunkt A" in rendered
+    assert "### Zmieniono" in rendered
+
+
+def test_merge_changelog_contents_different_categories():
+    """Weryfikuje łączenie changelogów z różnymi kategoriami w tej samej wersji."""
+    base_text = (
+        "# Historia zmian\n\n"
+        "## AgentPulse 0.2.0 — 2026-11-04\n\n"
+        "### Dodano\n"
+        "- Feature z bazy (`AGP-010`)\n"
+    )
+    task_text = (
+        "# Historia zmian\n\n"
+        "## AgentPulse 0.2.0 — 2026-11-04\n\n"
+        "### Zmieniono\n"
+        "- Zmiana z gałęzi zadania (`AGP-017`)\n"
+    )
+    merged = merge_changelog_contents(base_text, task_text)
+    assert "### Dodano" in merged
+    assert "- Feature z bazy (`AGP-010`)" in merged
+    assert "### Zmieniono" in merged
+    assert "- Zmiana z gałęzi zadania (`AGP-017`)" in merged
+
+
+def test_merge_changelog_contents_same_category_distinct_and_duplicate_entries():
+    """Weryfikuje zachowanie unikalnych wpisów i deduplikację identycznych w tej samej sekcji."""
+    base_text = (
+        "# Historia zmian\n\n"
+        "## AgentPulse 0.2.0 — 2026-11-04\n\n"
+        "### Dodano\n"
+        "- Wspólny wpis (`AGP-001`)\n"
+        "- Wpis z main (`AGP-015`):\n"
+        "  - Detale A\n"
+    )
+    task_text = (
+        "# Historia zmian\n\n"
+        "## AgentPulse 0.2.0 — 2026-11-04\n\n"
+        "### Dodano\n"
+        "- Wspólny wpis (`AGP-001`)\n"
+        "- Wpis z feat (`AGP-017`):\n"
+        "  - Detale B\n"
+    )
+    merged = merge_changelog_contents(base_text, task_text)
+
+    # Obie unikalne pozycje obecne
+    assert "- Wpis z main (`AGP-015`):" in merged
+    assert "  - Detale A" in merged
+    assert "- Wpis z feat (`AGP-017`):" in merged
+    assert "  - Detale B" in merged
+    # Zduplikowana pozycja występuje tylko raz
+    assert merged.count("- Wspólny wpis (`AGP-001`)") == 1
+
+
+def test_merge_changelog_contents_semver_sorting():
+    """Weryfikuje sortowanie wersji semver malejąco (najnowsze na górze)."""
+    base_text = (
+        "# Historia\n\n"
+        "## Wersja 0.2.0 — 2026-11-01\n\n"
+        "### Dodano\n"
+        "- V0.2\n"
+    )
+    task_text = (
+        "# Historia\n\n"
+        "## Wersja 0.2.1 — 2026-11-04\n\n"
+        "### Dodano\n"
+        "- V0.2.1\n"
+    )
+    merged = merge_changelog_contents(base_text, task_text)
+    idx_021 = merged.find("0.2.1")
+    idx_020 = merged.find("0.2.0")
+    assert idx_021 != -1 and idx_020 != -1
+    assert idx_021 < idx_020, "Wersja 0.2.1 musi pojawić się przed 0.2.0"
+
+
+def test_rebase_onto_base_clean(tmp_path: Path):
+    """Weryfikuje rebase gałęzi zadania gdy baza poszła do przodu bez konfliktów."""
+    _init_repo(tmp_path)
+    (tmp_path / "base.txt").write_text("b1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-m", "base 1"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "branch", "-M", "main"], check=True)
+
+    # Gałąź zadaniowa
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "-b", "feat/AGP-001"], check=True)
+    (tmp_path / "feat.txt").write_text("f1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-m", "feat commit"], check=True)
+
+    # Commit na main w międzyczasie
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "main"], check=True)
+    (tmp_path / "other.txt").write_text("o1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-m", "other commit"], check=True)
+
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "feat/AGP-001"], check=True)
+    res = rebase_onto_base(tmp_path, base_branch="main", task_branch="feat/AGP-001", ticket="AGP-001")
+    assert res["rebased"] is True
+    assert (tmp_path / "other.txt").exists()
+
+
+def test_rebase_onto_base_auto_merges_changelog(tmp_path: Path):
+    """Weryfikuje automatyczne semantyczne scalenie przy kolizji w docs/CHANGELOG.md (AGP-017)."""
+    _init_repo(tmp_path)
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir(parents=True)
+    cl_path = docs_dir / "CHANGELOG.md"
+
+    cl_path.write_text("# Historia zmian\n\n## 0.1.0 — 2026-10-01\n### Dodano\n- Init\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-m", "init"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "branch", "-M", "main"], check=True)
+
+    # Gałąź zadania AGP-017
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "-b", "feat/AGP-017"], check=True)
+    cl_path.write_text(
+        "# Historia zmian\n\n## 0.2.0 — 2026-11-04\n### Dodano\n- Feat AGP-017 semantyczny rebase\n\n## 0.1.0 — 2026-10-01\n### Dodano\n- Init\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-am", "feat: changelog AGP-017"], check=True)
+
+    # W międzyczasie inne zadanie weszło do main
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "main"], check=True)
+    cl_path.write_text(
+        "# Historia zmian\n\n## 0.2.0 — 2026-11-04\n### Dodano\n- Feat AGP-015 worktree isolation\n\n## 0.1.0 — 2026-10-01\n### Dodano\n- Init\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-am", "feat: changelog AGP-015 on main"], check=True)
+
+    # Przełączamy na gałąź zadania i wykonujemy rebase
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "feat/AGP-017"], check=True)
+    res = rebase_onto_base(tmp_path, base_branch="main", task_branch="feat/AGP-017", ticket="AGP-017")
+
+    assert res["rebased"] is True
+    assert "docs/CHANGELOG.md" in res["conflicts_resolved"]
+    assert not is_rebase_in_progress(tmp_path)
+
+    # Sprawdzenie zawartości scalonego pliku changeloga
+    merged_content = cl_path.read_text(encoding="utf-8")
+    assert "- Feat AGP-017 semantyczny rebase" in merged_content
+    assert "- Feat AGP-015 worktree isolation" in merged_content
+
+
+def test_rebase_onto_base_aborts_on_code_conflict(tmp_path: Path):
+    """Weryfikuje bezpieczne wycofanie rebase (abort) i rzucenie RebaseConflictError przy konflikcie w kodzie."""
+    _init_repo(tmp_path)
+    src_dir = tmp_path / "src"
+    src_dir.mkdir(parents=True)
+    code_file = src_dir / "calc.py"
+    code_file.write_text("def add(a, b): return a + b\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-m", "init calc"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "branch", "-M", "main"], check=True)
+
+    # Gałąź zadania
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "-b", "feat/AGP-050"], check=True)
+    code_file.write_text("def add(a, b): return a + b + 10\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-am", "task mod calc"], check=True)
+
+    # Commit na main w tej samej linii
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "main"], check=True)
+    code_file.write_text("def add(a, b): return a + b + 99\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-am", "main mod calc"], check=True)
+
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "feat/AGP-050"], check=True)
+
+    with pytest.raises(RebaseConflictError) as exc_info:
+        rebase_onto_base(tmp_path, base_branch="main", task_branch="feat/AGP-050", ticket="AGP-050")
+
+    err = exc_info.value
+    assert "AGP-050" in err.message
+    assert any("calc.py" in f for f in err.conflicted_files)
+    # Rebase musi być wycofany (abort)
+    assert not is_rebase_in_progress(tmp_path)
+    assert is_tree_clean(tmp_path)
+
+
+def test_rebase_onto_base_aborts_on_mixed_conflicts(tmp_path: Path):
+    """Weryfikuje wycofanie rebase, gdy konflikt wystąpił w CHANGELOG.md ORAZ w pliku kodu."""
+    _init_repo(tmp_path)
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir(parents=True)
+    cl_path = docs_dir / "CHANGELOG.md"
+    cl_path.write_text("# Changelog\n\n## 0.1\n- Initial\n", encoding="utf-8")
+
+    src_dir = tmp_path / "src"
+    src_dir.mkdir(parents=True)
+    code_file = src_dir / "module.py"
+    code_file.write_text("VAL = 1\n", encoding="utf-8")
+
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-m", "init"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "branch", "-M", "main"], check=True)
+
+    # Gałąź zadania
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "-b", "feat/AGP-060"], check=True)
+    cl_path.write_text("# Changelog\n\n## 0.2\n- AGP-060\n\n## 0.1\n- Initial\n", encoding="utf-8")
+    code_file.write_text("VAL = 2\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-am", "task changes"], check=True)
+
+    # Main commit
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "main"], check=True)
+    cl_path.write_text("# Changelog\n\n## 0.2\n- Main change\n\n## 0.1\n- Initial\n", encoding="utf-8")
+    code_file.write_text("VAL = 99\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-am", "main changes"], check=True)
+
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "feat/AGP-060"], check=True)
+
+    with pytest.raises(RebaseConflictError) as exc_info:
+        rebase_onto_base(tmp_path, base_branch="main", task_branch="feat/AGP-060", ticket="AGP-060")
+
+    assert not is_rebase_in_progress(tmp_path)
+    assert is_tree_clean(tmp_path)
+    assert any("module.py" in f for f in exc_info.value.conflicted_files)

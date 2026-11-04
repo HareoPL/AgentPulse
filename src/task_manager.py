@@ -23,16 +23,24 @@ from src.fence_parser import (
 )
 from src.git_ops import (
     GitOpsPort,
+    RebaseConflictError,
     SubprocessGitAdapter,
+    abort_rebase,
     cleanup_worktree,
     commit_task_signoff,
     configure_worktree_hooks,
     detect_base_branch,
     find_task_branch,
+    get_conflicted_files,
+    is_ancestor,
+    is_rebase_in_progress,
     is_tree_clean,
+    merge_changelog_contents,
     merge_to_main_if_needed,
     prepare_branch,
     prepare_worktree,
+    rebase_onto_base,
+    resolve_changelog_conflict,
     slugify,
 )
 from src.ideas import (
@@ -144,7 +152,17 @@ def signoff_task(
         if task_data.get("status") == "CLOSED":
             raise RuntimeError(f"Zadanie {ticket} jest już zamknięte (status: CLOSED).")
 
-        # 1. Zapis sekcji ## Odbiór w pliku zadania
+        # 1. Synchronizacja gałęzi zadania z bazą (rebase) w worktree przed odbiorem (AGP-017)
+        base_branch = detect_base_branch(main_repo)
+        if task_branch and task_branch != base_branch:
+            rebase_onto_base(
+                repo_path=task_worktree_path,
+                base_branch=base_branch,
+                task_branch=task_branch,
+                ticket=ticket,
+            )
+
+        # 2. Zapis sekcji ## Odbiór w pliku zadania
         write_task_signoff(
             task_file,
             zmieniono=zmieniono,
@@ -153,11 +171,11 @@ def signoff_task(
             co_by_to_obaliło=co_by_to_obaliło,
         )
 
-        # 2. Aktualizacja docs/plans/backlog.md
+        # 3. Aktualizacja docs/plans/backlog.md
         backlog_path = task_worktree_path / "docs" / "plans" / "backlog.md"
         backlog_updated = update_backlog(backlog_path, ticket, date_str=date_str)
 
-        # 3. Commit wewnątrz worktree
+        # 4. Commit wewnątrz worktree
         rel_task_path = task_file.relative_to(task_worktree_path).as_posix()
         extra_paths: list[str] = []
         if backlog_path.is_file():
@@ -169,20 +187,6 @@ def signoff_task(
             task_rel_path=rel_task_path,
             extra_paths=extra_paths,
         )
-
-        # 4. Synchronizacja gałęzi zadania z bazą (rebase) w worktree, jeśli baza poszła do przodu
-        base_branch = detect_base_branch(main_repo)
-        if task_branch and task_branch != base_branch:
-            res_mb = subprocess.run(["git", "-C", str(task_worktree_path), "merge-base", task_branch, base_branch], capture_output=True, text=True, check=False)
-            res_base_rev = subprocess.run(["git", "-C", str(main_repo), "rev-parse", base_branch], capture_output=True, text=True, check=False)
-            mb = (res_mb.stdout or "").strip()
-            base_rev = (res_base_rev.stdout or "").strip()
-            if mb and base_rev and mb != base_rev:
-                res_rb = subprocess.run(["git", "-C", str(task_worktree_path), "rebase", base_branch], capture_output=True, text=True, check=False)
-                if res_rb.returncode != 0:
-                    subprocess.run(["git", "-C", str(task_worktree_path), "rebase", "--abort"], capture_output=True)
-                    err_rb = (res_rb.stderr or res_rb.stdout or "").strip()
-                    raise RuntimeError(f"Gałąź bazowa '{base_branch}' posiada nowe commity, a automatyczny rebase gałęzi '{task_branch}' w worktree napotkał konflikt:\n{err_rb}")
 
         # 5. Bezpieczne scalenie do gałęzi bazowej w głównym repozytorium
         if not is_tree_clean(main_repo):
@@ -281,16 +285,12 @@ def signoff_task(
 
     base_branch = detect_base_branch(repo)
     if task_branch and task_branch != base_branch:
-        res_mb = subprocess.run(["git", "-C", str(repo), "merge-base", task_branch, base_branch], capture_output=True, text=True, check=False)
-        res_base_rev = subprocess.run(["git", "-C", str(repo), "rev-parse", base_branch], capture_output=True, text=True, check=False)
-        mb = (res_mb.stdout or "").strip()
-        base_rev = (res_base_rev.stdout or "").strip()
-        if mb and base_rev and mb != base_rev:
-            res_rb = subprocess.run(["git", "-C", str(repo), "rebase", base_branch], capture_output=True, text=True, check=False)
-            if res_rb.returncode != 0:
-                subprocess.run(["git", "-C", str(repo), "rebase", "--abort"], capture_output=True)
-                err_rb = (res_rb.stderr or res_rb.stdout or "").strip()
-                raise RuntimeError(f"Gałąź bazowa '{base_branch}' posiada nowe commity, a automatyczny rebase gałęzi '{task_branch}' napotkał konflikt:\n{err_rb}")
+        rebase_onto_base(
+            repo_path=repo,
+            base_branch=base_branch,
+            task_branch=task_branch,
+            ticket=ticket,
+        )
 
     tasks_dir = repo / "docs" / "tasks"
     task_file = tasks_dir / f"{ticket}.md"

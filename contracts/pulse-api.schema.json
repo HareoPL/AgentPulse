@@ -291,6 +291,21 @@
           }
         }
       }
+    },
+    "signoff_conflict_response": {
+      "type": "object",
+      "required": ["status", "is_conflict", "message"],
+      "properties": {
+        "status": { "type": "string", "const": "conflict" },
+        "is_conflict": { "type": "boolean", "const": true },
+        "ticket": { "type": "string" },
+        "conflicted_files": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "message": { "type": "string" }
+      },
+      "additionalProperties": false
     }
   }
 }

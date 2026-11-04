@@ -482,6 +482,8 @@ async function openTaskModal(repoName, ticket) {
 
   const feedback = document.getElementById('signoff-feedback');
   if (feedback) feedback.className = 'feedback-msg hidden';
+  const conflictBox = document.getElementById('signoff-conflict-box');
+  if (conflictBox) conflictBox.classList.add('hidden');
 
   // Pobranie szczegółów z backendu
   try {
@@ -668,6 +670,47 @@ async function submitSignoff(event) {
     });
 
     const data = await res.json();
+
+    const conflictBox = document.getElementById('signoff-conflict-box');
+    const conflictMsg = document.getElementById('signoff-conflict-message');
+    const conflictList = document.getElementById('signoff-conflict-list');
+    if (conflictBox) conflictBox.classList.add('hidden');
+
+    if (res.status === 409 || data.is_conflict || data.status === 'conflict') {
+      if (conflictBox) {
+        if (conflictMsg) {
+          conflictMsg.textContent = data.message || `Zadanie ${currentTask.ticket} ukończone, konflikt do zatwierdzenia przez człowieka.`;
+        }
+        if (conflictList) {
+          conflictList.innerHTML = '';
+          const files = data.conflicted_files || [];
+          if (files.length > 0) {
+            files.forEach(f => {
+              const li = document.createElement('li');
+              li.className = 'conflict-file-item';
+              li.textContent = f;
+              conflictList.appendChild(li);
+            });
+          } else {
+            const li = document.createElement('li');
+            li.className = 'conflict-file-item';
+            li.textContent = 'docs/CHANGELOG.md (lub pliki kodu)';
+            conflictList.appendChild(li);
+          }
+        }
+        conflictBox.classList.remove('hidden');
+      }
+      if (feedback) {
+        feedback.className = 'feedback-msg error';
+        feedback.textContent = `⚠️ Konflikt Git podczas scalania: ${data.message || 'wymagana weryfikacja przez człowieka'}`;
+      }
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = '🔄 Ponów próbę po rozwiązaniu konfliktu';
+      }
+      return;
+    }
+
     if (!res.ok || data.status !== 'ok') {
       throw new Error(data.message || `Błąd serwera (HTTP ${res.status})`);
     }

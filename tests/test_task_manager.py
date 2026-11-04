@@ -2212,7 +2212,109 @@ def test_task_manager_facade_reexports_agp025():
         "launch_agent_cli",
         "launch_planner_cli",
         "signoff_task",
+        "rebase_onto_base",
+        "RebaseConflictError",
+        "merge_changelog_contents",
+        "is_ancestor",
     ]
     for sym in expected_symbols:
         assert hasattr(tm, sym), f"Brak symbolu {sym} w fasadzie src.task_manager"
 
+
+def test_signoff_task_semantic_merge_changelog_conflict(tmp_path: Path):
+    """Weryfikuje AGP-017: signoff_task automatycznie i semantycznie scala docs/CHANGELOG.md przy rozbieżności."""
+    _init_git_repo(tmp_path)
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir(parents=True)
+    cl_path = docs_dir / "CHANGELOG.md"
+    cl_path.write_text("# Historia zmian\n\n## 0.1.0 — 2026-10-01\n### Dodano\n- Start\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: init changelog"], cwd=str(tmp_path), check=True)
+
+    # 1. Tworzymy gałąź zadania feat/AGP-077-merge
+    subprocess.run(["git", "checkout", "-b", "feat/AGP-077-merge"], cwd=str(tmp_path), check=True)
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    (tasks_dir / "AGP-077.md").write_text(
+        "# AGP-077 — Zadanie z changelogiem\n\n> **Wymaga:** brak\n\n## Dozwolone ścieżki\n- `docs/CHANGELOG\\.md`\n- `src/f\\.py`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+    src_dir = tmp_path / "src"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    (src_dir / "f.py").write_text("x = 1\n", encoding="utf-8")
+    cl_path.write_text(
+        "# Historia zmian\n\n## 0.2.0 — 2026-11-04\n### Dodano\n- Wpis AGP-077 w gałęzi zadania\n\n## 0.1.0 — 2026-10-01\n### Dodano\n- Start\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "feat: implementacja AGP-077\n\nRefs: AGP-077"], cwd=str(tmp_path), check=True)
+
+    # 2. Main poszedł do przodu z innym wpisem w changelogu
+    subprocess.run(["git", "checkout", "main"], cwd=str(tmp_path), check=True)
+    cl_path.write_text(
+        "# Historia zmian\n\n## 0.2.0 — 2026-11-04\n### Dodano\n- Wpis AGP-015 z maina\n\n## 0.1.0 — 2026-10-01\n### Dodano\n- Start\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "commit", "-am", "feat: changelog na main"], cwd=str(tmp_path), check=True)
+
+    # 3. Wywołanie signoff_task (powinno semantycznie scalić CHANGELOG.md, zrobić signoff commit i ff-merge do main)
+    res = signoff_task(
+        repo_path=tmp_path,
+        ticket="AGP-077",
+        zmieniono="Dodano f.py",
+        zmierzono="Pytest OK",
+        nie_uruchomiono="Nic",
+        co_by_to_obaliło="Brak",
+    )
+
+    assert res["status"] == "ok"
+    assert res["branch"] == "main"
+    # Sprawdzamy stan pliku CHANGELOG.md na main po scaleniu
+    final_cl = cl_path.read_text(encoding="utf-8")
+    assert "- Wpis AGP-077 w gałęzi zadania" in final_cl
+    assert "- Wpis AGP-015 z maina" in final_cl
+
+
+def test_signoff_task_aborts_on_code_conflict_and_leaves_repo_clean(tmp_path: Path):
+    """Weryfikuje AGP-017: signoff_task rzuca RebaseConflictError i wycofuje rebase przy konflikcie w kodzie."""
+    from src.git_ops import RebaseConflictError, is_rebase_in_progress, is_tree_clean
+
+    _init_git_repo(tmp_path)
+    src_dir = tmp_path / "src"
+    src_dir.mkdir(parents=True)
+    app_file = src_dir / "app.py"
+    app_file.write_text("VERSION = '1.0'\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "init app"], cwd=str(tmp_path), check=True)
+
+    # Gałąź zadania
+    subprocess.run(["git", "checkout", "-b", "feat/AGP-088-conflict"], cwd=str(tmp_path), check=True)
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    (tasks_dir / "AGP-088.md").write_text(
+        "# AGP-088 — Konflikt\n\n> **Wymaga:** brak\n\n## Dozwolone ścieżki\n- `src/app\\.py`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+    app_file.write_text("VERSION = '2.0-task'\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "feat: task change\n\nRefs: AGP-088"], cwd=str(tmp_path), check=True)
+
+    # Main poszedł do przodu z kolidującą zmianą w app.py
+    subprocess.run(["git", "checkout", "main"], cwd=str(tmp_path), check=True)
+    app_file.write_text("VERSION = '2.0-main'\n", encoding="utf-8")
+    subprocess.run(["git", "commit", "-am", "feat: main change"], cwd=str(tmp_path), check=True)
+
+    with pytest.raises(RebaseConflictError) as exc_info:
+        signoff_task(
+            repo_path=tmp_path,
+            ticket="AGP-088",
+            zmieniono="Zmieniono app.py",
+            zmierzono="Pytest OK",
+            nie_uruchomiono="Nic",
+            co_by_to_obaliło="Brak",
+        )
+
+    assert "AGP-088" in exc_info.value.message
+    assert any("app.py" in f for f in exc_info.value.conflicted_files)
+    assert not is_rebase_in_progress(tmp_path)
+    assert is_tree_clean(tmp_path)

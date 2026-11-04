@@ -6,6 +6,14 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
 ## AgentPulse Core 0.2.2 — 2026-11-04
 
+### Dodano
+- Automatyczny Rebase, Semantyczne Scalanie CHANGELOG.md i Obsługa Konfliktów w Sign-off (`AGP-017`):
+  - Automatyczna weryfikacja relacji gałęzi zadaniowej względem bazy (`is_ancestor` przez `git merge-base --is-ancestor main <branch>`) oraz auto-rebase przed procedurą odbioru (`rebase_onto_base` w `src/git_ops.py`).
+  - Deterministyczne i bezstratne semantyczne scalanie konfliktów w `docs/CHANGELOG.md` (`merge_changelog_contents` w `src/io_utils.py` oraz `resolve_changelog_conflict` w `src/git_ops.py`): odczyt wersji z indeksu Git (`:2` i `:3`), zachowanie unikalnych wpisów pod nagłówkami komponentów i sekcjami (`Dodano`, `Zmieniono`, `Naprawiono`, `Usunięto`) oraz atomowy zapis i kontynuacja rebase (`git rebase --continue`).
+  - Bezpieczny fallback przy konfliktach w kodzie produkcyjnym (`RebaseConflictError`): natychmiastowe wycofanie rebase (`git rebase --abort`), wstrzymanie scalenia i zwrot kodu HTTP 409 w `src/server.py` z listą skonfliktowanych plików.
+  - Rozszerzenie schematu kontraktu maszynowego `contracts/pulse-api.schema.json` (`$defs/signoff_conflict_response`) oraz instancji `contracts/pulse-api.json` o obsługę statusu konfliktu w odpowiedzi sign-off.
+  - Prezentacja ostrzeżenia o konflikcie w GUI: kontener `#signoff-conflict-box` w modalu odbioru (`web/index.html`, `web/styles.css`, `web/app.js`) z listą plików do weryfikacji i instrukcją dla człowieka.
+
 ### Zmieniono
 - Modułowa dekompozycja architektury Core i odblokowanie równoległości Git Worktree (`AGP-025`):
   - Dekompozycja monolitycznego modułu `src/task_manager.py` (~1980 linii) na wyspecjalizowane moduły domenowe spełniające standard granulacji (150–350 linii, twardy limit <= 400 linii):
