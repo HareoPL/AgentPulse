@@ -1329,3 +1329,94 @@ def test_agp017_ui_conflict_elements_and_styles():
     # 3. JS
     assert "signoff-conflict-box" in js
     assert "conflicted_files" in js
+
+
+def test_daemon_status_and_control_endpoints(test_server: dict):
+    """Weryfikuje AGP-016: działanie endpointów GET /api/daemon/status oraz POST /api/daemon/control."""
+    base_url = test_server["url"]
+    schema_path = Path(__file__).resolve().parents[1] / "contracts" / "pulse-api.schema.json"
+    import jsonschema
+    schema_data = json.loads(schema_path.read_text(encoding="utf-8"))
+    status_schema = schema_data["$defs"]["daemon_status_response"]
+
+    # 1. GET /api/daemon/status
+    req_status = urllib.request.Request(f"{base_url}/api/daemon/status")
+    with urllib.request.urlopen(req_status) as resp:
+        assert resp.status == 200
+        assert "application/json" in resp.headers["Content-Type"]
+        data = json.loads(resp.read().decode("utf-8"))
+
+    jsonschema.validate(instance=data, schema=status_schema)
+    assert data["status"] == "ok"
+    assert data["mode"] in ("manual", "auto")
+    assert isinstance(data["global_pause"], bool)
+    assert isinstance(data["poll_interval_sec"], int)
+
+    # 2. POST /api/daemon/control
+    ctrl_payload = {
+        "mode": "auto",
+        "global_pause": True,
+        "poll_interval_sec": 7,
+        "repositories": {
+            "AgentPulse": {
+                "enabled": True,
+                "execution_mode": "worktree",
+                "max_concurrent_agents": 2,
+            }
+        },
+    }
+    req_ctrl = urllib.request.Request(
+        f"{base_url}/api/daemon/control",
+        data=json.dumps(ctrl_payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req_ctrl) as resp:
+        assert resp.status == 200
+        ctrl_resp = json.loads(resp.read().decode("utf-8"))
+
+    assert ctrl_resp["status"] == "ok"
+    assert ctrl_resp["control"]["mode"] == "auto"
+    assert ctrl_resp["control"]["global_pause"] is True
+    assert ctrl_resp["control"]["poll_interval_sec"] == 7
+    assert ctrl_resp["control"]["repositories"]["AgentPulse"]["max_concurrent_agents"] == 2
+
+    # 3. Ponowny GET /api/daemon/status odzwierciedla zaktualizowane wartości
+    with urllib.request.urlopen(req_status) as resp:
+        updated_status = json.loads(resp.read().decode("utf-8"))
+    assert updated_status["mode"] == "auto"
+    assert updated_status["global_pause"] is True
+    assert updated_status["poll_interval_sec"] == 7
+
+
+def test_daemon_ui_elements_and_styles():
+    """Weryfikuje AGP-016: obecność wskaźnika nagłówka, nowej zakładki Demon w modalu ustawień i stylów CSS."""
+    web_dir = Path(__file__).resolve().parents[1] / "web"
+    html = (web_dir / "index.html").read_text(encoding="utf-8")
+    css = (web_dir / "styles.css").read_text(encoding="utf-8")
+    js = (web_dir / "app.js").read_text(encoding="utf-8")
+
+    # 1. HTML
+    assert 'id="daemon-status-badge"' in html
+    assert 'id="tab-btn-daemon"' in html
+    assert 'id="settings-tab-pane-daemon"' in html
+    assert 'id="daemon-settings-form"' in html
+    assert 'id="daemon-mode-manual"' in html
+    assert 'id="daemon-mode-auto"' in html
+    assert 'id="daemon-global-pause"' in html
+    assert 'id="daemon-poll-interval"' in html
+    assert 'id="daemon-repos-config-list"' in html
+
+    # 2. CSS
+    assert ".daemon-badge" in css
+    assert ".daemon-badge-auto" in css
+    assert ".daemon-badge-manual" in css
+    assert ".daemon-badge-paused" in css
+    assert ".settings-tabs-header" in css
+    assert ".settings-tab-btn" in css
+
+    # 3. JS
+    assert "fetchDaemonStatus" in js
+    assert "saveDaemonSettings" in js
+    assert "updateDaemonBadge" in js
+    assert "switchSettingsTab" in js

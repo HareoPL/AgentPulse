@@ -4,6 +4,33 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.2.4 — 2026-11-04
+
+### Dodano
+- Automatyczny Demon Nadzorujący (DAG Auto-Dispatcher), `daemon_control.json` i Zakładka Ustawień (`AGP-016`):
+  - Autonomiczny demon dysponujący `src/daemon.py` (`TaskDaemon`) monitorujący w tle stan zadań we wszystkich skonfigurowanych repozytoriach za pośrednictwem `src/scanner.py`.
+  - Obsługa pliku kontrolnego `daemon_control.json` (wraz z wzorcowym `daemon_control.example.json`) z atomowym zapisem i odczytem (`atomic_read_json`, `atomic_write_json` w `src/io_utils.py`) oraz dynamicznym hot-reloadem w locie:
+    - Tryby pracy `mode: "manual" | "auto"` — w trybie `manual` dyspozytor jest wstrzymany (start z poziomu GUI), w trybie `auto` demon samodzielnie uruchamia wolne zadania z grafu DAG.
+    - Szybki wyłącznik bezpieczeństwa `global_pause: bool` wstrzymujący pracę dyspozytora niezależnie od trybu.
+    - Konfigurowalny interwał próbkowania `poll_interval_sec: int` (domyślnie 5 s).
+    - Elastyczna konfiguracja per repozytorium: `enabled`, `execution_mode: "sequential" | "worktree"`, `max_concurrent_agents`.
+  - Dyspozytor w trybie sekwencyjnym (`execution_mode: "sequential"` / `max_concurrent_agents: 1`):
+    - Weryfikacja czystości repozytorium przez `src/git_ops.py` (`is_repo_clean`) oraz oczekiwanie na zakończenie i odebranie wszystkich zadań w toku (`active_tasks == 0`).
+    - Automatyczne uruchomienie procedury `launch_agent_cli` dla pierwszego odblokowanego zadania `FENCED` (`is_blocked is False`).
+  - Dyspozytor w trybie równoległym (`execution_mode: "worktree"` / `max_concurrent_agents > 1`):
+    - Identyfikacja odblokowanych zadań `FENCED` (`is_blocked is False`) bez kolizji ścieżek (`path_conflicts_with == []`).
+    - Wyprowadzanie odrębnych drzew roboczych przez `create_worktree_for_task` w `src/git_ops.py` i start agentów do osiągnięcia limitu `max_concurrent_agents`, z zapobieganiem konfliktom wewnątrz jednego cyklu próbkowania.
+  - Endpointy REST w `src/server.py` i parzystość kontraktu maszynowego:
+    - `GET /api/daemon/status` — odczyt bieżącego stanu demona, trybu i statystyk współbieżności.
+    - `POST /api/daemon/control` — dynamiczna aktualizacja parametrów w `daemon_control.json`.
+    - Aktualizacja maszynowego kontraktu `contracts/pulse-api.json` (wersja 1.2.0) oraz schematu `contracts/pulse-api.schema.json` (`$defs/daemon_status_response`, `$defs/daemon_control_request`).
+  - Dedykowana zakładka „Demon” w Globalnym Panelu Ustawień (`web/index.html`, `web/styles.css`, `web/app.js`):
+    - Pasek zakładek w modalu ustawień (`#settings-modal`): domyślnie aktywna zakładka `⚡ Demon` oraz `⚙️ Agenci i Narzędzia`.
+    - Przełącznik trybu dyspozytora (`Ręczny (Manual)` vs `Automatyczny (Auto)`), przełącznik szybkiej pauzy (`global_pause`), suwak z polem numerycznym interwału próbkowania (`poll_interval_sec`).
+    - Dynamiczna lista konfiguracji współbieżności i trybów per monitorowane repozytorium.
+    - Dynamiczny wskaźnik stanu demona w nagłówku głównym aplikacji (`#daemon-status-badge`, np. `🟢 DEMON: AUTO (1/2)`, `⏸️ DEMON: MANUAL`, `⏸️ DEMON: PAUSED`).
+  - Komplet testów jednostkowych i kontraktowych w `tests/test_daemon.py`, `tests/test_server.py` i `tests/contract/test_pulse_contract.py`.
+
 ## AgentPulse Core 0.2.3 — 2026-11-04
 
 ### Dodano

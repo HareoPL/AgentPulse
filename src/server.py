@@ -42,6 +42,12 @@ if sys.stderr and hasattr(sys.stderr, "reconfigure"):
         pass
 
 from src.__version__ import __version__
+from src.daemon import (
+    TaskDaemon,
+    get_daemon_status,
+    load_daemon_control,
+    save_daemon_control,
+)
 from src.db import build_pulse_payload, init_schema, open_db
 from src.io_utils import atomic_write_json
 from src.scanner import (
@@ -235,6 +241,8 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         if parsed_path in ("/api/pulse", "/api/pulse/"):
             self._handle_pulse()
             return
+        if self._handle_daemon("GET", parsed_path):
+            return
         if self._handle_config("GET", parsed_path):
             return
         if self._handle_models("GET", parsed_path):
@@ -246,8 +254,10 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_POST(self) -> None:
-        """Obsługuje zapytania POST do REST API (signoff, launcher, ideas, config, models)."""
+        """Obsługuje zapytania POST do REST API (signoff, launcher, ideas, config, models, daemon)."""
         parsed_path = self.path.split("?")[0]
+        if self._handle_daemon("POST", parsed_path):
+            return
         if self._handle_config("POST", parsed_path):
             return
         if self._handle_models("POST", parsed_path):
@@ -329,6 +339,61 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             self._handle_get_available_models()
             return True
         return False
+
+    def _handle_daemon(self, method: str, parsed_path: str) -> bool:
+        """Dedykowany handler domenowy dla demona nadzorującego DAG (/api/daemon/...)."""
+        if parsed_path in ("/api/daemon/status", "/api/daemon/status/"):
+            if method == "GET":
+                self._handle_daemon_status()
+                return True
+        elif parsed_path in ("/api/daemon/control", "/api/daemon/control/"):
+            if method == "GET":
+                self._handle_daemon_control_get()
+                return True
+            if method == "POST":
+                self._handle_daemon_control_post()
+                return True
+        return False
+
+    def _handle_daemon_status(self) -> None:
+        """Obsługuje GET /api/daemon/status zwracający bieżący stan demona nadzorującego."""
+        try:
+            daemon_instance = getattr(self.server, "daemon", None)
+            if daemon_instance is not None:
+                status_data = daemon_instance.get_status()
+            else:
+                target_repos = [self._resolve_repo_path("default") or self.repo_root]
+                status_data = get_daemon_status(target_repos, control_file=self.repo_root / "daemon_control.json")
+            self._send_json(200, status_data)
+        except Exception as e:
+            logger.exception("Błąd pobierania statusu demona: %s", e)
+            self._send_json(500, {"status": "error", "message": str(e)})
+
+    def _handle_daemon_control_get(self) -> None:
+        """Obsługuje GET /api/daemon/control zwracający bieżący plik kontrolny daemon_control.json."""
+        try:
+            control_data = load_daemon_control(self.repo_root / "daemon_control.json")
+            self._send_json(200, {"status": "ok", "control": control_data})
+        except Exception as e:
+            logger.exception("Błąd odczytu konfiguracji demona: %s", e)
+            self._send_json(500, {"status": "error", "message": str(e)})
+
+    def _handle_daemon_control_post(self) -> None:
+        """Obsługuje POST /api/daemon/control aktualizujący parametry daemon_control.json."""
+        body = self._read_json_body()
+        try:
+            updated = save_daemon_control(body, self.repo_root / "daemon_control.json")
+            daemon_instance = getattr(self.server, "daemon", None)
+            if daemon_instance is not None:
+                daemon_instance.reload_config()
+            self._send_json(200, {
+                "status": "ok",
+                "message": "Konfiguracja demona została pomyślnie zaktualizowana.",
+                "control": updated,
+            })
+        except Exception as e:
+            logger.exception("Błąd aktualizacji parametrów demona: %s", e)
+            self._send_json(500, {"status": "error", "message": str(e)})
 
     def do_OPTIONS(self) -> None:
         """Obsługa CORS preflight dla zapytań przeglądarkowych."""
@@ -831,6 +896,7 @@ def create_server(
     db_conn: sqlite3.Connection | None = None,
     web_dir: str | Path | None = None,
     repo_root: Path | None = None,
+    daemon: Any = None,
 ) -> HTTPServer:
     """Tworzy instancję serwera HTTP AgentPulse."""
 
@@ -844,7 +910,9 @@ def create_server(
             **kwargs,
         )
 
-    return HTTPServer((host, port), handler_factory)
+    server = HTTPServer((host, port), handler_factory)
+    server.daemon = daemon
+    return server
 
 
 def run_server(
@@ -893,6 +961,15 @@ def run_server(
         )
         scanner_thread.start()
 
+    daemon_thread: TaskDaemon | None = None
+    daemon_control_path = repo_root / "daemon_control.json"
+    daemon_thread = TaskDaemon(
+        target_repos=target_repos,
+        control_file=daemon_control_path,
+        config_file=config_path or (repo_root / "agentpulse.json"),
+    )
+    daemon_thread.start()
+
     actual_host = config.get("host", host)
     actual_port_cfg = config.get("port", port)
     server = create_server(
@@ -901,6 +978,7 @@ def run_server(
         db_path=actual_db_path,
         web_dir=web_dir,
         repo_root=repo_root,
+        daemon=daemon_thread,
     )
     bound_port = server.server_address[1]
     logger.info(
@@ -918,6 +996,9 @@ def run_server(
         if scanner_thread:
             scanner_thread.stop()
             scanner_thread.join(timeout=2.0)
+        if daemon_thread:
+            daemon_thread.stop()
+            daemon_thread.join(timeout=2.0)
         server.server_close()
 
 

@@ -1,0 +1,460 @@
+"""Testy jednostkowe i integracyjne Automatycznego Demona Nadzorującego DAG (src/daemon.py).
+
+Weryfikuje:
+- Odczyt i atomowy zapis pliku daemon_control.json (load_daemon_control, save_daemon_control),
+- Hot-reload konfiguracji w locie,
+- Blokadę dyspozycji w trybie manual oraz przy fladze global_pause,
+- Dysponowanie w trybie sekwencyjnym (max_concurrent_agents: 1, is_repo_clean, active_tasks == 0),
+- Oczekiwanie w trybie sekwencyjnym przy zadaniach w toku lub brudnym repozytorium,
+- Dysponowanie w trybie równoległym worktree (max_concurrent_agents > 1) z respektowaniem limitu,
+- Wykluczanie kolizji ścieżek (path_conflicts_with) w trybie równoległym,
+- Strukturę i poprawność zwracanego statusu GET /api/daemon/status,
+- Poprawny cykl życia wątku TaskDaemon (start, stop, graceful join).
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from src.daemon import (
+    DEFAULT_DAEMON_CONFIG,
+    TaskDaemon,
+    get_daemon_status,
+    load_daemon_control,
+    save_daemon_control,
+)
+
+
+@pytest.fixture
+def dummy_repo(tmp_path: Path) -> Path:
+    """Fixture tworzący minimalne repozytorium Git z plikami zadań."""
+    repo = tmp_path / "DummyRepo"
+    repo.mkdir(parents=True, exist_ok=True)
+
+    subprocess.run(["git", "init", "-b", "main"], cwd=str(repo), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test User"], cwd=str(repo), check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(repo), check=True)
+
+    tasks_dir = repo / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    plans_dir = repo / "docs" / "plans"
+    plans_dir.mkdir(parents=True, exist_ok=True)
+
+    # Inicjalny commit
+    (repo / "README.md").write_text("# DummyRepo\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(repo), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: init"], cwd=str(repo), check=True)
+
+    return repo
+
+
+def test_load_and_save_daemon_control(tmp_path: Path) -> None:
+    """Weryfikuje wczytywanie i atomowy zapis pliku daemon_control.json."""
+    control_file = tmp_path / "daemon_control.json"
+
+    # Brak pliku -> wartości domyślne
+    cfg = load_daemon_control(control_file)
+    assert cfg["mode"] == "manual"
+    assert cfg["global_pause"] is False
+    assert cfg["poll_interval_sec"] == 5
+
+    # Zapis i aktualizacja parametrów
+    save_daemon_control(
+        {
+            "mode": "auto",
+            "global_pause": True,
+            "poll_interval_sec": 10,
+            "repositories": {
+                "DummyRepo": {
+                    "enabled": True,
+                    "execution_mode": "worktree",
+                    "max_concurrent_agents": 3,
+                }
+            },
+        },
+        control_path=control_file,
+    )
+
+    reloaded = load_daemon_control(control_file)
+    assert reloaded["mode"] == "auto"
+    assert reloaded["global_pause"] is True
+    assert reloaded["poll_interval_sec"] == 10
+    assert "DummyRepo" in reloaded["repositories"]
+    assert reloaded["repositories"]["DummyRepo"]["max_concurrent_agents"] == 3
+
+
+def test_daemon_manual_mode_does_not_dispatch(dummy_repo: Path, tmp_path: Path) -> None:
+    """Weryfikuje, że w trybie manual demon nie dysponuje żadnych zadań."""
+    control_file = tmp_path / "daemon_control.json"
+    save_daemon_control({"mode": "manual", "global_pause": False}, control_file)
+
+    task_file = dummy_repo / "docs" / "tasks" / "AGP-101.md"
+    task_file.write_text(
+        "# AGP-101 — Pierwsze zadanie\n\n> **Rola:** fw-core-developer\n> **Wymaga:** brak\n\n## Cel\nCel 101\n\n## Dozwolone ścieżki\n- `src/`\n",
+        encoding="utf-8",
+    )
+
+    dispatched = []
+
+    def mock_launcher(**kwargs: Any) -> dict[str, Any]:
+        dispatched.append(kwargs)
+        return {"status": "ok", "ticket": kwargs.get("ticket")}
+
+    daemon = TaskDaemon(
+        target_repos=[dummy_repo],
+        control_file=control_file,
+        launcher_func=mock_launcher,
+        git_clean_checker=lambda _: True,
+        dry_run=True,
+    )
+
+    status = daemon.tick()
+    assert len(dispatched) == 0
+    assert status["mode"] == "manual"
+    assert status["active_agents_count"] == 0
+
+
+def test_daemon_global_pause_does_not_dispatch(dummy_repo: Path, tmp_path: Path) -> None:
+    """Weryfikuje, że flaga global_pause natychmiast blokuje dysponowanie nawet w trybie auto."""
+    control_file = tmp_path / "daemon_control.json"
+    save_daemon_control({"mode": "auto", "global_pause": True}, control_file)
+
+    task_file = dummy_repo / "docs" / "tasks" / "AGP-101.md"
+    task_file.write_text(
+        "# AGP-101 — Pierwsze zadanie\n\n> **Rola:** fw-core-developer\n> **Wymaga:** brak\n\n## Cel\nCel 101\n\n## Dozwolone ścieżki\n- `src/`\n",
+        encoding="utf-8",
+    )
+
+    dispatched = []
+
+    def mock_launcher(**kwargs: Any) -> dict[str, Any]:
+        dispatched.append(kwargs)
+        return {"status": "ok", "ticket": kwargs.get("ticket")}
+
+    daemon = TaskDaemon(
+        target_repos=[dummy_repo],
+        control_file=control_file,
+        launcher_func=mock_launcher,
+        git_clean_checker=lambda _: True,
+        dry_run=True,
+    )
+
+    status = daemon.tick()
+    assert len(dispatched) == 0
+    assert status["global_pause"] is True
+
+
+def test_daemon_sequential_mode_clean_repo_dispatches_first_unblocked(dummy_repo: Path, tmp_path: Path) -> None:
+    """Weryfikuje dysponowanie w trybie sekwencyjnym pierwszego odblokowanego zadania FENCED."""
+    control_file = tmp_path / "daemon_control.json"
+    save_daemon_control(
+        {
+            "mode": "auto",
+            "global_pause": False,
+            "repositories": {
+                dummy_repo.name: {
+                    "enabled": True,
+                    "execution_mode": "sequential",
+                    "max_concurrent_agents": 1,
+                }
+            },
+        },
+        control_file,
+    )
+
+    tasks_dir = dummy_repo / "docs" / "tasks"
+    (tasks_dir / "AGP-101.md").write_text(
+        "# AGP-101 — Zadanie 1\n\n> **Rola:** fw-core-developer\n> **Wymaga:** brak\n\n## Cel\nCel 101\n\n## Dozwolone ścieżki\n- `src/a.py`\n",
+        encoding="utf-8",
+    )
+    (tasks_dir / "AGP-102.md").write_text(
+        "# AGP-102 — Zadanie 2 zablokowane\n\n> **Rola:** fw-core-developer\n> **Wymaga:** AGP-101\n\n## Cel\nCel 102\n\n## Dozwolone ścieżki\n- `src/b.py`\n",
+        encoding="utf-8",
+    )
+
+    dispatched = []
+
+    def mock_launcher(**kwargs: Any) -> dict[str, Any]:
+        dispatched.append(kwargs)
+        return {"status": "ok", "ticket": kwargs.get("ticket")}
+
+    daemon = TaskDaemon(
+        target_repos=[dummy_repo],
+        control_file=control_file,
+        launcher_func=mock_launcher,
+        git_clean_checker=lambda _: True,
+        dry_run=True,
+    )
+
+    status = daemon.tick()
+    assert len(dispatched) == 1
+    assert dispatched[0]["ticket"] == "AGP-101"
+    assert dispatched[0]["use_worktree"] is False
+
+
+def test_daemon_sequential_mode_waits_for_active_tasks(dummy_repo: Path, tmp_path: Path) -> None:
+    """Weryfikuje, że w trybie sekwencyjnym demon czeka, aż liczba zadań w toku wyniesie 0."""
+    control_file = tmp_path / "daemon_control.json"
+    save_daemon_control(
+        {
+            "mode": "auto",
+            "global_pause": False,
+            "repositories": {
+                dummy_repo.name: {
+                    "enabled": True,
+                    "execution_mode": "sequential",
+                    "max_concurrent_agents": 1,
+                }
+            },
+        },
+        control_file,
+    )
+
+    tasks_dir = dummy_repo / "docs" / "tasks"
+    (tasks_dir / "AGP-101.md").write_text(
+        "# AGP-101 — Zadanie 1\n\n> **Rola:** fw-core-developer\n> **Wymaga:** brak\n\n## Cel\nCel 101\n\n## Dozwolone ścieżki\n- `src/a.py`\n",
+        encoding="utf-8",
+    )
+    (tasks_dir / "AGP-102.md").write_text(
+        "# AGP-102 — Zadanie 2\n\n> **Rola:** fw-core-developer\n> **Wymaga:** brak\n\n## Cel\nCel 102\n\n## Dozwolone ścieżki\n- `src/b.py`\n",
+        encoding="utf-8",
+    )
+
+    # Symulacja aktywnej gałęzi zadaniowej dla AGP-101 (stan IN_PROGRESS)
+    subprocess.run(["git", "branch", "feat/AGP-101-zadanie-1"], cwd=str(dummy_repo), check=True)
+
+    dispatched = []
+
+    def mock_launcher(**kwargs: Any) -> dict[str, Any]:
+        dispatched.append(kwargs)
+        return {"status": "ok", "ticket": kwargs.get("ticket")}
+
+    daemon = TaskDaemon(
+        target_repos=[dummy_repo],
+        control_file=control_file,
+        launcher_func=mock_launcher,
+        git_clean_checker=lambda _: True,
+        dry_run=True,
+    )
+
+    status = daemon.tick()
+    assert len(dispatched) == 0
+    assert status["repositories"][dummy_repo.name]["active_tasks_count"] == 1
+
+
+def test_daemon_sequential_mode_dirty_repo_blocks_dispatch(dummy_repo: Path, tmp_path: Path) -> None:
+    """Weryfikuje, że w trybie sekwencyjnym nieczyste drzewo robocze wstrzymuje start zadania."""
+    control_file = tmp_path / "daemon_control.json"
+    save_daemon_control(
+        {
+            "mode": "auto",
+            "global_pause": False,
+            "repositories": {
+                dummy_repo.name: {
+                    "enabled": True,
+                    "execution_mode": "sequential",
+                    "max_concurrent_agents": 1,
+                }
+            },
+        },
+        control_file,
+    )
+
+    tasks_dir = dummy_repo / "docs" / "tasks"
+    (tasks_dir / "AGP-101.md").write_text(
+        "# AGP-101 — Zadanie 1\n\n> **Rola:** fw-core-developer\n> **Wymaga:** brak\n\n## Cel\nCel 101\n\n## Dozwolone ścieżki\n- `src/a.py`\n",
+        encoding="utf-8",
+    )
+
+    dispatched = []
+
+    def mock_launcher(**kwargs: Any) -> dict[str, Any]:
+        dispatched.append(kwargs)
+        return {"status": "ok", "ticket": kwargs.get("ticket")}
+
+    daemon = TaskDaemon(
+        target_repos=[dummy_repo],
+        control_file=control_file,
+        launcher_func=mock_launcher,
+        git_clean_checker=lambda _: False,  # Repozytorium brudne!
+        dry_run=True,
+    )
+
+    status = daemon.tick()
+    assert len(dispatched) == 0
+    assert status["repositories"][dummy_repo.name]["is_clean"] is False
+
+
+def test_daemon_worktree_parallel_dispatch(dummy_repo: Path, tmp_path: Path) -> None:
+    """Weryfikuje równoległe dysponowanie zadań w odrębnych git worktree do zadanego limitu."""
+    control_file = tmp_path / "daemon_control.json"
+    save_daemon_control(
+        {
+            "mode": "auto",
+            "global_pause": False,
+            "repositories": {
+                dummy_repo.name: {
+                    "enabled": True,
+                    "execution_mode": "worktree",
+                    "max_concurrent_agents": 2,
+                }
+            },
+        },
+        control_file,
+    )
+
+    tasks_dir = dummy_repo / "docs" / "tasks"
+    # Dwa niezależne zadania bez kolizji ścieżek
+    (tasks_dir / "AGP-101.md").write_text(
+        "# AGP-101 — Moduł A\n\n> **Rola:** fw-core-developer\n> **Wymaga:** brak\n\n## Cel\nA\n\n## Dozwolone ścieżki\n- `src/module_a.py`\n",
+        encoding="utf-8",
+    )
+    (tasks_dir / "AGP-102.md").write_text(
+        "# AGP-102 — Moduł B\n\n> **Rola:** ui-developer\n> **Wymaga:** brak\n\n## Cel\nB\n\n## Dozwolone ścieżki\n- `web/module_b.js`\n",
+        encoding="utf-8",
+    )
+    (tasks_dir / "AGP-103.md").write_text(
+        "# AGP-103 — Moduł C\n\n> **Rola:** fw-core-developer\n> **Wymaga:** brak\n\n## Cel\nC\n\n## Dozwolone ścieżki\n- `src/module_c.py`\n",
+        encoding="utf-8",
+    )
+
+    dispatched = []
+
+    def mock_launcher(**kwargs: Any) -> dict[str, Any]:
+        dispatched.append(kwargs)
+        return {"status": "ok", "ticket": kwargs.get("ticket")}
+
+    daemon = TaskDaemon(
+        target_repos=[dummy_repo],
+        control_file=control_file,
+        launcher_func=mock_launcher,
+        git_clean_checker=lambda _: True,
+        dry_run=True,
+    )
+
+    status = daemon.tick()
+    # Limit to 2 agentów, więc powinny wystartować dokładnie 2 zadania w worktree
+    assert len(dispatched) == 2
+    dispatched_tickets = {d["ticket"] for d in dispatched}
+    assert dispatched_tickets == {"AGP-101", "AGP-102"}
+    for d in dispatched:
+        assert d["use_worktree"] is True
+
+
+def test_daemon_worktree_path_conflicts_prevent_simultaneous_dispatch(dummy_repo: Path, tmp_path: Path) -> None:
+    """Weryfikuje, że zadania ze wspólnymi ścieżkami nie są uruchamiane współbieżnie."""
+    control_file = tmp_path / "daemon_control.json"
+    save_daemon_control(
+        {
+            "mode": "auto",
+            "global_pause": False,
+            "repositories": {
+                dummy_repo.name: {
+                    "enabled": True,
+                    "execution_mode": "worktree",
+                    "max_concurrent_agents": 3,
+                }
+            },
+        },
+        control_file,
+    )
+
+    tasks_dir = dummy_repo / "docs" / "tasks"
+    # Dwa zadania dotykające tego samego pliku src/shared.py
+    (tasks_dir / "AGP-101.md").write_text(
+        "# AGP-101 — Zadanie 1\n\n> **Rola:** fw-core-developer\n> **Wymaga:** brak\n\n## Cel\n1\n\n## Dozwolone ścieżki\n- `src/shared.py`\n",
+        encoding="utf-8",
+    )
+    (tasks_dir / "AGP-102.md").write_text(
+        "# AGP-102 — Zadanie 2\n\n> **Rola:** fw-core-developer\n> **Wymaga:** brak\n\n## Cel\n2\n\n## Dozwolone ścieżki\n- `src/shared.py`\n",
+        encoding="utf-8",
+    )
+
+    dispatched = []
+
+    def mock_launcher(**kwargs: Any) -> dict[str, Any]:
+        dispatched.append(kwargs)
+        return {"status": "ok", "ticket": kwargs.get("ticket")}
+
+    daemon = TaskDaemon(
+        target_repos=[dummy_repo],
+        control_file=control_file,
+        launcher_func=mock_launcher,
+        git_clean_checker=lambda _: True,
+        dry_run=True,
+    )
+
+    status = daemon.tick()
+    # Pomimo wolnego slotu, zadanie 2 koliduje ze ścieżkami zadania 1, więc startuje tylko jedno
+    assert len(dispatched) == 1
+    assert dispatched[0]["ticket"] == "AGP-101"
+
+
+def test_daemon_disabled_repository_is_skipped(dummy_repo: Path, tmp_path: Path) -> None:
+    """Weryfikuje pomijanie repozytorium z flagą enabled: false."""
+    control_file = tmp_path / "daemon_control.json"
+    save_daemon_control(
+        {
+            "mode": "auto",
+            "global_pause": False,
+            "repositories": {
+                dummy_repo.name: {
+                    "enabled": False,
+                    "execution_mode": "worktree",
+                    "max_concurrent_agents": 2,
+                }
+            },
+        },
+        control_file,
+    )
+
+    tasks_dir = dummy_repo / "docs" / "tasks"
+    (tasks_dir / "AGP-101.md").write_text(
+        "# AGP-101 — Zadanie\n\n> **Rola:** fw-core-developer\n> **Wymaga:** brak\n\n## Cel\n1\n\n## Dozwolone ścieżki\n- `src/`\n",
+        encoding="utf-8",
+    )
+
+    dispatched = []
+    daemon = TaskDaemon(
+        target_repos=[dummy_repo],
+        control_file=control_file,
+        launcher_func=lambda **k: dispatched.append(k) or {"status": "ok"},
+        dry_run=True,
+    )
+
+    status = daemon.tick()
+    assert len(dispatched) == 0
+    assert status["repositories"][dummy_repo.name]["enabled"] is False
+
+
+def test_daemon_get_status_helper(dummy_repo: Path, tmp_path: Path) -> None:
+    """Weryfikuje funkcję pomocniczą get_daemon_status."""
+    control_file = tmp_path / "daemon_control.json"
+    save_daemon_control({"mode": "manual", "global_pause": False}, control_file)
+
+    status = get_daemon_status([dummy_repo], control_file=control_file)
+    assert status["status"] == "ok"
+    assert status["mode"] == "manual"
+    assert dummy_repo.name in status["repositories"]
+
+
+def test_daemon_thread_lifecycle(dummy_repo: Path, tmp_path: Path) -> None:
+    """Weryfikuje poprawny start, działanie pętli i zatrzymanie wątku TaskDaemon."""
+    control_file = tmp_path / "daemon_control.json"
+    save_daemon_control({"mode": "manual", "poll_interval_sec": 1}, control_file)
+
+    daemon = TaskDaemon(
+        target_repos=[dummy_repo],
+        control_file=control_file,
+        dry_run=True,
+    )
+    daemon.start()
+    assert daemon.is_alive()
+
+    daemon.stop()
+    daemon.join(timeout=2.0)
+    assert not daemon.is_alive()

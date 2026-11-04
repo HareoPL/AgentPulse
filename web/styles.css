@@ -1593,3 +1593,177 @@ body {
   color: var(--text-muted);
   border: 1px solid var(--border-color);
 }
+
+/* Daemon Status Badge (AGP-016) */
+.daemon-badge {
+  cursor: pointer;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.25rem 0.65rem;
+  border-radius: var(--radius-sm);
+  transition: all 0.2s ease;
+  user-select: none;
+  letter-spacing: 0.02em;
+}
+.daemon-badge:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.15);
+}
+.daemon-badge-auto {
+  background-color: rgba(16, 185, 129, 0.2);
+  border: 1px solid #10b981;
+  color: #6ee7b7;
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.25);
+}
+.daemon-badge-manual {
+  background-color: rgba(245, 158, 11, 0.15);
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  color: #fcd34d;
+}
+.daemon-badge-paused {
+  background-color: rgba(239, 68, 68, 0.2);
+  border: 1px solid #ef4444;
+  color: #fca5a5;
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.3);
+}
+
+/* Settings Modal Tabs (AGP-016) */
+.settings-tabs-header {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 1.25rem;
+  border-bottom: 1px solid var(--border-color);
+  padding-bottom: 0.75rem;
+}
+.settings-tab-btn {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  color: var(--text-muted);
+  padding: 0.45rem 1rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.settings-tab-btn:hover {
+  background-color: var(--bg-card-hover);
+  color: var(--text-main);
+  border-color: var(--accent-blue);
+}
+.settings-tab-btn.active {
+  background-color: rgba(59, 130, 246, 0.2);
+  border-color: var(--accent-blue);
+  color: #93c5fa;
+  box-shadow: 0 0 8px rgba(59, 130, 246, 0.3);
+}
+.settings-tab-pane {
+  animation: fadeIn 0.2s ease-in-out;
+}
+
+/* Radio options */
+.radio-group-vertical {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.radio-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  background-color: rgba(17, 24, 39, 0.4);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.radio-option:hover {
+  border-color: rgba(59, 130, 246, 0.5);
+  background-color: rgba(30, 41, 59, 0.4);
+}
+.radio-option input[type="radio"] {
+  margin-top: 0.2rem;
+  cursor: pointer;
+  accent-color: var(--accent-blue);
+}
+.radio-content strong {
+  display: block;
+  margin-bottom: 0.25rem;
+  font-size: 0.9rem;
+  color: var(--text-main);
+}
+.radio-content span {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+/* Slider with number */
+.slider-with-number {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+.range-slider {
+  flex: 1;
+  accent-color: var(--accent-blue);
+  cursor: pointer;
+}
+.number-input {
+  width: 85px !important;
+  text-align: center;
+}
+.settings-hint {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  margin-bottom: 0.75rem;
+}
+
+/* Repo concurrency limits in Daemon tab */
+.daemon-repos-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.daemon-repo-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem 1rem;
+  background-color: rgba(26, 36, 51, 0.5);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.daemon-repo-name {
+  font-weight: 600;
+  color: var(--text-main);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.daemon-repo-controls {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+.daemon-repo-select {
+  padding: 0.25rem 0.5rem;
+  font-size: 0.8rem;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+  border-radius: var(--radius-sm);
+}
+.daemon-repo-limit {
+  width: 65px;
+  padding: 0.25rem 0.5rem;
+  text-align: center;
+  font-size: 0.8rem;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+  border-radius: var(--radius-sm);
+}

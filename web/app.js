@@ -25,6 +25,54 @@ let globalConfig = {
 };
 let availableModelsList = [];
 
+let daemonState = {
+  mode: 'manual',
+  global_pause: false,
+  poll_interval_sec: 5,
+  active_agents_count: 0,
+  max_concurrent_agents: 1,
+  repositories: {},
+};
+
+async function fetchDaemonStatus() {
+  try {
+    const res = await fetch('/api/daemon/status');
+    if (res.ok) {
+      const data = await res.json();
+      if (data.status === 'ok') {
+        daemonState = { ...daemonState, ...data };
+        updateDaemonBadge(daemonState);
+        return daemonState;
+      }
+    }
+  } catch (e) {
+    console.warn('Nie udało się pobrać statusu demona:', e);
+  }
+  return null;
+}
+
+function updateDaemonBadge(state) {
+  const badge = document.getElementById('daemon-status-badge');
+  if (!badge) return;
+  const s = state || daemonState;
+
+  if (s.global_pause) {
+    badge.className = 'badge daemon-badge daemon-badge-paused';
+    badge.textContent = '⏸️ DEMON: PAUSED';
+    badge.title = 'Demon wstrzymany (global_pause: true). Kliknij, aby skonfigurować.';
+  } else if (s.mode === 'auto') {
+    const active = s.active_agents_count || 0;
+    const maxA = s.max_concurrent_agents || 1;
+    badge.className = 'badge daemon-badge daemon-badge-auto';
+    badge.textContent = `🟢 DEMON: AUTO (${active}/${maxA})`;
+    badge.title = `Demon aktywny w trybie AUTO (agenci: ${active}/${maxA}). Kliknij, aby skonfigurować.`;
+  } else {
+    badge.className = 'badge daemon-badge daemon-badge-manual';
+    badge.textContent = '⏸️ DEMON: MANUAL';
+    badge.title = 'Demon w trybie ręcznym (MANUAL). Kliknij, aby skonfigurować.';
+  }
+}
+
 async function fetchPulse() {
   const statusBadge = document.getElementById('system-status');
   const refreshBtn = document.getElementById('refresh-btn');
@@ -43,6 +91,7 @@ async function fetchPulse() {
 
     const data = await response.json();
     renderDashboard(data);
+    fetchDaemonStatus();
   } catch (err) {
     console.error('Błąd pobierania pulsu:', err);
     if (statusBadge) {
@@ -790,7 +839,7 @@ async function loadGlobalConfig() {
   await fetchAvailableModels(globalConfig.default_ai_tool, false);
 }
 
-function openSettingsModal() {
+function openSettingsModal(initialTab = 'daemon') {
   const modal = document.getElementById('settings-modal');
   if (!modal) return;
 
@@ -803,14 +852,199 @@ function openSettingsModal() {
   setVal('global-scan-interval', globalConfig.scan_interval_seconds || 60);
 
   populateModelDropdowns();
+  populateDaemonSettingsForm();
+  switchSettingsTab(initialTab);
 
   const feedback = document.getElementById('settings-feedback');
   if (feedback) {
     feedback.className = 'feedback-msg hidden';
     feedback.textContent = '';
   }
+  const daemonFeedback = document.getElementById('daemon-settings-feedback');
+  if (daemonFeedback) {
+    daemonFeedback.className = 'feedback-msg hidden';
+    daemonFeedback.textContent = '';
+  }
 
   modal.classList.remove('hidden');
+}
+
+function switchSettingsTab(tabName) {
+  const daemonTabBtn = document.getElementById('tab-btn-daemon');
+  const generalTabBtn = document.getElementById('tab-btn-general');
+  const daemonPane = document.getElementById('settings-tab-pane-daemon');
+  const generalPane = document.getElementById('settings-tab-pane-general');
+
+  if (tabName === 'daemon') {
+    if (daemonTabBtn) daemonTabBtn.classList.add('active');
+    if (generalTabBtn) generalTabBtn.classList.remove('active');
+    if (daemonPane) daemonPane.classList.remove('hidden');
+    if (generalPane) generalPane.classList.add('hidden');
+  } else {
+    if (generalTabBtn) generalTabBtn.classList.add('active');
+    if (daemonTabBtn) daemonTabBtn.classList.remove('active');
+    if (generalPane) generalPane.classList.remove('hidden');
+    if (daemonPane) daemonPane.classList.add('hidden');
+  }
+}
+
+function syncDaemonIntervalFromSlider(val) {
+  const numInput = document.getElementById('daemon-poll-interval');
+  if (numInput) numInput.value = val;
+}
+
+function syncDaemonIntervalFromNumber(val) {
+  const slider = document.getElementById('daemon-poll-interval-slider');
+  if (slider) slider.value = val;
+}
+
+function onDaemonModeChanged() {}
+function onDaemonGlobalPauseChanged() {}
+
+function populateDaemonSettingsForm() {
+  const modeVal = daemonState.mode || 'manual';
+  const manualRadio = document.getElementById('daemon-mode-manual');
+  const autoRadio = document.getElementById('daemon-mode-auto');
+  if (modeVal === 'auto') {
+    if (autoRadio) autoRadio.checked = true;
+  } else {
+    if (manualRadio) manualRadio.checked = true;
+  }
+
+  setChecked('daemon-global-pause', Boolean(daemonState.global_pause));
+  const interval = daemonState.poll_interval_sec || 5;
+  setVal('daemon-poll-interval', interval);
+  setVal('daemon-poll-interval-slider', Math.min(interval, 60));
+
+  renderDaemonReposConfigList();
+}
+
+function renderDaemonReposConfigList() {
+  const container = document.getElementById('daemon-repos-config-list');
+  if (!container) return;
+
+  const repos = loadedRepositories || [];
+  if (repos.length === 0) {
+    container.innerHTML = '<div class="empty-state">Brak zarejestrowanych repozytoriów</div>';
+    return;
+  }
+
+  const configuredRepos = daemonState.repositories || {};
+  let html = '';
+
+  repos.forEach((r) => {
+    const repoName = r.name;
+    const repoCfg = configuredRepos[repoName] || configuredRepos['default'] || {
+      enabled: true,
+      execution_mode: 'sequential',
+      max_concurrent_agents: 1,
+    };
+
+    const isEnabled = repoCfg.enabled !== false;
+    const execMode = repoCfg.execution_mode || 'sequential';
+    const maxAgents = repoCfg.max_concurrent_agents || 1;
+
+    html += `
+      <div class="daemon-repo-row" data-repo="${escapeHtml(repoName)}">
+        <div class="daemon-repo-name">
+          <label class="checkbox-label" style="margin: 0;">
+            <input type="checkbox" class="daemon-repo-enabled" ${isEnabled ? 'checked' : ''}>
+            <span><strong>${escapeHtml(repoName)}</strong></span>
+          </label>
+        </div>
+        <div class="daemon-repo-controls">
+          <label style="font-size: 0.8rem; display: flex; align-items: center; gap: 0.35rem;">
+            Tryb:
+            <select class="daemon-repo-select daemon-repo-mode">
+              <option value="sequential" ${execMode === 'sequential' ? 'selected' : ''}>sequential (sekwencyjny)</option>
+              <option value="worktree" ${execMode === 'worktree' ? 'selected' : ''}>worktree (równoległy)</option>
+            </select>
+          </label>
+          <label style="font-size: 0.8rem; display: flex; align-items: center; gap: 0.35rem;">
+            Max agentów:
+            <input type="number" class="daemon-repo-limit" min="1" max="10" value="${maxAgents}">
+          </label>
+        </div>
+      </div>
+    `;
+  });
+
+  container.innerHTML = html;
+}
+
+async function saveDaemonSettings(event) {
+  event.preventDefault();
+  const feedback = document.getElementById('daemon-settings-feedback');
+  const saveBtn = document.getElementById('btn-save-daemon-settings');
+
+  const modeAuto = document.getElementById('daemon-mode-auto')?.checked;
+  const mode = modeAuto ? 'auto' : 'manual';
+  const globalPause = isChecked('daemon-global-pause');
+  const pollInterval = parseInt(getVal('daemon-poll-interval'), 10) || 5;
+
+  const repoRows = document.querySelectorAll('.daemon-repo-row');
+  const reposConfig = {};
+  repoRows.forEach((row) => {
+    const repoName = row.getAttribute('data-repo');
+    if (!repoName) return;
+    const enabled = row.querySelector('.daemon-repo-enabled')?.checked ?? true;
+    const execMode = row.querySelector('.daemon-repo-mode')?.value || 'sequential';
+    const limit = parseInt(row.querySelector('.daemon-repo-limit')?.value, 10) || 1;
+
+    reposConfig[repoName] = {
+      enabled: enabled,
+      execution_mode: execMode,
+      max_concurrent_agents: limit,
+    };
+  });
+
+  const payload = {
+    mode: mode,
+    global_pause: globalPause,
+    poll_interval_sec: pollInterval,
+    repositories: reposConfig,
+  };
+
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Zapisywanie...';
+  }
+
+  try {
+    const res = await fetch('/api/daemon/control', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: jsonStringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok || data.status !== 'ok') {
+      throw new Error(data.message || `HTTP ${res.status}`);
+    }
+
+    if (feedback) {
+      feedback.className = 'feedback-msg alert-success';
+      feedback.textContent = '✅ Konfiguracja demona została pomyślnie zaktualizowana!';
+      feedback.classList.remove('hidden');
+    }
+
+    await fetchDaemonStatus();
+
+    setTimeout(() => {
+      closeSettingsModal();
+    }, 1200);
+  } catch (err) {
+    console.error('Błąd zapisu konfiguracji demona:', err);
+    if (feedback) {
+      feedback.className = 'feedback-msg error';
+      feedback.textContent = `Błąd zapisu: ${err.message}`;
+      feedback.classList.remove('hidden');
+    }
+  } finally {
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = '💾 Zapisz konfigurację demona';
+    }
+  }
 }
 
 function closeSettingsModal() {
@@ -1537,6 +1771,7 @@ function escapeHtml(str) {
 document.addEventListener('DOMContentLoaded', () => {
   fetchPulse();
   loadGlobalConfig();
+  fetchDaemonStatus();
 
   const plannerDesc = document.getElementById('planner-feature-desc');
   if (plannerDesc) {

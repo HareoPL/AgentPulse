@@ -1,0 +1,323 @@
+"""Automatyczny Demon Nadzorujący (DAG Auto-Dispatcher) dla Orkiestry Agentów AgentPulse.
+
+Zgodny ze Standardem Architektury Second Brain (Python_Architecture_Standards.md):
+- Wzorzec Service / Background Worker z odwróceniem zależności (DIP)
+- Pomiary i stan zadań odczytywane za pośrednictwem src/scanner.py
+- Atomowy zapis i odczyt konfiguracji daemon_control.json z hot-reloadem (src/io_utils.py)
+- Tryb sekwencyjny (max_concurrent_agents: 1) z weryfikacją czystości drzewa (is_repo_clean)
+- Tryb równoległy worktree (max_concurrent_agents > 1) z izolacją ścieżek
+- Brak print(), logowanie wyłącznie przez moduł logging
+"""
+from __future__ import annotations
+
+import logging
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+from src.git_ops import create_worktree_for_task, is_repo_clean
+from src.io_utils import atomic_read_json, atomic_write_json
+from src.launcher import launch_agent_cli
+from src.scanner import paths_overlap, scan_tasks
+
+logger = logging.getLogger("agentpulse.daemon")
+
+DEFAULT_DAEMON_CONFIG: dict[str, Any] = {
+    "mode": "manual",
+    "global_pause": False,
+    "poll_interval_sec": 5,
+    "repositories": {},
+}
+
+DEFAULT_REPO_CONFIG: dict[str, Any] = {
+    "enabled": True,
+    "execution_mode": "sequential",
+    "max_concurrent_agents": 1,
+}
+
+
+def load_daemon_control(control_path: Path | str | None = None) -> dict[str, Any]:
+    """Wczytuje parametry sterujące demona z pliku daemon_control.json."""
+    target = Path(control_path).resolve() if control_path else (Path.cwd() / "daemon_control.json")
+    example = target.with_name("daemon_control.example.json")
+
+    data = atomic_read_json(target, default=None)
+    if data is None and example.is_file():
+        data = atomic_read_json(example, default=None)
+
+    merged = dict(DEFAULT_DAEMON_CONFIG)
+    if isinstance(data, dict):
+        merged.update(data)
+        # Normalizacja słownika repozytoriów
+        repos = merged.get("repositories", {})
+        if isinstance(repos, list):
+            repo_map: dict[str, Any] = {}
+            for item in repos:
+                if isinstance(item, dict) and "name" in item:
+                    repo_map[item["name"]] = item
+            merged["repositories"] = repo_map
+    return merged
+
+
+def save_daemon_control(
+    config_data: dict[str, Any],
+    control_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Atomowo zapisuje i aktualizuje konfigurację w pliku daemon_control.json."""
+    target = Path(control_path).resolve() if control_path else (Path.cwd() / "daemon_control.json")
+    existing = load_daemon_control(target)
+
+    for k, v in config_data.items():
+        if k == "repositories" and isinstance(v, dict):
+            existing_repos = dict(existing.get("repositories", {}))
+            existing_repos.update(v)
+            existing["repositories"] = existing_repos
+        elif k == "repositories" and isinstance(v, list):
+            existing_repos = dict(existing.get("repositories", {}))
+            for item in v:
+                if isinstance(item, dict) and "name" in item:
+                    existing_repos[item["name"]] = item
+            existing["repositories"] = existing_repos
+        else:
+            existing[k] = v
+
+    atomic_write_json(target, existing)
+    return existing
+
+
+class TaskDaemon(threading.Thread):
+    """Autonomiczny demon dysponujący zadania z grafu DAG dla agentów wykonawczych."""
+
+    def __init__(
+        self,
+        target_repos: list[Path] | None = None,
+        control_file: Path | str | None = None,
+        config_file: Path | str | None = None,
+        launcher_func: Callable[..., dict[str, Any]] | None = None,
+        git_clean_checker: Callable[[Path], bool] | None = None,
+        dry_run: bool = False,
+    ) -> None:
+        super().__init__(daemon=True, name="TaskDaemon")
+        self.target_repos = [Path(r).resolve() for r in target_repos] if target_repos else [Path.cwd().resolve()]
+        self.control_file = Path(control_file).resolve() if control_file else (Path.cwd() / "daemon_control.json")
+        self.config_file = Path(config_file).resolve() if config_file else (Path.cwd() / "agentpulse.json")
+        self.launcher_func = launcher_func or launch_agent_cli
+        self.git_clean_checker = git_clean_checker or is_repo_clean
+        self.dry_run = dry_run
+        self.stop_event = threading.Event()
+        self.lock = threading.Lock()
+        self.last_tick: str | None = None
+        self.dispatched_history: list[dict[str, Any]] = []
+        self.last_status: dict[str, Any] = {}
+
+    def stop(self) -> None:
+        """Sygnalizuje zatrzymanie pętli demona."""
+        self.stop_event.set()
+
+    def reload_config(self) -> dict[str, Any]:
+        """Przeładowuje parametry pliku kontrolnego."""
+        return load_daemon_control(self.control_file)
+
+    def _get_repo_config(self, control_config: dict[str, Any], repo_name: str) -> dict[str, Any]:
+        """Zwraca efektywną konfigurację dla danego repozytorium."""
+        repos = control_config.get("repositories", {})
+        if isinstance(repos, dict):
+            if repo_name in repos:
+                cfg = dict(DEFAULT_REPO_CONFIG)
+                cfg.update(repos[repo_name])
+                return cfg
+            if "default" in repos:
+                cfg = dict(DEFAULT_REPO_CONFIG)
+                cfg.update(repos["default"])
+                return cfg
+        return dict(DEFAULT_REPO_CONFIG)
+
+    def _get_ai_config(self) -> dict[str, Any]:
+        """Wczytuje domyślne parametry agenta i narzędzi z agentpulse.json."""
+        if self.config_file and self.config_file.is_file():
+            data = atomic_read_json(self.config_file, default={})
+            if isinstance(data, dict):
+                return data
+        return {}
+
+    def _dispatch_task(
+        self,
+        repo_path: Path,
+        task: dict[str, Any],
+        use_worktree: bool = True,
+    ) -> dict[str, Any]:
+        """Wyprowadza drzewo robocze i uruchamia agenta CLI dla wybranego zadania."""
+        ticket = task["ticket"]
+        role = task.get("role", "")
+        title = task.get("title", ticket)
+        logger.info(
+            "Demon [%s]: Uruchamianie agenta dla zadania %s (rola: %s, worktree: %s)...",
+            repo_path.name,
+            ticket,
+            role,
+            use_worktree,
+        )
+
+        if use_worktree:
+            try:
+                create_worktree_for_task(repo_path, ticket, title, dry_run=self.dry_run)
+            except Exception as e:
+                logger.warning("Demon: Błąd create_worktree_for_task dla %s: %s", ticket, e)
+
+        ai_cfg = self._get_ai_config()
+        launch_res = self.launcher_func(
+            repo_path=repo_path,
+            ticket=ticket,
+            role=role,
+            ai_tool=ai_cfg.get("default_ai_tool", "agy"),
+            model=ai_cfg.get("default_model", ""),
+            mode=ai_cfg.get("agent_mode", "accept-edits"),
+            effort=ai_cfg.get("effort", "high"),
+            interactive=ai_cfg.get("interactive", True),
+            sandbox=ai_cfg.get("sandbox", False),
+            skip_permissions=ai_cfg.get("skip_permissions", False),
+            dry_run=self.dry_run,
+            use_worktree=use_worktree,
+        )
+
+        entry = {
+            "ticket": ticket,
+            "repo": repo_path.name,
+            "use_worktree": use_worktree,
+            "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "launch_result": launch_res,
+        }
+        with self.lock:
+            self.dispatched_history.append(entry)
+        return entry
+
+    def tick(self) -> dict[str, Any]:
+        """Wykonuje jeden deterministyczny cykl sprawdzania stanu zadań i dysponowania agentów."""
+        cfg = self.reload_config()
+        mode = cfg.get("mode", "manual")
+        global_pause = bool(cfg.get("global_pause", False))
+        poll_interval = int(cfg.get("poll_interval_sec", 5))
+
+        now_str = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.last_tick = now_str
+
+        repo_statuses: dict[str, Any] = {}
+        dispatched_in_tick: list[dict[str, Any]] = []
+        total_active_agents = 0
+        total_max_concurrent = 0
+
+        for repo_path in self.target_repos:
+            repo_name = repo_path.name
+            repo_cfg = self._get_repo_config(cfg, repo_name)
+            is_enabled = bool(repo_cfg.get("enabled", True))
+            exec_mode = repo_cfg.get("execution_mode", "sequential")
+            max_concurrent = max(1, int(repo_cfg.get("max_concurrent_agents", 1)))
+
+            total_max_concurrent += max_concurrent
+
+            tasks = scan_tasks(repo_path)
+            active_tasks = [t for t in tasks if t.get("status") in ("IN_PROGRESS", "READY_FOR_REVIEW")]
+            num_active = len(active_tasks)
+            total_active_agents += num_active
+            clean = self.git_clean_checker(repo_path)
+
+            repo_statuses[repo_name] = {
+                "enabled": is_enabled,
+                "execution_mode": exec_mode,
+                "max_concurrent_agents": max_concurrent,
+                "active_tasks_count": num_active,
+                "active_tasks": [t["ticket"] for t in active_tasks],
+                "is_clean": clean,
+            }
+
+            if global_pause or mode != "auto" or not is_enabled:
+                continue
+
+            # TRYB SEKWENCYJNY (max_concurrent_agents: 1 lub sequential)
+            if exec_mode == "sequential" or max_concurrent <= 1:
+                if not clean:
+                    logger.debug("Demon [%s]: repozytorium nie jest czyste, wstrzymano sekwencyjny start.", repo_name)
+                    continue
+                if num_active > 0:
+                    logger.debug("Demon [%s]: %d zadań w toku, oczekiwanie na odbiór.", repo_name, num_active)
+                    continue
+
+                for t in tasks:
+                    if t.get("status") == "FENCED" and not t.get("is_blocked") and not t.get("has_dependency_cycle"):
+                        disp = self._dispatch_task(repo_path, t, use_worktree=(exec_mode == "worktree"))
+                        dispatched_in_tick.append(disp)
+                        break
+
+            # TRYB RÓWNOLEGŁY WORKTREE (max_concurrent_agents > 1)
+            else:
+                slots = max_concurrent - num_active
+                if slots <= 0:
+                    continue
+
+                busy_paths: list[list[str]] = [t.get("allowed_paths", []) for t in active_tasks]
+
+                for t in tasks:
+                    if slots <= 0:
+                        break
+                    if t.get("status") != "FENCED" or t.get("is_blocked") or t.get("has_dependency_cycle"):
+                        continue
+                    if t.get("path_conflicts_with"):
+                        continue
+
+                    cand_paths = t.get("allowed_paths", [])
+                    has_overlap = any(paths_overlap(cand_paths, bp) for bp in busy_paths)
+                    if has_overlap:
+                        continue
+
+                    disp = self._dispatch_task(repo_path, t, use_worktree=True)
+                    dispatched_in_tick.append(disp)
+                    busy_paths.append(cand_paths)
+                    slots -= 1
+
+        is_running = self.is_alive() if hasattr(self, "is_alive") else True
+        status_payload = {
+            "status": "ok",
+            "mode": mode,
+            "global_pause": global_pause,
+            "poll_interval_sec": poll_interval,
+            "running": is_running,
+            "active_agents_count": total_active_agents,
+            "max_concurrent_agents": total_max_concurrent,
+            "repositories": repo_statuses,
+            "last_tick": now_str,
+            "dispatched_tasks": list(self.dispatched_history[-20:]),
+        }
+        with self.lock:
+            self.last_status = status_payload
+        return status_payload
+
+    def get_status(self) -> dict[str, Any]:
+        """Zwraca aktualny stan demona bez wymuszania natychmiastowego dysponowania."""
+        with self.lock:
+            if self.last_status:
+                return dict(self.last_status)
+        return self.tick()
+
+    def run(self) -> None:
+        """Główna pętla wątku demona nadzorującego."""
+        logger.info("Uruchomiono pętlę TaskDaemon (kontrola: %s)", self.control_file)
+        while not self.stop_event.is_set():
+            try:
+                self.tick()
+            except Exception as e:
+                logger.error("Błąd w pętli TaskDaemon: %s", e, exc_info=True)
+
+            cfg = load_daemon_control(self.control_file)
+            interval = max(1, int(cfg.get("poll_interval_sec", 5)))
+            self.stop_event.wait(interval)
+        logger.info("Pętla TaskDaemon zakończyła działanie.")
+
+
+def get_daemon_status(
+    target_repos: list[Path] | None = None,
+    control_file: Path | str | None = None,
+) -> dict[str, Any]:
+    """Helper tworzący tymczasową inspekcję stanu demona bez uruchamiania trwałego wątku."""
+    daemon = TaskDaemon(target_repos=target_repos, control_file=control_file)
+    return daemon.get_status()

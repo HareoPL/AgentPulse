@@ -13,6 +13,7 @@
         <span class="logo-pulse">⚡</span>
         <h1>AgentPulse</h1>
         <span class="badge version-badge" id="app-version">v0.1.0</span>
+        <span class="badge daemon-badge" id="daemon-status-badge" onclick="openSettingsModal('daemon')" title="Status Demona Nadzorującego DAG (kliknij, aby otworzyć panel)" data-tooltip="Stan Demona DAG (Auto/Manual/Paused) oraz liczba aktywnych agentów">⏸️ DEMON: MANUAL</span>
         <button id="btn-header-planner" class="btn btn-planner-header" onclick="launchPlannerFromHeader()" title="Skrzynka Pomysłów Second Brain (Quick Capture)" data-tooltip="Szybkie rejestrowanie nowych pomysłów i szkiców w Second Brain">💡 Nowy Pomysł</button>
         <button id="btn-header-settings" class="btn btn-settings-header" onclick="openSettingsModal()" title="Ustawienia Globalne" data-tooltip="Globalny konfigurator parametrów agentów, modeli i interwałów skanowania">⚙️ Ustawienia</button>
       </div>
@@ -372,10 +373,88 @@
           <button class="btn-close" onclick="closeSettingsModal()" title="Zamknij">&times;</button>
         </div>
         <div class="modal-body">
-          <form id="settings-form" onsubmit="saveGlobalSettings(event)">
-            
-            <div class="settings-section">
-              <div class="section-subtitle">Domyślne Narzędzie i Modele AI</div>
+          <div class="settings-tabs-header">
+            <button type="button" class="settings-tab-btn active" id="tab-btn-daemon" onclick="switchSettingsTab('daemon')">⚡ Demon</button>
+            <button type="button" class="settings-tab-btn" id="tab-btn-general" onclick="switchSettingsTab('general')">⚙️ Agenci i Narzędzia</button>
+          </div>
+
+          <!-- Zakładka 1: Demon (AGP-016) -->
+          <div id="settings-tab-pane-daemon" class="settings-tab-pane">
+            <form id="daemon-settings-form" onsubmit="saveDaemonSettings(event)">
+              <div class="settings-section">
+                <div class="section-subtitle">Tryb Dyspozytora Zadań DAG</div>
+                
+                <div class="form-group">
+                  <label>
+                    Tryb pracy demona
+                    <span class="tooltip-icon" data-tooltip="Ręczny: demon jest wstrzymany, użytkownik klika Realizuj zadanie w GUI. Automatyczny: demon samodzielnie uruchamia wolne zadania FENCED z grafu DAG, respektując brak kolizji i zależności.">ℹ️</span>
+                  </label>
+                  <div class="radio-group-vertical">
+                    <label class="radio-option">
+                      <input type="radio" name="daemon_mode" id="daemon-mode-manual" value="manual" checked onchange="onDaemonModeChanged()">
+                      <div class="radio-content">
+                        <strong>⏸️ Ręczny (Manual — sam decyduję)</strong>
+                        <span>Demon nie uruchamia żadnych zadań bez zgody człowieka. Pełna kontrola nad startem agentów.</span>
+                      </div>
+                    </label>
+                    <label class="radio-option">
+                      <input type="radio" name="daemon_mode" id="daemon-mode-auto" value="auto" onchange="onDaemonModeChanged()">
+                      <div class="radio-content">
+                        <strong>🟢 Automatyczny (Auto — demon dysponuje DAG)</strong>
+                        <span>Demon w pętli monitoruje zależności DAG, czystość drzewa i automatycznie dysponuje wolne zadania.</span>
+                      </div>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="checkbox-group" style="margin-top: 1rem;">
+                  <label class="checkbox-label" data-tooltip="Szybki wyłącznik bezpieczeństwa natychmiast wstrzymujący dispatchera niezależnie od wybranego trybu">
+                    <input type="checkbox" id="daemon-global-pause" onchange="onDaemonGlobalPauseChanged()">
+                    <span><strong>Szybka pauza dyspozytora (<code>global_pause</code>)</strong></span>
+                    <span class="tooltip-icon">ℹ️</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="settings-section">
+                <div class="section-subtitle">Częstotliwość Próbkowania</div>
+                
+                <div class="form-group">
+                  <label for="daemon-poll-interval">
+                    Interwał próbkowania stanu zadań (sekundy)
+                    <span class="tooltip-icon" data-tooltip="Czas pomiędzy kolejnymi cyklami ewaluacji grafu DAG i sprawdzania gotowości zadań do uruchomienia (domyślnie 5 s)">ℹ️</span>
+                  </label>
+                  <div class="slider-with-number">
+                    <input type="range" id="daemon-poll-interval-slider" min="1" max="60" value="5" class="range-slider" oninput="syncDaemonIntervalFromSlider(this.value)">
+                    <input type="number" id="daemon-poll-interval" class="form-control form-control-sm number-input" min="1" max="300" value="5" oninput="syncDaemonIntervalFromNumber(this.value)" data-tooltip="Wartość w sekundach (1-300 s, domyślnie 5s)">
+                  </div>
+                </div>
+              </div>
+
+              <div class="settings-section">
+                <div class="section-subtitle">Limity Współbieżności i Tryb per Repozytorium</div>
+                <p class="settings-hint">Skonfiguruj limity równoległych agentów oraz tryb pracy (sekwencyjny na głównym repozytorium lub równoległy w odizolowanych <code>git worktree</code>):</p>
+                
+                <div id="daemon-repos-config-list" class="daemon-repos-list">
+                  <!-- Generowane dynamicznie w app.js -->
+                </div>
+              </div>
+
+              <div id="daemon-settings-feedback" class="feedback-msg hidden"></div>
+
+              <div class="form-actions">
+                <button type="button" class="btn btn-secondary" onclick="closeSettingsModal()">Anuluj</button>
+                <button type="submit" id="btn-save-daemon-settings" class="btn btn-success">💾 Zapisz konfigurację demona</button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Zakładka 2: Agenci i Narzędzia -->
+          <div id="settings-tab-pane-general" class="settings-tab-pane hidden">
+            <form id="settings-form" onsubmit="saveGlobalSettings(event)">
+              
+              <div class="settings-section">
+                <div class="section-subtitle">Domyślne Narzędzie i Modele AI</div>
               
               <div class="form-group">
                 <label for="global-tool-select">
@@ -477,6 +556,7 @@
         </div>
       </div>
     </div>
+  </div>
   </main>
 
   <footer class="app-footer">

@@ -1,0 +1,12 @@
+{
+  "mode": "manual",
+  "global_pause": false,
+  "poll_interval_sec": 5,
+  "repositories": {
+    "AgentPulse": {
+      "enabled": true,
+      "execution_mode": "sequential",
+      "max_concurrent_agents": 1
+    }
+  }
+}

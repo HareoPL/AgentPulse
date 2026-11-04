@@ -31,11 +31,13 @@ __all__ = [
     "RebaseConflictError",
     "slugify",
     "is_tree_clean",
+    "is_repo_clean",
     "detect_base_branch",
     "find_task_branch",
     "configure_worktree_hooks",
     "cleanup_worktree",
     "prepare_worktree",
+    "create_worktree_for_task",
     "prepare_branch",
     "merge_to_main_if_needed",
     "commit_task_signoff",
@@ -125,6 +127,11 @@ def is_tree_clean(repo_path: Path | str) -> bool:
     """Sprawdza, czy repozytorium nie zawiera niezacommitowanych zmian."""
     res = subprocess.run(["git", "-C", str(repo_path), "status", "--porcelain"], capture_output=True, text=True, check=False)
     return res.returncode == 0 and not bool((res.stdout or "").strip())
+
+
+def is_repo_clean(repo_path: Path | str) -> bool:
+    """Sprawdza czystość repozytorium (AGP-016, semantyczny alias is_tree_clean)."""
+    return is_tree_clean(repo_path)
 
 
 def detect_base_branch(repo_path: Path | str) -> str:
@@ -223,6 +230,19 @@ def prepare_worktree(repo: Path, ticket: str, title: str, base_branch: str, dry_
         configure_worktree_hooks(worktree_path)
 
     return worktree_path, target_branch
+
+
+def create_worktree_for_task(
+    repo_path: Path | str,
+    ticket: str,
+    title: str = "",
+    base_branch: str = "",
+    dry_run: bool = False,
+) -> tuple[Path, str]:
+    """Tworzy lub konfiguruje odizolowane drzewo robocze git worktree dla wskazanego zadania (AGP-016)."""
+    repo = Path(repo_path).resolve()
+    base = base_branch or detect_base_branch(repo)
+    return prepare_worktree(repo, ticket, title or ticket, base, dry_run=dry_run)
 
 
 def prepare_branch(repo: Path, ticket: str, title: str, base_branch: str, dry_run: bool = False) -> str:

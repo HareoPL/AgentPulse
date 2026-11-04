@@ -306,6 +306,31 @@
         "message": { "type": "string" }
       },
       "additionalProperties": false
+    },
+    "daemon_status_response": {
+      "type": "object",
+      "required": ["status", "mode", "global_pause", "poll_interval_sec", "running"],
+      "properties": {
+        "status": { "type": "string" },
+        "mode": { "type": "string", "enum": ["manual", "auto"] },
+        "global_pause": { "type": "boolean" },
+        "poll_interval_sec": { "type": "integer" },
+        "running": { "type": "boolean" },
+        "active_agents_count": { "type": "integer" },
+        "max_concurrent_agents": { "type": "integer" },
+        "repositories": { "type": "object" },
+        "last_tick": { "type": ["string", "null"] },
+        "dispatched_tasks": { "type": "array" }
+      }
+    },
+    "daemon_control_request": {
+      "type": "object",
+      "properties": {
+        "mode": { "type": "string", "enum": ["manual", "auto"] },
+        "global_pause": { "type": "boolean" },
+        "poll_interval_sec": { "type": "integer" },
+        "repositories": { "type": "object" }
+      }
     }
   }
 }

@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "updated": "2026-11-04",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -487,6 +487,33 @@
       "path": "/api/models/available",
       "method": "GET",
       "description": "Dynamiczna inspekcja dostępnych modeli AI dla wybranego narzędzia CLI (agy models / claude)",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json"
+      }
+    },
+    {
+      "path": "/api/daemon/status",
+      "method": "GET",
+      "description": "Odczyt bieżącego stanu demona nadzorującego DAG (TaskDaemon), trybu pracy i limitów współbieżności",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json"
+      }
+    },
+    {
+      "path": "/api/daemon/control",
+      "method": "POST",
+      "description": "Aktualizacja parametrów sterujących demona nadzorującego w daemon_control.json (tryb manual/auto, global_pause, poll_interval_sec, limity repozytoriów)",
+      "request": {
+        "content_type": "application/json",
+        "optional_fields": [
+          "mode",
+          "global_pause",
+          "poll_interval_sec",
+          "repositories"
+        ]
+      },
       "response": {
         "status_code": 200,
         "content_type": "application/json"

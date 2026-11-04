@@ -348,3 +348,33 @@ def test_task_lifecycle_statuses_in_schema_and_contract(schema, contract):
         "Przykładowe zadania w contracts/pulse-api.json muszą zawierać zadanie w stanie READY_FOR_REVIEW"
     )
 
+
+def test_daemon_endpoints_contract_parity(contract, schema):
+    """Weryfikuje parzystość endpointów /api/daemon/status oraz /api/daemon/control w kontrakcie, schemacie, serwerze i UI (AGP-016)."""
+    endpoints = contract.get("additional_endpoints", [])
+    paths_and_methods = {(e["path"], e["method"]): e for e in endpoints}
+
+    daemon_status = ("/api/daemon/status", "GET")
+    daemon_control = ("/api/daemon/control", "POST")
+
+    assert daemon_status in paths_and_methods, "Brak definicji endpointu GET /api/daemon/status w kontrakcie"
+    assert daemon_control in paths_and_methods, "Brak definicji endpointu POST /api/daemon/control w kontrakcie"
+
+    post_control_fields = set(paths_and_methods[daemon_control].get("request", {}).get("optional_fields", []))
+    expected_fields = {"mode", "global_pause", "poll_interval_sec", "repositories"}
+    assert expected_fields.issubset(post_control_fields), f"Brak wymaganych pól w kontrakcie POST /api/daemon/control: {expected_fields - post_control_fields}"
+
+    # Weryfikacja definicji w $defs schematu
+    assert "daemon_status_response" in schema.get("$defs", {}), "Brak $defs/daemon_status_response w schemacie"
+    assert "daemon_control_request" in schema.get("$defs", {}), "Brak $defs/daemon_control_request w schemacie"
+
+    # Weryfikacja kodu producenta (src/server.py)
+    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    assert "/api/daemon/status" in server_source, "src/server.py nie obsługuje /api/daemon/status"
+    assert "/api/daemon/control" in server_source, "src/server.py nie obsługuje /api/daemon/control"
+
+    # Weryfikacja kodu konsumenta (web/app.js)
+    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    assert "/api/daemon/status" in app_source, "web/app.js nie odpytuje /api/daemon/status"
+    assert "/api/daemon/control" in app_source, "web/app.js nie odpytuje /api/daemon/control"
+    assert "daemon-status-badge" in app_source, "web/app.js nie aktualizuje wskaźnika daemon-status-badge"

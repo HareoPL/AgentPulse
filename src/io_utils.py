@@ -58,6 +58,19 @@ def atomic_write_json(
     atomic_write_text(path, content, encoding=encoding)
 
 
+def atomic_read_json(path: Path | str, default: Any = None) -> Any:
+    """Bezpiecznie odczytuje i parsuje plik JSON, zwracając default w przypadku braku pliku lub błędu."""
+    target = Path(path).resolve()
+    if not target.is_file():
+        return default
+    try:
+        content = target.read_text(encoding="utf-8")
+        return json.loads(content)
+    except Exception as e:
+        logger.warning("Błąd odczytu pliku JSON %s: %s", target, e)
+        return default
+
+
 def parse_changelog(text: str) -> tuple[str, list[dict[str, Any]]]:
     """Parsuje zawartość pliku CHANGELOG.md na preambułę oraz listę sekcji wersji i wpisów."""
     lines = text.splitlines()
