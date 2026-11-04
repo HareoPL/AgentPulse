@@ -25,6 +25,7 @@ work/
 
 # Konfiguracja lokalna instancji
 agentpulse.json
+daemon_control.json
 
 # Lokalna kopia zapasowa ostatniego promptu Planera (D-07)
 docs/plans/.last_planner_prompt.md
