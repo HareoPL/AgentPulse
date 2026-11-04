@@ -9,7 +9,7 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 ### Dodano
 - Konteneryzacja Docker Appliance (Linux) oraz Wbudowany Web Terminal w Przeglądarce (xterm.js + WebSocket PTY) dla Agenta Zarządcy (`AGP-027`):
   - Izolowany kontener Linuksowy Docker Appliance (`docker/appliance.Dockerfile`, `docker/docker-compose.yml`):
-    - Multi-stage Dockerfile bazujący na `python:3.12-slim-bookworm` z przypiętym statycznym digestem SHA256 (`@sha256:34386ef...`), wyposażony w Git, Make, Bash, narzędzia kompilacji oraz biblioteki pseudo-terminala (`pty`, `termios`, `fcntl`).
+    - Multi-stage Dockerfile bazujący na `python:3.12-slim-bookworm` z przypiętym statycznym digestem SHA256 (`@sha256:34386ef...`), wyposażony w Git, Make, Bash, Tmux (wraz z preinstalowaną konfiguracją `mouse on` w `/root/.tmux.conf`), narzędzia kompilacji oraz biblioteki pseudo-terminala (`pty`, `termios`, `fcntl`).
     - Konfiguracja `docker/docker-compose.yml` montująca przestrzeń roboczą `${WORKSPACE_ROOT:-C:/.Code/0_AI_Workspace}:/workspace` oraz `~/.gitconfig:/root/.gitconfig:ro` w trybie bezpiecznym bez montowania całego dysku gospodarza.
     - Zmienna środowiskowa `AGENTPULSE_WORKSPACE_ROOT=/workspace` sterująca ścieżkami bazowymi wewnątrz kontenera.
   - Backendowy Mostek WebSocket PTY w czystym Pythonie (`src/terminal_bridge.py`, `src/server.py`):

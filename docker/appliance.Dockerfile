@@ -25,12 +25,15 @@ RUN apt-get update \
         git \
         make \
         bash \
+        tmux \
         procps \
         coreutils \
         openssh-client \
         ca-certificates \
         curl \
     && rm -rf /var/lib/apt/lists/*
+
+RUN echo 'set -g mouse on\nset -g default-terminal "xterm-256color"\nset -g status-style "bg=colour235,fg=colour136"\n' > /root/.tmux.conf
 
 COPY --from=builder /install /usr/local
 
