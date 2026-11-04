@@ -48,6 +48,9 @@ COPY agentpulse.example.json /app/agentpulse.example.json
 COPY CLAUDE.md /app/CLAUDE.md
 COPY GEMINI.md /app/GEMINI.md
 
+RUN echo '#!/bin/sh\nexec python -m src.terminal_bridge --herder "$@"' > /usr/local/bin/herder \
+    && chmod +x /usr/local/bin/herder
+
 RUN mkdir -p /workspace
 
 WORKDIR /workspace

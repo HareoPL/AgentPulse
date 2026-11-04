@@ -31,6 +31,7 @@ from src.terminal_bridge import (
     get_workspace_root,
     is_pty_available,
     read_websocket_frame,
+    render_herder_dashboard,
     send_websocket_frame,
 )
 
@@ -248,3 +249,57 @@ def test_websocket_upgrade_handshake_integration(terminal_server: str):
         assert "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" in resp
     finally:
         s.close()
+
+
+def test_herder_default_shell_command():
+    """Weryfikuje, że domyślna powłoka terminala uruchamia Agenta Zarządcę z flagą --herder."""
+    shell_cmd = get_default_shell()
+    assert "--herder" in shell_cmd
+    assert "src.terminal_bridge" in shell_cmd
+
+
+def test_herder_dashboard_render_with_mocked_api():
+    """Weryfikuje renderowanie ANSI pulpitu Agenta Zarządcy (Herder TUI) z zadanym stanem API."""
+    mock_daemon = {
+        "status": "ok",
+        "mode": "auto",
+        "global_pause": False,
+        "poll_interval_sec": 5,
+        "active_agents_count": 1,
+    }
+    mock_pulse = {
+        "repositories": [{
+            "name": "AgentPulse",
+            "tasks": [
+                {
+                    "ticket": "AGP-027",
+                    "title": "Konteneryzacja Docker Appliance",
+                    "status": "READY_FOR_REVIEW",
+                    "role": "devops-docker-engineer",
+                },
+                {
+                    "ticket": "AGP-028",
+                    "title": "Kolejne zadanie",
+                    "status": "FENCED",
+                    "is_blocked": False,
+                },
+            ],
+        }],
+    }
+
+    def fake_api_call(endpoint: str, data: dict | None = None) -> dict:
+        if "/api/daemon/status" in endpoint:
+            return mock_daemon
+        if "/api/pulse" in endpoint:
+            return mock_pulse
+        return {}
+
+    with patch("src.terminal_bridge._herder_api_call", side_effect=fake_api_call):
+        output = render_herder_dashboard()
+        assert "AGENTPULSE HERDER — AGENT ZARZĄDCA" in output
+        assert "Tryb: \x1b[1;33mAUTO\x1b[0m" in output
+        assert "AGP-027" in output
+        assert "READY_FOR_REVIEW" in output
+        assert "AGP-028" in output
+        assert "[4/bash]" in output
+        assert "Bash" in output

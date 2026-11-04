@@ -17,8 +17,13 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
     - Obsługa endpointu WebSocket `/ws/terminal` z asynchronicznym dwukierunkowym transferem stdin/stdout pomiędzy deskryptorem PTY a klientem w przeglądarce.
     - Obsługa komunikatów sterujących JSON: zmiana geometrii okna terminala `{"type": "resize", "cols": N, "rows": M}` przez wywołanie `fcntl.ioctl(fd, termios.TIOCSWINSZ, ...)` oraz restart sesji `{"type": "restart"}`.
     - REST endpoint `GET /api/terminal/status` raportujący stan dostępności pseudo-terminala PTY, platformę oraz liczbę aktywnych sesji.
-    - Zarządca sesji `TerminalBridgeManager` z bezpiecznym sprzątaniem procesów potomnych i deskryptorów PTY po rozłączeniu gniazda oraz powitalnym banerem ANSI Agenta Zarządcy (Herder TUI).
+    - Zarządca sesji `TerminalBridgeManager` z bezpiecznym sprzątaniem procesów potomnych i deskryptorów PTY po rozłączeniu gniazda.
     - Zastosowanie wielowątkowego serwera `ThreadingHTTPServer` w `src/server.py` zapewniającego pełną responsywność REST API podczas otwartej sesji WebSocket terminala.
+    - Wbudowany interaktywny pulpit Agenta Zarządcy (Herder Supervisor TUI) w `src/terminal_bridge.py`:
+      - Domyślne uruchamianie interaktywnego pulpitu Zarządcy (`python -m src.terminal_bridge --herder`) przy otwarciu sesji terminala lub wywołaniu komendy `herder` w kontenerze.
+      - Wizualizacja w czasie rzeczywistym stanu demona DAG (tryb AUTO/MANUAL, pauza, interwał próbkowania), aktywnych workerów w worktrees (`IN_PROGRESS`), kolejki zadań do odbioru technicznego przez człowieka (`READY_FOR_REVIEW`) oraz odblokowanych zadań w DAG (`FENCED`).
+      - Interaktywne menu sterowania: odświeżanie `[1/r]`, dynamiczne przełączanie trybu demona `[2]` przez `POST /api/daemon/control`, pauzowanie/wznawianie `[3]`, natychmiastowe uruchomienie podpowłoki Bash `[4/bash]` z bezpiecznym powrotem do pulpitu Herdera po wpisaniu `exit`, oraz bezpośrednie wykonywanie dowolnych komend powłoki (np. `git status`, `ls`, `docker`).
+      - Wbudowany skrypt wykonywalny `/usr/local/bin/herder` w obrazie Docker Appliance (`docker/appliance.Dockerfile`).
   - Frontend Web Terminal w Przeglądarce (`web/terminal.html`, `web/vendor/xterm/`, `web/index.html`, `web/app.js`, `web/styles.css`):
     - Dedykowany pełnoekranowy widok Web Terminala pod adresem `/terminal` oraz przycisk w nagłówku dashboardu: *„💬 Terminal Zarządcy”*.
     - Statycznie osadzone lokalne biblioteki `xterm.js`, `xterm.css` oraz `xterm-addon-fit.js` w `web/vendor/xterm/` (zgodnie ze Standardem 1.8.5 zero zależności od zewnętrznych CDN i pełna praca offline).

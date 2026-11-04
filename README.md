@@ -180,11 +180,22 @@ docker compose -f docker/docker-compose.yml down
 
 ---
 
-## 💻 Wbudowany Web Terminal (xterm.js + PTY)
+## 💻 Wbudowany Web Terminal (xterm.js + PTY) & Herder TUI
 
 Pod adresem `http://localhost:8765/terminal` dostępny jest pełnoekranowy terminal zintegrowany z Agentem Zarządcą (Herder TUI):
 
-- **Zero konfiguracji powłoki:** Po otwarciu strony użytkownik natychmiast widzi powitalny baner Zarządcy i aktywną sesję Linuksa w katalogu `/workspace`.
+- **Interaktywny Pulpit Herdera (Supervisor TUI):** Po wejściu pod `/terminal` użytkownik natychmiast widzi pulpit Agenta Zarządcy z podglądem na żywo:
+  - Aktualny stan Demona DAG (`AUTO` / `MANUAL`, pauza, interwał próbkowania).
+  - Aktywni Workerzy pracujący w drzewach roboczych git worktree (`IN_PROGRESS`).
+  - Kolejka zadań oczekujących na odbiór techniczny człowieka (`READY_FOR_REVIEW`).
+  - Kolejne odblokowane zadania w grafie DAG (`FENCED`).
+- **Sterowanie i nawigacja w Herder TUI:**
+  - `[1]` / `Enter`: Odświeżenie stanu demona i zadań.
+  - `[2]`: Przełączenie trybu Demona DAG (`Auto` ↔ `Manual`) w locie przez REST API.
+  - `[3]`: Wstrzymanie / Wznowienie pracy Demona DAG (`global_pause`).
+  - `[4]` / `bash`: Natychmiastowe uruchomienie podpowłoki Bash (`/bin/bash`). Wpisanie `exit` w konsoli natychmiast przywraca pulpit Agenta Zarządcy!
+  - Bezpośrednie polecenia: Wpisanie dowolnej komendy w wierszu `Herder>` (np. `git status`, `ls -la`) wykonuje polecenie w `/workspace` i po naciśnięciu Enter powraca do Herdera.
+  - Polecenie w kontenerze: Wewnątrz kontenera dostępny jest również globalny skrót `herder` (`/usr/local/bin/herder`).
 - **Obsługa skrótów i schowka:** Wklejanie ze schowka przyciskiem **[📋 Wklej]** lub standardowym skrótem klawiaturowym.
 - **Dynamiczna geometria (Resize):** Zmiana rozmiaru okna przeglądarki wysyła komunikat WebSocket `{"type": "resize", "cols": N, "rows": M}`, który natychmiast przestawia rozmiar okna PTY w Linuksie przez `fcntl.ioctl(fd, termios.TIOCSWINSZ, ...)`.
 - **Wskaźnik statusu:** Dolny pasek informuje o stanie połączenia (🟢 Połączono / 🔴 Rozłączono / 🟡 Łączenie) oraz umożliwia natychmiastowy restart sesji przyciskiem **[🔄 Restart Sesji]**.
