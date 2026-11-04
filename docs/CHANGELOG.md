@@ -27,6 +27,7 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
     - Rozszerzenie schematu `contracts/pulse-api.schema.json` o definicję `$defs/terminal_status_response` oraz instancji `contracts/pulse-api.json` (wersja 1.3.0) o endpoint `GET /api/terminal/status`.
     - Test parzystości maszynowego kontraktu `test_terminal_status_contract_parity` w `tests/contract/test_pulse_contract.py`.
     - Zestaw testów jednostkowych i integracyjnych w `tests/test_terminal_pty.py` (mockowanie PTY w Linuksie, handshake RFC 6455, kodowanie/dekodowanie ramek, zachowanie kodów ANSI, zamykanie sesji).
+  - Główna dokumentacja projektu w `README.md` opisująca architekturę, zależności D-01, stany cyklu życia zadań, Demona DAG, konfigurację, REST/WS API oraz obsługę Docker Appliance i Web Terminala.
 
 ## AgentPulse Core 0.2.4 — 2026-11-04
 
