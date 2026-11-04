@@ -1,0 +1,21 @@
+# Konfiguracja Docker Compose dla AgentPulse Appliance (Linux)
+# Uruchomienie: docker compose -f docker/docker-compose.yml up -d
+# Walidacja: docker compose -f docker/docker-compose.yml config
+
+services:
+  agentpulse:
+    build:
+      context: ..
+      dockerfile: docker/appliance.Dockerfile
+    image: agentpulse-appliance:latest
+    container_name: agentpulse-appliance
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    environment:
+      - AGENTPULSE_WORKSPACE_ROOT=/workspace
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - ${WORKSPACE_ROOT:-C:/.Code/0_AI_Workspace}:/workspace
+      - ~/.gitconfig:/root/.gitconfig:ro
+    working_dir: /workspace

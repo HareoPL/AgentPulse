@@ -20,7 +20,7 @@ import sqlite3
 import sys
 import threading
 import time
-from http.server import HTTPServer, SimpleHTTPRequestHandler
+from http.server import HTTPServer, SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +72,7 @@ from src.task_manager import (
     save_idea,
     signoff_task,
 )
+from src.terminal_bridge import get_terminal_status, handle_websocket
 
 logger = logging.getLogger("agentpulse.server")
 
@@ -241,6 +242,8 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         if parsed_path in ("/api/pulse", "/api/pulse/"):
             self._handle_pulse()
             return
+        if self._handle_terminal("GET", parsed_path):
+            return
         if self._handle_daemon("GET", parsed_path):
             return
         if self._handle_config("GET", parsed_path):
@@ -352,6 +355,30 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 return True
             if method == "POST":
                 self._handle_daemon_control_post()
+                return True
+        return False
+
+    def _handle_terminal(self, method: str, parsed_path: str) -> bool:
+        """Dedykowany handler domenowy dla Web Terminala PTY (/terminal, /ws/terminal, /api/terminal/status)."""
+        if method == "GET":
+            if parsed_path in ("/terminal", "/terminal/"):
+                self.path = "/terminal.html"
+                super().do_GET()
+                return True
+            if parsed_path in ("/api/terminal/status", "/api/terminal/status/"):
+                self._send_json(200, get_terminal_status())
+                return True
+            if parsed_path in ("/ws/terminal", "/ws/terminal/"):
+                upgrade = self.headers.get("Upgrade", "").strip().lower()
+                if upgrade == "websocket":
+                    key = self.headers.get("Sec-WebSocket-Key", "").strip()
+                    if not key:
+                        self.send_error(400, "Brak nagłówka Sec-WebSocket-Key")
+                        return True
+                    self.close_connection = True
+                    handle_websocket(self.connection, key)
+                    return True
+                self.send_error(400, "Wymagany protokół WebSocket (nagłówek Upgrade: websocket)")
                 return True
         return False
 
@@ -910,7 +937,7 @@ def create_server(
             **kwargs,
         )
 
-    server = HTTPServer((host, port), handler_factory)
+    server = ThreadingHTTPServer((host, port), handler_factory)
     server.daemon = daemon
     return server
 

@@ -1767,3 +1767,114 @@ body {
   color: var(--text-main);
   border-radius: var(--radius-sm);
 }
+
+/* Web Terminal (AGP-027) */
+.btn-terminal-header {
+  background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
+  color: #fff;
+  border: 1px solid #38bdf8;
+  font-weight: 600;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  transition: all 0.2s ease;
+}
+.btn-terminal-header:hover {
+  background: linear-gradient(135deg, #0369a1 0%, #075985 100%);
+  border-color: #7dd3fc;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.4);
+}
+
+.terminal-body {
+  margin: 0;
+  padding: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background-color: #0d1117;
+}
+
+.terminal-page-header {
+  flex-shrink: 0;
+  padding: 0.6rem 1.2rem;
+  background-color: #161b22;
+  border-bottom: 1px solid #30363d;
+}
+
+.terminal-page-header .header-sub {
+  font-size: 0.95rem;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.terminal-main-container {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  background-color: #0d1117;
+  padding: 0.5rem 0.75rem 0 0.75rem;
+}
+
+.terminal-screen {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  outline: none;
+}
+
+.terminal-status-bar {
+  flex-shrink: 0;
+  height: 40px;
+  background-color: #161b22;
+  border-top: 1px solid #30363d;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 1rem;
+  font-size: 0.825rem;
+  color: #8b949e;
+  user-select: none;
+}
+
+.terminal-status-bar .status-left {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.terminal-status-bar .status-indicator {
+  font-size: 0.9rem;
+}
+
+.terminal-status-bar .term-geometry {
+  font-family: monospace;
+  background-color: #21262d;
+  color: #c9d1d9;
+  padding: 0.15rem 0.4rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
+}
+
+.terminal-status-bar .status-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.btn-terminal-action {
+  background-color: #21262d;
+  border: 1px solid #30363d;
+  color: #c9d1d9;
+  padding: 0.25rem 0.6rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-terminal-action:hover {
+  background-color: #30363d;
+  color: #f0f6fc;
+}

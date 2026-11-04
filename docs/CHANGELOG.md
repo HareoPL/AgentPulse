@@ -4,6 +4,30 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.2.5 — 2026-11-04
+
+### Dodano
+- Konteneryzacja Docker Appliance (Linux) oraz Wbudowany Web Terminal w Przeglądarce (xterm.js + WebSocket PTY) dla Agenta Zarządcy (`AGP-027`):
+  - Izolowany kontener Linuksowy Docker Appliance (`docker/appliance.Dockerfile`, `docker/docker-compose.yml`):
+    - Multi-stage Dockerfile bazujący na `python:3.12-slim-bookworm` z przypiętym statycznym digestem SHA256 (`@sha256:34386ef...`), wyposażony w Git, Make, Bash, narzędzia kompilacji oraz biblioteki pseudo-terminala (`pty`, `termios`, `fcntl`).
+    - Konfiguracja `docker/docker-compose.yml` montująca przestrzeń roboczą `${WORKSPACE_ROOT:-C:/.Code/0_AI_Workspace}:/workspace` oraz `~/.gitconfig:/root/.gitconfig:ro` w trybie bezpiecznym bez montowania całego dysku gospodarza.
+    - Zmienna środowiskowa `AGENTPULSE_WORKSPACE_ROOT=/workspace` sterująca ścieżkami bazowymi wewnątrz kontenera.
+  - Backendowy Mostek WebSocket PTY w czystym Pythonie (`src/terminal_bridge.py`, `src/server.py`):
+    - Natywna implementacja ramkowania protokołu WebSocket (RFC 6455) w Pythonie bez zewnętrznych zależności (D-01) z bezpiecznym handshake `Sec-WebSocket-Accept`.
+    - Obsługa endpointu WebSocket `/ws/terminal` z asynchronicznym dwukierunkowym transferem stdin/stdout pomiędzy deskryptorem PTY a klientem w przeglądarce.
+    - Obsługa komunikatów sterujących JSON: zmiana geometrii okna terminala `{"type": "resize", "cols": N, "rows": M}` przez wywołanie `fcntl.ioctl(fd, termios.TIOCSWINSZ, ...)` oraz restart sesji `{"type": "restart"}`.
+    - REST endpoint `GET /api/terminal/status` raportujący stan dostępności pseudo-terminala PTY, platformę oraz liczbę aktywnych sesji.
+    - Zarządca sesji `TerminalBridgeManager` z bezpiecznym sprzątaniem procesów potomnych i deskryptorów PTY po rozłączeniu gniazda oraz powitalnym banerem ANSI Agenta Zarządcy (Herder TUI).
+    - Zastosowanie wielowątkowego serwera `ThreadingHTTPServer` w `src/server.py` zapewniającego pełną responsywność REST API podczas otwartej sesji WebSocket terminala.
+  - Frontend Web Terminal w Przeglądarce (`web/terminal.html`, `web/vendor/xterm/`, `web/index.html`, `web/app.js`, `web/styles.css`):
+    - Dedykowany pełnoekranowy widok Web Terminala pod adresem `/terminal` oraz przycisk w nagłówku dashboardu: *„💬 Terminal Zarządcy”*.
+    - Statycznie osadzone lokalne biblioteki `xterm.js`, `xterm.css` oraz `xterm-addon-fit.js` w `web/vendor/xterm/` (zgodnie ze Standardem 1.8.5 zero zależności od zewnętrznych CDN i pełna praca offline).
+    - Dolny pasek stanu terminala ze wskaźnikami połączenia (🟢 Połączono / 🔴 Rozłączono / 🟡 Łączenie), aktualną geometrią terminala, przyciskiem [🔄 Restart Sesji], przyciskiem [📋 Wklej] oraz powrotem do głównego pulpitu.
+  - Kontrakt Maszynowy i Testy Parzystości:
+    - Rozszerzenie schematu `contracts/pulse-api.schema.json` o definicję `$defs/terminal_status_response` oraz instancji `contracts/pulse-api.json` (wersja 1.3.0) o endpoint `GET /api/terminal/status`.
+    - Test parzystości maszynowego kontraktu `test_terminal_status_contract_parity` w `tests/contract/test_pulse_contract.py`.
+    - Zestaw testów jednostkowych i integracyjnych w `tests/test_terminal_pty.py` (mockowanie PTY w Linuksie, handshake RFC 6455, kodowanie/dekodowanie ramek, zachowanie kodów ANSI, zamykanie sesji).
+
 ## AgentPulse Core 0.2.4 — 2026-11-04
 
 ### Dodano

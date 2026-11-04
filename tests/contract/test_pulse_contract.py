@@ -378,3 +378,42 @@ def test_daemon_endpoints_contract_parity(contract, schema):
     assert "/api/daemon/status" in app_source, "web/app.js nie odpytuje /api/daemon/status"
     assert "/api/daemon/control" in app_source, "web/app.js nie odpytuje /api/daemon/control"
     assert "daemon-status-badge" in app_source, "web/app.js nie aktualizuje wskaźnika daemon-status-badge"
+
+
+def test_terminal_status_contract_parity(contract, schema):
+    """Weryfikuje parzystość endpointu /api/terminal/status w kontrakcie, schemacie, serwerze i UI (AGP-027)."""
+    endpoints = contract.get("additional_endpoints", [])
+    terminal_status_ep = next((e for e in endpoints if e["path"] == "/api/terminal/status" and e["method"] == "GET"), None)
+    assert terminal_status_ep is not None, "Brak definicji endpointu GET /api/terminal/status w additional_endpoints"
+
+    # Weryfikacja schematu $defs/terminal_status_response
+    assert "terminal_status_response" in schema.get("$defs", {}), "Brak $defs/terminal_status_response w schemacie"
+    terminal_schema = schema["$defs"]["terminal_status_response"]
+
+    sample_status = {
+        "status": "ok",
+        "pty_available": True,
+        "active_sessions": 1,
+        "platform": "linux",
+        "default_shell": "/bin/bash",
+        "workspace_root": "/workspace",
+    }
+    jsonschema.validate(instance=sample_status, schema=terminal_schema)
+
+    # Parzystość serwera (producent)
+    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    assert "/api/terminal/status" in server_source, "src/server.py nie obsługuje /api/terminal/status"
+    assert "/ws/terminal" in server_source, "src/server.py nie obsługuje /ws/terminal"
+    assert "handle_websocket" in server_source, "src/server.py nie integruje handle_websocket"
+
+    # Parzystość frontendu (konsument)
+    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    assert "/api/terminal/status" in app_source, "web/app.js nie odpytuje /api/terminal/status"
+    assert "/terminal" in app_source, "web/app.js nie obsługuje nawigacji do /terminal"
+
+    terminal_html_path = ROOT / "web" / "terminal.html"
+    assert terminal_html_path.is_file(), "Brak pliku web/terminal.html"
+    terminal_html = terminal_html_path.read_text(encoding="utf-8")
+    assert "/ws/terminal" in terminal_html, "web/terminal.html nie łączy się z /ws/terminal"
+    assert "vendor/xterm/xterm.js" in terminal_html, "web/terminal.html nie używa lokalnego xterm.js"
+    assert "vendor/xterm/xterm-addon-fit.js" in terminal_html, "web/terminal.html nie używa lokalnego xterm-addon-fit.js"

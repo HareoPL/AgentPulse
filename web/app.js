@@ -1768,6 +1768,23 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
+// Web Terminal Zarządcy (AGP-027)
+function openTerminalTab() {
+  window.open('/terminal', '_blank');
+}
+
+async function fetchTerminalStatus() {
+  try {
+    const res = await fetch('/api/terminal/status');
+    if (res.ok) {
+      return await res.json();
+    }
+  } catch (err) {
+    console.warn('Błąd pobierania statusu terminala:', err);
+  }
+  return null;
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   fetchPulse();
   loadGlobalConfig();

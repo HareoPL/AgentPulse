@@ -331,6 +331,19 @@
         "poll_interval_sec": { "type": "integer" },
         "repositories": { "type": "object" }
       }
+    },
+    "terminal_status_response": {
+      "type": "object",
+      "required": ["status", "pty_available", "active_sessions", "platform"],
+      "properties": {
+        "status": { "type": "string" },
+        "pty_available": { "type": "boolean" },
+        "active_sessions": { "type": "integer", "minimum": 0 },
+        "platform": { "type": "string" },
+        "default_shell": { "type": "string" },
+        "workspace_root": { "type": "string" }
+      },
+      "additionalProperties": false
     }
   }
 }

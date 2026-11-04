@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AgentPulse — Web Terminal Agenta Zarządcy</title>
+  <link rel="stylesheet" href="vendor/xterm/xterm.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="terminal-body">
+  <header class="app-header terminal-page-header">
+    <div class="header-container">
+      <div class="brand">
+        <span class="logo-pulse">⚡</span>
+        <h1>AgentPulse <span class="header-sub">/ Web Terminal Zarządcy</span></h1>
+        <span class="badge" id="terminal-pty-badge">PTY: Sprawdzanie...</span>
+      </div>
+      <div class="header-actions">
+        <span class="badge status-badge" id="terminal-ws-indicator">🟡 Łączenie...</span>
+        <a href="/" class="btn btn-secondary" title="Powrót do głównego pulpitu AgentPulse">⬅️ Dashboard</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="terminal-main-container">
+    <div id="terminal-container" class="terminal-screen" tabindex="0"></div>
+  </main>
+
+  <footer class="terminal-status-bar">
+    <div class="status-left">
+      <span class="status-indicator" id="status-dot">🟡</span>
+      <span class="status-text" id="status-label">Nawiązywanie połączenia z mostkiem PTY...</span>
+      <span class="term-geometry" id="status-geometry">—x—</span>
+    </div>
+    <div class="status-actions">
+      <button id="btn-paste" class="btn btn-sm btn-terminal-action" title="Wklej zawartość schowka (Ctrl+V)">📋 Wklej</button>
+      <button id="btn-restart" class="btn btn-sm btn-terminal-action" title="Zresetuj i uruchom ponownie sesję PTY Zarządcy">🔄 Restart Sesji</button>
+      <button id="btn-clear" class="btn btn-sm btn-terminal-action" title="Wyczyść ekran terminala">🧹 Wyczyść</button>
+    </div>
+  </footer>
+
+  <script src="vendor/xterm/xterm.js"></script>
+  <script src="vendor/xterm/xterm-addon-fit.js"></script>
+  <script>
+    (function () {
+      const statusDot = document.getElementById('status-dot');
+      const statusLabel = document.getElementById('status-label');
+      const wsIndicator = document.getElementById('terminal-ws-indicator');
+      const ptyBadge = document.getElementById('terminal-pty-badge');
+      const geometryLabel = document.getElementById('status-geometry');
+      const btnRestart = document.getElementById('btn-restart');
+      const btnPaste = document.getElementById('btn-paste');
+      const btnClear = document.getElementById('btn-clear');
+      const terminalContainer = document.getElementById('terminal-container');
+
+      // 1. Sprawdzenie statusu PTY przez REST API /api/terminal/status
+      fetch('/api/terminal/status')
+        .then(res => res.json())
+        .then(data => {
+          if (data && data.pty_available) {
+            ptyBadge.textContent = 'PTY: Aktywne (Linux)';
+            ptyBadge.className = 'badge badge-clean';
+          } else {
+            ptyBadge.textContent = `PTY: Emulacja (${data.platform || 'host'})`;
+            ptyBadge.className = 'badge badge-warning';
+          }
+        })
+        .catch(() => {
+          ptyBadge.textContent = 'PTY: Nieznane';
+          ptyBadge.className = 'badge badge-warning';
+        });
+
+      // 2. Inicjalizacja xterm.js
+      const term = new Terminal({
+        cursorBlink: true,
+        fontSize: 14,
+        fontFamily: 'Consolas, "Fira Code", monospace',
+        lineHeight: 1.2,
+        theme: {
+          background: '#0d1117',
+          foreground: '#c9d1d9',
+          cursor: '#58a6ff',
+          selectionBackground: '#1f6feb44',
+          black: '#0d1117',
+          red: '#ff7b72',
+          green: '#3fb950',
+          yellow: '#d29922',
+          blue: '#58a6ff',
+          magenta: '#bc8cff',
+          cyan: '#39c5cf',
+          white: '#b1bac4',
+          brightBlack: '#6e7681',
+          brightRed: '#ffa198',
+          brightGreen: '#56d364',
+          brightYellow: '#e3b341',
+          brightBlue: '#79c0ff',
+          brightMagenta: '#d2a8ff',
+          brightCyan: '#56d4dd',
+          brightWhite: '#f0f6fc'
+        }
+      });
+
+      const fitAddon = new FitAddon.FitAddon();
+      term.loadAddon(fitAddon);
+      term.open(terminalContainer);
+      fitAddon.fit();
+
+      function updateGeometry() {
+        if (geometryLabel) {
+          geometryLabel.textContent = `${term.cols}x${term.rows}`;
+        }
+      }
+      updateGeometry();
+
+      // 3. Połączenie WebSocket (/ws/terminal)
+      let ws = null;
+      let reconnectTimer = null;
+
+      function connectWebSocket() {
+        if (ws) {
+          try { ws.close(); } catch (e) {}
+        }
+
+        statusDot.textContent = '🟡';
+        statusLabel.textContent = 'Łączenie z mostkiem WebSocket (/ws/terminal)...';
+        wsIndicator.textContent = '🟡 Łączenie';
+        wsIndicator.className = 'badge status-badge badge-warning';
+
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const wsUrl = `${protocol}//${window.location.host}/ws/terminal`;
+        ws = new WebSocket(wsUrl);
+        ws.binaryType = 'arraybuffer';
+
+        ws.onopen = function () {
+          statusDot.textContent = '🟢';
+          statusLabel.textContent = 'Połączono z Agentem Zarządcą (PTY)';
+          wsIndicator.textContent = '🟢 Połączono';
+          wsIndicator.className = 'badge status-badge badge-clean';
+
+          // Przesłanie początkowej geometrii okna
+          ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+          term.focus();
+        };
+
+        ws.onmessage = function (event) {
+          if (typeof event.data === 'string') {
+            term.write(event.data);
+          } else if (event.data instanceof ArrayBuffer) {
+            term.write(new Uint8Array(event.data));
+          } else if (event.data instanceof Blob) {
+            const reader = new FileReader();
+            reader.onload = function () {
+              term.write(new Uint8Array(reader.result));
+            };
+            reader.readAsArrayBuffer(event.data);
+          }
+        };
+
+        ws.onclose = function () {
+          statusDot.textContent = '🔴';
+          statusLabel.textContent = 'Rozłączono sesję WebSocket. Kliknij [Restart Sesji], aby połączyć ponownie.';
+          wsIndicator.textContent = '🔴 Rozłączono';
+          wsIndicator.className = 'badge status-badge badge-error';
+        };
+
+        ws.onerror = function () {
+          statusDot.textContent = '🔴';
+          statusLabel.textContent = 'Błąd połączenia z serwerem.';
+          wsIndicator.textContent = '🔴 Błąd';
+          wsIndicator.className = 'badge status-badge badge-error';
+        };
+      }
+
+      // Przekazywanie wejścia klawiatury z xterm do WebSocket
+      term.onData(function (data) {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(data);
+        }
+      });
+
+      // Zmiana rozmiaru okna terminala
+      term.onResize(function (size) {
+        updateGeometry();
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'resize', cols: size.cols, rows: size.rows }));
+        }
+      });
+
+      window.addEventListener('resize', function () {
+        try {
+          fitAddon.fit();
+          updateGeometry();
+        } catch (e) {}
+      });
+
+      // Przycisk Restart Sesji
+      btnRestart.addEventListener('click', function () {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'restart' }));
+        } else {
+          connectWebSocket();
+        }
+        term.focus();
+      });
+
+      // Przycisk Wklej
+      btnPaste.addEventListener('click', function () {
+        if (navigator.clipboard && navigator.clipboard.readText) {
+          navigator.clipboard.readText().then(text => {
+            if (text && ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(text);
+            }
+            term.focus();
+          }).catch(err => {
+            console.warn('Błąd odczytu schowka:', err);
+          });
+        }
+      });
+
+      // Przycisk Wyczyść
+      btnClear.addEventListener('click', function () {
+        term.clear();
+        term.focus();
+      });
+
+      connectWebSocket();
+    })();
+  </script>
+</body>
+</html>
