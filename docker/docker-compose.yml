@@ -18,4 +18,5 @@ services:
     volumes:
       - ${WORKSPACE_ROOT:-C:/.Code/0_AI_Workspace}:/workspace
       - ~/.gitconfig:/root/.gitconfig:ro
+      - ./.tmux.conf:/root/.tmux.conf:ro
     working_dir: /workspace

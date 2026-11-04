@@ -1768,9 +1768,35 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
-// Web Terminal Zarządcy (AGP-027)
+// Web Terminal Zarządcy (AGP-027) oraz Herder Multi-Agent Grid (AGP-029)
 function openTerminalTab() {
   window.open('/terminal', '_blank');
+}
+
+async function selectTerminalLayout(layout) {
+  try {
+    const res = await fetch('/api/terminal/layout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ layout: layout || 'tiled' })
+    });
+    return await res.json();
+  } catch (err) {
+    console.warn('Błąd zmiany układu kafelków terminala:', err);
+    return null;
+  }
+}
+
+async function fetchTerminalGrid() {
+  try {
+    const res = await fetch('/api/terminal/grid');
+    if (res.ok) {
+      return await res.json();
+    }
+  } catch (err) {
+    console.warn('Błąd pobierania kafelków siatki:', err);
+  }
+  return null;
 }
 
 async function fetchTerminalStatus() {

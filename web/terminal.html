@@ -16,6 +16,12 @@
         <span class="badge" id="terminal-pty-badge">PTY: Sprawdzanie...</span>
       </div>
       <div class="header-actions">
+        <div class="grid-layout-toolbar" style="display: inline-flex; gap: 6px; margin-right: 12px;">
+          <button id="btn-layout-tiled" class="btn btn-sm btn-terminal-action" title="Siatka kafelków 2x2 (Alt+1)">🪟 Siatka 2x2</button>
+          <button id="btn-layout-horizontal" class="btn btn-sm btn-terminal-action" title="Układ poziomy (Alt+2)">═ Układ Poziomy</button>
+          <button id="btn-layout-vertical" class="btn btn-sm btn-terminal-action" title="Układ pionowy (Alt+3)">║ Układ Pionowy</button>
+          <button id="btn-layout-zoom" class="btn btn-sm btn-terminal-action" title="Powiększ/przywróć kafelek (Alt+Z)">🔍 Powiększ Kafelek (Alt+Z)</button>
+        </div>
         <span class="badge status-badge" id="terminal-ws-indicator">🟡 Łączenie...</span>
         <a href="/" class="btn btn-secondary" title="Powrót do głównego pulpitu AgentPulse">⬅️ Dashboard</a>
       </div>
@@ -221,6 +227,60 @@
       btnClear.addEventListener('click', function () {
         term.clear();
         term.focus();
+      });
+
+      // Kontrola siatki kafelków tmux (Herder Multi-Agent Grid AGP-029)
+      function sendLayout(layout) {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'layout', layout: layout }));
+        }
+        fetch('/api/terminal/layout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ layout: layout })
+        }).catch(() => {});
+        term.focus();
+      }
+
+      const btnTiled = document.getElementById('btn-layout-tiled');
+      const btnHoriz = document.getElementById('btn-layout-horizontal');
+      const btnVert = document.getElementById('btn-layout-vertical');
+      const btnZoom = document.getElementById('btn-layout-zoom');
+
+      if (btnTiled) btnTiled.addEventListener('click', () => sendLayout('tiled'));
+      if (btnHoriz) btnHoriz.addEventListener('click', () => sendLayout('even-horizontal'));
+      if (btnVert) btnVert.addEventListener('click', () => sendLayout('even-vertical'));
+      if (btnZoom) btnZoom.addEventListener('click', () => sendLayout('zoom'));
+
+      // Obsługa nawigacji Alt+Strzałki oraz Alt+Z dla siatki tmux w xterm
+      terminalContainer.addEventListener('keydown', function (e) {
+        if (e.altKey) {
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            if (ws && ws.readyState === WebSocket.OPEN) ws.send('\x1b[1;3D');
+          } else if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            if (ws && ws.readyState === WebSocket.OPEN) ws.send('\x1b[1;3C');
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (ws && ws.readyState === WebSocket.OPEN) ws.send('\x1b[1;3A');
+          } else if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            if (ws && ws.readyState === WebSocket.OPEN) ws.send('\x1b[1;3B');
+          } else if (e.key === 'z' || e.key === 'Z') {
+            e.preventDefault();
+            sendLayout('zoom');
+          } else if (e.key === '1') {
+            e.preventDefault();
+            sendLayout('tiled');
+          } else if (e.key === '2') {
+            e.preventDefault();
+            sendLayout('even-horizontal');
+          } else if (e.key === '3') {
+            e.preventDefault();
+            sendLayout('even-vertical');
+          }
+        }
       });
 
       connectWebSocket();

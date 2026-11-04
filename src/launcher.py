@@ -18,6 +18,7 @@ from src.fence_parser import parse_task_file
 from src.git_ops import detect_base_branch, prepare_branch, prepare_worktree
 from src.scanner import extract_task_role
 from src.second_brain_sync import DEFAULT_SECOND_BRAIN_DIR
+from src.terminal_bridge import is_tmux_available, tmux_has_session, tmux_open_worker_pane
 
 logger = logging.getLogger("agentpulse.launcher")
 
@@ -105,6 +106,14 @@ class AgentCommandBuilder:
         flags_str = (" " + " ".join(extra_flags)) if extra_flags else ""
         arg_part = f"{'-i' if self.interactive else '-p'} '{escaped}'" if self.tool == "agy" else f"'{escaped}'"
         return [ps_path, "-NoExit", "-Command", f"cd '{target_dir}'; {self.tool}{flags_str} {arg_part}"]
+
+    def build_worker_cli_command(self) -> str:
+        """Buduje polecenie CLI agenta (agy / claude) do uruchomienia w kafelku tmux."""
+        extra_flags = self.build_flags()
+        flags_str = (" " + " ".join(extra_flags)) if extra_flags else ""
+        escaped_prompt = self.prompt.replace("'", "'\\''")
+        arg_part = f"-i '{escaped_prompt}'" if self.tool == "agy" else f"'{escaped_prompt}'"
+        return f"{self.tool}{flags_str} {arg_part}"
 
 
 def fetch_available_models(cli_tool: str = "agy") -> list[dict[str, str]]:
@@ -325,6 +334,7 @@ def launch_agent_cli(
     second_brain_dir: Path | str = DEFAULT_SECOND_BRAIN_DIR,
     dry_run: bool = False,
     use_worktree: bool = True,
+    use_tmux: bool | None = None,
 ) -> dict[str, Any]:
     """Weryfikuje stan zadania, izoluje w git worktree lub gałęzi roboczej i uruchamia terminal agenta."""
     repo = Path(repo_path).resolve()
@@ -375,13 +385,28 @@ def launch_agent_cli(
     builder = AgentCommandBuilder(cli_tool).with_model(model).with_effort(effort).with_mode(mode).with_sandbox(sandbox).with_skip_permissions(skip_permissions).with_interactive(interactive).with_prompt(prompt_text).with_work_dir(target_dir)
 
     cmd = builder.build_terminal_command()
-    if not dry_run:
+    should_use_tmux = use_tmux is True or (
+        use_tmux is None
+        and is_tmux_available()
+        and (tmux_has_session("herder-grid") or os.environ.get("AGENTPULSE_HERDER_GRID") == "1")
+    )
+    tmux_opened = False
+    if not dry_run and should_use_tmux:
+        worker_cmd = builder.build_worker_cli_command()
+        tmux_opened = tmux_open_worker_pane(ticket=ticket, work_dir=target_dir, command=worker_cmd)
+
+    if not dry_run and not tmux_opened:
         try:
             subprocess.Popen(cmd, cwd=str(target_dir))
         except Exception as e:
             logger.warning("Nie udało się uruchomić terminala: %s", e)
             return {"status": "warning", "ticket": ticket, "repo": repo.name, "branch": target_branch, "role": effective_role, "command": cmd, "worktree_path": str(worktree_path.as_posix()) if worktree_path else None, "message": f"Błąd otwarcia terminala: {e}"}
 
+    msg = (
+        f"Otwarto kafelek tmux dla Agenta Wykonawczego ({effective_role}) dla zadania {ticket} w siatce herder-grid."
+        if tmux_opened
+        else f"Uruchomiono terminal Agenta Wykonawczego ({effective_role}) dla zadania {ticket}."
+    )
     return {
         "status": "ok",
         "ticket": ticket,
@@ -394,5 +419,6 @@ def launch_agent_cli(
         "prompt": prompt_text,
         "command": cmd,
         "worktree_path": str(worktree_path.as_posix()) if worktree_path else None,
-        "message": f"Uruchomiono terminal Agenta Wykonawczego ({effective_role}) dla zadania {ticket}.",
+        "tmux_pane": tmux_opened,
+        "message": msg,
     }

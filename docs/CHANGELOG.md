@@ -4,6 +4,31 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.2.6 — 2026-11-04
+
+### Dodano
+- Herder Multi-Agent Grid (Tmux & Kafelki Terminala dla Nadzorcy i Workerów) (`AGP-029`):
+  - Konfiguracja i integracja `tmux` w kontenerze Linuksowym (`docker/appliance.Dockerfile`, `docker/docker-compose.yml`, `docker/.tmux.conf`):
+    - Dedykowany plik konfiguracyjny `docker/.tmux.conf` zoptymalizowany pod xterm.js i ciemny motyw AgentPulse (`#121721`, akcenty `#38bdf8`, `#4ade80`).
+    - Pełna obsługa myszy (`set -g mouse on`): aktywacja kafelków kliknięciem, płynna zmiana rozmiaru paneli przeciąganiem ramek, zaznaczanie tekstu.
+    - Ergonomiczna nawigacja bez prefiksu: `Alt + Strzałki` (`M-Left`, `M-Right`, `M-Up`, `M-Down`) oraz powiększanie aktywnego panelu `Alt + Z` (`M-z`).
+    - Kopiowanie i montowanie `docker/.tmux.conf` do `/root/.tmux.conf` w kontenerze Appliance (`docker/appliance.Dockerfile`, `docker/docker-compose.yml`).
+  - Silnik Orkiestracji Kafelków Herdera (`src/terminal_bridge.py`, `src/launcher.py`, `src/server.py`):
+    - Automatyczne uruchamianie wieloagentowej sesji tmux `herder-grid` z panelem głównym Agenta Zarządcy (Herder Supervisor TUI) w `/workspace`.
+    - Dynamiczne powoływanie paneli workerów (`tmux split-window -t herder-grid -c ...`) dla zadań w trakcie realizacji (`IN_PROGRESS`), startujących bezpośrednio w dedykowanych katalogach git worktree `.worktrees/<REPO>-<TICKET>`.
+    - Automatyczna synchronizacja cyklu życia (Lifecycle Sync): dynamiczne otwarcie kafelka z numerem ticketa przy starcie zadania, reorganizacja siatki (`tmux select-layout tiled`) oraz automatyczne zamykanie kafelka workera po odbiorze zadania (`signoff`).
+    - Bezpieczny fallback do pojedynczego terminala, jeśli tmux nie jest dostępny w środowisku uruchomieniowym.
+  - Interakcja i Sterowanie w Herderze oraz Web Terminalu (`web/terminal.html`, `web/app.js`):
+    - Nowa opcja w menu pulpitu Herdera: `[5/grid]` (oraz klawisz skrótu `g`) wymuszająca wyrównanie/odświeżenie siatki kafelków.
+    - Przyciski szybkiego przełączania układów w pasku narzędziowym Web Terminala: `[🪟 Siatka 2x2]`, `[═ Układ Poziomy]`, `[║ Układ Pionowy]`, `[🔍 Powiększ Kafelek (Alt+Z)]`.
+    - Obsługa zdarzeń klawiatury dla nawigacji `Alt + Strzałki` i powiększania `Alt + Z` bez przechwytywania przez przeglądarkę.
+    - Endpointy REST `POST /api/terminal/layout`, `POST /api/terminal/grid/sync` oraz `GET /api/terminal/grid`.
+  - Zestaw testów jednostkowych w `tests/test_terminal_pty.py`:
+    - Testy poprawności pliku `docker/.tmux.conf` (`mouse on`, `Alt+Strzałki`, kolory paska).
+    - Testy generowania poleceń tmux (`new-session`, `split-window`, `select-layout`).
+    - Testy cyklu życia paneli workerów (otwieranie, nadanie tytułu, zamykanie po signoff).
+    - Testy endpointów REST zmiany layoutu i odczytu kafelków.
+
 ## AgentPulse Core 0.2.5 — 2026-11-04
 
 ### Dodano

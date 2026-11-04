@@ -25,14 +25,22 @@ from src.server import create_server
 from src.terminal_bridge import (
     TerminalBridgeManager,
     TerminalSession,
+    build_tmux_start_command,
     compute_accept_key,
     get_default_shell,
     get_terminal_status,
     get_workspace_root,
     is_pty_available,
+    is_tmux_available,
     read_websocket_frame,
     render_herder_dashboard,
     send_websocket_frame,
+    sync_herder_grid,
+    tmux_close_worker_pane,
+    tmux_has_session,
+    tmux_list_panes,
+    tmux_open_worker_pane,
+    tmux_select_layout,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -303,3 +311,233 @@ def test_herder_dashboard_render_with_mocked_api():
         assert "AGP-028" in output
         assert "[4/bash]" in output
         assert "Bash" in output
+
+
+def test_herder_dashboard_menu_has_grid_option():
+    """Weryfikuje AGP-029: obecność opcji [5/grid] Siatka w menu pulpitu Herdera."""
+    with patch("src.terminal_bridge._herder_api_call", return_value={}):
+        output = render_herder_dashboard()
+        assert "[5/grid]" in output
+        assert "Siatka" in output
+
+
+def test_tmux_conf_file_contents():
+    """Weryfikuje AGP-029: obecność i konfigurację pliku docker/.tmux.conf."""
+    conf_path = ROOT / "docker" / ".tmux.conf"
+    assert conf_path.is_file(), "Plik docker/.tmux.conf musi istnieć!"
+    content = conf_path.read_text(encoding="utf-8")
+
+    # Wymagane dyrektywy Standardu i zadania
+    assert "set -g mouse on" in content
+    assert "bind -n M-Left select-pane -L" in content
+    assert "bind -n M-Right select-pane -R" in content
+    assert "bind -n M-Up select-pane -U" in content
+    assert "bind -n M-Down select-pane -D" in content
+    assert "bind -n M-z resize-pane -Z" in content
+    assert "herder-grid" in content
+    assert "#121721" in content
+    assert "#38bdf8" in content
+    assert "#4ade80" in content
+
+
+def test_docker_compose_and_appliance_tmux_integration():
+    """Weryfikuje AGP-029: montowanie i kopiowanie docker/.tmux.conf w Dockerfile i compose."""
+    dockerfile = (ROOT / "docker" / "appliance.Dockerfile").read_text(encoding="utf-8")
+    assert "tmux" in dockerfile
+    assert "COPY docker/.tmux.conf /root/.tmux.conf" in dockerfile
+
+    compose = (ROOT / "docker" / "docker-compose.yml").read_text(encoding="utf-8")
+    assert ".tmux.conf:/root/.tmux.conf:ro" in compose
+
+
+def test_tmux_orchestration_command_generation():
+    """Weryfikuje AGP-029: generowanie polecenia startowego sesji tmux herder-grid."""
+    cmd = build_tmux_start_command("herder-grid")
+    assert "tmux new-session" in cmd
+    assert "-A" in cmd
+    assert "-s herder-grid" in cmd
+    assert "-n supervisor" in cmd
+    assert "--herder" in cmd
+    assert "src.terminal_bridge" in cmd
+
+    custom_cmd = build_tmux_start_command("custom-grid")
+    assert "-s custom-grid" in custom_cmd
+
+
+def test_tmux_has_session_mocked():
+    """Weryfikuje AGP-029: sprawdzanie obecności sesji tmux has-session."""
+    mock_ok = MagicMock()
+    mock_ok.returncode = 0
+    mock_fail = MagicMock()
+    mock_fail.returncode = 1
+
+    with patch("src.terminal_bridge.is_tmux_available", return_value=True), \
+         patch("subprocess.run", return_value=mock_ok):
+        assert tmux_has_session("herder-grid") is True
+
+    with patch("src.terminal_bridge.is_tmux_available", return_value=True), \
+         patch("subprocess.run", return_value=mock_fail):
+        assert tmux_has_session("herder-grid") is False
+
+    with patch("src.terminal_bridge.is_tmux_available", return_value=False):
+        assert tmux_has_session("herder-grid") is False
+
+
+def test_tmux_split_window_and_select_layout():
+    """Weryfikuje AGP-029: procedurę split-window, nadanie tytułu i wybór siatki tiled."""
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        m = MagicMock()
+        m.returncode = 0
+        m.stdout = ""
+        return m
+
+    with patch("src.terminal_bridge.is_tmux_available", return_value=True), \
+         patch("src.terminal_bridge.tmux_has_session", return_value=True), \
+         patch("subprocess.run", side_effect=fake_run):
+
+        ok = tmux_open_worker_pane("AGP-029", "/workspace/test-wt", "agy -i 'test'")
+        assert ok is True
+
+        # Sprawdzamy wywołanie split-window
+        assert any(c[0] == "tmux" and c[1] == "split-window" and "-c" in c for c in calls)
+        # Sprawdzamy nadanie tytułu kafelka
+        assert any(c[0] == "tmux" and c[1] == "select-pane" and "AGP-029" in c for c in calls)
+        # Sprawdzamy reorganizację do layoutu tiled
+        assert any(c[0] == "tmux" and c[1] == "select-layout" and "tiled" in c for c in calls)
+
+
+def test_tmux_select_layout_options():
+    """Weryfikuje AGP-029: obsługę wariantów układów kafelków (tiled, horiz, vert, zoom)."""
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        m = MagicMock()
+        m.returncode = 0
+        return m
+
+    with patch("src.terminal_bridge.is_tmux_available", return_value=True), \
+         patch("src.terminal_bridge.tmux_has_session", return_value=True), \
+         patch("subprocess.run", side_effect=fake_run):
+
+        # 1. Tiled
+        assert tmux_select_layout("tiled") is True
+        assert calls[-1] == ["tmux", "select-layout", "-t", "herder-grid", "tiled"]
+
+        # 2. Even horizontal
+        assert tmux_select_layout("even-horizontal") is True
+        assert calls[-1] == ["tmux", "select-layout", "-t", "herder-grid", "even-horizontal"]
+
+        # 3. Even vertical
+        assert tmux_select_layout("even-vertical") is True
+        assert calls[-1] == ["tmux", "select-layout", "-t", "herder-grid", "even-vertical"]
+
+        # 4. Zoom
+        assert tmux_select_layout("zoom") is True
+        assert calls[-1] == ["tmux", "resize-pane", "-t", "herder-grid", "-Z"]
+
+
+def test_tmux_close_worker_pane():
+    """Weryfikuje AGP-029: zamykanie kafelka na podstawie tytułu ticketa i reorganizację."""
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        m = MagicMock()
+        m.returncode = 0
+        if "list-panes" in cmd:
+            m.stdout = "%1:supervisor\n%2:AGP-029\n%3:AGP-030\n"
+        return m
+
+    with patch("src.terminal_bridge.is_tmux_available", return_value=True), \
+         patch("src.terminal_bridge.tmux_has_session", return_value=True), \
+         patch("subprocess.run", side_effect=fake_run):
+
+        ok = tmux_close_worker_pane("AGP-029")
+        assert ok is True
+        # Sprawdzamy, czy zamknięto właściwy identyfikator panelu %2
+        assert any(c[0] == "tmux" and c[1] == "kill-pane" and "%2" in c for c in calls)
+        # Sprawdzamy reorganizację do tiled
+        assert any(c[0] == "tmux" and c[1] == "select-layout" and "tiled" in c for c in calls)
+
+
+def test_tmux_list_panes_parsing():
+    """Weryfikuje AGP-029: parsowanie listy paneli tmux w strukturę słownikową."""
+    sample_stdout = "%1\t1\tsupervisor\t/workspace\t120\t35\n%2\t0\tAGP-029\t/workspace/.worktrees/wt\t60\t35\n"
+
+    mock_res = MagicMock()
+    mock_res.returncode = 0
+    mock_res.stdout = sample_stdout
+
+    with patch("src.terminal_bridge.is_tmux_available", return_value=True), \
+         patch("src.terminal_bridge.tmux_has_session", return_value=True), \
+         patch("subprocess.run", return_value=mock_res):
+
+        panes = tmux_list_panes("herder-grid")
+        assert len(panes) == 2
+        assert panes[0]["pane_id"] == "%1"
+        assert panes[0]["active"] is True
+        assert panes[0]["title"] == "supervisor"
+        assert panes[0]["width"] == 120
+        assert panes[0]["height"] == 35
+
+        assert panes[1]["pane_id"] == "%2"
+        assert panes[1]["active"] is False
+        assert panes[1]["title"] == "AGP-029"
+
+
+def test_terminal_layout_and_grid_api_endpoints(terminal_server: str):
+    """Weryfikuje AGP-029: endpointy POST /api/terminal/layout oraz GET /api/terminal/grid."""
+    # 1. POST /api/terminal/layout
+    url_layout = f"{terminal_server}/api/terminal/layout"
+    req = urllib.request.Request(
+        url_layout,
+        data=json.dumps({"layout": "tiled"}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req) as resp:
+        assert resp.status == 200
+        data = json.loads(resp.read().decode("utf-8"))
+        assert "layout" in data
+        assert data["layout"] == "tiled"
+
+    # 2. GET /api/terminal/grid
+    url_grid = f"{terminal_server}/api/terminal/grid"
+    req_grid = urllib.request.Request(url_grid)
+    with urllib.request.urlopen(req_grid) as resp_grid:
+        assert resp_grid.status == 200
+        grid_data = json.loads(resp_grid.read().decode("utf-8"))
+        assert grid_data["status"] == "ok"
+        assert "tmux_available" in grid_data
+        assert isinstance(grid_data["panes"], list)
+
+
+def test_launch_agent_cli_with_tmux_pane(tmp_path: Path):
+    """Weryfikuje AGP-029: uruchomienie Agenta z use_tmux=True otwiera kafelek w siatce herder-grid."""
+    from src.launcher import launch_agent_cli
+
+    # Inicjalizacja repozytorium testowego
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+    (tasks_dir / "AGP-029.md").write_text("# AGP-029\n## Cel\nCel testu\n", encoding="utf-8")
+
+    fake_opened = []
+
+    def mock_open_pane(ticket, work_dir, command=None, session_name="herder-grid"):
+        fake_opened.append((ticket, str(work_dir), command))
+        return True
+
+    with patch("src.launcher.is_tmux_available", return_value=True), \
+         patch("src.launcher.tmux_has_session", return_value=True), \
+         patch("src.launcher.tmux_open_worker_pane", side_effect=mock_open_pane), \
+         patch("src.launcher.prepare_worktree", return_value=(tmp_path, "feat/AGP-029-test")):
+
+        res = launch_agent_cli(tmp_path, "AGP-029", use_tmux=True, dry_run=False)
+        assert res["status"] == "ok"
+        assert res["tmux_pane"] is True
+        assert "kafelek tmux" in res["message"]
+        assert len(fake_opened) == 1
+        assert fake_opened[0][0] == "AGP-029"

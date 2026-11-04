@@ -180,20 +180,27 @@ docker compose -f docker/docker-compose.yml down
 
 ---
 
-## 💻 Wbudowany Web Terminal (xterm.js + PTY) & Herder TUI
+## 💻 Wbudowany Web Terminal (xterm.js + PTY) & Herder Multi-Agent Grid (Tmux)
 
-Pod adresem `http://localhost:8765/terminal` dostępny jest pełnoekranowy terminal zintegrowany z Agentem Zarządcą (Herder TUI):
+Pod adresem `http://localhost:8765/terminal` dostępny jest pełnoekranowy terminal zintegrowany z Agentem Zarządcą (Herder TUI) oraz wielookienną siatką kafelków **Herder Multi-Agent Grid** opartą o `tmux`:
 
 - **Interaktywny Pulpit Herdera (Supervisor TUI):** Po wejściu pod `/terminal` użytkownik natychmiast widzi pulpit Agenta Zarządcy z podglądem na żywo:
   - Aktualny stan Demona DAG (`AUTO` / `MANUAL`, pauza, interwał próbkowania).
   - Aktywni Workerzy pracujący w drzewach roboczych git worktree (`IN_PROGRESS`).
   - Kolejka zadań oczekujących na odbiór techniczny człowieka (`READY_FOR_REVIEW`).
   - Kolejne odblokowane zadania w grafie DAG (`FENCED`).
+- **Wielookienna Siatka Kafelków Herdera (Tmux Grid):**
+  - **Pełna obsługa myszy (`mouse on`):** Bezpośrednie klikanie w kafelki w xterm.js w celu aktywacji, płynna zmiana rozmiaru paneli przeciąganiem ramki, zaznaczanie i kopiowanie tekstu.
+  - **Ergonomiczna nawigacja bez prefiksu (`Alt + Strzałki`):** Płynne przeskakiwanie między kafelkiem Nadzorcy a pracującymi Workerami za pomocą skrótów `Alt+Left`, `Alt+Right`, `Alt+Up`, `Alt+Down`.
+  - **Szybkie powiększanie kafelka (`Alt + Z`):** Przełączanie aktywnego panelu w tryb pełnoekranowy i z powrotem.
+  - **Pasek narzędziowy siatki w Web Terminalu:** Przyciski szybkiego przełączania układów: `[🪟 Siatka 2x2]`, `[═ Układ Poziomy]`, `[║ Układ Pionowy]`, `[🔍 Powiększ Kafelek (Alt+Z)]`.
+  - **Automatyczny cykl życia kafelków (Lifecycle Sync):** Uruchomienie workera w worktree automatycznie otwiera nowy kafelek w sesji `herder-grid` z tytułem ticketa i wyrównuje siatkę (`tiled`). Odebranie i zamknięcie zadania automatycznie zamyka kafelek workera.
 - **Sterowanie i nawigacja w Herder TUI:**
   - `[1]` / `Enter`: Odświeżenie stanu demona i zadań.
   - `[2]`: Przełączenie trybu Demona DAG (`Auto` ↔ `Manual`) w locie przez REST API.
   - `[3]`: Wstrzymanie / Wznowienie pracy Demona DAG (`global_pause`).
   - `[4]` / `bash`: Natychmiastowe uruchomienie podpowłoki Bash (`/bin/bash`). Wpisanie `exit` w konsoli natychmiast przywraca pulpit Agenta Zarządcy!
+  - `[5]` / `grid` (lub `g`): Wymuszenie natychmiastowego wyrównania siatki kafelków tmux (`tmux select-layout tiled`).
   - Bezpośrednie polecenia: Wpisanie dowolnej komendy w wierszu `Herder>` (np. `git status`, `ls -la`) wykonuje polecenie w `/workspace` i po naciśnięciu Enter powraca do Herdera.
   - Polecenie w kontenerze: Wewnątrz kontenera dostępny jest również globalny skrót `herder` (`/usr/local/bin/herder`).
 - **Obsługa skrótów i schowka:** Wklejanie ze schowka przyciskiem **[📋 Wklej]** lub standardowym skrótem klawiaturowym.

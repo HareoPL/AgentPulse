@@ -42,11 +42,149 @@ def is_pty_available() -> bool:
     return PTY_AVAILABLE and (hasattr(os, "openpty") or hasattr(pty, "openpty"))
 
 
+def is_tmux_available() -> bool:
+    """Sprawdza czy narzędzie tmux jest zainstalowane i dostępne w systemie."""
+    if os.environ.get("AGENTPULSE_NO_TMUX") == "1":
+        return False
+    if os.environ.get("AGENTPULSE_FORCE_TMUX") == "1":
+        return True
+    return shutil.which("tmux") is not None
+
+
+def build_tmux_start_command(session_name: str = "herder-grid") -> str:
+    """Buduje polecenie uruchomienia lub dołączenia do sesji tmux herder-grid."""
+    herder_cmd = f'"{sys.executable}" -m src.terminal_bridge --herder'
+    return f"tmux new-session -A -s {session_name} -n supervisor {herder_cmd}"
+
+
+def tmux_has_session(session_name: str = "herder-grid") -> bool:
+    """Sprawdza czy sesja tmux o zadanej nazwie jest aktywna."""
+    if not is_tmux_available():
+        return False
+    try:
+        res = subprocess.run(["tmux", "has-session", "-t", session_name], capture_output=True, check=False)
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def tmux_open_worker_pane(
+    ticket: str,
+    work_dir: Path | str,
+    command: str | None = None,
+    session_name: str = "herder-grid",
+) -> bool:
+    """Otwiera nowy kafelek workera w siatce herder-grid i reorganizuje siatkę."""
+    if not is_tmux_available():
+        return False
+    wpath = str(Path(work_dir).resolve())
+    if not tmux_has_session(session_name):
+        try:
+            init_cmd = f'"{sys.executable}" -m src.terminal_bridge --herder'
+            subprocess.run(["tmux", "new-session", "-d", "-s", session_name, "-n", "supervisor", init_cmd], check=False)
+        except Exception as e:
+            logger.warning("Nie udało się utworzyć sesji tmux %s: %s", session_name, e)
+            return False
+
+    cmd_args = ["tmux", "split-window", "-t", session_name, "-c", wpath]
+    if command:
+        cmd_args.extend(["bash", "-c", f"{command}; exec bash"])
+    try:
+        res = subprocess.run(cmd_args, capture_output=True, check=False)
+        if res.returncode != 0 and command:
+            subprocess.run(["tmux", "split-window", "-t", session_name, "-c", wpath], capture_output=True, check=False)
+        subprocess.run(["tmux", "select-pane", "-t", session_name, "-T", ticket], capture_output=True, check=False)
+        tmux_select_layout("tiled", session_name)
+        return True
+    except Exception as e:
+        logger.warning("Błąd otwierania kafelka tmux dla %s: %s", ticket, e)
+        return False
+
+
+def tmux_close_worker_pane(ticket: str, session_name: str = "herder-grid") -> bool:
+    """Zamyka kafelek workera powiązany z danym ticketem i wyrównuje siatkę."""
+    if not is_tmux_available() or not tmux_has_session(session_name):
+        return False
+    try:
+        res = subprocess.run(
+            ["tmux", "list-panes", "-t", session_name, "-F", "#{pane_id}:#{pane_title}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode == 0:
+            for line in res.stdout.splitlines():
+                if ":" in line:
+                    pane_id, title = line.strip().split(":", 1)
+                    if ticket in title:
+                        subprocess.run(["tmux", "kill-pane", "-t", pane_id], capture_output=True, check=False)
+                        tmux_select_layout("tiled", session_name)
+                        return True
+        return False
+    except Exception as e:
+        logger.warning("Błąd zamykania kafelka tmux dla %s: %s", ticket, e)
+        return False
+
+
+def tmux_select_layout(layout: str = "tiled", session_name: str = "herder-grid") -> bool:
+    """Zmienia układ kafelków (tiled, even-horizontal, even-vertical, main-horizontal, zoom)."""
+    if not is_tmux_available() or not tmux_has_session(session_name):
+        return False
+    try:
+        if layout in ("zoom", "resize-pane -Z"):
+            res = subprocess.run(["tmux", "resize-pane", "-t", session_name, "-Z"], capture_output=True, check=False)
+        else:
+            valid = layout if layout in ("tiled", "even-horizontal", "even-vertical", "main-horizontal", "main-vertical") else "tiled"
+            res = subprocess.run(["tmux", "select-layout", "-t", session_name, valid], capture_output=True, check=False)
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def tmux_list_panes(session_name: str = "herder-grid") -> list[dict[str, Any]]:
+    """Zwraca listę aktywnych kafelków w sesji tmux herder-grid."""
+    if not is_tmux_available() or not tmux_has_session(session_name):
+        return []
+    try:
+        res = subprocess.run(
+            ["tmux", "list-panes", "-t", session_name, "-F", "#{pane_id}\t#{pane_active}\t#{pane_title}\t#{pane_current_path}\t#{pane_width}\t#{pane_height}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode != 0:
+            return []
+        panes = []
+        for line in res.stdout.splitlines():
+            parts = line.strip().split("\t")
+            if len(parts) >= 6:
+                panes.append({
+                    "pane_id": parts[0],
+                    "active": parts[1] == "1",
+                    "title": parts[2],
+                    "path": parts[3],
+                    "width": int(parts[4]) if parts[4].isdigit() else 0,
+                    "height": int(parts[5]) if parts[5].isdigit() else 0,
+                })
+        return panes
+    except Exception:
+        return []
+
+
+def sync_herder_grid(session_name: str = "herder-grid") -> dict[str, Any]:
+    """Wymusza synchronizację siatki kafelków tmux i układu tiled."""
+    ok = tmux_select_layout("tiled", session_name)
+    panes = tmux_list_panes(session_name)
+    return {"status": "ok" if ok else "warning", "panes_count": len(panes), "layout": "tiled"}
+
+
 def get_default_shell() -> str:
     """Zwraca domyślną powłokę lub komendę Agenta Zarządcy (Herder TUI)."""
     env_cmd = os.environ.get("AGENTPULSE_TERMINAL_CMD")
     if env_cmd:
         return env_cmd
+    if is_tmux_available() and is_pty_available():
+        return build_tmux_start_command()
     return f'"{sys.executable}" -m src.terminal_bridge --herder'
 
 
@@ -265,6 +403,12 @@ class TerminalBridgeManager:
                                 if msg.get("type") == "restart":
                                     session.close(); session.start()
                                     continue
+                                if msg.get("type") == "layout":
+                                    tmux_select_layout(str(msg.get("layout", "tiled")))
+                                    continue
+                                if msg.get("type") == "grid_sync":
+                                    sync_herder_grid()
+                                    continue
                         except Exception:
                             pass
                     session.write(payload)
@@ -328,7 +472,7 @@ def render_herder_dashboard() -> str:
     lines.extend(f"    • \x1b[1m[{t['ticket']}]\x1b[0m {t.get('title', '')[:50]}" for t in fenced[:4]) if fenced else lines.append("    \x1b[90m(Brak zadań w stanie FENCED)\x1b[0m")
     lines.extend([
         "\x1b[1;36m╠══════════════════════════════════════════════════════════════════════════════╣\x1b[0m",
-        "  \x1b[1m[1/Enter]\x1b[0m Odśwież   \x1b[1m[2]\x1b[0m Auto/Manual   \x1b[1m[3]\x1b[0m Pauza/Wznów   \x1b[1m[4/bash]\x1b[0m Bash   \x1b[1m[q]\x1b[0m Wyjście",
+        "  \x1b[1m[1/Enter]\x1b[0m Odśwież   \x1b[1m[2]\x1b[0m Auto/Manual   \x1b[1m[3]\x1b[0m Pauza/Wznów   \x1b[1m[4/bash]\x1b[0m Bash   \x1b[1m[5/grid]\x1b[0m Siatka   \x1b[1m[q]\x1b[0m Wyjście",
         "\x1b[1;36m╚══════════════════════════════════════════════════════════════════════════════╝\x1b[0m",
     ])
     return "\r\n".join(lines) + "\r\n\r\n"
@@ -365,6 +509,11 @@ def run_herder_tui() -> None:
             sys.stdout.flush()
             try: subprocess.run([sub], cwd=str(get_workspace_root()))
             except Exception as e: sys.stdout.write(f"\r\nBłąd: {e}\r\n")
+        elif cmd in ("5", "g", "grid", "layout"):
+            tmux_select_layout("tiled")
+            sys.stdout.write("\r\n\x1b[32mOdświeżono i wyrównano siatkę kafelków tmux (tiled).\x1b[0m\r\n")
+            sys.stdout.flush()
+            time.sleep(0.5)
         elif cmd in ("q", "quit", "exit"):
             sys.stdout.write("\r\n\x1b[90mZamykanie sesji Agenta Zarządcy...\x1b[0m\r\n")
             break

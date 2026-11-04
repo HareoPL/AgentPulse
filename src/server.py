@@ -72,7 +72,15 @@ from src.task_manager import (
     save_idea,
     signoff_task,
 )
-from src.terminal_bridge import get_terminal_status, handle_websocket
+from src.terminal_bridge import (
+    get_terminal_status,
+    handle_websocket,
+    is_tmux_available,
+    sync_herder_grid,
+    tmux_close_worker_pane,
+    tmux_list_panes,
+    tmux_select_layout,
+)
 
 logger = logging.getLogger("agentpulse.server")
 
@@ -257,8 +265,10 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_POST(self) -> None:
-        """Obsługuje zapytania POST do REST API (signoff, launcher, ideas, config, models, daemon)."""
+        """Obsługuje zapytania POST do REST API (signoff, launcher, ideas, config, models, daemon, terminal)."""
         parsed_path = self.path.split("?")[0]
+        if self._handle_terminal("POST", parsed_path):
+            return
         if self._handle_daemon("POST", parsed_path):
             return
         if self._handle_config("POST", parsed_path):
@@ -359,7 +369,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         return False
 
     def _handle_terminal(self, method: str, parsed_path: str) -> bool:
-        """Dedykowany handler domenowy dla Web Terminala PTY (/terminal, /ws/terminal, /api/terminal/status)."""
+        """Dedykowany handler domenowy dla Web Terminala PTY (/terminal, /ws/terminal, /api/terminal/status, /api/terminal/layout, /api/terminal/grid)."""
         if method == "GET":
             if parsed_path in ("/terminal", "/terminal/"):
                 self.path = "/terminal.html"
@@ -367,6 +377,10 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 return True
             if parsed_path in ("/api/terminal/status", "/api/terminal/status/"):
                 self._send_json(200, get_terminal_status())
+                return True
+            if parsed_path in ("/api/terminal/grid", "/api/terminal/grid/"):
+                panes = tmux_list_panes()
+                self._send_json(200, {"status": "ok", "tmux_available": is_tmux_available(), "panes": panes})
                 return True
             if parsed_path in ("/ws/terminal", "/ws/terminal/"):
                 upgrade = self.headers.get("Upgrade", "").strip().lower()
@@ -379,6 +393,17 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                     handle_websocket(self.connection, key)
                     return True
                 self.send_error(400, "Wymagany protokół WebSocket (nagłówek Upgrade: websocket)")
+                return True
+        elif method == "POST":
+            if parsed_path in ("/api/terminal/layout", "/api/terminal/layout/"):
+                body = self._read_json_body()
+                layout = str(body.get("layout", "tiled")) if isinstance(body, dict) else "tiled"
+                ok = tmux_select_layout(layout)
+                self._send_json(200, {"status": "ok" if ok else "warning", "layout": layout, "applied": ok})
+                return True
+            if parsed_path in ("/api/terminal/grid/sync", "/api/terminal/grid/sync/"):
+                res = sync_herder_grid()
+                self._send_json(200, res)
                 return True
         return False
 
@@ -607,6 +632,12 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 if should_close and conn is not None:
                     conn.close()
 
+            # Jeśli aktywna jest siatka tmux herder-grid, zamykamy kafelek odebranego zadania
+            try:
+                tmux_close_worker_pane(ticket)
+            except Exception as e:
+                logger.debug("Brak kafelka tmux do zamknięcia dla %s: %s", ticket, e)
+
             self._send_json(200, result)
         except RebaseConflictError as e:
             logger.warning("Konflikt merge/rebase podczas odbioru dla zadania %s w %s: %s", ticket, repo_id, e)
@@ -739,6 +770,12 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
 
         try:
             result = cleanup_worktree(repo_path, ticket)
+            # Jeśli aktywna jest siatka tmux herder-grid, zamykamy kafelek odebranego zadania
+            try:
+                tmux_close_worker_pane(ticket)
+            except Exception as e:
+                logger.debug("Brak kafelka tmux do zamknięcia dla %s: %s", ticket, e)
+
             self._send_json(200, result)
         except RuntimeError as e:
             logger.warning("Błąd czyszczenia worktree dla %s w %s: %s", ticket, repo_id, e)
