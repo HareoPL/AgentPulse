@@ -133,11 +133,12 @@
         wsIndicator.className = 'badge status-badge badge-warning';
 
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const wsUrl = `${protocol}//${window.location.host}/ws/terminal`;
+        const wsUrl = `${protocol}//${window.location.host}/ws/terminal?cols=${term.cols}&rows=${term.rows}`;
         ws = new WebSocket(wsUrl);
         ws.binaryType = 'arraybuffer';
 
         ws.onopen = function () {
+          try { fitAddon.fit(); updateGeometry(); } catch (e) {}
           statusDot.textContent = '🟢';
           statusLabel.textContent = 'Połączono z Agentem Zarządcą (PTY)';
           wsIndicator.textContent = '🟢 Połączono';
@@ -231,16 +232,29 @@
 
       // Kontrola siatki kafelków tmux (Herder Multi-Agent Grid AGP-029)
       function sendLayout(layout) {
+        try { fitAddon.fit(); updateGeometry(); } catch (e) {}
         if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
           ws.send(JSON.stringify({ type: 'layout', layout: layout }));
         }
         fetch('/api/terminal/layout', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ layout: layout })
+          body: JSON.stringify({ layout: layout, cols: term.cols, rows: term.rows })
         }).catch(() => {});
         term.focus();
       }
+
+      // Wymuszenie dopasowania xterm po załadowaniu czcionek i layoutu CSS
+      setTimeout(() => {
+        try {
+          fitAddon.fit();
+          updateGeometry();
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+          }
+        } catch (e) {}
+      }, 150);
 
       const btnTiled = document.getElementById('btn-layout-tiled');
       const btnHoriz = document.getElementById('btn-layout-horizontal');

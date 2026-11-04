@@ -285,13 +285,21 @@ class TerminalSession:
         self.running = True
 
     def resize(self, cols: int, rows: int) -> None:
-        """Zmienia geometrię terminala za pomocą fcntl.ioctl TIOCSWINSZ."""
+        """Zmienia geometrię terminala za pomocą fcntl.ioctl TIOCSWINSZ oraz synchronizuje okno tmux."""
         self.cols, self.rows = cols, rows
         if self.master_fd is not None and is_pty_available() and fcntl and termios:
             try:
                 fcntl.ioctl(self.master_fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
             except OSError as e:
                 logger.debug("Błąd fcntl.ioctl TIOCSWINSZ: %s", e)
+
+        # Wymuszenie rozszerzenia okna i paneli tmux do pełnej szerokości okna przeglądarki
+        if is_tmux_available() and tmux_has_session("herder-grid"):
+            try:
+                subprocess.run(["tmux", "resize-window", "-t", "herder-grid", "-x", str(cols), "-y", str(rows)], capture_output=True, check=False)
+                subprocess.run(["tmux", "refresh-client", "-S"], capture_output=True, check=False)
+            except Exception:
+                pass
 
     def write(self, data: bytes) -> None:
         """Przekazuje dane wejściowe ze strumienia klienta do PTY."""
@@ -356,7 +364,7 @@ class TerminalBridgeManager:
             "workspace_root": str(get_workspace_root()),
         }
 
-    def handle_connection(self, sock: socket.socket, sec_key: str) -> None:
+    def handle_connection(self, sock: socket.socket, sec_key: str, cols: int = 100, rows: int = 30) -> None:
         """Obsługuje pełny cykl życia połączenia WebSocket i mostka PTY."""
         accept_key = compute_accept_key(sec_key)
         sock.sendall(
@@ -364,7 +372,7 @@ class TerminalBridgeManager:
             f"Sec-WebSocket-Accept: {accept_key}\r\n\r\n".encode("utf-8")
         )
         session_id = f"term_{time.time()}_{id(sock)}"
-        session = TerminalSession()
+        session = TerminalSession(cols=cols, rows=rows)
         session.start()
         with self._lock:
             self.active_sessions[session_id] = session
@@ -534,9 +542,9 @@ def get_terminal_status() -> dict[str, Any]:
     return bridge_manager.get_status()
 
 
-def handle_websocket(sock: socket.socket, sec_key: str) -> None:
+def handle_websocket(sock: socket.socket, sec_key: str, cols: int = 100, rows: int = 30) -> None:
     """Punkt wejścia serwera HTTP do obsługi mostka WebSocket PTY."""
-    bridge_manager.handle_connection(sock, sec_key)
+    bridge_manager.handle_connection(sock, sec_key, cols=cols, rows=rows)
 
 
 if __name__ == "__main__":

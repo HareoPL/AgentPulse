@@ -390,7 +390,18 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                         self.send_error(400, "Brak nagłówka Sec-WebSocket-Key")
                         return True
                     self.close_connection = True
-                    handle_websocket(self.connection, key)
+                    cols, rows = 100, 30
+                    if "?" in self.path:
+                        try:
+                            import urllib.parse
+                            q = urllib.parse.parse_qs(self.path.split("?", 1)[1])
+                            if "cols" in q and q["cols"][0].isdigit():
+                                cols = int(q["cols"][0])
+                            if "rows" in q and q["rows"][0].isdigit():
+                                rows = int(q["rows"][0])
+                        except Exception:
+                            pass
+                    handle_websocket(self.connection, key, cols=cols, rows=rows)
                     return True
                 self.send_error(400, "Wymagany protokół WebSocket (nagłówek Upgrade: websocket)")
                 return True
@@ -398,6 +409,10 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             if parsed_path in ("/api/terminal/layout", "/api/terminal/layout/"):
                 body = self._read_json_body()
                 layout = str(body.get("layout", "tiled")) if isinstance(body, dict) else "tiled"
+                cols = int(body.get("cols", 0)) if isinstance(body, dict) and body.get("cols") else 0
+                rows = int(body.get("rows", 0)) if isinstance(body, dict) and body.get("rows") else 0
+                if cols > 0 and rows > 0 and is_tmux_available() and tmux_has_session("herder-grid"):
+                    subprocess.run(["tmux", "resize-window", "-t", "herder-grid", "-x", str(cols), "-y", str(rows)], capture_output=True, check=False)
                 ok = tmux_select_layout(layout)
                 self._send_json(200, {"status": "ok" if ok else "warning", "layout": layout, "applied": ok})
                 return True

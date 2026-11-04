@@ -11,6 +11,7 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   - Konfiguracja i integracja `tmux` w kontenerze Linuksowym (`docker/appliance.Dockerfile`, `docker/docker-compose.yml`, `docker/.tmux.conf`):
     - Dedykowany plik konfiguracyjny `docker/.tmux.conf` zoptymalizowany pod xterm.js i ciemny motyw AgentPulse (`#121721`, akcenty `#38bdf8`, `#4ade80`).
     - Pełna obsługa myszy (`set -g mouse on`): aktywacja kafelków kliknięciem, płynna zmiana rozmiaru paneli przeciąganiem ramek, zaznaczanie tekstu.
+    - Dynamiczne dopasowanie geometrii tmux do 100% szerokości okna przeglądarki (`window-size latest`, `aggressive-resize on`, przekazywanie `cols`/`rows` w URL WebSocket `/ws/terminal` oraz wywołania `resize-window` i `refresh-client`).
     - Ergonomiczna nawigacja bez prefiksu: `Alt + Strzałki` (`M-Left`, `M-Right`, `M-Up`, `M-Down`) oraz powiększanie aktywnego panelu `Alt + Z` (`M-z`).
     - Kopiowanie i montowanie `docker/.tmux.conf` do `/root/.tmux.conf` w kontenerze Appliance (`docker/appliance.Dockerfile`, `docker/docker-compose.yml`).
   - Silnik Orkiestracji Kafelków Herdera (`src/terminal_bridge.py`, `src/launcher.py`, `src/server.py`):
