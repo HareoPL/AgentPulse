@@ -36,6 +36,8 @@ Procedura wdrożeniowa i operacyjna AI: [docs/Guide_Senior_Standard/DLA_AI.md](d
 ## Role Agentów (Definicje Promptów w `.claude/agents/`)
 Gdy działasz jako subagent lub przyjmujesz wyspecjalizowaną rolę, ładuj instrukcje z odpowiedniego pliku:
 - `architect-planner` (`.claude/agents/architect-planner.md`) — wywiad 3 warstw, profil projektu, płoty zadań.
+- `python-backend-developer` (`.claude/agents/python-backend-developer.md`) — serwisy domenowe, API, parsery, atomowy zapis, Standard Python.
+- `devops-docker-engineer` (`.claude/agents/devops-docker-engineer.md`) — konteneryzacja Docker, appliance Linuksowe, bramki Git hooków, CI/CD.
 - `contract-fence-reviewer` (`.claude/agents/contract-fence-reviewer.md`) — audyt spójności kontraktów maszynowych i granic.
 - `ui-developer` (`.claude/agents/ui-developer.md`) — interfejsy Web/Desktop (HTML5/CSS3/JS, Vanilla JS, szablony dashboardu).
 - `fw-core-developer` (`.claude/agents/fw-core-developer.md`) — backend serwera HTTP REST, scanner SQLite WAL, task manager.
