@@ -7,6 +7,13 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 ## AgentPulse Core 0.2.1 — 2026-11-03
 
 ### Dodano
+- Ergonomia Płotów Zadań i Skrzynki Pomysłów (`AGP-024`):
+  - Podział sekcji „Płoty Zadań” na projekty ze strukturą akordeonową (`accordion`), licznikami zadań (np. `4 zadania (1 aktywne)`) oraz domyślnym stanem zwiniętym (*collapsed*).
+  - Domyślne ukrywanie zadań w stanie `CLOSED` w rozwiniętych listach projektów w celu ekspozycji zadań aktywnych.
+  - Globalny pasek filtrów statusów zadań (`Wszystkie`, `Gotowe (FENCED)`, `W realizacji (IN_PROGRESS)`, `Do odbioru (READY_FOR_SIGNOFF)`, `Odebrane (CLOSED)`, `Brak płotu (NEED_FENCE)`) filtrujący w czasie rzeczywistym we wszystkich projektach.
+  - Klikalny identyfikator ticketa w kolumnie „Ticket” (`.ticket-badge-btn`) otwierający pełnoekranowy modal podglądu pliku zadania (`#task-preview-modal`, gabaryty ~92vw x ~88vh) w trybie tylko do odczytu ze scrollowaniem treści i zamknięciem klawiszem `Escape`.
+  - Pasek filtrów statusowych (`Wszystkie aktywne`, `Nowe`, `Zaplanowane`, `Zrealizowane`) oraz pigułki statusu pomysłu (`.idea-status-badge`) w Skrzynce Pomysłów Quick Capture (`#planner-modal`), z automatycznym domyślnym ukrywaniem szkiców zrealizowanych.
+  - Zabezpieczenie zachowania dotychczasowego statusu pomysłu podczas edycji w `save_idea` (`src/task_manager.py`) oraz obsługa przekazywania statusu w API serwera (`src/server.py`).
 - Globalny Panel Ustawień (Koło Zębate), Dynamiczne Modele CLI (`agy models`), Konfigurator Trybów Agenta (`mode`, `effort`) i Dymki Pomocy (`AGP-018`):
   - Globalny przycisk ustawień (⚙️) w głównym nagłówku Dashboardu (`web/index.html`) obok numeru wersji i przycisku Planera Second Brain.
   - Modal Ustawień Globalnych (`#settings-modal`) z obsługą parametrów z pliku `agentpulse.json` przez endpointy REST `GET /api/config` oraz `POST /api/config`.

@@ -447,6 +447,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                                 },
                                 "content": line,
                                 "repo": repo_path.name,
+                                "file_path": "docs/plans/backlog.md",
                             })
                             return
                 self._send_json(404, {"status": "error", "message": f"Nie znaleziono pliku zadania {ticket} w {repo_id}."})
@@ -455,6 +456,11 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         try:
             task_data = parse_task_file(task_file, repo_path=repo_path)
             task_data["repo"] = repo_path.name
+            if "file_path" not in task_data:
+                try:
+                    task_data["file_path"] = str(task_file.relative_to(repo_path)).replace("\\", "/")
+                except Exception:
+                    task_data["file_path"] = f"docs/tasks/{task_file.name}"
             self._send_json(200, task_data)
         except Exception as e:
             self._send_json(500, {"status": "error", "message": str(e)})
@@ -662,13 +668,14 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         title = body.get("title", "")
         content = body.get("content", "")
         idea_id = body.get("idea_id", None)
+        status = body.get("status", None)
 
         if not (title.strip() and content.strip()):
             self._send_json(400, {"status": "error", "message": "Wymagany jest tytuł i treść pomysłu."})
             return
 
         try:
-            saved = save_idea(repo_name, title=title, content=content, idea_id=idea_id)
+            saved = save_idea(repo_name, title=title, content=content, idea_id=idea_id, status=status)
             self._send_json(200, {"status": "ok", "repo": repo_name, "idea": saved})
         except ValueError as e:
             self._send_json(400, {"status": "error", "message": str(e)})

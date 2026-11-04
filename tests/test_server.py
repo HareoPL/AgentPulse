@@ -301,6 +301,9 @@ def test_server_get_task_endpoint(test_server):
     assert "Inicjalizacja" in data["title"]
     assert data["allowed_paths"] == ["docs/"]
     assert "receipt" in data
+    assert "content" in data
+    assert "file_path" in data
+    assert data["file_path"] == "docs/tasks/AGP-001.md"
 
 
 def test_server_task_signoff_endpoint(test_server):
@@ -764,11 +767,12 @@ def test_server_ideas_crud_lifecycle(test_server, monkeypatch, tmp_path: Path):
         assert len(data_after["ideas"]) == 1
         assert data_after["ideas"][0]["id"] == idea_id
 
-    # 4. POST /api/ideas/AgentPulse z podanym idea_id aktualizuje pomysł
+    # 4. POST /api/ideas/AgentPulse z podanym idea_id i statusem aktualizuje pomysł
     update_payload = json.dumps({
         "idea_id": idea_id,
         "title": "Nowy Pomysł Testowy - Po Edycji",
         "content": "Zaktualizowany opis architektury.",
+        "status": "ZAPLANOWANY (AGP-024)",
     }).encode("utf-8")
     req_update = urllib.request.Request(
         url,
@@ -782,6 +786,24 @@ def test_server_ideas_crud_lifecycle(test_server, monkeypatch, tmp_path: Path):
         assert updated["idea"]["id"] == idea_id
         assert updated["idea"]["title"] == "Nowy Pomysł Testowy - Po Edycji"
         assert updated["idea"]["content"] == "Zaktualizowany opis architektury."
+        assert updated["idea"]["status"] == "ZAPLANOWANY (AGP-024)"
+
+    # 4b. Edycja bez pola status zachowuje dotychczasowy status ZAPLANOWANY (AGP-024)
+    update_payload_keep = json.dumps({
+        "idea_id": idea_id,
+        "title": "Nowy Pomysł Testowy - Po Edycji 2",
+        "content": "Opis v2.",
+    }).encode("utf-8")
+    req_update_keep = urllib.request.Request(
+        url,
+        data=update_payload_keep,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req_update_keep) as resp:
+        assert resp.status == 200
+        updated_keep = json.loads(resp.read().decode("utf-8"))
+        assert updated_keep["idea"]["status"] == "ZAPLANOWANY (AGP-024)"
 
     # 5. DELETE /api/ideas/AgentPulse/{idea_id} usuwa pomysł
     del_url = f"{test_server['url']}/api/ideas/AgentPulse/{idea_id}"
@@ -1189,3 +1211,56 @@ def test_ui_tooltips_and_dom_ids_parity():
     html_ids = set(re.findall(r"id=['\"]([^'\"]+)['\"]", html_content))
     missing_ids = js_ids - html_ids
     assert not missing_ids, f"Brakujące identyfikatory DOM w HTML: {missing_ids}"
+
+
+def test_ui_agp_024_components_and_dom_ids():
+    """Weryfikuje AGP-024: komponenty akordeonu zadań, globalne filtry, modal podglądu płotu oraz filtry i statusy pomysłów."""
+    root = Path(__file__).resolve().parents[1]
+    html_file = root / "web" / "index.html"
+    css_file = root / "web" / "styles.css"
+    js_file = root / "web" / "app.js"
+
+    html_content = html_file.read_text(encoding="utf-8")
+    css_content = css_file.read_text(encoding="utf-8")
+    js_content = js_file.read_text(encoding="utf-8")
+
+    # 1. Pasek filtrów zadań i akordeon projektów w HTML
+    assert 'id="tasks-filter-bar"' in html_content
+    assert 'id="tasks-accordion-container"' in html_content
+    for filter_key in ("ALL", "FENCED", "IN_PROGRESS", "READY_FOR_SIGNOFF", "CLOSED", "NEED_FENCE"):
+        assert f'data-filter="{filter_key}"' in html_content
+
+    # 2. Pełnoekranowy modal podglądu pliku zadania w HTML
+    assert 'id="task-preview-modal"' in html_content
+    assert 'id="task-preview-ticket-badge"' in html_content
+    assert 'id="task-preview-modal-title"' in html_content
+    assert 'id="task-preview-repo-badge"' in html_content
+    assert 'id="task-preview-file-path"' in html_content
+    assert 'id="task-preview-content"' in html_content
+
+    # 3. Pasek filtrów statusowych pomysłów w Quick Capture
+    assert 'id="ideas-filter-bar"' in html_content
+    for idea_filter in ("ACTIVE", "NEW", "PLANNED", "DONE"):
+        assert f'data-idea-filter="{idea_filter}"' in html_content
+
+    # 4. Style CSS dla AGP-024
+    assert ".ticket-badge-btn" in css_content
+    assert ".modal-card-fullscreen" in css_content
+    assert ".tasks-filter-bar" in css_content
+    assert ".tasks-accordion-container" in css_content
+    assert ".accordion-item" in css_content
+    assert ".accordion-header" in css_content
+    assert ".accordion-task-count" in css_content
+    assert ".idea-status-badge" in css_content
+    assert ".ideas-filter-bar" in css_content
+
+    # 5. Funkcje i logika w JS
+    assert "openTaskPreviewModal" in js_content
+    assert "closeTaskPreviewModal" in js_content
+    assert "renderTasksAccordion" in js_content
+    assert "toggleRepoAccordion" in js_content
+    assert "matchesTaskStatusFilter" in js_content
+    assert "setTaskStatusFilter" in js_content
+    assert "setIdeaStatusFilter" in js_content
+    assert "matchesIdeaFilter" in js_content
+    assert "renderIdeasList" in js_content

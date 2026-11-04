@@ -95,29 +95,35 @@
     </section>
 
     <!-- Płoty zadań -->
-    <section class="section-card">
-      <div class="section-header">
+    <section class="section-card" id="tasks-section">
+      <div class="section-header section-header-with-filters">
         <h2>Płoty Zadań (docs/tasks/*.md)</h2>
+        <!-- Globalny pasek filtrów statusów zadań (AGP-024) -->
+        <div class="tasks-filter-bar" id="tasks-filter-bar">
+          <button type="button" class="filter-pill active" id="filter-task-all" data-filter="ALL" onclick="setTaskStatusFilter('ALL')">Wszystkie</button>
+          <button type="button" class="filter-pill" id="filter-task-fenced" data-filter="FENCED" onclick="setTaskStatusFilter('FENCED')">🛡️ Gotowe (FENCED)</button>
+          <button type="button" class="filter-pill" id="filter-task-in-progress" data-filter="IN_PROGRESS" onclick="setTaskStatusFilter('IN_PROGRESS')">⚡ W realizacji (IN_PROGRESS)</button>
+          <button type="button" class="filter-pill" id="filter-task-ready-signoff" data-filter="READY_FOR_SIGNOFF" onclick="setTaskStatusFilter('READY_FOR_SIGNOFF')">🟡 Do odbioru (READY_FOR_SIGNOFF)</button>
+          <button type="button" class="filter-pill" id="filter-task-closed" data-filter="CLOSED" onclick="setTaskStatusFilter('CLOSED')">✓ Odebrane (CLOSED)</button>
+          <button type="button" class="filter-pill" id="filter-task-need-fence" data-filter="NEED_FENCE" onclick="setTaskStatusFilter('NEED_FENCE')">⏳ Brak płotu (NEED_FENCE)</button>
+        </div>
       </div>
-      <div class="table-responsive">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Ticket</th>
-              <th>Tytuł zadania</th>
-              <th>Rola agenta</th>
-              <th>Status</th>
-              <th>Dozwolone ścieżki płotu</th>
-              <th>Akcje</th>
-            </tr>
-          </thead>
-          <tbody id="tasks-tbody">
-            <tr>
-              <td colspan="6" class="empty-state">Ładowanie zadań...</td>
-            </tr>
-          </tbody>
-        </table>
+      <div id="tasks-accordion-container" class="tasks-accordion-container">
+        <div class="empty-state">Ładowanie projektów i zadań...</div>
       </div>
+      <table class="hidden" aria-hidden="true">
+        <thead>
+          <tr>
+            <th>Ticket</th>
+            <th>Tytuł zadania</th>
+            <th>Rola agenta</th>
+            <th>Status</th>
+            <th>Dozwolone ścieżki płotu</th>
+            <th>Akcje</th>
+          </tr>
+        </thead>
+        <tbody id="tasks-tbody"></tbody>
+      </table>
     </section>
 
     <!-- Kontrakty maszynowe -->
@@ -214,6 +220,29 @@
       </div>
     </div>
 
+    <!-- Modal Pełnoekranowego Podglądu Płotu Zadania (AGP-024) -->
+    <div id="task-preview-modal" class="modal-backdrop hidden" onclick="handleTaskPreviewBackdropClick(event)">
+      <div class="modal-card modal-card-fullscreen">
+        <div class="modal-header">
+          <div class="modal-title-group">
+            <span class="pill pill-branch" id="task-preview-ticket-badge">AGP-NNN</span>
+            <h3 id="task-preview-modal-title">Tytuł zadania</h3>
+            <span class="preview-repo-badge" id="task-preview-repo-badge">—</span>
+            <code class="preview-file-path" id="task-preview-file-path">docs/tasks/AGP-NNN.md</code>
+          </div>
+          <button class="btn-close" onclick="closeTaskPreviewModal()" title="Zamknij (Esc)">&times;</button>
+        </div>
+        <div class="modal-body modal-body-scrollable">
+          <div id="task-preview-loading" class="empty-state">Ładowanie treści zadania...</div>
+          <pre id="task-preview-content" class="task-preview-content-box hidden"></pre>
+        </div>
+        <div class="modal-footer preview-modal-footer">
+          <span class="preview-readonly-hint">🔒 Tryb tylko do odczytu (Standard 1.8.5)</span>
+          <button type="button" id="btn-close-task-preview" class="btn btn-secondary" onclick="closeTaskPreviewModal()">Zamknij</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Modal Skrzynki Pomysłów Second Brain (AGP-021) -->
     <div id="planner-modal" class="modal-backdrop hidden" onclick="handlePlannerBackdropClick(event)">
       <div class="modal-card modal-card-wide">
@@ -296,8 +325,17 @@
           <!-- Lista zapisanych pomysłów w work/<repo>/inbox -->
           <div id="ideas-list-section" class="ideas-list-section">
             <div class="ideas-list-header">
-              <h4>Zapisane szkice w <code>work/<span id="ideas-current-repo-label">—</span>/inbox</code></h4>
-              <span class="ideas-count-badge" id="ideas-count-badge">0 pomysłów</span>
+              <div class="ideas-list-title-group">
+                <h4>Zapisane szkice w <code>work/<span id="ideas-current-repo-label">—</span>/inbox</code></h4>
+                <span class="ideas-count-badge" id="ideas-count-badge">0 pomysłów</span>
+              </div>
+              <!-- Pasek filtrów statusów pomysłów (AGP-024) -->
+              <div class="ideas-filter-bar" id="ideas-filter-bar">
+                <button type="button" class="filter-pill-sm active" id="filter-idea-active" data-idea-filter="ACTIVE" onclick="setIdeaStatusFilter('ACTIVE')">Wszystkie aktywne</button>
+                <button type="button" class="filter-pill-sm" id="filter-idea-new" data-idea-filter="NEW" onclick="setIdeaStatusFilter('NEW')">💡 Nowe</button>
+                <button type="button" class="filter-pill-sm" id="filter-idea-planned" data-idea-filter="PLANNED" onclick="setIdeaStatusFilter('PLANNED')">📋 Zaplanowane</button>
+                <button type="button" class="filter-pill-sm" id="filter-idea-done" data-idea-filter="DONE" onclick="setIdeaStatusFilter('DONE')">✓ Zrealizowane</button>
+              </div>
             </div>
             <div id="ideas-list-container" class="ideas-list-container">
               <div class="empty-state">Wybierz projekt, aby zobaczyć zapisane pomysły...</div>

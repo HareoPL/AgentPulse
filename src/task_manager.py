@@ -1478,6 +1478,7 @@ def save_idea(
     content: str,
     idea_id: str | None = None,
     second_brain_dir: Path | str | None = None,
+    status: str | None = None,
 ) -> dict[str, Any]:
     """Zapisuje nowy pomysł lub aktualizuje istniejący w skrzynce work/<repo_name>/inbox."""
     clean_title = title.strip()
@@ -1487,9 +1488,21 @@ def save_idea(
 
     inbox_dir = get_ideas_dir(repo_name, second_brain_dir)
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    status_str = status.strip() if (status and status.strip()) else ""
 
     if idea_id and (inbox_dir / idea_id).is_file():
         file_path = inbox_dir / idea_id
+        if not status_str:
+            try:
+                old_content = file_path.read_text(encoding="utf-8")
+                for line in old_content.splitlines():
+                    if line.startswith("- **Status:**"):
+                        extracted = line.replace("- **Status:**", "").strip()
+                        if extracted:
+                            status_str = extracted
+                        break
+            except Exception as e:
+                logger.warning("Błąd odczytu dotychczasowego statusu z %s: %s", file_path, e)
     else:
         date_prefix = datetime.now().strftime("%Y-%m-%d")
         slug = slugify(clean_title)[:40] or "pomysl"
@@ -1501,11 +1514,14 @@ def save_idea(
             counter += 1
         file_path = inbox_dir / candidate
 
+    if not status_str:
+        status_str = "NOWY_DO_ANALIZY"
+
     file_content = (
         f"# Pomysł: {clean_title}\n"
         f"- **Projekt:** {repo_name}\n"
         f"- **Data:** {timestamp}\n"
-        f"- **Status:** NOWY_DO_ANALIZY\n\n"
+        f"- **Status:** {status_str}\n\n"
         f"## Opis Właściciela\n"
         f"{clean_content}\n"
     )
@@ -1517,7 +1533,7 @@ def save_idea(
         "id": file_path.name,
         "title": clean_title,
         "date": timestamp,
-        "status": "NOWY_DO_ANALIZY",
+        "status": status_str,
         "content": clean_content,
         "file_path": str(file_path),
         "prompt": prompt,

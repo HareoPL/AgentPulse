@@ -1379,6 +1379,82 @@ def test_ideas_crud_and_prompt(tmp_path: Path):
     # 10. Powtórne usunięcie zwraca False
     del_again = delete_idea(repo_name, idea1["id"], second_brain_dir=sb_dir)
     assert del_again is False
+
+
+def test_save_idea_preserves_status_on_edit(tmp_path: Path):
+    """Weryfikuje AGP-024: zachowanie dotychczasowego statusu pomysłu podczas edycji w save_idea."""
+    from src.task_manager import get_ideas_dir, list_ideas, save_idea
+
+    sb_dir = tmp_path / "second-brain"
+    repo_name = "test_status_repo"
+
+    # 1. Tworzenie nowego pomysłu — domyślny status NOWY_DO_ANALIZY
+    idea = save_idea(
+        repo_name=repo_name,
+        title="Pomysł z niestandardowym statusem",
+        content="Opis początkowy.",
+        second_brain_dir=sb_dir,
+    )
+    assert idea["status"] == "NOWY_DO_ANALIZY"
+
+    # 2. Symulacja przejścia w stan ZAPLANOWANY (np. przez Planera)
+    inbox = get_ideas_dir(repo_name, second_brain_dir=sb_dir)
+    file_path = inbox / idea["id"]
+    content_with_status = (
+        f"# Pomysł: {idea['title']}\n"
+        f"- **Projekt:** {repo_name}\n"
+        f"- **Data:** 2026-11-04 10:00\n"
+        f"- **Status:** ZAPLANOWANY (AGP-024)\n\n"
+        f"## Opis Właściciela\n"
+        f"Opis początkowy z zaplanowanym ticketem.\n"
+    )
+    file_path.write_text(content_with_status, encoding="utf-8")
+
+    # Weryfikacja że list_ideas odczytuje ten status
+    ideas_before = list_ideas(repo_name, second_brain_dir=sb_dir)
+    assert len(ideas_before) == 1
+    assert ideas_before[0]["status"] == "ZAPLANOWANY (AGP-024)"
+
+    # 3. Edycja istniejącego pomysłu bez podawania statusu — status ZAPLANOWANY (AGP-024) MUSI zostać zachowany
+    updated = save_idea(
+        repo_name=repo_name,
+        title="Pomysł z niestandardowym statusem (Poprawiony)",
+        content="Zaktualizowany opis bez resetu statusu.",
+        idea_id=idea["id"],
+        second_brain_dir=sb_dir,
+    )
+    assert updated["id"] == idea["id"]
+    assert updated["title"] == "Pomysł z niestandardowym statusem (Poprawiony)"
+    assert updated["status"] == "ZAPLANOWANY (AGP-024)"
+
+    ideas_after = list_ideas(repo_name, second_brain_dir=sb_dir)
+    assert len(ideas_after) == 1
+    assert ideas_after[0]["status"] == "ZAPLANOWANY (AGP-024)"
+    assert "Zaktualizowany opis bez resetu statusu." in ideas_after[0]["content"]
+
+    # 4. Jawne podanie statusu ZREALIZOWANY
+    updated_done = save_idea(
+        repo_name=repo_name,
+        title="Pomysł z niestandardowym statusem (Poprawiony)",
+        content="Zaktualizowany opis.",
+        idea_id=idea["id"],
+        second_brain_dir=sb_dir,
+        status="ZREALIZOWANY",
+    )
+    assert updated_done["status"] == "ZREALIZOWANY"
+    ideas_done = list_ideas(repo_name, second_brain_dir=sb_dir)
+    assert ideas_done[0]["status"] == "ZREALIZOWANY"
+
+    # 5. Kolejna edycja bez parametru status — zachowuje ZREALIZOWANY
+    updated_kept = save_idea(
+        repo_name=repo_name,
+        title="Pomysł z niestandardowym statusem (Wersja 3)",
+        content="Opis v3.",
+        idea_id=idea["id"],
+        second_brain_dir=sb_dir,
+    )
+    assert updated_kept["status"] == "ZREALIZOWANY"
+
 def test_commit_second_brain_sync(tmp_path: Path):
     """Weryfikuje AGP-022: commit_second_brain_sync tworzy Git commit w Second Brain ze stopką Refs:."""
     from src.task_manager import commit_second_brain_sync, update_second_brain

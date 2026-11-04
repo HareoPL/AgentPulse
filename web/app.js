@@ -8,6 +8,10 @@ const API_ENDPOINT = '/api/pulse';
 let loadedTasks = [];
 let loadedRepositories = [];
 let currentTask = null;
+let currentTaskStatusFilter = 'ALL';
+let expandedRepos = new Set();
+let currentIdeaFilter = 'ACTIVE';
+let cachedIdeasForCurrentRepo = [];
 
 let globalConfig = {
   default_ai_tool: 'agy',
@@ -130,6 +134,247 @@ function renderRepositories(repositories) {
   }).join('');
 }
 
+function formatTaskCount(total, active) {
+  const taskPlural = total === 1 ? 'zadanie' : (total >= 2 && total <= 4 ? 'zadania' : 'zadań');
+  const activePlural = active === 1 ? 'aktywne' : (active >= 2 && active <= 4 ? 'aktywne' : 'aktywnych');
+  return `${total} ${taskPlural} (${active} ${activePlural})`;
+}
+
+function matchesTaskStatusFilter(task, filter) {
+  if (!filter || filter === 'ALL') {
+    // Domyślny stan przy wejściu / Wszystkie: ukrywa odebrane (CLOSED)
+    return task.status !== 'CLOSED';
+  }
+  if (filter === 'FENCED') {
+    return task.status === 'FENCED';
+  }
+  if (filter === 'IN_PROGRESS') {
+    return task.status === 'IN_PROGRESS' || task.status === 'READY_FOR_REVIEW';
+  }
+  if (filter === 'READY_FOR_SIGNOFF') {
+    return task.status === 'READY_FOR_SIGNOFF' || task.status === 'READY_FOR_REVIEW' || task.status === 'IN_PROGRESS';
+  }
+  if (filter === 'CLOSED') {
+    return task.status === 'CLOSED';
+  }
+  if (filter === 'NEED_FENCE') {
+    return task.status === 'NEED_FENCE' || task.status === 'OPEN';
+  }
+  return true;
+}
+
+function setTaskStatusFilter(filterKey) {
+  currentTaskStatusFilter = filterKey;
+  const bar = document.getElementById('tasks-filter-bar');
+  if (bar) {
+    bar.querySelectorAll('.filter-pill').forEach(btn => {
+      if (btn.getAttribute('data-filter') === filterKey) {
+        btn.classList.add('active');
+      } else {
+        btn.classList.remove('active');
+      }
+    });
+  }
+  renderTasksAccordion(loadedRepositories);
+}
+
+function toggleRepoAccordion(repoName) {
+  if (expandedRepos.has(repoName)) {
+    expandedRepos.delete(repoName);
+  } else {
+    expandedRepos.add(repoName);
+  }
+  renderTasksAccordion(loadedRepositories);
+}
+
+function renderTaskRowHtml(task) {
+  let statusBadge = '';
+  let actionBtn = '';
+
+  if (task.status === 'CLOSED') {
+    statusBadge = '<span class="pill pill-closed">✓ ZAMKNIĘTE</span>';
+    actionBtn = `<button type="button" class="btn btn-sm btn-inspect" onclick="event.stopPropagation(); openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">👁 Szczegóły</button>`;
+  } else if (task.status === 'IN_PROGRESS' || task.status === 'READY_FOR_REVIEW') {
+    statusBadge = '<span class="pill pill-review">🟡 DO ODBIORU</span>';
+    actionBtn = `<button type="button" class="btn btn-sm btn-action-review" onclick="event.stopPropagation(); openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">✍️ Odbierz zadanie</button>`;
+  } else if (task.status === 'FENCED') {
+    statusBadge = '<span class="pill pill-fenced">🛡️ ZAPŁOTOWANE</span>';
+    const isBlocked = Boolean(task.is_blocked);
+    const disabledAttr = isBlocked ? 'disabled title="Zadanie zablokowane przez: ' + escapeHtml((task.blocked_by || []).join(', ')) + '"' : '';
+    actionBtn = `<button type="button" class="btn btn-sm btn-action-launch" ${disabledAttr} onclick="event.stopPropagation(); launchAgentForTask('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">🚀 Realizuj zadanie</button>`;
+  } else {
+    statusBadge = '<span class="pill pill-need-fence">⏳ DO ZAPLANOWANIA</span>';
+    actionBtn = `<button type="button" class="btn btn-sm btn-action-plan" onclick="event.stopPropagation(); launchPlannerForTask('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">🧠 Zaplanuj płot</button>`;
+  }
+
+  const roleBadge = task.role
+    ? `<span class="pill pill-role">🤖 ${escapeHtml(task.role)}</span>`
+    : '<span style="color: var(--text-muted); font-size: 0.75rem;">—</span>';
+
+  let depsBadge = '';
+  if (task.depends_on && task.depends_on.length > 0) {
+    if (task.is_blocked) {
+      depsBadge = `<div class="task-deps-badge"><span class="pill pill-blocked" title="Zablokowane przez: ${escapeHtml((task.blocked_by || []).join(', '))}">🔒 Wymaga: ${escapeHtml(task.depends_on.join(', '))}</span></div>`;
+    } else {
+      depsBadge = `<div class="task-deps-badge"><span class="pill pill-dep" title="Wszystkie wymagane zadania zamknięte">✓ Wymaga: ${escapeHtml(task.depends_on.join(', '))}</span></div>`;
+    }
+  }
+
+  let conflictBadge = '';
+  if (task.path_conflicts_with && task.path_conflicts_with.length > 0) {
+    conflictBadge = `<div class="task-deps-badge"><span class="pill pill-conflict" title="Kolizja ścieżek z zadaniem IN_PROGRESS">⚠️ Kolizja: ${escapeHtml(task.path_conflicts_with.join(', '))}</span></div>`;
+  }
+
+  const paths = (task.allowed_paths || []).slice(0, 3).map(p => `<div><code>${escapeHtml(p)}</code></div>`).join('');
+  const morePaths = (task.allowed_paths || []).length > 3
+    ? `<div style="font-size: 0.7rem; color: var(--text-muted);">+ ${task.allowed_paths.length - 3} więcej...</div>`
+    : '';
+
+  return `
+    <tr style="cursor: pointer;" onclick="openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">
+      <td>
+        <button type="button" class="ticket-badge-btn" onclick="event.stopPropagation(); openTaskPreviewModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')" title="Podgląd pliku docs/tasks/${escapeHtml(task.ticket)}.md">
+          ${escapeHtml(task.ticket)}
+        </button>
+      </td>
+      <td>
+        ${escapeHtml(task.title)}
+        <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 0.5rem;">(${escapeHtml(task.repoName)})</span>
+        ${depsBadge}
+        ${conflictBadge}
+      </td>
+      <td>${roleBadge}</td>
+      <td>${statusBadge}</td>
+      <td class="paths-list">${paths || '—'}${morePaths}</td>
+      <td>${actionBtn}</td>
+    </tr>
+  `;
+}
+
+function renderTasksAccordion(repositories) {
+  const container = document.getElementById('tasks-accordion-container');
+  if (!container) return;
+
+  if (!repositories || repositories.length === 0) {
+    container.innerHTML = '<div class="empty-state">Brak monitorowanych repozytoriów.</div>';
+    return;
+  }
+
+  const reposHtml = repositories.map(repo => {
+    const repoTasks = repo.tasks || [];
+    const totalCount = repoTasks.length;
+    const activeCount = repoTasks.filter(t => t.status !== 'CLOSED').length;
+    const isExpanded = expandedRepos.has(repo.name);
+    const chevronIcon = isExpanded ? '▼' : '▶';
+
+    const visibleTasks = repoTasks.filter(t => matchesTaskStatusFilter(t, currentTaskStatusFilter));
+
+    let tableRows = '';
+    if (visibleTasks.length === 0) {
+      const emptyNote = currentTaskStatusFilter === 'ALL'
+        ? (totalCount > 0 ? 'Brak aktywnych zadań w tym projekcie (zadania zamknięte są ukryte).' : 'Brak zadań w backlogu tego projektu.')
+        : 'Brak zadań spełniających wybrane kryteria filtru.';
+      tableRows = `<tr><td colspan="6" class="empty-state">${emptyNote}</td></tr>`;
+    } else {
+      tableRows = visibleTasks.map(t => renderTaskRowHtml({ ...t, repoName: repo.name })).join('');
+    }
+
+    return `
+      <div class="accordion-item" data-repo="${escapeHtml(repo.name)}">
+        <div class="accordion-header" onclick="toggleRepoAccordion('${escapeHtml(repo.name)}')">
+          <div class="accordion-header-left">
+            <span class="accordion-chevron">${chevronIcon}</span>
+            <span class="accordion-repo-title">📂 ${escapeHtml(repo.name)}</span>
+            <span class="pill pill-branch" style="font-size: 0.72rem;">⎇ ${escapeHtml(repo.branch)}</span>
+          </div>
+          <div class="accordion-header-right">
+            <span class="accordion-task-count">${formatTaskCount(totalCount, activeCount)}</span>
+          </div>
+        </div>
+        <div class="accordion-body ${isExpanded ? '' : 'hidden'}">
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Ticket</th>
+                  <th>Tytuł zadania</th>
+                  <th>Rola agenta</th>
+                  <th>Status</th>
+                  <th>Dozwolone ścieżki płotu</th>
+                  <th>Akcje</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${tableRows}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  container.innerHTML = reposHtml;
+}
+
+async function openTaskPreviewModal(repoName, ticket) {
+  const modal = document.getElementById('task-preview-modal');
+  if (!modal) return;
+
+  setText('task-preview-ticket-badge', ticket);
+  setText('task-preview-modal-title', ticket);
+  setText('task-preview-repo-badge', repoName);
+  setText('task-preview-file-path', `docs/tasks/${ticket}.md`);
+
+  const loadingEl = document.getElementById('task-preview-loading');
+  const contentEl = document.getElementById('task-preview-content');
+  if (loadingEl) loadingEl.classList.remove('hidden');
+  if (contentEl) {
+    contentEl.classList.add('hidden');
+    contentEl.textContent = '';
+  }
+
+  modal.classList.remove('hidden');
+
+  try {
+    const res = await fetch(`/api/tasks/${encodeURIComponent(repoName)}/${encodeURIComponent(ticket)}`);
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+    }
+    const details = await res.json();
+
+    if (details.title) {
+      setText('task-preview-modal-title', details.title);
+    }
+    if (details.file_path) {
+      setText('task-preview-file-path', details.file_path);
+    }
+    if (contentEl) {
+      contentEl.textContent = details.content || 'Brak treści w pliku zadania.';
+      contentEl.classList.remove('hidden');
+    }
+  } catch (err) {
+    console.error('Błąd pobierania podglądu zadania:', err);
+    if (contentEl) {
+      contentEl.textContent = `Błąd pobierania pliku zadania: ${err.message}`;
+      contentEl.classList.remove('hidden');
+    }
+  } finally {
+    if (loadingEl) loadingEl.classList.add('hidden');
+  }
+}
+
+function closeTaskPreviewModal() {
+  const modal = document.getElementById('task-preview-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+function handleTaskPreviewBackdropClick(event) {
+  if (event && event.target && event.target.id === 'task-preview-modal') {
+    closeTaskPreviewModal();
+  }
+}
+
 function renderTasksAndContracts(repositories) {
   const tasksTbody = document.getElementById('tasks-tbody');
   const contractsTbody = document.getElementById('contracts-tbody');
@@ -144,70 +389,15 @@ function renderTasksAndContracts(repositories) {
 
   loadedTasks = allTasks;
 
-  // Tabela zadań
+  // Renderowanie struktury akordeonowej per projekt (AGP-024)
+  renderTasksAccordion(repositories);
+
+  // Tabela zadań (fallback dla DOM)
   if (tasksTbody) {
     if (allTasks.length === 0) {
       tasksTbody.innerHTML = '<tr><td colspan="6" class="empty-state">Brak zadań w backlogu.</td></tr>';
     } else {
-      tasksTbody.innerHTML = allTasks.map(task => {
-        let statusBadge = '';
-        let actionBtn = '';
-
-        if (task.status === 'CLOSED') {
-          statusBadge = '<span class="pill pill-closed">✓ ZAMKNIĘTE</span>';
-          actionBtn = `<button class="btn btn-sm btn-inspect" onclick="event.stopPropagation(); openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">👁 Szczegóły</button>`;
-        } else if (task.status === 'IN_PROGRESS' || task.status === 'READY_FOR_REVIEW') {
-          statusBadge = '<span class="pill pill-review">🟡 DO ODBIORU</span>';
-          actionBtn = `<button class="btn btn-sm btn-action-review" onclick="event.stopPropagation(); openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">✍️ Odbierz zadanie</button>`;
-        } else if (task.status === 'FENCED') {
-          statusBadge = '<span class="pill pill-fenced">🛡️ ZAPŁOTOWANE</span>';
-          const isBlocked = Boolean(task.is_blocked);
-          const disabledAttr = isBlocked ? 'disabled title="Zadanie zablokowane przez: ' + escapeHtml((task.blocked_by || []).join(', ')) + '"' : '';
-          actionBtn = `<button class="btn btn-sm btn-action-launch" ${disabledAttr} onclick="event.stopPropagation(); launchAgentForTask('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">🚀 Realizuj zadanie</button>`;
-        } else {
-          statusBadge = '<span class="pill pill-need-fence">⏳ DO ZAPLANOWANIA</span>';
-          actionBtn = `<button class="btn btn-sm btn-action-plan" onclick="event.stopPropagation(); launchPlannerForTask('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">🧠 Zaplanuj płot</button>`;
-        }
-
-        const roleBadge = task.role
-          ? `<span class="pill pill-role">🤖 ${escapeHtml(task.role)}</span>`
-          : '<span style="color: var(--text-muted); font-size: 0.75rem;">—</span>';
-
-        let depsBadge = '';
-        if (task.depends_on && task.depends_on.length > 0) {
-          if (task.is_blocked) {
-            depsBadge = `<div class="task-deps-badge"><span class="pill pill-blocked" title="Zablokowane przez: ${escapeHtml((task.blocked_by || []).join(', '))}">🔒 Wymaga: ${escapeHtml(task.depends_on.join(', '))}</span></div>`;
-          } else {
-            depsBadge = `<div class="task-deps-badge"><span class="pill pill-dep" title="Wszystkie wymagane zadania zamknięte">✓ Wymaga: ${escapeHtml(task.depends_on.join(', '))}</span></div>`;
-          }
-        }
-
-        let conflictBadge = '';
-        if (task.path_conflicts_with && task.path_conflicts_with.length > 0) {
-          conflictBadge = `<div class="task-deps-badge"><span class="pill pill-conflict" title="Kolizja ścieżek z zadaniem IN_PROGRESS">⚠️ Kolizja: ${escapeHtml(task.path_conflicts_with.join(', '))}</span></div>`;
-        }
-
-        const paths = (task.allowed_paths || []).slice(0, 3).map(p => `<div><code>${escapeHtml(p)}</code></div>`).join('');
-        const morePaths = (task.allowed_paths || []).length > 3
-          ? `<div style="font-size: 0.7rem; color: var(--text-muted);">+ ${task.allowed_paths.length - 3} więcej...</div>`
-          : '';
-
-        return `
-          <tr style="cursor: pointer;" onclick="openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">
-            <td><strong>${escapeHtml(task.ticket)}</strong></td>
-            <td>
-              ${escapeHtml(task.title)}
-              <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 0.5rem;">(${escapeHtml(task.repoName)})</span>
-              ${depsBadge}
-              ${conflictBadge}
-            </td>
-            <td>${roleBadge}</td>
-            <td>${statusBadge}</td>
-            <td class="paths-list">${paths || '—'}${morePaths}</td>
-            <td>${actionBtn}</td>
-          </tr>
-        `;
-      }).join('');
+      tasksTbody.innerHTML = allTasks.map(task => renderTaskRowHtml(task)).join('');
     }
   }
 
@@ -732,6 +922,17 @@ function openPlannerModal(defaultRepoName) {
 
   // Resetujemy formularz do trybu zwiniętego i wczytujemy listę szkiców
   cancelIdeaForm();
+  currentIdeaFilter = 'ACTIVE';
+  const ideasBar = document.getElementById('ideas-filter-bar');
+  if (ideasBar) {
+    ideasBar.querySelectorAll('.filter-pill-sm').forEach(btn => {
+      if (btn.getAttribute('data-idea-filter') === 'ACTIVE') {
+        btn.classList.add('active');
+      } else {
+        btn.classList.remove('active');
+      }
+    });
+  }
   loadIdeasForSelectedRepo();
 
   const feedback = document.getElementById('planner-feedback');
@@ -818,6 +1019,115 @@ async function launchPlannerFromHeader() {
   openPlannerModal(defaultRepo);
 }
 
+function formatIdeaCount(count) {
+  if (count === 1) return 'pomysł';
+  if (count >= 2 && count <= 4) return 'pomysły';
+  return 'pomysłów';
+}
+
+function matchesIdeaFilter(idea, filter) {
+  const status = (idea.status || '').toUpperCase();
+  const isDone = status.includes('ZREALIZOWAN');
+  const isPlanned = status.includes('ZAPLANOWAN');
+  const isNew = status.includes('NOWY') || (!isDone && !isPlanned);
+
+  if (filter === 'ACTIVE') {
+    // Domyślny filtr: pomysły ZREALIZOWANY są zawsze domyślnie ukryte
+    return !isDone;
+  }
+  if (filter === 'NEW') {
+    return isNew && !isDone;
+  }
+  if (filter === 'PLANNED') {
+    return isPlanned;
+  }
+  if (filter === 'DONE') {
+    return isDone;
+  }
+  return true;
+}
+
+function setIdeaStatusFilter(filterKey) {
+  currentIdeaFilter = filterKey;
+  const bar = document.getElementById('ideas-filter-bar');
+  if (bar) {
+    bar.querySelectorAll('.filter-pill-sm').forEach(btn => {
+      if (btn.getAttribute('data-idea-filter') === filterKey) {
+        btn.classList.add('active');
+      } else {
+        btn.classList.remove('active');
+      }
+    });
+  }
+  renderIdeasList(cachedIdeasForCurrentRepo || []);
+}
+
+function renderIdeasList(ideas) {
+  const countBadge = document.getElementById('ideas-count-badge');
+  const container = document.getElementById('ideas-list-container');
+  if (!container) return;
+
+  const select = document.getElementById('planner-repo-select');
+  const repoName = select ? select.value.trim() : 'AgentPulse';
+
+  if (!ideas || ideas.length === 0) {
+    if (countBadge) countBadge.textContent = '0 pomysłów';
+    container.innerHTML = `<div class="empty-state">Brak zapisanych pomysłów w skrzynce <code>work/${escapeHtml(repoName)}/inbox</code>.<br>Kliknij <strong>+ Nowy pomysł</strong> powyżej, aby dodać pierwszy szkic.</div>`;
+    return;
+  }
+
+  const visibleIdeas = ideas.filter(idea => matchesIdeaFilter(idea, currentIdeaFilter));
+
+  if (countBadge) {
+    if (currentIdeaFilter === 'ACTIVE' && visibleIdeas.length !== ideas.length) {
+      countBadge.textContent = `${visibleIdeas.length} z ${ideas.length} pomysłów`;
+    } else {
+      countBadge.textContent = `${visibleIdeas.length} ${formatIdeaCount(visibleIdeas.length)}`;
+    }
+  }
+
+  if (visibleIdeas.length === 0) {
+    let emptyText = 'Brak aktywnych pomysłów w tym projekcie.';
+    if (currentIdeaFilter === 'DONE') emptyText = 'Brak zrealizowanych pomysłów w tym projekcie.';
+    else if (currentIdeaFilter === 'PLANNED') emptyText = 'Brak zaplanowanych pomysłów w tym projekcie.';
+    else if (currentIdeaFilter === 'NEW') emptyText = 'Brak nowych pomysłów do analizy.';
+    container.innerHTML = `<div class="empty-state">${emptyText}</div>`;
+    return;
+  }
+
+  container.innerHTML = '';
+  visibleIdeas.forEach(idea => {
+    const rawStatus = idea.status || 'NOWY_DO_ANALIZY';
+    const upperStatus = rawStatus.toUpperCase();
+    let statusClass = 'idea-status-default';
+    if (upperStatus.includes('ZREALIZOWAN')) {
+      statusClass = 'idea-status-done';
+    } else if (upperStatus.includes('ZAPLANOWAN')) {
+      statusClass = 'idea-status-planned';
+    } else if (upperStatus.includes('NOWY')) {
+      statusClass = 'idea-status-new';
+    }
+
+    const row = document.createElement('div');
+    row.className = 'idea-card idea-row';
+    row.title = idea.content;
+    row.innerHTML = `
+      <div class="idea-row-main" onclick="editIdea('${escapeHtml(idea.id)}')" title="Kliknij, aby edytować pomysł">
+        <span class="idea-row-date">${escapeHtml(idea.date)}</span>
+        <span class="idea-status-badge ${statusClass}">${escapeHtml(rawStatus)}</span>
+        <span class="idea-row-title">${escapeHtml(idea.title)}</span>
+      </div>
+      <div class="idea-row-actions">
+        <button type="button" class="btn-idea-copy" title="Skopiuj gotowy prompt do czatu Second Brain" onclick="copyIdeaPrompt('${escapeHtml(idea.id)}')">📋 Kopiuj prompt</button>
+        <button type="button" class="btn-idea-edit" title="Edytuj pomysł" onclick="editIdea('${escapeHtml(idea.id)}')">✏️ Edytuj</button>
+        <button type="button" class="btn-idea-delete" title="Usuń pomysł ze skrzynki" onclick="deleteIdea('${escapeHtml(idea.id)}')">🗑️ Usuń</button>
+      </div>
+    `;
+    row._ideaData = idea;
+    container.appendChild(row);
+  });
+}
+
 async function loadIdeasForSelectedRepo() {
   const select = document.getElementById('planner-repo-select');
   const repoName = select ? select.value.trim() : (loadedRepositories && loadedRepositories.length > 0 ? loadedRepositories[0].name : 'AgentPulse');
@@ -825,7 +1135,6 @@ async function loadIdeasForSelectedRepo() {
   const labelEl = document.getElementById('ideas-current-repo-label');
   if (labelEl) labelEl.textContent = repoName;
 
-  const countBadge = document.getElementById('ideas-count-badge');
   const container = document.getElementById('ideas-list-container');
   if (!container) return;
 
@@ -839,32 +1148,8 @@ async function loadIdeasForSelectedRepo() {
     }
 
     const ideas = data.ideas || [];
-    if (countBadge) countBadge.textContent = `${ideas.length} ${ideas.length === 1 ? 'pomysł' : (ideas.length >= 2 && ideas.length <= 4 ? 'pomysły' : 'pomysłów')}`;
-
-    if (ideas.length === 0) {
-      container.innerHTML = `<div class="empty-state">Brak zapisanych pomysłów w skrzynce <code>work/${escapeHtml(repoName)}/inbox</code>.<br>Kliknij <strong>+ Nowy pomysł</strong> powyżej, aby dodać pierwszy szkic.</div>`;
-      return;
-    }
-
-    container.innerHTML = '';
-    ideas.forEach(idea => {
-      const row = document.createElement('div');
-      row.className = 'idea-card idea-row';
-      row.title = idea.content;
-      row.innerHTML = `
-        <div class="idea-row-main" onclick="editIdea('${escapeHtml(idea.id)}')" title="Kliknij, aby edytować pomysł">
-          <span class="idea-row-date">${escapeHtml(idea.date)}</span>
-          <span class="idea-row-title">${escapeHtml(idea.title)}</span>
-        </div>
-        <div class="idea-row-actions">
-          <button type="button" class="btn-idea-copy" title="Skopiuj gotowy prompt do czatu Second Brain" onclick="copyIdeaPrompt('${escapeHtml(idea.id)}')">📋 Kopiuj prompt</button>
-          <button type="button" class="btn-idea-edit" title="Edytuj pomysł" onclick="editIdea('${escapeHtml(idea.id)}')">✏️ Edytuj</button>
-          <button type="button" class="btn-idea-delete" title="Usuń pomysł ze skrzynki" onclick="deleteIdea('${escapeHtml(idea.id)}')">🗑️ Usuń</button>
-        </div>
-      `;
-      row._ideaData = idea;
-      container.appendChild(row);
-    });
+    cachedIdeasForCurrentRepo = ideas;
+    renderIdeasList(ideas);
   } catch (err) {
     console.error('Błąd pobierania pomysłów:', err);
     container.innerHTML = `<div class="feedback-msg error">Błąd odczytu pomysłów: ${escapeHtml(err.message)}</div>`;
@@ -1198,6 +1483,7 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       closeTaskModal();
+      closeTaskPreviewModal();
       closePlannerModal();
       closeSettingsModal();
     }
