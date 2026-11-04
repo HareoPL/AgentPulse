@@ -32,6 +32,73 @@ logger = logging.getLogger("agentpulse.task_manager")
 
 DEFAULT_SECOND_BRAIN_DIR = Path(r"C:\.Code\0_AI_Workspace\secound-brain")
 
+DEFAULT_AGY_MODELS: list[dict[str, str]] = [
+    {"id": "gemini-4-argon-medium", "name": "Gemini 4 Argon (Medium)"},
+    {"id": "gemini-4-argon-high", "name": "Gemini 4 Argon (High)"},
+    {"id": "gemini-4-argon-low", "name": "Gemini 4 Argon (Low)"},
+    {"id": "gemini-3.8-flash-high", "name": "Gemini 3.8 Flash (High)"},
+    {"id": "gemini-3.8-flash-medium", "name": "Gemini 3.8 Flash (Medium)"},
+    {"id": "gemini-3.8-flash-low", "name": "Gemini 3.8 Flash (Low)"},
+    {"id": "claude-sonnet-5-5-high", "name": "Claude Sonnet 5.5 (High)"},
+    {"id": "claude-opus-5-5-high", "name": "Claude Opus 5.5 (High)"},
+]
+
+DEFAULT_CLAUDE_MODELS: list[dict[str, str]] = [
+    {"id": "claude-3-7-sonnet", "name": "Claude 3.7 Sonnet"},
+    {"id": "claude-3-5-sonnet", "name": "Claude 3.5 Sonnet"},
+    {"id": "claude-3-5-haiku", "name": "Claude 3.5 Haiku"},
+]
+
+
+def fetch_available_models(cli_tool: str = "agy") -> list[dict[str, str]]:
+    """Zwraca listę dostępnych modeli AI dla wskazanego narzędzia CLI (agy / claude).
+
+    Dla narzędzia agy wykonuje deterministyczną komendę `agy models`, parsując nazwy i etykiety.
+    Dla narzędzia claude zwraca predefiniowaną listę modeli Claude (np. 3.7 Sonnet, 3.5 Sonnet, 3.5 Haiku).
+    W razie braku narzędzia w PATH zwraca bezpieczną listę modeli domyślnych.
+    """
+    tool = (cli_tool or "agy").strip().lower()
+    if tool == "claude":
+        return list(DEFAULT_CLAUDE_MODELS)
+
+    agy_path = shutil.which("agy")
+    if not agy_path:
+        return list(DEFAULT_AGY_MODELS)
+
+    try:
+        res = subprocess.run(
+            [agy_path, "models"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout:
+            models: list[dict[str, str]] = []
+            for line in res.stdout.splitlines():
+                line = line.strip()
+                if not line or line.startswith("Fetching") or line.startswith("Loading"):
+                    continue
+                if "\t" in line:
+                    parts = line.split("\t", 1)
+                    m_id = parts[0].strip()
+                    m_name = parts[1].strip() or m_id
+                    models.append({"id": m_id, "name": m_name})
+                else:
+                    parts = line.split(None, 1)
+                    if parts:
+                        m_id = parts[0].strip()
+                        m_name = parts[1].strip() if len(parts) > 1 else m_id
+                        models.append({"id": m_id, "name": m_name})
+            if models:
+                return models
+    except Exception as e:
+        logger.warning("Błąd podczas pobierania modeli agy: %s", e)
+
+    return list(DEFAULT_AGY_MODELS)
+
 
 class TaskBlockedError(RuntimeError):
     """Wyjątek rzucany przy próbie uruchomienia zadania zablokowanego przez zależności lub cykl."""
@@ -1136,6 +1203,12 @@ def launch_planner_cli(
     ticket: str = "",
     feature_description: str = "",
     ai_tool: str = "",
+    model: str = "",
+    mode: str = "",
+    effort: str = "",
+    interactive: bool = True,
+    sandbox: bool = False,
+    skip_permissions: bool = False,
     repo_name: str = "",
     repo_key: str = "",
     second_brain_dir: Path | str = DEFAULT_SECOND_BRAIN_DIR,
@@ -1271,22 +1344,39 @@ def launch_planner_cli(
         except Exception as e:
             logger.warning("Nie udało się zapisać kopii zapasowej promptu na dysku: %s", e)
 
+    extra_flags: list[str] = []
+    if model:
+        extra_flags.extend(["--model", model])
+    if mode:
+        extra_flags.extend(["--mode", mode])
+    if effort:
+        extra_flags.extend(["--effort", effort])
+    if sandbox:
+        extra_flags.append("--sandbox")
+    if skip_permissions:
+        extra_flags.append("--dangerously-skip-permissions")
+
     wt_path = shutil.which("wt.exe") or shutil.which("wt")
 
     if wt_path:
-        # Windows Terminal: wt.exe -d "<dir>" agy -i "<prompt>"
+        # Windows Terminal: wt.exe -d "<dir>" agy [flags] -i "<prompt>"
+        cmd = [wt_path, "-d", str(sb_dir), cli_tool]
+        cmd.extend(extra_flags)
         if cli_tool == "agy":
-            cmd = [wt_path, "-d", str(sb_dir), cli_tool, "-i", sanitized_prompt]
+            prompt_flag = "-i" if interactive else "-p"
+            cmd.extend([prompt_flag, sanitized_prompt])
         else:
-            cmd = [wt_path, "-d", str(sb_dir), cli_tool, sanitized_prompt]
+            cmd.append(sanitized_prompt)
     else:
         # Fallback: powershell.exe
         ps_path = shutil.which("powershell.exe") or "powershell"
         escaped_prompt = sanitized_prompt.replace("'", "''")
+        flags_str = (" " + " ".join(extra_flags)) if extra_flags else ""
         if cli_tool == "agy":
-            ps_command = f"cd '{sb_dir}'; {cli_tool} -i '{escaped_prompt}'"
+            prompt_flag = "-i" if interactive else "-p"
+            ps_command = f"cd '{sb_dir}'; {cli_tool}{flags_str} {prompt_flag} '{escaped_prompt}'"
         else:
-            ps_command = f"cd '{sb_dir}'; {cli_tool} '{escaped_prompt}'"
+            ps_command = f"cd '{sb_dir}'; {cli_tool}{flags_str} '{escaped_prompt}'"
         cmd = [ps_path, "-NoExit", "-Command", ps_command]
 
     if not dry_run:
@@ -1556,6 +1646,12 @@ def launch_agent_cli(
     ticket: str,
     role: str = "",
     ai_tool: str = "",
+    model: str = "",
+    mode: str = "",
+    effort: str = "",
+    interactive: bool = True,
+    sandbox: bool = False,
+    skip_permissions: bool = False,
     second_brain_dir: Path | str = DEFAULT_SECOND_BRAIN_DIR,
     dry_run: bool = False,
     use_worktree: bool = True,
@@ -1801,19 +1897,36 @@ def launch_agent_cli(
         allowed_paths=allowed_paths,
     )
 
+    extra_flags: list[str] = []
+    if model:
+        extra_flags.extend(["--model", model])
+    if mode:
+        extra_flags.extend(["--mode", mode])
+    if effort:
+        extra_flags.extend(["--effort", effort])
+    if sandbox:
+        extra_flags.append("--sandbox")
+    if skip_permissions:
+        extra_flags.append("--dangerously-skip-permissions")
+
     wt_path = shutil.which("wt.exe") or shutil.which("wt")
     if wt_path:
+        cmd = [wt_path, "-d", str(target_dir), cli_tool]
+        cmd.extend(extra_flags)
         if cli_tool == "agy":
-            cmd = [wt_path, "-d", str(target_dir), cli_tool, "-i", prompt_text]
+            prompt_flag = "-i" if interactive else "-p"
+            cmd.extend([prompt_flag, prompt_text])
         else:
-            cmd = [wt_path, "-d", str(target_dir), cli_tool, prompt_text]
+            cmd.append(prompt_text)
     else:
         ps_path = shutil.which("powershell.exe") or "powershell"
         escaped_prompt = prompt_text.replace("'", "''")
+        flags_str = (" " + " ".join(extra_flags)) if extra_flags else ""
         if cli_tool == "agy":
-            ps_command = f"cd '{target_dir}'; {cli_tool} -i '{escaped_prompt}'"
+            prompt_flag = "-i" if interactive else "-p"
+            ps_command = f"cd '{target_dir}'; {cli_tool}{flags_str} {prompt_flag} '{escaped_prompt}'"
         else:
-            ps_command = f"cd '{target_dir}'; {cli_tool} '{escaped_prompt}'"
+            ps_command = f"cd '{target_dir}'; {cli_tool}{flags_str} '{escaped_prompt}'"
         cmd = [ps_path, "-NoExit", "-Command", ps_command]
 
     if not dry_run:

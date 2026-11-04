@@ -54,6 +54,7 @@ from src.task_manager import (
     TaskBlockedError,
     cleanup_worktree,
     delete_idea,
+    fetch_available_models,
     launch_agent_cli,
     launch_planner_cli,
     list_ideas,
@@ -67,6 +68,21 @@ logger = logging.getLogger("agentpulse.server")
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DEFAULT_INTERVAL_SECONDS = 60
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "repositories": ["."],
+    "discover_directories": ["../"],
+    "scan_interval_seconds": DEFAULT_INTERVAL_SECONDS,
+    "default_ai_tool": "agy",
+    "default_model": "gemini-3.8-flash-high",
+    "agent_mode": "accept-edits",
+    "effort": "high",
+    "interactive": True,
+    "sandbox": False,
+    "skip_permissions": False,
+    "host": DEFAULT_HOST,
+    "port": DEFAULT_PORT,
+}
 
 
 def load_config(config_path: str | Path | None = None) -> dict[str, Any]:
@@ -86,6 +102,27 @@ def load_config(config_path: str | Path | None = None) -> dict[str, Any]:
             logger.warning("Nie udało się odczytać pliku konfiguracyjnego %s: %s", target_file, e)
 
     return {}
+
+
+def get_merged_config(config_path: str | Path | None = None) -> dict[str, Any]:
+    """Wczytuje konfigurację z pliku złączoną z wartościami domyślnymi."""
+    loaded = load_config(config_path)
+    merged = dict(DEFAULT_CONFIG)
+    merged.update(loaded)
+    return merged
+
+
+def save_config(config_data: dict[str, Any], config_path: str | Path | None = None) -> dict[str, Any]:
+    """Zapisuje parametry konfiguracyjne do pliku agentpulse.json z zachowaniem formatu."""
+    target_file = Path(config_path) if config_path else (Path.cwd() / "agentpulse.json")
+    existing = load_config(target_file)
+    merged = dict(DEFAULT_CONFIG)
+    merged.update(existing)
+    merged.update(config_data)
+
+    target_file.parent.mkdir(parents=True, exist_ok=True)
+    target_file.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return merged
 
 
 def resolve_target_repositories(
@@ -197,6 +234,16 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             self._handle_pulse()
             return
 
+        # Odczyt konfiguracji: GET /api/config
+        if parsed_path in ("/api/config", "/api/config/"):
+            self._handle_get_config()
+            return
+
+        # Dostępne modele AI: GET /api/models/available
+        if parsed_path in ("/api/models/available", "/api/models/available/"):
+            self._handle_get_available_models()
+            return
+
         # Szczegóły pojedynczego zadania GET /api/tasks/{repo_id}/{ticket}
         m_task = re.match(r"^/api/tasks/([^/]+)/([^/]+)/?$", parsed_path)
         if m_task:
@@ -216,8 +263,18 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_POST(self) -> None:
-        """Obsługuje zapytania POST do REST API (signoff, launcher, ideas)."""
+        """Obsługuje zapytania POST do REST API (signoff, launcher, ideas, config, models)."""
         parsed_path = self.path.split("?")[0]
+
+        # Konfiguracja: POST /api/config
+        if parsed_path in ("/api/config", "/api/config/"):
+            self._handle_save_config()
+            return
+
+        # Pobieranie modeli: POST /api/models/available lub /api/models/fetch
+        if parsed_path in ("/api/models/available", "/api/models/available/", "/api/models/fetch", "/api/models/fetch/"):
+            self._handle_get_available_models()
+            return
 
         # 1. Signoff: POST /api/tasks/{repo_id}/{ticket}/signoff
         m_signoff = re.match(r"^/api/tasks/([^/]+)/([^/]+)/signoff/?$", parsed_path)
@@ -468,7 +525,14 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         body = self._read_json_body()
         ticket = body.get("ticket", "")
         feature_description = body.get("feature_description", "")
-        ai_tool = body.get("ai_tool", "")
+        cfg = get_merged_config(self.repo_root / "agentpulse.json")
+        ai_tool = body.get("ai_tool") or cfg.get("default_ai_tool", "agy")
+        model = body.get("model") or cfg.get("default_model", "")
+        mode = body.get("mode") or body.get("agent_mode") or cfg.get("agent_mode", "")
+        effort = body.get("effort") or cfg.get("effort", "")
+        interactive = bool(body.get("interactive", cfg.get("interactive", True)))
+        sandbox = bool(body.get("sandbox", cfg.get("sandbox", False)))
+        skip_permissions = bool(body.get("skip_permissions", cfg.get("skip_permissions", False)))
 
         repo_path = self._resolve_repo_path(repo_id)
         repo_name = repo_path.name if repo_path else repo_id
@@ -487,6 +551,12 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 ticket=ticket,
                 feature_description=feature_description,
                 ai_tool=ai_tool,
+                model=model,
+                mode=mode,
+                effort=effort,
+                interactive=interactive,
+                sandbox=sandbox,
+                skip_permissions=skip_permissions,
                 repo_name=repo_name,
                 repo_key=repo_key,
                 target_repo_path=repo_path,
@@ -508,11 +578,30 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
 
         body = self._read_json_body()
         role = body.get("role", "")
-        ai_tool = body.get("ai_tool", "")
+        cfg = get_merged_config(self.repo_root / "agentpulse.json")
+        ai_tool = body.get("ai_tool") or cfg.get("default_ai_tool", "agy")
         use_worktree = bool(body.get("use_worktree", True))
+        model = body.get("model") or cfg.get("default_model", "")
+        mode = body.get("mode") or body.get("agent_mode") or cfg.get("agent_mode", "")
+        effort = body.get("effort") or cfg.get("effort", "")
+        interactive = bool(body.get("interactive", cfg.get("interactive", True)))
+        sandbox = bool(body.get("sandbox", cfg.get("sandbox", False)))
+        skip_permissions = bool(body.get("skip_permissions", cfg.get("skip_permissions", False)))
 
         try:
-            result = launch_agent_cli(repo_path, ticket, role=role, ai_tool=ai_tool, use_worktree=use_worktree)
+            result = launch_agent_cli(
+                repo_path,
+                ticket,
+                role=role,
+                ai_tool=ai_tool,
+                model=model,
+                mode=mode,
+                effort=effort,
+                interactive=interactive,
+                sandbox=sandbox,
+                skip_permissions=skip_permissions,
+                use_worktree=use_worktree,
+            )
             self._send_json(200, result)
         except TaskBlockedError as e:
             logger.warning("Zadanie %s w %s jest zablokowane: %s", ticket, repo_id, e)
@@ -675,6 +764,45 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         finally:
             if should_close and conn is not None:
                 conn.close()
+
+    def _handle_get_config(self) -> None:
+        """Obsługuje GET /api/config."""
+        config_file = self.repo_root / "agentpulse.json"
+        cfg = get_merged_config(config_file)
+        self._send_json(200, {"status": "ok", "config": cfg})
+
+    def _handle_save_config(self) -> None:
+        """Obsługuje POST /api/config."""
+        body = self._read_json_body()
+        config_file = self.repo_root / "agentpulse.json"
+        try:
+            saved = save_config(body, config_path=config_file)
+            self._send_json(200, {"status": "ok", "config": saved, "message": "Konfiguracja została pomyślnie zapisana."})
+        except Exception as e:
+            logger.exception("Błąd zapisu konfiguracji: %s", e)
+            self._send_json(500, {"status": "error", "message": str(e)})
+
+    def _handle_get_available_models(self) -> None:
+        """Obsługuje GET /api/models/available oraz POST /api/models/available."""
+        tool = ""
+        if "?" in self.path:
+            query_part = self.path.split("?", 1)[1]
+            for param in query_part.split("&"):
+                if param.startswith("tool="):
+                    tool = param.split("=", 1)[1]
+        if not tool and self.command == "POST":
+            body = self._read_json_body()
+            tool = body.get("tool") or body.get("ai_tool") or ""
+        if not tool:
+            cfg = get_merged_config(self.repo_root / "agentpulse.json")
+            tool = cfg.get("default_ai_tool", "agy")
+
+        try:
+            models = fetch_available_models(tool)
+            self._send_json(200, {"status": "ok", "cli_tool": tool, "models": models})
+        except Exception as e:
+            logger.exception("Błąd pobierania modeli dla %s: %s", tool, e)
+            self._send_json(500, {"status": "error", "message": str(e)})
 
 
 def create_server(

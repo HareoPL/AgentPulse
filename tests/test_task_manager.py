@@ -1930,3 +1930,132 @@ def test_cleanup_worktree_function(tmp_path: Path):
     res = cleanup_worktree(tmp_path, "AGP-202")
     assert res["status"] == "ok"
     assert not wt_path.exists()
+
+
+def test_fetch_available_models_agy_and_claude(monkeypatch):
+    """Weryfikuje AGP-018: dynamiczne pobieranie modeli agy i claude."""
+    import shutil
+    import subprocess
+    from src.task_manager import fetch_available_models
+
+    # 1. Claude tool
+    models_claude = fetch_available_models("claude")
+    assert len(models_claude) >= 2
+    ids_c = [m["id"] for m in models_claude]
+    assert "claude-3-7-sonnet" in ids_c
+    assert "claude-3-5-sonnet" in ids_c
+
+    # 2. agy tool z mockiem subprocess
+    fake_output = (
+        "Fetching available models...\n"
+        "gemini-4-argon-medium\tGemini 4 Argon (Medium)\n"
+        "gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n"
+    )
+
+    class MockCompletedProcess:
+        returncode = 0
+        stdout = fake_output
+
+    monkeypatch.setattr(shutil, "which", lambda cmd: "agy.exe" if cmd == "agy" else None)
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: MockCompletedProcess())
+
+    models_agy = fetch_available_models("agy")
+    assert len(models_agy) == 2
+    assert models_agy[0]["id"] == "gemini-4-argon-medium"
+    assert models_agy[0]["name"] == "Gemini 4 Argon (Medium)"
+    assert models_agy[1]["id"] == "gemini-3.8-flash-high"
+    assert models_agy[1]["name"] == "Gemini 3.8 Flash (High)"
+
+    # 3. agy tool fallback gdy brak w PATH
+    monkeypatch.setattr(shutil, "which", lambda cmd: None)
+    models_fallback = fetch_available_models("agy")
+    assert len(models_fallback) > 0
+    ids_fb = [m["id"] for m in models_fallback]
+    assert "gemini-3.8-flash-high" in ids_fb
+
+
+def test_launch_agent_cli_with_model_mode_effort_flags(tmp_path: Path, monkeypatch):
+    """Weryfikuje AGP-018: dołączanie flag --model, --mode, --effort do polecenia Agenta Wykonawczego."""
+    import shutil
+    from src.task_manager import launch_agent_cli
+
+    _init_git_repo(tmp_path)
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+    (tasks_dir / "AGP-099.md").write_text("# AGP-099\n## Cel\nCel zadania\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "docs(tasks): AGP-099\n\nRefs: AGP-099"], cwd=str(tmp_path), check=True)
+
+    # 1. Pod Windows Terminal (wt.exe)
+    monkeypatch.setattr(shutil, "which", lambda cmd: "wt.exe" if "wt" in cmd else ("agy.exe" if "agy" in cmd else None))
+    res_wt = launch_agent_cli(
+        tmp_path,
+        "AGP-099",
+        model="gemini-4-argon-high",
+        mode="auto",
+        effort="high",
+        sandbox=True,
+        skip_permissions=True,
+        interactive=True,
+        dry_run=True,
+    )
+    cmd_wt = res_wt["command"]
+    assert "--model" in cmd_wt
+    idx_m = cmd_wt.index("--model")
+    assert cmd_wt[idx_m + 1] == "gemini-4-argon-high"
+
+    assert "--mode" in cmd_wt
+    idx_mode = cmd_wt.index("--mode")
+    assert cmd_wt[idx_mode + 1] == "auto"
+
+    assert "--effort" in cmd_wt
+    idx_eff = cmd_wt.index("--effort")
+    assert cmd_wt[idx_eff + 1] == "high"
+
+    assert "--sandbox" in cmd_wt
+    assert "--dangerously-skip-permissions" in cmd_wt
+    assert "-i" in cmd_wt
+
+    # 2. Pod PowerShell (brak wt.exe)
+    monkeypatch.setattr(shutil, "which", lambda cmd: "agy.exe" if "agy" in cmd else None)
+    res_ps = launch_agent_cli(
+        tmp_path,
+        "AGP-099",
+        model="gemini-3.8-flash-low",
+        mode="accept-edits",
+        effort="medium",
+        interactive=False,
+        dry_run=True,
+    )
+    ps_cmd = " ".join(res_ps["command"])
+    assert "--model gemini-3.8-flash-low" in ps_cmd
+    assert "--mode accept-edits" in ps_cmd
+    assert "--effort medium" in ps_cmd
+    assert " -p " in ps_cmd
+
+
+def test_launch_planner_cli_with_model_mode_effort_flags(tmp_path: Path, monkeypatch):
+    """Weryfikuje AGP-018: dołączanie flag --model, --mode, --effort do polecenia Planera CLI."""
+    import shutil
+    from src.task_manager import launch_planner_cli
+
+    # 1. Pod Windows Terminal
+    monkeypatch.setattr(shutil, "which", lambda cmd: "wt.exe" if "wt" in cmd else ("agy.exe" if "agy" in cmd else None))
+    res = launch_planner_cli(
+        feature_description="Architektura nowego modułu",
+        ai_tool="agy",
+        model="gemini-4-argon-medium",
+        mode="plan",
+        effort="max",
+        sandbox=True,
+        second_brain_dir=tmp_path,
+        dry_run=True,
+    )
+    cmd = res["command"]
+    assert "--model" in cmd
+    assert cmd[cmd.index("--model") + 1] == "gemini-4-argon-medium"
+    assert "--mode" in cmd
+    assert cmd[cmd.index("--mode") + 1] == "plan"
+    assert "--effort" in cmd
+    assert cmd[cmd.index("--effort") + 1] == "max"
+    assert "--sandbox" in cmd

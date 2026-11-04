@@ -9,6 +9,12 @@
   ],
   "scan_interval_seconds": 60,
   "default_ai_tool": "agy",
+  "default_model": "gemini-3.8-flash-high",
+  "agent_mode": "accept-edits",
+  "effort": "high",
+  "interactive": true,
+  "sandbox": false,
+  "skip_permissions": false,
   "host": "127.0.0.1",
   "port": 8765
 }

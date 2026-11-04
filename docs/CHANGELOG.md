@@ -7,6 +7,15 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 ## AgentPulse Core 0.2.1 — 2026-11-03
 
 ### Dodano
+- Globalny Panel Ustawień (Koło Zębate), Dynamiczne Modele CLI (`agy models`), Konfigurator Trybów Agenta (`mode`, `effort`) i Dymki Pomocy (`AGP-018`):
+  - Globalny przycisk ustawień (⚙️) w głównym nagłówku Dashboardu (`web/index.html`) obok numeru wersji i przycisku Planera Second Brain.
+  - Modal Ustawień Globalnych (`#settings-modal`) z obsługą parametrów z pliku `agentpulse.json` przez endpointy REST `GET /api/config` oraz `POST /api/config`.
+  - Mechanizm dynamicznego pobierania modeli AI (`GET /api/models/available` / `POST /api/models/available`): deterministyczne wywołanie `agy models`, parsowanie modeli Gemini i Claude oraz zasilanie rozwijanych list `<select id="global-model-select">` i `<select id="planner-model-select">`.
+  - Konfiguracja trybów pracy agenta (`agentMode` / `--mode`: `accept-edits`, `auto`, `plan`), poziomu myślenia / wnioskowania CoT (`effort` / `--effort`: `low`, `medium`, `high`, `xhigh`, `max`) oraz flag CLI (`--prompt-interactive` / `-i`, `--sandbox`, `--dangerously-skip-permissions`).
+  - System estetycznych dymków z wyjaśnieniami (Tooltips / Popovers) w CSS (`web/styles.css`) dla każdej opcji, etykiety i ikony pomocy `ℹ️`.
+  - Automatyczne przekazywanie wybranych globalnie parametrów (`model`, `mode`, `effort`, `interactive`, `sandbox`, `skip_permissions`) w `launchAgentForTask` i obsługa flag w `launch_agent_cli` (`src/task_manager.py`).
+  - Niezależny wybór modelu, trybu i poziomu wysiłku w modalu Planera Second Brain (`web/index.html`, `web/app.js`) przekazywany do `launch_planner_cli`.
+  - Parzystość maszynowego kontraktu `contracts/pulse-api.json` i schematu `contracts/pulse-api.schema.json` wraz z kompletem testów jednostkowych i parzystości DOM IDs w `tests/`.
 - Domyślna izolacja zadań w `git worktree`, bezpieczny sign-off do `main` i odporność na blokady Windows (`AGP-023`):
   - Domyślne tworzenie i konfiguracja odizolowanego drzewa roboczego `.worktrees/<repo>-<TICKET>` w `launch_agent_cli` (`src/task_manager.py`) przy każdym uruchomieniu agenta (`use_worktree=True`), chroniące główne drzewo robocze repozytorium przed modyfikacjami i blokadami.
   - Automatyczny fallback na `git worktree`, gdy główne repozytorium posiada niezatwierdzone zmiany (`is_main_dirty = True`) lub znajduje się na innej gałęzi zadaniowej, eliminujący błędy walidacji 400 przy brudnym repozytorium.

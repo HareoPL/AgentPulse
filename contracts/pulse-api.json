@@ -3,7 +3,7 @@
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
   "version": "1.0.0",
-  "updated": "2026-11-03",
+  "updated": "2026-11-04",
   "endpoint": "/api/pulse",
   "method": "GET",
   "producer": "src/server.py",
@@ -352,7 +352,7 @@
       "description": "Uruchomienie terminala Planera Second Brain (wt.exe / powershell)",
       "request": {
         "content_type": "application/json",
-        "optional_fields": ["ticket", "feature_description", "ai_tool"]
+        "optional_fields": ["ticket", "feature_description", "ai_tool", "model", "agent_mode", "effort", "interactive", "sandbox", "skip_permissions"]
       },
       "response": {
         "status_code": 200,
@@ -365,7 +365,7 @@
       "description": "Domyślna izolacja zadania w dedykowanym git worktree (.worktrees/) lub weryfikacja czystości głównego drzewa roboczego, utworzenie gałęzi roboczej feat/<TICKET>-<slug> od main oraz uruchomienie okna terminala Agenta Wykonawczego (CLI)",
       "request": {
         "content_type": "application/json",
-        "optional_fields": ["role", "ai_tool", "use_worktree"]
+        "optional_fields": ["role", "ai_tool", "use_worktree", "model", "agent_mode", "effort", "interactive", "sandbox", "skip_permissions"]
       },
       "response": {
         "status_code": 200,
@@ -408,6 +408,46 @@
       "path": "/api/ideas/{repo_id}/{idea_id}",
       "method": "DELETE",
       "description": "Usunięcie pliku pomysłu ze skrzynki work/<repo_id>/inbox",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json"
+      }
+    },
+    {
+      "path": "/api/config",
+      "method": "GET",
+      "description": "Odczyt globalnej konfiguracji AgentPulse z pliku agentpulse.json",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json"
+      }
+    },
+    {
+      "path": "/api/config",
+      "method": "POST",
+      "description": "Zapis i aktualizacja parametrów globalnej konfiguracji w pliku agentpulse.json",
+      "request": {
+        "content_type": "application/json",
+        "optional_fields": [
+          "scan_interval_seconds",
+          "default_ai_tool",
+          "default_model",
+          "agent_mode",
+          "effort",
+          "interactive",
+          "sandbox",
+          "skip_permissions"
+        ]
+      },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json"
+      }
+    },
+    {
+      "path": "/api/models/available",
+      "method": "GET",
+      "description": "Dynamiczna inspekcja dostępnych modeli AI dla wybranego narzędzia CLI (agy models / claude)",
       "response": {
         "status_code": 200,
         "content_type": "application/json"

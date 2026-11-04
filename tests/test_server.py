@@ -1002,3 +1002,190 @@ def test_server_cleanup_worktree_endpoint(test_server):
 
     assert result["status"] == "ok"
     assert not wt_path.exists()
+
+
+def test_server_config_get_and_post(test_server):
+    """Weryfikuje AGP-018: endpointy GET i POST /api/config dla globalnego panelu ustawień."""
+    url = f"{test_server['url']}/api/config"
+
+    # 1. GET /api/config zwraca wartości domyślne
+    with urllib.request.urlopen(url) as resp:
+        assert resp.status == 200
+        data = json.loads(resp.read().decode("utf-8"))
+        assert data["status"] == "ok"
+        cfg = data["config"]
+        assert cfg["default_ai_tool"] in ("agy", "claude")
+        assert "default_model" in cfg
+        assert "agent_mode" in cfg
+        assert "effort" in cfg
+        assert "interactive" in cfg
+
+    # 2. POST /api/config zapisuje zaktualizowane parametry
+    update_payload = {
+        "default_ai_tool": "claude",
+        "default_model": "claude-3-7-sonnet",
+        "agent_mode": "auto",
+        "effort": "max",
+        "interactive": False,
+        "sandbox": True,
+        "skip_permissions": True,
+        "scan_interval_seconds": 120,
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(update_payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req) as resp:
+        assert resp.status == 200
+        data = json.loads(resp.read().decode("utf-8"))
+        assert data["status"] == "ok"
+        saved = data["config"]
+        assert saved["default_ai_tool"] == "claude"
+        assert saved["default_model"] == "claude-3-7-sonnet"
+        assert saved["agent_mode"] == "auto"
+        assert saved["effort"] == "max"
+        assert saved["interactive"] is False
+        assert saved["sandbox"] is True
+        assert saved["skip_permissions"] is True
+        assert saved["scan_interval_seconds"] == 120
+
+    # 3. GET /api/config ponownie weryfikuje trwałość zapisu w pliku
+    with urllib.request.urlopen(url) as resp:
+        assert resp.status == 200
+        data = json.loads(resp.read().decode("utf-8"))
+        cfg = data["config"]
+        assert cfg["default_ai_tool"] == "claude"
+        assert cfg["default_model"] == "claude-3-7-sonnet"
+        assert cfg["agent_mode"] == "auto"
+
+
+def test_server_models_available_endpoint(test_server):
+    """Weryfikuje AGP-018: dynamiczne pobieranie modeli przez GET i POST /api/models/available."""
+    # 1. Narzędzie claude
+    url_claude = f"{test_server['url']}/api/models/available?tool=claude"
+    with urllib.request.urlopen(url_claude) as resp:
+        assert resp.status == 200
+        data = json.loads(resp.read().decode("utf-8"))
+        assert data["status"] == "ok"
+        assert data["cli_tool"] == "claude"
+        assert len(data["models"]) >= 2
+        model_ids = [m["id"] for m in data["models"]]
+        assert "claude-3-7-sonnet" in model_ids
+
+    # 2. Narzędzie agy (GET)
+    url_agy = f"{test_server['url']}/api/models/available?tool=agy"
+    with urllib.request.urlopen(url_agy) as resp:
+        assert resp.status == 200
+        data = json.loads(resp.read().decode("utf-8"))
+        assert data["status"] == "ok"
+        assert data["cli_tool"] == "agy"
+        assert len(data["models"]) >= 1
+
+    # 3. POST /api/models/available
+    req_post = urllib.request.Request(
+        f"{test_server['url']}/api/models/available",
+        data=b'{"tool": "claude"}',
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req_post) as resp:
+        assert resp.status == 200
+        data = json.loads(resp.read().decode("utf-8"))
+        assert data["cli_tool"] == "claude"
+
+
+def test_server_launch_agent_and_planner_with_model_params(test_server, monkeypatch):
+    """Weryfikuje AGP-018: przekazywanie parametrów model, mode, effort do launcherów."""
+    from unittest.mock import MagicMock
+    import src.server as srv
+
+    mock_launch_agent = MagicMock(return_value={"status": "ok", "mocked": True})
+    mock_launch_planner = MagicMock(return_value={"status": "ok", "mocked": True})
+
+    monkeypatch.setattr(srv, "launch_agent_cli", mock_launch_agent)
+    monkeypatch.setattr(srv, "launch_planner_cli", mock_launch_planner)
+
+    # 1. POST launch-agent
+    url_agent = f"{test_server['url']}/api/tasks/AgentPulse/AGP-001/launch-agent"
+    payload_agent = {
+        "model": "gemini-4-argon-medium",
+        "mode": "auto",
+        "effort": "high",
+        "interactive": True,
+        "sandbox": True,
+        "skip_permissions": True,
+    }
+    req_a = urllib.request.Request(
+        url_agent,
+        data=json.dumps(payload_agent).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req_a) as resp:
+        assert resp.status == 200
+
+    assert mock_launch_agent.called
+    _, kwargs_a = mock_launch_agent.call_args
+    assert kwargs_a["model"] == "gemini-4-argon-medium"
+    assert kwargs_a["mode"] == "auto"
+    assert kwargs_a["effort"] == "high"
+    assert kwargs_a["interactive"] is True
+    assert kwargs_a["sandbox"] is True
+    assert kwargs_a["skip_permissions"] is True
+
+    # 2. POST launch-planner
+    url_planner = f"{test_server['url']}/api/tasks/AgentPulse/launch-planner"
+    payload_planner = {
+        "ticket": "AGP-018",
+        "model": "claude-3-7-sonnet",
+        "mode": "plan",
+        "effort": "max",
+    }
+    req_p = urllib.request.Request(
+        url_planner,
+        data=json.dumps(payload_planner).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req_p) as resp:
+        assert resp.status == 200
+
+    assert mock_launch_planner.called
+    _, kwargs_p = mock_launch_planner.call_args
+    assert kwargs_p["model"] == "claude-3-7-sonnet"
+    assert kwargs_p["mode"] == "plan"
+    assert kwargs_p["effort"] == "max"
+
+
+def test_ui_tooltips_and_dom_ids_parity():
+    """Weryfikuje AGP-018: obecność atrybutów dymków pomocy (tooltips) oraz parzystość DOM ID."""
+    import re
+    root = Path(__file__).resolve().parents[1]
+    html_file = root / "web" / "index.html"
+    css_file = root / "web" / "styles.css"
+    js_file = root / "web" / "app.js"
+
+    html_content = html_file.read_text(encoding="utf-8")
+    css_content = css_file.read_text(encoding="utf-8")
+    js_content = js_file.read_text(encoding="utf-8")
+
+    # Weryfikacja stylów dymków
+    assert "[data-tooltip]" in css_content
+    assert ".tooltip-icon" in css_content
+    assert ".btn-settings-header" in css_content
+    assert 'id="settings-modal"' in html_content
+
+    # Weryfikacja obecności atrybutów dymków w formularzu ustawień
+    assert "data-tooltip=" in html_content
+    assert "btn-header-settings" in html_content
+    assert "global-model-select" in html_content
+    assert "global-mode-select" in html_content
+    assert "global-effort-select" in html_content
+
+    # Weryfikacja parzystości DOM IDs między JS a HTML (Reguła A.2 profilu ui-developer)
+    js_ids = set(re.findall(r"getElementById\(['\"]([^'\"]+)['\"]\)", js_content))
+    html_ids = set(re.findall(r"id=['\"]([^'\"]+)['\"]", html_content))
+    missing_ids = js_ids - html_ids
+    assert not missing_ids, f"Brakujące identyfikatory DOM w HTML: {missing_ids}"

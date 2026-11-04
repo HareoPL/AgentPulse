@@ -255,6 +255,42 @@
         }
       },
       "additionalProperties": false
+    },
+    "config_object": {
+      "type": "object",
+      "properties": {
+        "repositories": { "type": "array", "items": { "type": "string" } },
+        "discover_directories": { "type": "array", "items": { "type": "string" } },
+        "scan_interval_seconds": { "type": "integer", "minimum": 1 },
+        "default_ai_tool": { "type": "string", "enum": ["agy", "claude"] },
+        "default_model": { "type": "string" },
+        "agent_mode": { "type": "string", "enum": ["auto", "accept-edits", "plan"] },
+        "effort": { "type": "string", "enum": ["low", "medium", "high", "xhigh", "max"] },
+        "interactive": { "type": "boolean" },
+        "sandbox": { "type": "boolean" },
+        "skip_permissions": { "type": "boolean" },
+        "host": { "type": "string" },
+        "port": { "type": "integer" }
+      }
+    },
+    "available_models_response": {
+      "type": "object",
+      "required": ["status", "cli_tool", "models"],
+      "properties": {
+        "status": { "type": "string", "const": "ok" },
+        "cli_tool": { "type": "string", "enum": ["agy", "claude"] },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "name"],
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" }
+            }
+          }
+        }
+      }
     }
   }
 }

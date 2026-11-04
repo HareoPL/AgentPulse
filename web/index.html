@@ -13,7 +13,8 @@
         <span class="logo-pulse">⚡</span>
         <h1>AgentPulse</h1>
         <span class="badge version-badge" id="app-version">v0.1.0</span>
-        <button id="btn-header-planner" class="btn btn-planner-header" onclick="launchPlannerFromHeader()" title="Skrzynka Pomysłów Second Brain (Quick Capture)">💡 Nowy Pomysł</button>
+        <button id="btn-header-planner" class="btn btn-planner-header" onclick="launchPlannerFromHeader()" title="Skrzynka Pomysłów Second Brain (Quick Capture)" data-tooltip="Szybkie rejestrowanie nowych pomysłów i szkiców w Second Brain">💡 Nowy Pomysł</button>
+        <button id="btn-header-settings" class="btn btn-settings-header" onclick="openSettingsModal()" title="Ustawienia Globalne" data-tooltip="Globalny konfigurator parametrów agentów, modeli i interwałów skanowania">⚙️ Ustawienia</button>
       </div>
       <div class="header-actions">
         <span class="badge status-badge" id="system-status">Pobieranie...</span>
@@ -250,6 +251,39 @@
                 <label for="planner-feature-desc">Opis / szkic koncepcji <span class="required">*</span></label>
                 <textarea id="planner-feature-desc" class="form-control" rows="5" required placeholder="Opisz czego potrzebujesz, jaki problem zauważyłeś lub co ma robić nowa funkcja..."></textarea>
               </div>
+              <div class="planner-options-grid">
+                <div class="form-group-sm">
+                  <label for="planner-model-select">
+                    Model:
+                    <span class="tooltip-icon" data-tooltip="Model AI wykorzystywany w sesji Planera Architekta">ℹ️</span>
+                  </label>
+                  <select id="planner-model-select" class="form-select-sm" data-tooltip="Wybór modelu AI dla sesji Planera"></select>
+                </div>
+                <div class="form-group-sm">
+                  <label for="planner-mode-select">
+                    Tryb:
+                    <span class="tooltip-icon" data-tooltip="Tryb pracy agenta: auto (autonomiczny), accept-edits (pół-automatyczny) lub plan (tylko planowanie)">ℹ️</span>
+                  </label>
+                  <select id="planner-mode-select" class="form-select-sm" data-tooltip="Tryb pracy agenta">
+                    <option value="plan">plan (Tylko planowanie)</option>
+                    <option value="accept-edits">accept-edits (Pół-automatyczny)</option>
+                    <option value="auto">auto (Autonomiczny)</option>
+                  </select>
+                </div>
+                <div class="form-group-sm">
+                  <label for="planner-effort-select">
+                    Wysiłek CoT:
+                    <span class="tooltip-icon" data-tooltip="Poziom myślenia Chain-of-Thought (zalecany: high na etapie dekompozycji 3 Warstw)">ℹ️</span>
+                  </label>
+                  <select id="planner-effort-select" class="form-select-sm" data-tooltip="Wysiłek myślenia: low, medium, high, max">
+                    <option value="high">high (Wysoki)</option>
+                    <option value="medium">medium (Średni)</option>
+                    <option value="low">low (Niski)</option>
+                    <option value="xhigh">xhigh (Bardzo wysoki)</option>
+                    <option value="max">max (Maksymalny)</option>
+                  </select>
+                </div>
+              </div>
               <div class="idea-form-actions">
                 <button type="button" class="btn btn-secondary" onclick="cancelIdeaForm()">Zwiń</button>
                 <button type="submit" id="btn-submit-planner" class="btn btn-planner-submit">💾 Zapisz w Second Brain</button>
@@ -269,6 +303,123 @@
               <div class="empty-state">Wybierz projekt, aby zobaczyć zapisane pomysły...</div>
             </div>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal Ustawień Globalnych (AGP-018) -->
+    <div id="settings-modal" class="modal-backdrop hidden" onclick="handleSettingsBackdropClick(event)">
+      <div class="modal-card modal-card-settings">
+        <div class="modal-header">
+          <div class="modal-title-group">
+            <span class="pill pill-role">⚙️ Konfiguracja</span>
+            <h3 id="settings-modal-title">Globalny Panel Ustawień</h3>
+          </div>
+          <button class="btn-close" onclick="closeSettingsModal()" title="Zamknij">&times;</button>
+        </div>
+        <div class="modal-body">
+          <form id="settings-form" onsubmit="saveGlobalSettings(event)">
+            
+            <div class="settings-section">
+              <div class="section-subtitle">Domyślne Narzędzie i Modele AI</div>
+              
+              <div class="form-group">
+                <label for="global-tool-select">
+                  Główne narzędzie CLI
+                  <span class="tooltip-icon" data-tooltip="Wybór narzędzia CLI używanego do uruchamiania agentów i planera (Google Antigravity lub Anthropic Claude Code)">ℹ️</span>
+                </label>
+                <select id="global-tool-select" class="form-control" onchange="onGlobalToolChanged()" data-tooltip="Wybierz preferowane narzędzie CLI (agy lub claude)">
+                  <option value="agy">Google Antigravity (agy / Gemini)</option>
+                  <option value="claude">Anthropic Claude Code (claude)</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <div class="label-with-action">
+                  <label for="global-model-select">
+                    Domyślny Model AI
+                    <span class="tooltip-icon" data-tooltip="Model językowy używany domyślnie podczas uruchamiania agentów wykonawczych i planera">ℹ️</span>
+                  </label>
+                  <button type="button" id="btn-fetch-models" class="btn btn-sm btn-action-launch" onclick="fetchAvailableModels()" data-tooltip="Wykonaj dynamiczną komendę agy models lub pobierz modele Claude">🔄 Pobierz dostępne modele</button>
+                </div>
+                <select id="global-model-select" class="form-control" data-tooltip="Wybierz model domyślny dla aplikacji AgentPulse"></select>
+                <div id="models-fetch-status" class="models-status-text"></div>
+              </div>
+            </div>
+
+            <div class="settings-section">
+              <div class="section-subtitle">Tryb Pracy i Poziom Myślenia Agenta</div>
+              
+              <div class="form-group">
+                <label for="global-mode-select">
+                  Tryb wykonania agenta (--mode)
+                  <span class="tooltip-icon" data-tooltip="Tryb auto: agent autonomicznie edytuje pliki i uruchamia polecenia bez monitów o zgodę; zalecany przy izolacji w git worktree. Tryb accept-edits oczekuje akceptacji zmian, tryb plan nie modyfikuje kodu.">ℹ️</span>
+                </label>
+                <select id="global-mode-select" class="form-control" data-tooltip="auto (Autonomiczny), accept-edits (Pół-automatyczny) lub plan (Tylko planowanie)">
+                  <option value="accept-edits">accept-edits (Pół-automatyczny / Domyślny — oczekuje zatwierdzenia zmian)</option>
+                  <option value="auto">auto (Autonomiczny — agent sam podejmuje decyzje i wykonuje narzędzia)</option>
+                  <option value="plan">plan (Tylko planowanie — agent analizuje problem i tworzy plan bez edycji kodu)</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label for="global-effort-select">
+                  Poziom wysiłku myślenia (--effort)
+                  <span class="tooltip-icon" data-tooltip="Effort high: wymusza głębokie myślenie modelu Chain-of-Thought przed każdą edycją kodu, eliminując błędy ignorowania reguł GEMINI.md. Tryb low oszczędza tokeny, max daje pełny budżet myślenia.">ℹ️</span>
+                </label>
+                <select id="global-effort-select" class="form-control" data-tooltip="Poziom myślenia modelu: low, medium, high, xhigh, max">
+                  <option value="high">high (Wysoki wysiłek — głębokie rozumowanie CoT, zalecany dla Standardu 1.8.5)</option>
+                  <option value="medium">medium (Średni wysiłek — zrównoważony tryb standardowy)</option>
+                  <option value="low">low (Niski wysiłek — szybka odpowiedź, oszczędność tokenów, płytka analiza)</option>
+                  <option value="xhigh">xhigh (Bardzo wysoki wysiłek — rozszerzony budżet myślenia)</option>
+                  <option value="max">max (Maksymalny wysiłek — pełny budżet myślenia dla skomplikowanych problemów architektonicznych)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="settings-section">
+              <div class="section-subtitle">Opcje Zaawansowane i Flagi CLI</div>
+              
+              <div class="checkbox-group">
+                <label class="checkbox-label" data-tooltip="Tryb interaktywny (-i zamiast -p): pozwala agentowi na pętlę naprawczą i interaktywną konwersację z człowiekiem w oknie konsoli terminala.">
+                  <input type="checkbox" id="global-interactive-checkbox" checked>
+                  <span>Tryb interaktywny terminala (<code>-i</code> / <code>--prompt-interactive</code>)</span>
+                  <span class="tooltip-icon">ℹ️</span>
+                </label>
+              </div>
+
+              <div class="checkbox-group">
+                <label class="checkbox-label" data-tooltip="Izolacja piaskownicy (--sandbox): uruchamia agenta w restrykcyjnej piaskownicy z ograniczeniami uprawnień terminala.">
+                  <input type="checkbox" id="global-sandbox-checkbox">
+                  <span>Izolacja piaskownicy (<code>--sandbox</code>)</span>
+                  <span class="tooltip-icon">ℹ️</span>
+                </label>
+              </div>
+
+              <div class="checkbox-group">
+                <label class="checkbox-label" data-tooltip="Auto-uprawnienia (--dangerously-skip-permissions): automatycznie zatwierdza wszystkie żądania uprawnień narzędzi bez monitów w terminalu.">
+                  <input type="checkbox" id="global-skip-permissions-checkbox">
+                  <span>Auto-uprawnienia narzędzi (<code>--dangerously-skip-permissions</code>)</span>
+                  <span class="tooltip-icon">ℹ️</span>
+                </label>
+              </div>
+
+              <div class="form-group" style="margin-top: 1rem;">
+                <label for="global-scan-interval">
+                  Interwał skanowania w tle (sekundy)
+                  <span class="tooltip-icon" data-tooltip="Czas w sekundach pomiędzy cyklicznymi sprawdzeniami stanu monitorowanych repozytoriów przez BackgroundScanner.">ℹ️</span>
+                </label>
+                <input type="number" id="global-scan-interval" class="form-control" min="5" max="3600" value="60" data-tooltip="Wartość w sekundach (domyślnie 60s)">
+              </div>
+            </div>
+
+            <div id="settings-feedback" class="feedback-msg hidden"></div>
+
+            <div class="form-actions">
+              <button type="button" class="btn btn-secondary" onclick="closeSettingsModal()">Anuluj</button>
+              <button type="submit" id="btn-save-settings" class="btn btn-success">💾 Zapisz konfigurację</button>
+            </div>
+          </form>
         </div>
       </div>
     </div>

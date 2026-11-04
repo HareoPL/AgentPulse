@@ -259,3 +259,40 @@ def test_task_worktree_field_in_contract_and_code(contract, schema):
     # Weryfikacja kodu producenta (src/server.py)
     server_source = PRODUCER_PATH.read_text(encoding="utf-8")
     assert "use_worktree" in server_source, "Serwer nie obsługuje parametru use_worktree"
+
+
+def test_config_and_models_endpoints_parity(contract):
+    """Weryfikuje parzystość endpointów /api/config oraz /api/models/available w kontrakcie, serwerze i UI (AGP-018)."""
+    endpoints = contract.get("additional_endpoints", [])
+    paths_and_methods = {(e["path"], e["method"]): e for e in endpoints}
+
+    config_get = ("/api/config", "GET")
+    config_post = ("/api/config", "POST")
+    models_get = ("/api/models/available", "GET")
+
+    assert config_get in paths_and_methods, "Brak definicji endpointu GET /api/config w kontrakcie"
+    assert config_post in paths_and_methods, "Brak definicji endpointu POST /api/config w kontrakcie"
+    assert models_get in paths_and_methods, "Brak definicji endpointu GET /api/models/available w kontrakcie"
+
+    post_config_fields = set(paths_and_methods[config_post].get("request", {}).get("optional_fields", []))
+    expected_fields = {
+        "scan_interval_seconds",
+        "default_ai_tool",
+        "default_model",
+        "agent_mode",
+        "effort",
+        "interactive",
+        "sandbox",
+        "skip_permissions",
+    }
+    assert expected_fields.issubset(post_config_fields), f"Brak wymaganych pól w kontrakcie POST /api/config: {expected_fields - post_config_fields}"
+
+    # Weryfikacja kodu producenta (src/server.py)
+    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    assert "/api/config" in server_source, "src/server.py nie obsługuje /api/config"
+    assert "/api/models/available" in server_source, "src/server.py nie obsługuje /api/models/available"
+
+    # Weryfikacja kodu konsumenta (web/app.js)
+    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    assert "/api/config" in app_source, "web/app.js nie odpytuje /api/config"
+    assert "/api/models/available" in app_source, "web/app.js nie odpytuje /api/models/available"

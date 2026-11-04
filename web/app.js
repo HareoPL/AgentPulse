@@ -9,6 +9,18 @@ let loadedTasks = [];
 let loadedRepositories = [];
 let currentTask = null;
 
+let globalConfig = {
+  default_ai_tool: 'agy',
+  default_model: 'gemini-3.8-flash-high',
+  agent_mode: 'accept-edits',
+  effort: 'high',
+  interactive: true,
+  sandbox: false,
+  skip_permissions: false,
+  scan_interval_seconds: 60,
+};
+let availableModelsList = [];
+
 async function fetchPulse() {
   const statusBadge = document.getElementById('system-status');
   const refreshBtn = document.getElementById('refresh-btn');
@@ -503,6 +515,188 @@ async function submitSignoff(event) {
   }
 }
 
+async function loadGlobalConfig() {
+  try {
+    const res = await fetch('/api/config');
+    if (res.ok) {
+      const data = await res.json();
+      if (data.status === 'ok' && data.config) {
+        globalConfig = { ...globalConfig, ...data.config };
+        if (globalConfig.default_ai_tool) {
+          localStorage.setItem('agentpulse_ai_tool', globalConfig.default_ai_tool);
+        }
+      }
+    }
+  } catch (e) {
+    console.warn('Nie udało się pobrać konfiguracji z serwera:', e);
+  }
+  await fetchAvailableModels(globalConfig.default_ai_tool, false);
+}
+
+function openSettingsModal() {
+  const modal = document.getElementById('settings-modal');
+  if (!modal) return;
+
+  setVal('global-tool-select', globalConfig.default_ai_tool || 'agy');
+  setVal('global-mode-select', globalConfig.agent_mode || 'accept-edits');
+  setVal('global-effort-select', globalConfig.effort || 'high');
+  setChecked('global-interactive-checkbox', globalConfig.interactive !== false);
+  setChecked('global-sandbox-checkbox', Boolean(globalConfig.sandbox));
+  setChecked('global-skip-permissions-checkbox', Boolean(globalConfig.skip_permissions));
+  setVal('global-scan-interval', globalConfig.scan_interval_seconds || 60);
+
+  populateModelDropdowns();
+
+  const feedback = document.getElementById('settings-feedback');
+  if (feedback) {
+    feedback.className = 'feedback-msg hidden';
+    feedback.textContent = '';
+  }
+
+  modal.classList.remove('hidden');
+}
+
+function closeSettingsModal() {
+  const modal = document.getElementById('settings-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+function handleSettingsBackdropClick(event) {
+  if (event.target.id === 'settings-modal') {
+    closeSettingsModal();
+  }
+}
+
+async function onGlobalToolChanged() {
+  const tool = getVal('global-tool-select') || 'agy';
+  await fetchAvailableModels(tool, true);
+}
+
+async function fetchAvailableModels(tool, updateStatus = true) {
+  const selectedTool = tool || getVal('global-tool-select') || globalConfig.default_ai_tool || 'agy';
+  const statusEl = document.getElementById('models-fetch-status');
+  const btnFetch = document.getElementById('btn-fetch-models');
+
+  if (btnFetch) btnFetch.disabled = true;
+  if (statusEl && updateStatus) {
+    statusEl.textContent = `Pobieranie modeli dla ${selectedTool}...`;
+    statusEl.style.color = 'var(--text-muted)';
+  }
+
+  try {
+    const res = await fetch(`/api/models/available?tool=${encodeURIComponent(selectedTool)}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (data.status === 'ok' && Array.isArray(data.models)) {
+      availableModelsList = data.models;
+      populateModelDropdowns();
+      if (statusEl && updateStatus) {
+        statusEl.textContent = `✓ Pobrano ${data.models.length} modeli dla narzędzia ${data.cli_tool || selectedTool}`;
+        statusEl.style.color = 'var(--accent-green)';
+      }
+    }
+  } catch (err) {
+    console.error('Błąd pobierania modeli:', err);
+    if (statusEl && updateStatus) {
+      statusEl.textContent = `Błąd pobierania modeli: ${err.message}`;
+      statusEl.style.color = 'var(--accent-red)';
+    }
+  } finally {
+    if (btnFetch) btnFetch.disabled = false;
+  }
+}
+
+function populateModelDropdowns() {
+  const globalSelect = document.getElementById('global-model-select');
+  const plannerSelect = document.getElementById('planner-model-select');
+
+  const models = (availableModelsList && availableModelsList.length > 0)
+    ? availableModelsList
+    : [
+        { id: 'gemini-3.8-flash-high', name: 'Gemini 3.8 Flash (High)' },
+        { id: 'gemini-4-argon-medium', name: 'Gemini 4 Argon (Medium)' },
+        { id: 'claude-3-7-sonnet', name: 'Claude 3.7 Sonnet' },
+      ];
+
+  const updateSelect = (selectEl, selectedVal) => {
+    if (!selectEl) return;
+    const currentVal = selectEl.value || selectedVal;
+    selectEl.innerHTML = '';
+    models.forEach(m => {
+      const opt = document.createElement('option');
+      opt.value = m.id;
+      opt.textContent = m.name ? `${m.name} (${m.id})` : m.id;
+      selectEl.appendChild(opt);
+    });
+    if (models.some(m => m.id === currentVal)) {
+      selectEl.value = currentVal;
+    } else if (models.length > 0) {
+      selectEl.value = models[0].id;
+    }
+  };
+
+  updateSelect(globalSelect, globalConfig.default_model);
+  updateSelect(plannerSelect, globalConfig.default_model);
+}
+
+async function saveGlobalSettings(event) {
+  event.preventDefault();
+  const feedback = document.getElementById('settings-feedback');
+  const saveBtn = document.getElementById('btn-save-settings');
+
+  const payload = {
+    default_ai_tool: getVal('global-tool-select') || 'agy',
+    default_model: getVal('global-model-select') || 'gemini-3.8-flash-high',
+    agent_mode: getVal('global-mode-select') || 'accept-edits',
+    effort: getVal('global-effort-select') || 'high',
+    interactive: isChecked('global-interactive-checkbox'),
+    sandbox: isChecked('global-sandbox-checkbox'),
+    skip_permissions: isChecked('global-skip-permissions-checkbox'),
+    scan_interval_seconds: parseInt(getVal('global-scan-interval'), 10) || 60,
+  };
+
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Zapisywanie...';
+  }
+
+  try {
+    const res = await fetch('/api/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: jsonStringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok || data.status !== 'ok') {
+      throw new Error(data.message || `HTTP ${res.status}`);
+    }
+
+    globalConfig = { ...globalConfig, ...data.config };
+    localStorage.setItem('agentpulse_ai_tool', globalConfig.default_ai_tool);
+
+    if (feedback) {
+      feedback.className = 'feedback-msg alert-success';
+      feedback.textContent = '✅ Konfiguracja została pomyślnie zapisana!';
+      feedback.classList.remove('hidden');
+      setTimeout(() => {
+        closeSettingsModal();
+      }, 1200);
+    }
+  } catch (err) {
+    console.error('Błąd zapisu konfiguracji:', err);
+    if (feedback) {
+      feedback.className = 'feedback-msg error';
+      feedback.textContent = `Błąd zapisu: ${err.message}`;
+      feedback.classList.remove('hidden');
+    }
+  } finally {
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = '💾 Zapisz konfigurację';
+    }
+  }
+}
+
 function openPlannerModal(defaultRepoName) {
   const select = document.getElementById('planner-repo-select');
   if (select) {
@@ -519,6 +713,21 @@ function openPlannerModal(defaultRepoName) {
     if (defaultRepoName) {
       select.value = defaultRepoName;
     }
+  }
+
+  // Wypełnienie opcji planera bieżącymi wartościami
+  populateModelDropdowns();
+  const plannerModelSelect = document.getElementById('planner-model-select');
+  if (plannerModelSelect && globalConfig.default_model) {
+    plannerModelSelect.value = globalConfig.default_model;
+  }
+  const plannerModeSelect = document.getElementById('planner-mode-select');
+  if (plannerModeSelect && globalConfig.agent_mode) {
+    plannerModeSelect.value = globalConfig.agent_mode;
+  }
+  const plannerEffortSelect = document.getElementById('planner-effort-select');
+  if (plannerEffortSelect && globalConfig.effort) {
+    plannerEffortSelect.value = globalConfig.effort;
   }
 
   // Resetujemy formularz do trybu zwiniętego i wczytujemy listę szkiców
@@ -830,12 +1039,21 @@ async function copyIdeaPrompt(ideaId) {
 
 async function launchAgentForTask(repoName, ticket) {
   try {
-    const aiTool = localStorage.getItem('agentpulse_ai_tool') || 'agy';
+    const aiTool = globalConfig.default_ai_tool || localStorage.getItem('agentpulse_ai_tool') || 'agy';
     const url = `/api/tasks/${encodeURIComponent(repoName)}/${encodeURIComponent(ticket)}/launch-agent`;
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: jsonStringify({ ai_tool: aiTool, use_worktree: true }),
+      body: jsonStringify({
+        ai_tool: aiTool,
+        model: globalConfig.default_model,
+        mode: globalConfig.agent_mode,
+        effort: globalConfig.effort,
+        interactive: globalConfig.interactive !== false,
+        sandbox: Boolean(globalConfig.sandbox),
+        skip_permissions: Boolean(globalConfig.skip_permissions),
+        use_worktree: true,
+      }),
     });
 
     const data = await res.json();
@@ -880,10 +1098,24 @@ function cleanupWorktreeFromModal() {
 async function launchPlannerForTask(repoName, ticket) {
   try {
     const url = `/api/tasks/${encodeURIComponent(repoName)}/launch-planner`;
+    const model = getVal('planner-model-select') || globalConfig.default_model;
+    const mode = getVal('planner-mode-select') || globalConfig.agent_mode;
+    const effort = getVal('planner-effort-select') || globalConfig.effort;
+    const aiTool = globalConfig.default_ai_tool || 'agy';
+
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: jsonStringify({ ticket }),
+      body: jsonStringify({
+        ticket,
+        ai_tool: aiTool,
+        model,
+        mode,
+        effort,
+        interactive: globalConfig.interactive !== false,
+        sandbox: Boolean(globalConfig.sandbox),
+        skip_permissions: Boolean(globalConfig.skip_permissions),
+      }),
     });
 
     const data = await res.json();
@@ -926,6 +1158,16 @@ function getVal(elementId) {
   return el ? el.value : '';
 }
 
+function isChecked(elementId) {
+  const el = document.getElementById(elementId);
+  return el ? Boolean(el.checked) : false;
+}
+
+function setChecked(elementId, val) {
+  const el = document.getElementById(elementId);
+  if (el) el.checked = Boolean(val);
+}
+
 function jsonStringify(obj) {
   return JSON.stringify(obj);
 }
@@ -942,6 +1184,7 @@ function escapeHtml(str) {
 
 document.addEventListener('DOMContentLoaded', () => {
   fetchPulse();
+  loadGlobalConfig();
 
   const plannerDesc = document.getElementById('planner-feature-desc');
   if (plannerDesc) {
@@ -956,6 +1199,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.key === 'Escape') {
       closeTaskModal();
       closePlannerModal();
+      closeSettingsModal();
     }
   });
 });
