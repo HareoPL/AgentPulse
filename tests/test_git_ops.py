@@ -17,9 +17,11 @@ from src.git_ops import (
     is_rebase_in_progress,
     is_tree_clean,
     merge_changelog_contents,
+    merge_backlog_contents,
     parse_changelog,
     rebase_onto_base,
     render_changelog,
+    resolve_backlog_conflict,
     resolve_changelog_conflict,
     slugify,
 )
@@ -332,3 +334,98 @@ def test_rebase_onto_base_aborts_on_mixed_conflicts(tmp_path: Path):
     assert not is_rebase_in_progress(tmp_path)
     assert is_tree_clean(tmp_path)
     assert any("module.py" in f for f in exc_info.value.conflicted_files)
+
+
+def test_merge_backlog_contents_preserves_closures():
+    """Weryfikuje AGP-026: semantyczne scalanie wierszy docs/plans/backlog.md z zachowaniem statusów ZAMKNIĘTY."""
+    base_text = (
+        "# Backlog\n\n"
+        "| Ticket | Temat | Zakres | Kryterium |\n"
+        "|---|---|---|---|\n"
+        "| `AGP-024` | Zadanie 24 | web/ | **ZAMKNIĘTY 2026-11-04** (commit aaa) |\n"
+        "| `AGP-026` | Zadanie 26 | src/ | Oczekuje na realizację |\n"
+    )
+    task_text = (
+        "# Backlog\n\n"
+        "| Ticket | Temat | Zakres | Kryterium |\n"
+        "|---|---|---|---|\n"
+        "| `AGP-024` | Zadanie 24 | web/ | W toku prac |\n"
+        "| `AGP-026` | Zadanie 26 | src/ | **ZAMKNIĘTY 2026-11-04** (commit bbb) |\n"
+    )
+
+    merged = merge_backlog_contents(base_text, task_text)
+
+    # Obie gałęzie zamknęły inne zadania — obie zamknięte wartości muszą znaleźć się w wyniku!
+    assert "**ZAMKNIĘTY 2026-11-04** (commit aaa)" in merged
+    assert "**ZAMKNIĘTY 2026-11-04** (commit bbb)" in merged
+    assert "| `AGP-024` |" in merged
+    assert "| `AGP-026` |" in merged
+
+
+def test_rebase_auto_resolves_backlog_and_changelog_conflicts(tmp_path: Path):
+    """Weryfikuje AGP-026: bezkonfliktowy rebase z automatycznym łączeniem CHANGELOG i backlog.md."""
+    _init_repo(tmp_path)
+    docs_dir = tmp_path / "docs"
+    plans_dir = docs_dir / "plans"
+    plans_dir.mkdir(parents=True)
+
+    cl_path = docs_dir / "CHANGELOG.md"
+    cl_path.write_text("# Changelog\n\n## 0.1\n- Initial\n", encoding="utf-8")
+
+    bl_path = plans_dir / "backlog.md"
+    bl_path.write_text(
+        "# Backlog\n\n"
+        "| Ticket | Temat | Zakres | Kryterium |\n"
+        "|---|---|---|---|\n"
+        "| `AGP-024` | Zadanie 24 | web/ | W toku |\n"
+        "| `AGP-026` | Zadanie 26 | src/ | W toku |\n",
+        encoding="utf-8",
+    )
+
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-m", "init"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "branch", "-M", "main"], check=True)
+
+    # Gałąź feat/AGP-026: zamyka AGP-026
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "-b", "feat/AGP-026"], check=True)
+    cl_path.write_text("# Changelog\n\n## [0.2.0] - 2026-11-04\n### Added\n- AGP-026: funkcjonalnosc B\n\n## 0.1\n- Initial\n", encoding="utf-8")
+    bl_path.write_text(
+        "# Backlog\n\n"
+        "| Ticket | Temat | Zakres | Kryterium |\n"
+        "|---|---|---|---|\n"
+        "| `AGP-024` | Zadanie 24 | web/ | W toku |\n"
+        "| `AGP-026` | Zadanie 26 | src/ | **ZAMKNIĘTY 2026-11-04** (commit 2626262) |\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-am", "close AGP-026"], check=True)
+
+    # Gałąź main: zamyka AGP-024
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "main"], check=True)
+    cl_path.write_text("# Changelog\n\n## [0.2.0] - 2026-11-04\n### Added\n- AGP-024: funkcjonalnosc A\n\n## 0.1\n- Initial\n", encoding="utf-8")
+    bl_path.write_text(
+        "# Backlog\n\n"
+        "| Ticket | Temat | Zakres | Kryterium |\n"
+        "|---|---|---|---|\n"
+        "| `AGP-024` | Zadanie 24 | web/ | **ZAMKNIĘTY 2026-11-04** (commit 2424242) |\n"
+        "| `AGP-026` | Zadanie 26 | src/ | W toku |\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-am", "close AGP-024"], check=True)
+
+    # Rebase na feat/AGP-026 powinien automatycznie scalić oba pliki metadanych bez rzucania błędu konfliktu
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "feat/AGP-026"], check=True)
+
+    result = rebase_onto_base(tmp_path, base_branch="main", task_branch="feat/AGP-026", ticket="AGP-026")
+
+    assert result["rebased"] is True
+    assert not is_rebase_in_progress(tmp_path)
+    assert is_tree_clean(tmp_path)
+
+    merged_bl = bl_path.read_text(encoding="utf-8")
+    assert "**ZAMKNIĘTY 2026-11-04** (commit 2424242)" in merged_bl
+    assert "**ZAMKNIĘTY 2026-11-04** (commit 2626262)" in merged_bl
+
+    merged_cl = cl_path.read_text(encoding="utf-8")
+    assert "AGP-024" in merged_cl
+    assert "AGP-026" in merged_cl
+

@@ -46,6 +46,8 @@ __all__ = [
     "resolve_changelog_conflict",
     "rebase_onto_base",
     "merge_changelog_contents",
+    "merge_backlog_contents",
+    "resolve_backlog_conflict",
     "parse_changelog",
     "render_changelog",
 ]
@@ -375,13 +377,112 @@ def resolve_changelog_conflict(repo_path: Path | str) -> bool:
     return res_add.returncode == 0
 
 
+def merge_backlog_contents(base_text: str, task_text: str) -> str:
+    """Semantycznie scala zawartość docs/plans/backlog.md z gałęzi bazowej i zadaniowej.
+
+    Zachowuje statusy ZAMKNIĘTY z obu gałęzi oraz łączy wiersze tabeli bez konfliktów (AGP-026).
+    """
+    if not (base_text or "").strip():
+        return task_text or ""
+    if not (task_text or "").strip():
+        return base_text or ""
+
+    base_lines = base_text.splitlines()
+    task_lines = task_text.splitlines()
+
+    ticket_pattern = re.compile(r"^\s*\|\s*`?([A-Z][A-Z0-9]+-\d+)`?\s*\|")
+
+    base_header_lines: list[str] = []
+    base_rows: dict[str, str] = {}
+    base_tickets_order: list[str] = []
+    base_trailing_lines: list[str] = []
+
+    in_table = False
+
+    for line in base_lines:
+        m = ticket_pattern.match(line)
+        if m:
+            in_table = True
+            t = m.group(1)
+            base_rows[t] = line
+            base_tickets_order.append(t)
+        elif not in_table:
+            base_header_lines.append(line)
+        else:
+            base_trailing_lines.append(line)
+
+    task_rows: dict[str, str] = {}
+    task_tickets_order: list[str] = []
+    for line in task_lines:
+        m = ticket_pattern.match(line)
+        if m:
+            t = m.group(1)
+            task_rows[t] = line
+            task_tickets_order.append(t)
+
+    # Połączona unikalna lista ticketów zachowująca kolejność z bazy
+    merged_tickets: list[str] = list(base_tickets_order)
+    for t in task_tickets_order:
+        if t not in merged_tickets:
+            merged_tickets.append(t)
+
+    merged_table_rows: list[str] = []
+    for t in merged_tickets:
+        b_row = base_rows.get(t)
+        t_row = task_rows.get(t)
+
+        if b_row is not None and t_row is None:
+            chosen = b_row
+        elif b_row is None and t_row is not None:
+            chosen = t_row
+        elif b_row is not None and t_row is not None:
+            if b_row == t_row:
+                chosen = b_row
+            elif "**ZAMKNIĘT" in t_row.upper() and "**ZAMKNIĘT" not in b_row.upper():
+                chosen = t_row
+            elif "**ZAMKNIĘT" in b_row.upper() and "**ZAMKNIĘT" not in t_row.upper():
+                chosen = b_row
+            else:
+                # W przypadku innych różnic wybieramy wersję z gałęzi zadaniowej
+                chosen = t_row
+        else:
+            continue
+
+        merged_table_rows.append(chosen)
+
+    header = "\n".join(base_header_lines) if base_header_lines else "\n".join(task_lines[:6])
+    table_part = "\n".join(merged_table_rows)
+    trailing = "\n".join(base_trailing_lines).strip()
+
+    result_parts = [header, table_part]
+    if trailing:
+        result_parts.append(trailing)
+
+    return "\n".join(result_parts).strip() + "\n"
+
+
+def resolve_backlog_conflict(repo_path: Path | str) -> bool:
+    """Odczytuje wersje docs/plans/backlog.md z indeksu Git (:2 i :3), scala je semantycznie i dodaje do indeksu."""
+    repo = Path(repo_path)
+    res_base = subprocess.run(["git", "-C", str(repo), "show", ":2:docs/plans/backlog.md"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    res_task = subprocess.run(["git", "-C", str(repo), "show", ":3:docs/plans/backlog.md"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    if res_base.returncode != 0 or res_task.returncode != 0:
+        logger.warning("Nie udało się odczytać etapów :2 lub :3 docs/plans/backlog.md")
+        return False
+
+    merged_text = merge_backlog_contents(res_base.stdout, res_task.stdout)
+    atomic_write_text(repo / "docs" / "plans" / "backlog.md", merged_text)
+    res_add = subprocess.run(["git", "-C", str(repo), "add", "docs/plans/backlog.md"], capture_output=True, text=True, check=False)
+    return res_add.returncode == 0
+
+
 def rebase_onto_base(
     repo_path: Path | str,
     base_branch: str,
     task_branch: str | None = None,
     ticket: str = "",
 ) -> dict[str, Any]:
-    """Wykonuje automatyczny rebase gałęzi zadaniowej na bazową z semantycznym scalaniem docs/CHANGELOG.md (AGP-017)."""
+    """Wykonuje automatyczny rebase gałęzi zadaniowej na bazową z semantycznym scalaniem CHANGELOG i backlog.md (AGP-017, AGP-026)."""
     repo = Path(repo_path)
     current_task_branch = task_branch
     if not current_task_branch:
@@ -399,17 +500,30 @@ def rebase_onto_base(
         return {"rebased": True, "conflicts_resolved": []}
 
     conflicts_resolved: list[str] = []
+    auto_resolvable = {"docs/CHANGELOG.md", "docs/plans/backlog.md"}
+
     while is_rebase_in_progress(repo):
         conflicts = get_conflicted_files(repo)
         norm_conflicts = [c.replace("\\", "/") for c in conflicts]
-        if norm_conflicts == ["docs/CHANGELOG.md"]:
-            ok = resolve_changelog_conflict(repo)
-            if not ok:
-                abort_rebase(repo)
-                msg = f"Zadanie {ticket} ukończone, konflikt w CHANGELOG.md do zatwierdzenia przez człowieka." if ticket else "Konflikt w CHANGELOG.md do zatwierdzenia przez człowieka."
-                raise RebaseConflictError(msg, conflicted_files=conflicts, ticket=ticket)
+        if norm_conflicts and set(norm_conflicts).issubset(auto_resolvable):
+            if "docs/CHANGELOG.md" in norm_conflicts:
+                ok = resolve_changelog_conflict(repo)
+                if not ok:
+                    abort_rebase(repo)
+                    msg = f"Zadanie {ticket} ukończone, konflikt w CHANGELOG.md do zatwierdzenia przez człowieka." if ticket else "Konflikt w CHANGELOG.md do zatwierdzenia przez człowieka."
+                    raise RebaseConflictError(msg, conflicted_files=conflicts, ticket=ticket)
+                if "docs/CHANGELOG.md" not in conflicts_resolved:
+                    conflicts_resolved.append("docs/CHANGELOG.md")
 
-            conflicts_resolved.append("docs/CHANGELOG.md")
+            if "docs/plans/backlog.md" in norm_conflicts:
+                ok = resolve_backlog_conflict(repo)
+                if not ok:
+                    abort_rebase(repo)
+                    msg = f"Zadanie {ticket} ukończone, konflikt w docs/plans/backlog.md do zatwierdzenia przez człowieka." if ticket else "Konflikt w docs/plans/backlog.md do zatwierdzenia przez człowieka."
+                    raise RebaseConflictError(msg, conflicted_files=conflicts, ticket=ticket)
+                if "docs/plans/backlog.md" not in conflicts_resolved:
+                    conflicts_resolved.append("docs/plans/backlog.md")
+
             env = {**os.environ, "GIT_EDITOR": "true"}
             res_cont = subprocess.run(
                 ["git", "-C", str(repo), "-c", "core.editor=true", "rebase", "--continue"],

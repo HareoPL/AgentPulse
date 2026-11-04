@@ -149,44 +149,117 @@ def signoff_task(
                 raise FileNotFoundError(f"Nie znaleziono pliku zadania dla ticketu {ticket} w worktree {tasks_dir}")
 
         task_data = parse_task_file(task_file, repo_path=task_worktree_path)
-        if task_data.get("status") == "CLOSED":
-            raise RuntimeError(f"Zadanie {ticket} jest już zamknięte (status: CLOSED).")
-
-        # 1. Synchronizacja gałęzi zadania z bazą (rebase) w worktree przed odbiorem (AGP-017)
         base_branch = detect_base_branch(main_repo)
-        if task_branch and task_branch != base_branch:
-            rebase_onto_base(
-                repo_path=task_worktree_path,
-                base_branch=base_branch,
-                task_branch=task_branch,
-                ticket=ticket,
+
+        is_already_closed = task_data.get("status") == "CLOSED"
+        recovery_mode = False
+
+        if is_already_closed:
+            already_merged = is_ancestor(main_repo, task_branch, base_branch) if task_branch else False
+            if already_merged:
+                # Jeśli gałąź jest już przodkiem bazy (is_ancestor is True), zadanie jest w pełni scalone
+                # i następuje jedynie bezpieczne doprzątnięcie zablokowanego katalogu worktree
+                cleanup_pending = False
+                cleanup_msg = ""
+                res_wt_rm = subprocess.run(["git", "-C", str(main_repo), "worktree", "remove", str(task_worktree_path)], capture_output=True, text=True, check=False)
+                if res_wt_rm.returncode != 0 and "not a working tree" not in (res_wt_rm.stderr or "").lower():
+                    res_wt_rm = subprocess.run(["git", "-C", str(main_repo), "worktree", "remove", "--force", str(task_worktree_path)], capture_output=True, text=True, check=False)
+
+                subprocess.run(["git", "-C", str(main_repo), "worktree", "prune"], capture_output=True, check=False)
+
+                if task_worktree_path.exists():
+                    try:
+                        shutil.rmtree(task_worktree_path, ignore_errors=True)
+                    except Exception as e_rm:
+                        logger.warning("Nie udało się usunąć resztek katalogu worktree %s: %s", task_worktree_path, e_rm)
+
+                if task_worktree_path.exists():
+                    cleanup_pending = True
+                    cleanup_msg = (
+                        f"Zadanie zostało pomyślnie scalone do '{base_branch}', lecz katalog worktree "
+                        f"'{task_worktree_path.name}' jest zablokowany przez otwarty terminal lub proces w systemie Windows. "
+                        "Zamknij okno terminala agenta i dokończ sprzątanie w AgentPulse."
+                    )
+                    logger.warning(cleanup_msg)
+                else:
+                    if task_branch:
+                        res_del = subprocess.run(["git", "-C", str(main_repo), "branch", "-d", task_branch], capture_output=True, check=False)
+                        if res_del.returncode != 0:
+                            subprocess.run(["git", "-C", str(main_repo), "branch", "-D", task_branch], capture_output=True)
+
+                res_head = subprocess.run(["git", "-C", str(main_repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
+                commit_sha = (res_head.stdout or "").strip()[:7]
+
+                return {
+                    "status": "ok",
+                    "ticket": ticket,
+                    "repo": main_repo.name,
+                    "commit_sha": commit_sha,
+                    "branch": base_branch,
+                    "merged_branch": task_branch,
+                    "worktree_removed": str(task_worktree_path) if not cleanup_pending else None,
+                    "worktree_cleanup_pending": cleanup_pending,
+                    "cleanup_message": cleanup_msg,
+                    "backlog_updated": True,
+                    "second_brain_updated": False,
+                    "second_brain_committed": False,
+                    "message": cleanup_msg or f"Zadanie {ticket} zostało pomyślnie odebrane i zamknięte (worktree posprzątane, gałąź scalona).",
+                }
+            else:
+                # RECOVERY MODE: zadanie w worktree posiada już wypełnioną sekcję odbioru,
+                # lecz jego gałąź nie została jeszcze scalona do bazy!
+                logger.info("Zadanie %s w worktree ma status CLOSED, ale nie jest scalone — uruchomienie Recovery Mode.", ticket)
+                recovery_mode = True
+
+        if not recovery_mode:
+            # 1. Synchronizacja gałęzi zadania z bazą (rebase) w worktree przed odbiorem (AGP-017)
+            if task_branch and task_branch != base_branch:
+                rebase_onto_base(
+                    repo_path=task_worktree_path,
+                    base_branch=base_branch,
+                    task_branch=task_branch,
+                    ticket=ticket,
+                )
+
+            # 2. Zapis sekcji ## Odbiór w pliku zadania
+            write_task_signoff(
+                task_file,
+                zmieniono=zmieniono,
+                zmierzono=zmierzono,
+                nie_uruchomiono=nie_uruchomiono,
+                co_by_to_obaliło=co_by_to_obaliło,
             )
 
-        # 2. Zapis sekcji ## Odbiór w pliku zadania
-        write_task_signoff(
-            task_file,
-            zmieniono=zmieniono,
-            zmierzono=zmierzono,
-            nie_uruchomiono=nie_uruchomiono,
-            co_by_to_obaliło=co_by_to_obaliło,
-        )
+            # 3. Aktualizacja docs/plans/backlog.md
+            backlog_path = task_worktree_path / "docs" / "plans" / "backlog.md"
+            backlog_updated = update_backlog(backlog_path, ticket, date_str=date_str)
 
-        # 3. Aktualizacja docs/plans/backlog.md
-        backlog_path = task_worktree_path / "docs" / "plans" / "backlog.md"
-        backlog_updated = update_backlog(backlog_path, ticket, date_str=date_str)
+            # 4. Commit wewnątrz worktree
+            rel_task_path = task_file.relative_to(task_worktree_path).as_posix()
+            extra_paths: list[str] = []
+            if backlog_path.is_file():
+                extra_paths.append(backlog_path.relative_to(task_worktree_path).as_posix())
 
-        # 4. Commit wewnątrz worktree
-        rel_task_path = task_file.relative_to(task_worktree_path).as_posix()
-        extra_paths: list[str] = []
-        if backlog_path.is_file():
-            extra_paths.append(backlog_path.relative_to(task_worktree_path).as_posix())
+            commit_sha = commit_task_signoff(
+                task_worktree_path,
+                ticket,
+                task_rel_path=rel_task_path,
+                extra_paths=extra_paths,
+            )
+        else:
+            # Tryb Recovery Mode: pomijamy ponowny zapis odbioru do pliku i commit,
+            # wykonujemy automatyczną synchronizację bazy (rebase_onto_base)
+            if task_branch and task_branch != base_branch:
+                rebase_onto_base(
+                    repo_path=task_worktree_path,
+                    base_branch=base_branch,
+                    task_branch=task_branch,
+                    ticket=ticket,
+                )
 
-        commit_sha = commit_task_signoff(
-            task_worktree_path,
-            ticket,
-            task_rel_path=rel_task_path,
-            extra_paths=extra_paths,
-        )
+            res_sha = subprocess.run(["git", "-C", str(task_worktree_path), "rev-parse", "HEAD"], capture_output=True, text=True, check=True)
+            commit_sha = (res_sha.stdout or "").strip()[:7]
+            backlog_updated = True
 
         # 5. Bezpieczne scalenie do gałęzi bazowej w głównym repozytorium
         if not is_tree_clean(main_repo):
@@ -302,31 +375,44 @@ def signoff_task(
             raise FileNotFoundError(f"Nie znaleziono pliku zadania dla ticketu {ticket} w {tasks_dir}")
 
     task_data = parse_task_file(task_file, repo_path=repo)
-    if task_data.get("status") == "CLOSED":
-        raise RuntimeError(f"Zadanie {ticket} jest już zamknięte (status: CLOSED).")
+    base_branch = detect_base_branch(repo)
+    is_already_closed = task_data.get("status") == "CLOSED"
+    recovery_mode = False
 
-    write_task_signoff(
-        task_file,
-        zmieniono=zmieniono,
-        zmierzono=zmierzono,
-        nie_uruchomiono=nie_uruchomiono,
-        co_by_to_obaliło=co_by_to_obaliło,
-    )
+    if is_already_closed:
+        if task_branch and task_branch != base_branch and not is_ancestor(repo, task_branch, base_branch):
+            logger.info("Zadanie %s na gałęzi %s ma status CLOSED, ale nie jest scalone — Recovery Mode.", ticket, task_branch)
+            recovery_mode = True
+        else:
+            raise RuntimeError(f"Zadanie {ticket} jest już zamknięte (status: CLOSED).")
 
-    backlog_path = repo / "docs" / "plans" / "backlog.md"
-    backlog_updated = update_backlog(backlog_path, ticket, date_str=date_str)
+    if not recovery_mode:
+        write_task_signoff(
+            task_file,
+            zmieniono=zmieniono,
+            zmierzono=zmierzono,
+            nie_uruchomiono=nie_uruchomiono,
+            co_by_to_obaliło=co_by_to_obaliło,
+        )
 
-    rel_task_path = task_file.relative_to(repo).as_posix()
-    extra_paths: list[str] = []
-    if backlog_path.is_file():
-        extra_paths.append(backlog_path.relative_to(repo).as_posix())
+        backlog_path = repo / "docs" / "plans" / "backlog.md"
+        backlog_updated = update_backlog(backlog_path, ticket, date_str=date_str)
 
-    commit_sha = commit_task_signoff(
-        repo,
-        ticket,
-        task_rel_path=rel_task_path,
-        extra_paths=extra_paths,
-    )
+        rel_task_path = task_file.relative_to(repo).as_posix()
+        extra_paths: list[str] = []
+        if backlog_path.is_file():
+            extra_paths.append(backlog_path.relative_to(repo).as_posix())
+
+        commit_sha = commit_task_signoff(
+            repo,
+            ticket,
+            task_rel_path=rel_task_path,
+            extra_paths=extra_paths,
+        )
+    else:
+        res_sha = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True)
+        commit_sha = (res_sha.stdout or "").strip()[:7]
+        backlog_updated = True
 
     merge_info = merge_to_main_if_needed(repo, branch_to_merge=task_branch or current_branch)
 

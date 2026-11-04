@@ -4,6 +4,24 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.2.3 — 2026-11-04
+
+### Dodano
+- Precyzyjne rozróżnienie stanów cyklu życia IN_PROGRESS vs READY_FOR_REVIEW oraz Idempotentny Sign-off Recovery Mode (`AGP-026`):
+  - Rozszerzenie schematu kontraktu maszynowego `contracts/pulse-api.schema.json` o dopuszczalną wartość statusu `"READY_FOR_REVIEW"` w enumie oraz aktualizacja instancji kontraktu `contracts/pulse-api.json` (wersja podbita do 1.1.0) i testów parzystości `tests/contract/test_pulse_contract.py`.
+  - Rozdzielenie dotychczas zlanego warunku `IN_PROGRESS` w `src/scanner.py` na dwa rozłączne stany:
+    - `READY_FOR_REVIEW`: zadanie nie jest zamknięte, lecz posiada commity implementacyjne ze stopką `Refs: <TICKET>` w historii Git oczekujące na weryfikację i podpis człowieka.
+    - `IN_PROGRESS`: zadanie znajduje się w trakcie aktywnej pracy w odizolowanym worktree lub lokalnej gałęzi zadaniowej, lecz nie posiada jeszcze commitów implementacyjnych (`has_implementation_commits is False`).
+    - `FENCED`: płot zadania istnieje w `docs/tasks/`, brak aktywnego worktree i brak commitów.
+    - `NEED_FENCE`: zadanie w backlogu bez pliku płotu.
+    - `CLOSED`: zadanie odebrane technicznie i zmerge'owane do gałęzi bazowej.
+  - Idempotencja i Recovery Mode w `src/task_manager.py`: obsługa sytuacji przerwanej procedury odbioru — jeśli zadanie w worktree posiada wypełnioną sekcję odbioru (`status: CLOSED`), lecz gałąź nie została scalona do bazy, backend wznawia procedurę (Recovery Mode) bez rzucania błędu CLOSED, wykonując rebase, scalenie `git merge --ff-only` do bazy, sprzątanie worktree i synchronizację Second Brain.
+  - Automatyczne semantyczne scalanie konfliktów w `docs/plans/backlog.md` (`merge_backlog_contents` i `resolve_backlog_conflict` w `src/git_ops.py`) podczas procedury `rebase_onto_base`, analogicznie do łączenia `CHANGELOG.md`.
+  - Wizualizacja w GUI (`web/index.html`, `web/styles.css`, `web/app.js`):
+    - Nowa pulsująca pigułka `.pill-in-progress` (🔵 W REALIZACJI) oraz brak fałszywego przycisku „Odbierz zadanie” i brak fałszywego komunikatu o commitach dla zadań w stanie `IN_PROGRESS`.
+    - Zablokowanie formularza odbioru w modalu zadania w stanie `IN_PROGRESS` z informacją o oczekiwaniu na commit agenta.
+    - Dedykowane filtry `🔵 W realizacji (IN_PROGRESS)` oraz `🟡 Do odbioru (READY_FOR_REVIEW)` w pasku filtrów statusów zadań.
+
 ## AgentPulse Core 0.2.2 — 2026-11-04
 
 ### Dodano

@@ -115,6 +115,29 @@ def scan_worktrees(repo_path: Path) -> dict[str, str]:
     return worktrees
 
 
+def scan_task_branches(repo_path: Path) -> set[str]:
+    """Ekstrahuje identyfikatory ticketów z istniejących gałęzi zadaniowych w repozytorium."""
+    tickets: set[str] = set()
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(repo_path), "branch", "--list"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout:
+            for line in res.stdout.splitlines():
+                b = re.sub(r"^[*+\s]+", "", line).strip()
+                m = re.search(r"([A-Z][A-Z0-9]+-\d+)", b)
+                if m:
+                    tickets.add(m.group(1))
+    except Exception:
+        pass
+    return tickets
+
+
 def scan_trailers(repo_path: Path, max_commits: int = 50) -> dict[str, int]:
     """Ekstrahuje i agreguje stopki nawyków seniora z historii Git."""
     oracle_count = 0
@@ -487,6 +510,7 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
 
     worktrees = scan_worktrees(repo_path)
     implementation_tickets = scan_implementation_tickets(repo_path, max_commits=200)
+    task_branches = scan_task_branches(repo_path)
 
     tasks_dir = repo_path / "docs" / "tasks"
     tasks_files = sorted(tasks_dir.glob("*.md")) if tasks_dir.is_dir() else []
@@ -556,12 +580,24 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
                 if len(zmieniono_val) >= 5 and len(zmierzono_val) >= 5:
                     is_closed = True
 
-        # 2. Ustalenie statusu (CLOSED, IN_PROGRESS, FENCED) oraz roli agenta
+        # 2. Ustalenie statusu (CLOSED, READY_FOR_REVIEW, IN_PROGRESS, FENCED) oraz roli agenta
         role = extract_task_role(text, allowed_paths)
         depends_on = extract_task_dependencies(text)
+
+        has_impl = ticket in implementation_tickets or has_implementation_commits(repo_path, ticket)
+        if not has_impl and ticket in worktrees:
+            try:
+                wt_p = Path(worktrees[ticket])
+                if wt_p.is_dir() and has_implementation_commits(wt_p, ticket):
+                    has_impl = True
+            except Exception:
+                pass
+
         if is_closed:
             status = "CLOSED"
-        elif ticket in implementation_tickets or has_implementation_commits(repo_path, ticket) or ticket in worktrees:
+        elif has_impl:
+            status = "READY_FOR_REVIEW"
+        elif ticket in worktrees or ticket in task_branches:
             status = "IN_PROGRESS"
         else:
             status = "FENCED"
@@ -585,9 +621,20 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
             continue
         seen_tickets.add(b_ticket)
 
+        has_impl = b_ticket in implementation_tickets or has_implementation_commits(repo_path, b_ticket)
+        if not has_impl and b_ticket in worktrees:
+            try:
+                wt_p = Path(worktrees[b_ticket])
+                if wt_p.is_dir() and has_implementation_commits(wt_p, b_ticket):
+                    has_impl = True
+            except Exception:
+                pass
+
         if b_info["is_closed"]:
             status = "CLOSED"
-        elif b_ticket in implementation_tickets or has_implementation_commits(repo_path, b_ticket) or b_ticket in worktrees:
+        elif has_impl:
+            status = "READY_FOR_REVIEW"
+        elif b_ticket in worktrees or b_ticket in task_branches:
             status = "IN_PROGRESS"
         else:
             status = "NEED_FENCE"
@@ -608,7 +655,7 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
     status_by_ticket = {t["ticket"]: t["status"] for t in tasks}
     adj = {t["ticket"]: t.get("depends_on", []) for t in tasks}
     cycle_tickets = detect_task_cycles(adj)
-    in_progress_tasks = [t for t in tasks if t.get("status") == "IN_PROGRESS"]
+    in_progress_tasks = [t for t in tasks if t.get("status") in ("IN_PROGRESS", "READY_FOR_REVIEW")]
 
     for t in tasks:
         blocked_by = [
@@ -620,7 +667,7 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
         t["has_dependency_cycle"] = has_cycle
         t["is_blocked"] = bool(blocked_by) or has_cycle
 
-        # Kolizje dozwolonych ścieżek względem zadań IN_PROGRESS
+        # Kolizje dozwolonych ścieżek względem zadań aktywnych (IN_PROGRESS i READY_FOR_REVIEW)
         # Zadania o statusie CLOSED są bezwzględnie wykluczone z badania i raportowania kolizji (AGP-025)
         if t.get("status") == "CLOSED":
             t["path_conflicts_with"] = []

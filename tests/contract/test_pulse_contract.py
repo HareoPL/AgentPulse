@@ -330,3 +330,21 @@ def test_signoff_conflict_response_contract_parity(contract, schema):
     app_source = CONSUMER_PATH.read_text(encoding="utf-8")
     assert "signoff-conflict-box" in app_source, "web/app.js musi obsługiwać signoff-conflict-box"
     assert "conflicted_files" in app_source, "web/app.js musi obsługiwać listę skonfliktowanych plików"
+
+
+def test_task_lifecycle_statuses_in_schema_and_contract(schema, contract):
+    """Weryfikuje obecność precyzyjnych stanów cyklu życia zadań, w tym READY_FOR_REVIEW (AGP-026)."""
+    task_props = schema["$defs"]["pulse_response"]["properties"]["repositories"]["items"]["properties"]["tasks"]["items"]["properties"]
+    status_enums = task_props["status"]["enum"]
+    expected_statuses = {"NEED_FENCE", "FENCED", "IN_PROGRESS", "READY_FOR_REVIEW", "CLOSED", "OPEN"}
+    assert set(expected_statuses) == set(status_enums), (
+        f"Schemat pulse-api.schema.json musi precyzyjnie definiować stany: {expected_statuses}"
+    )
+
+    # Weryfikacja przykładu w kontrakcie
+    example_tasks = contract["response"]["example"]["repositories"][0]["tasks"]
+    statuses_in_example = {t["status"] for t in example_tasks}
+    assert "READY_FOR_REVIEW" in statuses_in_example, (
+        "Przykładowe zadania w contracts/pulse-api.json muszą zawierać zadanie w stanie READY_FOR_REVIEW"
+    )
+

@@ -185,7 +185,7 @@
                     "title": { "type": "string", "minLength": 1 },
                     "status": {
                       "type": "string",
-                      "enum": ["NEED_FENCE", "FENCED", "IN_PROGRESS", "CLOSED", "OPEN"]
+                      "enum": ["NEED_FENCE", "FENCED", "IN_PROGRESS", "READY_FOR_REVIEW", "CLOSED", "OPEN"]
                     },
                     "role": {
                       "type": "string"

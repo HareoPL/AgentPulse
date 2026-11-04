@@ -149,10 +149,10 @@ function matchesTaskStatusFilter(task, filter) {
     return task.status === 'FENCED';
   }
   if (filter === 'IN_PROGRESS') {
-    return task.status === 'IN_PROGRESS' || task.status === 'READY_FOR_REVIEW';
+    return task.status === 'IN_PROGRESS';
   }
-  if (filter === 'READY_FOR_SIGNOFF') {
-    return task.status === 'READY_FOR_SIGNOFF' || task.status === 'READY_FOR_REVIEW' || task.status === 'IN_PROGRESS';
+  if (filter === 'READY_FOR_REVIEW' || filter === 'READY_FOR_SIGNOFF') {
+    return task.status === 'READY_FOR_REVIEW';
   }
   if (filter === 'CLOSED') {
     return task.status === 'CLOSED';
@@ -194,9 +194,12 @@ function renderTaskRowHtml(task) {
   if (task.status === 'CLOSED') {
     statusBadge = '<span class="pill pill-closed">✓ ZAMKNIĘTE</span>';
     actionBtn = `<button type="button" class="btn btn-sm btn-inspect" onclick="event.stopPropagation(); openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">👁 Szczegóły</button>`;
-  } else if (task.status === 'IN_PROGRESS' || task.status === 'READY_FOR_REVIEW') {
+  } else if (task.status === 'READY_FOR_REVIEW') {
     statusBadge = '<span class="pill pill-review">🟡 DO ODBIORU</span>';
     actionBtn = `<button type="button" class="btn btn-sm btn-action-review" onclick="event.stopPropagation(); openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">✍️ Odbierz zadanie</button>`;
+  } else if (task.status === 'IN_PROGRESS') {
+    statusBadge = '<span class="pill pill-in-progress">🔵 W REALIZACJI</span>';
+    actionBtn = `<button type="button" class="btn btn-sm btn-inspect" onclick="event.stopPropagation(); openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">👁 Szczegóły</button>`;
   } else if (task.status === 'FENCED') {
     statusBadge = '<span class="pill pill-fenced">🛡️ ZAPŁOTOWANE</span>';
     const isBlocked = Boolean(task.is_blocked);
@@ -452,9 +455,12 @@ async function openTaskModal(repoName, ticket) {
     if (status === 'CLOSED') {
       statusBadge.className = 'pill pill-closed';
       statusBadge.textContent = '✓ ZAMKNIĘTE';
-    } else if (status === 'IN_PROGRESS' || status === 'READY_FOR_REVIEW') {
+    } else if (status === 'READY_FOR_REVIEW') {
       statusBadge.className = 'pill pill-review';
       statusBadge.textContent = '🟡 DO ODBIORU';
+    } else if (status === 'IN_PROGRESS') {
+      statusBadge.className = 'pill pill-in-progress';
+      statusBadge.textContent = '🔵 W REALIZACJI';
     } else if (status === 'FENCED') {
       statusBadge.className = 'pill pill-fenced';
       statusBadge.textContent = '🛡️ ZAPŁOTOWANE';
@@ -535,6 +541,9 @@ async function openTaskModal(repoName, ticket) {
 
 function updateModalViewByStatus(status) {
   const isClosed = status === 'CLOSED';
+  const isInProgress = status === 'IN_PROGRESS';
+  const isReadyForReview = status === 'READY_FOR_REVIEW';
+
   const submitBtn = document.getElementById('btn-submit-signoff');
   const cleanupBtn = document.getElementById('btn-cleanup-worktree');
   const closedSection = document.getElementById('closed-task-section');
@@ -556,11 +565,17 @@ function updateModalViewByStatus(status) {
 
   textareas.forEach(id => {
     const el = document.getElementById(id);
-    if (el) el.disabled = isClosed;
+    if (el) el.disabled = isClosed || isInProgress;
+  });
+
+  // Ukrycie lub pokazanie pól formularza odbioru w zależności od stanu
+  const signoffFormGroups = document.querySelectorAll('#signoff-form .form-group');
+  signoffFormGroups.forEach(grp => {
+    grp.style.display = isInProgress ? 'none' : '';
   });
 
   if (submitBtn) {
-    submitBtn.style.display = isClosed ? 'none' : 'inline-block';
+    submitBtn.style.display = isReadyForReview ? 'inline-block' : 'none';
   }
 
   if (closedSection) {
@@ -597,9 +612,12 @@ function updateModalViewByStatus(status) {
 
   const feedback = document.getElementById('signoff-feedback');
   if (feedback && !isClosed) {
-    if (status === 'IN_PROGRESS' || status === 'READY_FOR_REVIEW') {
+    if (isReadyForReview) {
       feedback.className = 'feedback-msg alert-warning';
       feedback.textContent = '🟡 Zadanie posiada commity w Git — jest gotowe do odbioru technicznego.';
+    } else if (isInProgress) {
+      feedback.className = 'feedback-msg alert-info';
+      feedback.textContent = `🔵 Agent aktualnie realizuje zadanie w worktree na gałęzi feat/... Oczekiwanie na commit ze stopką Refs: ${currentTask?.ticket || ''}.`;
     } else if (status === 'FENCED') {
       if (currentTask && currentTask.is_blocked) {
         feedback.className = 'feedback-msg alert-warning';

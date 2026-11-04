@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "updated": "2026-11-04",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -107,6 +107,29 @@
               "blocked_by": [],
               "path_conflicts_with": [],
               "worktree_path": null
+            },
+            {
+              "ticket": "AGP-026",
+              "title": "Precyzyjne rozróżnienie stanów cyklu życia IN_PROGRESS vs READY_FOR_REVIEW oraz Idempotentny Sign-off Recovery Mode",
+              "status": "READY_FOR_REVIEW",
+              "role": "ui-developer",
+              "allowed_paths": [
+                "contracts/pulse-api.json",
+                "contracts/pulse-api.schema.json",
+                "src/scanner.py",
+                "src/task_manager.py",
+                "src/git_ops.py",
+                "web/index.html",
+                "web/app.js",
+                "web/styles.css"
+              ],
+              "depends_on": [
+                "AGP-025"
+              ],
+              "is_blocked": false,
+              "blocked_by": [],
+              "path_conflicts_with": [],
+              "worktree_path": "C:/.Code/0_AI_Workspace/.worktrees/AgentPulse-AGP-026"
             }
           ],
           "contracts": [
@@ -273,6 +296,14 @@
       "description": "Zadania i płoty wyekstrahowane z docs/tasks/*.md",
       "producer_key": "tasks",
       "consumer_property": "tasks"
+    },
+    {
+      "id": "repositories[].tasks[].status",
+      "name": "status",
+      "type": "string",
+      "description": "Precyzyjny stan cyklu życia zadania (NEED_FENCE, FENCED, IN_PROGRESS, READY_FOR_REVIEW, CLOSED, OPEN)",
+      "producer_key": "status",
+      "consumer_property": "status"
     },
     {
       "id": "repositories[].tasks[].role",

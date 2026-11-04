@@ -329,8 +329,8 @@ def test_scan_tasks_4_lifecycle_states_and_fence_only_commits(tmp_path: Path):
     assert by_ticket["AGP-071"]["status"] == "FENCED"
     assert by_ticket["AGP-071"]["role"] == "ui-developer"
 
-    # AGP-072 modyfikował src/core.py -> wchodzi w IN_PROGRESS
-    assert by_ticket["AGP-072"]["status"] == "IN_PROGRESS"
+    # AGP-072 modyfikował src/core.py -> wchodzi w READY_FOR_REVIEW (AGP-026)
+    assert by_ticket["AGP-072"]["status"] == "READY_FOR_REVIEW"
     assert by_ticket["AGP-072"]["role"] == "fw-core-developer"
 
     assert by_ticket["AGP-073"]["status"] == "CLOSED"
@@ -562,7 +562,7 @@ def test_scan_tasks_path_conflicts(tmp_path: Path):
     tasks = scan_tasks(tmp_path)
     by_ticket = {t["ticket"]: t for t in tasks}
 
-    assert by_ticket["AGP-020"]["status"] == "IN_PROGRESS"
+    assert by_ticket["AGP-020"]["status"] == "READY_FOR_REVIEW"
     assert "AGP-020" in by_ticket["AGP-021"]["path_conflicts_with"]
     assert "AGP-020" in by_ticket["AGP-022"]["path_conflicts_with"]
     # AGP-023 ma tylko web/app.js i docs/CHANGELOG.md (metadane pomijane) -> brak konfliktu!
@@ -605,8 +605,20 @@ def test_scan_worktrees_detection(tmp_path: Path):
 
         tasks = scan_tasks(tmp_path)
         by_ticket = {t["ticket"]: t for t in tasks}
+        # Samo utworzenie worktree nadaje status IN_PROGRESS (AGP-026)
         assert by_ticket["AGP-015"]["status"] == "IN_PROGRESS"
         assert by_ticket["AGP-015"]["worktree_path"] == wt_dir.resolve().as_posix()
+
+        # Dodanie commita implementacyjnego w worktree przełącza zadanie w stan READY_FOR_REVIEW
+        src_wt = wt_dir / "src"
+        src_wt.mkdir(parents=True, exist_ok=True)
+        (src_wt / "feature.py").write_text("print('ready')", encoding="utf-8")
+        subprocess.run(["git", "add", "src/feature.py"], cwd=str(wt_dir), check=True)
+        subprocess.run(["git", "commit", "-m", "feat: implementacja AGP-015\n\nRefs: AGP-015\nWyrocznia: test"], cwd=str(wt_dir), check=True)
+
+        tasks_after_commit = scan_tasks(tmp_path)
+        by_ticket_after = {t["ticket"]: t for t in tasks_after_commit}
+        assert by_ticket_after["AGP-015"]["status"] == "READY_FOR_REVIEW"
     finally:
         subprocess.run(["git", "worktree", "remove", "--force", str(wt_dir)], cwd=str(tmp_path), capture_output=True)
 
@@ -664,11 +676,79 @@ def test_scan_tasks_closed_tasks_excluded_from_collisions_agp025(tmp_path: Path)
     assert by_ticket["AGP-030"]["status"] == "CLOSED"
     assert by_ticket["AGP-030"]["path_conflicts_with"] == []
 
-    assert by_ticket["AGP-031"]["status"] == "IN_PROGRESS"
+    assert by_ticket["AGP-031"]["status"] == "READY_FOR_REVIEW"
     # AGP-031 nie koliduje z AGP-030, bo AGP-030 jest CLOSED
     assert by_ticket["AGP-031"]["path_conflicts_with"] == []
 
     assert by_ticket["AGP-032"]["status"] == "FENCED"
     # AGP-032 koliduje wyłącznie z aktywnym AGP-031, a nie z CLOSED AGP-030
     assert by_ticket["AGP-032"]["path_conflicts_with"] == ["AGP-031"]
+
+
+def test_scan_tasks_lifecycle_distinction_agp026(tmp_path: Path):
+    """Weryfikuje AGP-026: 5-etapowy cykl życia zadań (NEED_FENCE, FENCED, IN_PROGRESS, READY_FOR_REVIEW, CLOSED)."""
+    subprocess.run(["git", "init", "-b", "main"], cwd=str(tmp_path), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test User"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(tmp_path), check=True)
+
+    # Inicjalny commit w main
+    (tmp_path / "README.md").write_text("# Test\n", encoding="utf-8")
+    subprocess.run(["git", "add", "README.md"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=str(tmp_path), check=True)
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    plans_dir = tmp_path / "docs" / "plans"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    plans_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. NEED_FENCE: tylko w backlog.md bez pliku płotu
+    (plans_dir / "backlog.md").write_text(
+        "# Backlog\n"
+        "| Ticket | Temat | Zakres | Kryterium |\n"
+        "|---|---|---|---|\n"
+        "| `AGP-100` | Zadanie bez płotu | web/ | Kryterium 100 |\n"
+        "| `AGP-101` | Zadanie zapłotowane | src/ | Kryterium 101 |\n"
+        "| `AGP-102` | Zadanie z worktree | src/ | Kryterium 102 |\n"
+        "| `AGP-103` | Zadanie z gałęzią | src/ | Kryterium 103 |\n"
+        "| `AGP-104` | Zadanie do odbioru | src/ | Kryterium 104 |\n"
+        "| `AGP-105` | Zadanie zamknięte | src/ | **ZAMKNIĘTY 2026-11-04** (commit abc) |\n",
+        encoding="utf-8",
+    )
+
+    # 2. FENCED: plik płotu istnieje, brak gałęzi/worktree/commitów
+    (tasks_dir / "AGP-101.md").write_text("# AGP-101 — Fenced\n\n## Dozwolone ścieżki\n- `src/`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n", encoding="utf-8")
+
+    # 3. IN_PROGRESS (worktree): plik płotu + aktywne worktree bez commitów
+    (tasks_dir / "AGP-102.md").write_text("# AGP-102 — Worktree in progress\n\n## Dozwolone ścieżki\n- `src/`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n", encoding="utf-8")
+    wt_dir = tmp_path.parent / f"{tmp_path.name}-AGP-102"
+    subprocess.run(["git", "worktree", "add", "-b", "feat/AGP-102-test", str(wt_dir), "main"], cwd=str(tmp_path), check=True, capture_output=True)
+
+    # 4. IN_PROGRESS (branch): plik płotu + aktywna gałąź bez commitów
+    (tasks_dir / "AGP-103.md").write_text("# AGP-103 — Branch in progress\n\n## Dozwolone ścieżki\n- `src/`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n", encoding="utf-8")
+    subprocess.run(["git", "branch", "feat/AGP-103-test", "main"], cwd=str(tmp_path), check=True)
+
+    # 5. READY_FOR_REVIEW: posiada commit implementacyjny z Refs: AGP-104
+    (tasks_dir / "AGP-104.md").write_text("# AGP-104 — Ready for review\n\n## Dozwolone ścieżki\n- `src/core\\.py`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n", encoding="utf-8")
+    src_dir = tmp_path / "src"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    (src_dir / "core.py").write_text("print('core 104')", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "feat: implementacja AGP-104\n\nRefs: AGP-104\nWyrocznia: test"], cwd=str(tmp_path), check=True)
+
+    # 6. CLOSED: zamknięte w backlogu
+    (tasks_dir / "AGP-105.md").write_text("# AGP-105 — Closed\n\n## Dozwolone ścieżki\n- `src/`\n\n## Odbiór\n- zmieniono: gotowe\n- zmierzono: testy przeszly\n", encoding="utf-8")
+
+    try:
+        tasks = scan_tasks(tmp_path)
+        by_ticket = {t["ticket"]: t for t in tasks}
+
+        assert by_ticket["AGP-100"]["status"] == "NEED_FENCE"
+        assert by_ticket["AGP-101"]["status"] == "FENCED"
+        assert by_ticket["AGP-102"]["status"] == "IN_PROGRESS"
+        assert by_ticket["AGP-103"]["status"] == "IN_PROGRESS"
+        assert by_ticket["AGP-104"]["status"] == "READY_FOR_REVIEW"
+        assert by_ticket["AGP-105"]["status"] == "CLOSED"
+    finally:
+        subprocess.run(["git", "worktree", "remove", "--force", str(wt_dir)], cwd=str(tmp_path), capture_output=True)
+
 

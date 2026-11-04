@@ -400,14 +400,17 @@ def test_scan_tasks_auto_detects_in_progress(tmp_path: Path):
     tasks_dir = tmp_path / "docs" / "tasks"
     tasks_dir.mkdir(parents=True)
 
-    # Zadanie 1: Ma commit z Refs: AGP-020, brak odbioru -> IN_PROGRESS
+    # Zadanie 1: Ma commit z Refs: AGP-020, brak odbioru -> READY_FOR_REVIEW (AGP-026)
     (tasks_dir / "AGP-020.md").write_text("# AGP-020 — Zadanie z commitem\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n", encoding="utf-8")
 
-    # Zadanie 2: Brak commitu -> OPEN
+    # Zadanie 2: Brak commitu i brak gałęzi -> FENCED
     (tasks_dir / "AGP-021.md").write_text("# AGP-021 — Zadanie bez commitu\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n", encoding="utf-8")
 
     # Zadanie 3: Wypełniony odbiór (co najmniej 5 znaków w każdym polu) -> CLOSED
     (tasks_dir / "AGP-022.md").write_text("# AGP-022 — Zadanie zamkniete\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono: zaimplementowano funkcjonalnosc\n- zmierzono: test jednostkowy passed\n", encoding="utf-8")
+
+    # Zadanie 4: Posiada gałąź zadaniową, lecz brak commitów implementacyjnych -> IN_PROGRESS (AGP-026)
+    (tasks_dir / "AGP-023.md").write_text("# AGP-023 — Zadanie w toku\n\n## Cel\nCel\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n", encoding="utf-8")
 
     # Dodanie pliku kodu produkcyjnego poza płotem, aby commit stanowił zmianę implementacyjną
     (tmp_path / "src").mkdir(parents=True, exist_ok=True)
@@ -417,12 +420,16 @@ def test_scan_tasks_auto_detects_in_progress(tmp_path: Path):
     subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
     subprocess.run(["git", "commit", "-m", "feat: implementacja AGP-020\n\nRefs: AGP-020"], cwd=str(tmp_path), check=True)
 
+    # Gałąź zadaniowa utworzona po commicie początkowym
+    subprocess.run(["git", "branch", "feat/AGP-023-work", "main"], cwd=str(tmp_path), check=True)
+
     tasks = scan_tasks(tmp_path)
     by_ticket = {t["ticket"]: t for t in tasks}
 
-    assert by_ticket["AGP-020"]["status"] == "IN_PROGRESS"
+    assert by_ticket["AGP-020"]["status"] == "READY_FOR_REVIEW"
     assert by_ticket["AGP-021"]["status"] == "FENCED"
     assert by_ticket["AGP-022"]["status"] == "CLOSED"
+    assert by_ticket["AGP-023"]["status"] == "IN_PROGRESS"
 
 
 def test_scan_tasks_and_parse_task_file_with_dated_backlog_closure(tmp_path: Path):
@@ -545,7 +552,7 @@ def test_backlog_only_tasks_included_in_scanner(tmp_path: Path):
     assert by_ticket["AGP-040"]["title"] == "Zadanie zamkniete w backlogu"
 
     assert "AGP-041" in by_ticket
-    assert by_ticket["AGP-041"]["status"] == "IN_PROGRESS"
+    assert by_ticket["AGP-041"]["status"] == "READY_FOR_REVIEW"
 
     assert "AGP-042" in by_ticket
     assert by_ticket["AGP-042"]["status"] == "NEED_FENCE"
@@ -579,10 +586,10 @@ def test_git_log_all_detects_commits_on_feature_branch(tmp_path: Path):
     committed = scan_committed_tickets(tmp_path)
     assert "AGP-055" in committed
 
-    # scan_tasks musi oznaczyc AGP-055 jako IN_PROGRESS
+    # scan_tasks musi oznaczyc AGP-055 jako READY_FOR_REVIEW (poniewaz posiada commit ze stopka Refs: AGP-055)
     tasks = scan_tasks(tmp_path)
     by_ticket = {t["ticket"]: t for t in tasks}
-    assert by_ticket["AGP-055"]["status"] == "IN_PROGRESS"
+    assert by_ticket["AGP-055"]["status"] == "READY_FOR_REVIEW"
 
     # parse_task_file z repo_path rowniez musi widziec IN_PROGRESS
     parsed = parse_task_file(tasks_dir / "AGP-055.md", repo_path=tmp_path)
@@ -2318,3 +2325,118 @@ def test_signoff_task_aborts_on_code_conflict_and_leaves_repo_clean(tmp_path: Pa
     assert any("app.py" in f for f in exc_info.value.conflicted_files)
     assert not is_rebase_in_progress(tmp_path)
     assert is_tree_clean(tmp_path)
+
+
+def test_signoff_task_recovery_mode_agp026(tmp_path: Path):
+    """Weryfikuje AGP-026: wznowienie odbioru (Recovery Mode) dla zadania z gotowym commitem odbioru na niescalonej gałęzi."""
+    _init_git_repo(tmp_path)
+
+    # Przygotowanie docs/plans/backlog.md
+    plans_dir = tmp_path / "docs" / "plans"
+    plans_dir.mkdir(parents=True, exist_ok=True)
+    backlog_path = plans_dir / "backlog.md"
+    backlog_path.write_text(
+        "# Backlog\n"
+        "| Ticket | Temat | Zakres | Kryterium |\n"
+        "|---|---|---|---|\n"
+        "| `AGP-099` | Zadanie recovery | src/ | Kryterium |\n",
+        encoding="utf-8",
+    )
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    task_file = tasks_dir / "AGP-099.md"
+    task_file.write_text(
+        "# AGP-099 — Zadanie testowe recovery\n\n"
+        "## Cel\nCel\n\n"
+        "## Dozwolone ścieżki\n- `src/`\n\n"
+        "## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: setup repo"], cwd=str(tmp_path), check=True)
+
+    # Utworzenie dedykowanego worktree dla AGP-099
+    worktrees_parent = tmp_path.parent / ".worktrees"
+    worktrees_parent.mkdir(parents=True, exist_ok=True)
+    wt_dir = worktrees_parent / f"{tmp_path.name}-AGP-099"
+
+    subprocess.run(
+        ["git", "worktree", "add", "-b", "feat/AGP-099-recovery-test", str(wt_dir), "main"],
+        cwd=str(tmp_path),
+        check=True,
+    )
+
+    try:
+        # W worktree wprowadzamy zmianę implementacyjną
+        src_wt = wt_dir / "src"
+        src_wt.mkdir(parents=True, exist_ok=True)
+        (src_wt / "feature.py").write_text("print('recovery feat')", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=str(wt_dir), check=True)
+        subprocess.run(["git", "commit", "-m", "feat: implementacja AGP-099\n\nRefs: AGP-099\nWyrocznia: test"], cwd=str(wt_dir), check=True)
+
+        # Symulacja przerwanego odbioru: sekcja odbioru została już wypełniona i zacommitowana w worktree (status CLOSED w pliku),
+        # lecz gałąź feat/AGP-099-recovery-test NIE została jeszcze scalona do main
+        (wt_dir / "docs" / "tasks" / "AGP-099.md").write_text(
+            "# AGP-099 — Zadanie testowe recovery\n\n"
+            "## Cel\nCel\n\n"
+            "## Dozwolone ścieżki\n- `src/`\n\n"
+            "## Odbiór (po zmianie, pisze człowiek)\n"
+            "- zmieniono: zaimplementowano funkcję recovery\n"
+            "- zmierzono: testy przeszły pomyślnie\n"
+            "- nie uruchomiono: testów manualnych\n"
+            "- co by to obaliło: błąd w rebase\n",
+            encoding="utf-8",
+        )
+        (wt_dir / "docs" / "plans" / "backlog.md").write_text(
+            "# Backlog\n"
+            "| Ticket | Temat | Zakres | Kryterium |\n"
+            "|---|---|---|---|\n"
+            "| `AGP-099` | Zadanie recovery | src/ | **ZAMKNIĘTY 2026-11-04** (commit 1234567) |\n",
+            encoding="utf-8",
+        )
+        subprocess.run(["git", "add", "."], cwd=str(wt_dir), check=True)
+        subprocess.run(["git", "commit", "-m", "docs(tasks): odbior wlasciciela i zamkniecie zadania AGP-099\n\nRefs: AGP-099\nWyrocznia: odbior wlasciciela"], cwd=str(wt_dir), check=True)
+
+        # Na gałęzi main pojawia się dodatkowy commit (baza odjechała)
+        (tmp_path / "other.txt").write_text("main update", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+        subprocess.run(["git", "commit", "-m", "chore: commit w main"], cwd=str(tmp_path), check=True)
+
+        # Wywołanie signoff_task nie może rzucić błędu 'jest już zamknięte (status: CLOSED)'!
+        # Wchodzi w tryb Recovery Mode, wykonuje rebase, scala do main i sprząta worktree.
+        res = signoff_task(
+            repo_path=tmp_path,
+            ticket="AGP-099",
+            zmieniono="zaimplementowano funkcję recovery",
+            zmierzono="testy przeszły pomyślnie",
+            nie_uruchomiono="testów manualnych",
+            co_by_to_obaliło="błąd w rebase",
+        )
+
+        assert res["status"] == "ok"
+        assert res["ticket"] == "AGP-099"
+        assert res["branch"] == "main"
+        assert not wt_dir.exists()
+
+        # Sprawdzenie czy main zawiera zmiany z AGP-099
+        assert (tmp_path / "src" / "feature.py").is_file()
+        assert "print('recovery feat')" in (tmp_path / "src" / "feature.py").read_text(encoding="utf-8")
+        assert "ZAMKNIĘTY" in (tmp_path / "docs" / "plans" / "backlog.md").read_text(encoding="utf-8")
+
+        # Ponowne wywołanie signoff_task dla już w pełni scalonego zadania:
+        # Ponieważ worktree już nie istnieje i zadanie jest w main, zgłasza CLOSED
+        with pytest.raises(RuntimeError) as exc_info:
+            signoff_task(
+                repo_path=tmp_path,
+                ticket="AGP-099",
+                zmieniono="...",
+                zmierzono="...",
+                nie_uruchomiono="...",
+                co_by_to_obaliło="...",
+            )
+        assert "jest już zamknięte" in str(exc_info.value)
+    finally:
+        if wt_dir.exists():
+            subprocess.run(["git", "worktree", "remove", "--force", str(wt_dir)], cwd=str(tmp_path), capture_output=True)
+

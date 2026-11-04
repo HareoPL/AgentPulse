@@ -98,12 +98,13 @@
     <section class="section-card" id="tasks-section">
       <div class="section-header section-header-with-filters">
         <h2>Płoty Zadań (docs/tasks/*.md)</h2>
-        <!-- Globalny pasek filtrów statusów zadań (AGP-024) -->
+        <!-- Globalny pasek filtrów statusów zadań (AGP-024, AGP-026) -->
         <div class="tasks-filter-bar" id="tasks-filter-bar">
           <button type="button" class="filter-pill active" id="filter-task-all" data-filter="ALL" onclick="setTaskStatusFilter('ALL')">Wszystkie</button>
           <button type="button" class="filter-pill" id="filter-task-fenced" data-filter="FENCED" onclick="setTaskStatusFilter('FENCED')">🛡️ Gotowe (FENCED)</button>
-          <button type="button" class="filter-pill" id="filter-task-in-progress" data-filter="IN_PROGRESS" onclick="setTaskStatusFilter('IN_PROGRESS')">⚡ W realizacji (IN_PROGRESS)</button>
-          <button type="button" class="filter-pill" id="filter-task-ready-signoff" data-filter="READY_FOR_SIGNOFF" onclick="setTaskStatusFilter('READY_FOR_SIGNOFF')">🟡 Do odbioru (READY_FOR_SIGNOFF)</button>
+          <button type="button" class="filter-pill" id="filter-task-in-progress" data-filter="IN_PROGRESS" onclick="setTaskStatusFilter('IN_PROGRESS')">🔵 W realizacji (IN_PROGRESS)</button>
+          <button type="button" class="filter-pill" id="filter-task-ready-review" data-filter="READY_FOR_REVIEW" onclick="setTaskStatusFilter('READY_FOR_REVIEW')">🟡 Do odbioru (READY_FOR_REVIEW)</button>
+          <button type="button" class="filter-pill hidden" id="filter-task-ready-signoff" data-filter="READY_FOR_SIGNOFF" onclick="setTaskStatusFilter('READY_FOR_REVIEW')" style="display:none;" aria-hidden="true"></button>
           <button type="button" class="filter-pill" id="filter-task-closed" data-filter="CLOSED" onclick="setTaskStatusFilter('CLOSED')">✓ Odebrane (CLOSED)</button>
           <button type="button" class="filter-pill" id="filter-task-need-fence" data-filter="NEED_FENCE" onclick="setTaskStatusFilter('NEED_FENCE')">⏳ Brak płotu (NEED_FENCE)</button>
         </div>
