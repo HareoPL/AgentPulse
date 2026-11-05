@@ -972,3 +972,35 @@ def test_herdr_arrange_layout_and_extra_actions(tmp_path: Path):
         opened_count = sync_active_worktrees_to_herdr(tmp_path)
         assert opened_count == 1
         assert any(c == "tab.create" and p.get("label") == "AGP-099" for c, p in fake_client.calls)
+
+
+def test_terminal_clipboard_osc52_shortcuts_and_contextmenu():
+    """Weryfikuje AGP-029: obsługę schowka OSC 52, skrótów Ctrl+C / Ctrl+V oraz wyłączenie menu kontekstowego przeglądarki nad Herdr."""
+    from src.herdr_client import HerdrClient
+
+    html_content = (ROOT / "web" / "terminal.html").read_text(encoding="utf-8")
+    assert "registerOscHandler(52" in html_content
+    assert "inspectChunkForOsc52" in html_content
+    assert "normalizeCopiedTerminalText" in html_content
+    assert "attachCustomKeyEventHandler" in html_content
+    assert "pasteFromSystemClipboard" in html_content
+    assert "addEventListener('contextmenu'" in html_content
+
+    # Weryfikacja fallbacku pane.read do source='visible' przy pustym recent_unwrapped (np. ekran OAuth w agy)
+    class AltScreenHerdrClient(HerdrClient):
+        def is_socket_available(self):
+            return True
+
+        def resolve_pane_id(self, name=None):
+            return "w1:p1"
+
+        def send_socket_request(self, method, params=None):
+            if method == "pane.read":
+                if (params or {}).get("source") == "recent_unwrapped":
+                    return {"id": "1", "result": {"read": {"text": "   "}}}
+                if (params or {}).get("source") == "visible":
+                    return {"id": "2", "result": {"read": {"text": "Welcome to the Antigravity CLI"}}}
+            return {"id": "3", "result": {"type": "ok"}}
+
+    c = AltScreenHerdrClient()
+    assert c.read_terminal_output("supervisor") == "Welcome to the Antigravity CLI"

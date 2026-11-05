@@ -257,7 +257,14 @@ class HerdrClient:
             if res_v22 and isinstance(res_v22.get("result"), dict):
                 read_obj = res_v22["result"].get("read")
                 if isinstance(read_obj, dict) and "text" in read_obj:
-                    return str(read_obj["text"])
+                    txt = str(read_obj["text"])
+                    if txt.strip():
+                        return txt
+            res_vis = self.send_socket_request("pane.read", {"pane_id": pane_id, "source": "visible"})
+            if res_vis and isinstance(res_vis.get("result"), dict):
+                read_vis = res_vis["result"].get("read")
+                if isinstance(read_vis, dict) and "text" in read_vis:
+                    return str(read_vis["text"])
 
         res = self.send_socket_request("terminals.read", {"name": name, "lines": lines})
         if res and "result" in res and isinstance(res["result"], str):
