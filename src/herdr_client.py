@@ -143,15 +143,31 @@ class HerdrClient:
         if not snap:
             return None
         tabs = snap.get("tabs", [])
+        panes = snap.get("panes", [])
         for t in tabs:
             if t.get("tab_id") == target:
                 return str(t["tab_id"])
+        if target == "supervisor":
+            sup_tabs = [t for t in tabs if str(t.get("label", "")).strip() == "supervisor"]
+            if len(sup_tabs) > 1:
+                for st in sup_tabs:
+                    st_id = str(st.get("tab_id"))
+                    st_panes = [p for p in panes if str(p.get("tab_id")) == st_id]
+                    if st_panes and not any("/.worktrees/" in str(p.get("cwd") or p.get("foreground_cwd") or "").replace("\\", "/") for p in st_panes):
+                        return st_id
+            if sup_tabs:
+                return str(sup_tabs[0]["tab_id"])
         for t in tabs:
             if str(t.get("label", "")).strip() == target:
                 return str(t["tab_id"])
         if target == "supervisor" and tabs:
+            for st in tabs:
+                st_id = str(st.get("tab_id"))
+                st_panes = [p for p in panes if str(p.get("tab_id")) == st_id]
+                if st_panes and not any("/.worktrees/" in str(p.get("cwd") or p.get("foreground_cwd") or "").replace("\\", "/") for p in st_panes):
+                    return st_id
             return str(tabs[0]["tab_id"])
-        for p in snap.get("panes", []):
+        for p in panes:
             if p.get("pane_id") == target:
                 return str(p.get("tab_id", "")) or None
         return None
@@ -177,6 +193,14 @@ class HerdrClient:
         tab_id = self.resolve_tab_id(target)
         if tab_id:
             tab_panes = [p for p in panes if p.get("tab_id") == tab_id]
+            if target == "supervisor" and len(tab_panes) > 1:
+                non_wt = [
+                    p for p in tab_panes
+                    if "/.worktrees/" not in str(p.get("cwd") or p.get("foreground_cwd") or "").replace("\\", "/")
+                ]
+                if non_wt:
+                    return str(non_wt[0]["pane_id"])
+                return str(tab_panes[0]["pane_id"])
             for p in tab_panes:
                 if p.get("focused"):
                     return str(p["pane_id"])

@@ -1138,7 +1138,7 @@ def test_herdr_pytest_guard_and_max_concurrent_agents_limit(tmp_path: Path):
 
     # Test zapisu i odczytu własnych przycisków szybkich akcji (.apcfg/quick_actions.json)
     qa_file = apcfg_dir / "quick_actions.json"
-    with patch("src.terminal_bridge._get_quick_actions_file", return_value=qa_file):
+    with patch("src.terminal_bridge._resolve_quick_actions_file", return_value=qa_file):
         saved = save_quick_actions([{"id": "qa1", "label": "🚀 Deploy", "command": "git push", "enter": True}])
         assert len(saved) == 1
         assert saved[0]["label"] == "🚀 Deploy"
@@ -1160,3 +1160,45 @@ def test_herdr_pytest_guard_and_max_concurrent_agents_limit(tmp_path: Path):
     assert "Git Graph" in term_html
     assert "updateSplitRestoreButton" in term_html
     assert "↩️ Przywróć" in term_html
+
+    # 5. Weryfikacja repair_herdr_tab_labels (naprawa zduplikowanych zakładek 'supervisor', gdy jedna jest w .worktrees/AgentPulse-AGP-029)
+    from src.terminal_bridge import repair_herdr_tab_labels
+
+    class DupSupervisorHerdrClient(HerdrClient):
+        def __init__(self):
+            super().__init__(socket_path=tmp_path / "herdr2.sock")
+            self.renames = []
+
+        def is_socket_available(self):
+            return True
+
+        def send_socket_request(self, method, params=None):
+            if method == "session.snapshot":
+                return {
+                    "id": "1",
+                    "result": {
+                        "snapshot": {
+                            "tabs": [
+                                {"tab_id": "w1:t2Y", "label": "supervisor", "focused": True, "pane_count": 1},
+                                {"tab_id": "w1:t31", "label": "supervisor", "focused": False, "pane_count": 1},
+                            ],
+                            "panes": [
+                                {"pane_id": "w1:pX", "tab_id": "w1:t2Y", "cwd": "/workspace/.worktrees/AgentPulse-AGP-029"},
+                                {"pane_id": "w1:pW", "tab_id": "w1:t31", "cwd": "/workspace/AgentPulse"},
+                            ],
+                        }
+                    },
+                }
+            if method == "tab.rename":
+                self.renames.append(params)
+                return {"id": "2", "result": {"changed": True}}
+            return {"id": "3", "result": {"changed": True}}
+
+    dup_client = DupSupervisorHerdrClient()
+    repair_herdr_tab_labels(dup_client)
+    assert any(r.get("tab_id") == "w1:t2Y" and r.get("label") == "AGP-029" for r in dup_client.renames)
+
+
+
+
+
