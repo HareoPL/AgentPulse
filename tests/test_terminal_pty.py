@@ -793,3 +793,27 @@ def test_active_agents_list_and_endpoints(terminal_server: str):
         assert resp.status == 200
         res = json.loads(resp.read().decode("utf-8"))
         assert res["layout"] == "main-vertical"
+
+    # Test POST /api/terminal/pane/action z akcją new_tab
+    req_new_tab = urllib.request.Request(
+        f"{terminal_server}/api/terminal/pane/action",
+        data=json.dumps({"action": "new_tab", "name": "test-tab"}).encode("utf-8"),
+        headers={"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(req_new_tab, timeout=3.0) as resp:
+        assert resp.status == 200
+        res = json.loads(resp.read().decode("utf-8"))
+        assert res["status"] == "ok"
+        assert res["name"] == "test-tab"
+
+    # Test POST /api/terminal/pane/action z akcją close_tab
+    req_close_tab = urllib.request.Request(
+        f"{terminal_server}/api/terminal/pane/action",
+        data=json.dumps({"action": "close_tab", "target": "test-tab"}).encode("utf-8"),
+        headers={"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(req_close_tab, timeout=3.0) as resp:
+        assert resp.status == 200
+        res = json.loads(resp.read().decode("utf-8"))
+        assert res["action"] == "close_tab"
+        assert res["applied"] is True

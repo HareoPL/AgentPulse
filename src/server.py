@@ -73,6 +73,8 @@ from src.task_manager import (
     signoff_task,
 )
 from src.terminal_bridge import (
+    close_terminal_tab,
+    create_terminal_tab,
     get_active_agents_list,
     get_terminal_status,
     handle_websocket,
@@ -467,8 +469,16 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 act = str(body.get("action", "")) if isinstance(body, dict) else ""
                 target = str(body.get("target", "")).strip() if isinstance(body, dict) else ""
                 keys = str(body.get("keys", "")).strip() if isinstance(body, dict) else ""
+                cmd = str(body.get("command", "")).strip() if isinstance(body, dict) else ""
+                name = str(body.get("name", "")).strip() if isinstance(body, dict) else ""
                 ok = False
-                if act == "split_h":
+                if act in ("new_tab", "create_tab"):
+                    res = create_terminal_tab(name=name or target, command=cmd if cmd else None)
+                    self._send_json(200, res)
+                    return True
+                elif act in ("close_tab", "kill_worker") and target:
+                    ok = close_terminal_tab(target)
+                elif act == "split_h":
                     ok = tmux_split_window("h")
                 elif act == "split_v":
                     ok = tmux_split_window("v")
@@ -482,10 +492,6 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                     ok = tmux_select_pane(target)
                 elif act == "send_keys" and keys:
                     ok = tmux_send_keys(keys, target=target if target else None)
-                elif act == "kill_worker" and target:
-                    herdr_close_worker(target)
-                    tmux_close_worker_pane(target)
-                    ok = True
                 self._send_json(200, {"status": "ok" if ok else "warning", "action": act, "applied": ok, "target": target})
                 return True
             if parsed_path in ("/api/herdr/questions/answer", "/api/herdr/questions/answer/"):

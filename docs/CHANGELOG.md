@@ -29,7 +29,7 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
     - Dedykowana sekcja w wysuwanym panelu bocznym z odświeżaniem pytań na żywo co 3 sekundy.
     - Wizualizacja pytań rozwiązanych autonomicznie przez Planistę oraz interaktywne formularze odpowiedzi dla oczekujących zapytań od poszczególnych workerów.
   - Wieloagentowy Pasek Zakładek, Układy Siatki i Szybkie Akcje w Web Terminalu (`web/terminal.html`, `src/terminal_bridge.py`, `src/server.py`):
-    - Górny pasek zakładek (Agent Tabs Bar): dynamiczne zakładki dla Nadzorcy i wszystkich aktywnych workerów ze wskaźnikami statusu (🟢 pracujący, 🟡 oczekujący na decyzję, ⚪ bezczynny) oraz przełączaniem fokusów jednym kliknięciem myszy.
+    - Górny pasek zakładek (Agent Tabs Bar): dynamiczne zakładki dla Nadzorcy i wszystkich aktywnych workerów ze wskaźnikami statusu (🟢 pracujący, 🟡 oczekujący na decyzję, ⚪ bezczynny), przyciskiem dodawania nowego taba `[+]` oraz przyciskami zamknięcia `✕` na każdej karcie workera, z przełączaniem fokusów jednym kliknięciem myszy.
     - Układ Master-Detail (`main-vertical`): Nadzorca w lewym oknie (30-40% szerokości) ze stałym podglądem logów orkiestracji, po prawej zbalansowana siatka pracujących workerów (`Alt+4`).
     - Pasek szybkich poleceń (Quick Action Pills): bezpośrednie wstrzykiwanie komend do aktywnego terminala (`pytest -q`, `git status`, `git diff`, `Ctrl+C`).
     - Zarządzanie workerami w drawerze: sekcja „Aktywni Agenci & Okna” z przyciskami przełączania fokusu, powiększania na pełny ekran (Zoom) oraz bezpiecznego zatrzymywania workera (Emergency Stop).

@@ -358,6 +358,52 @@
       border-radius: 8px;
       font-weight: 700;
     }
+    .btn-tab-close {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: transparent;
+      border: none;
+      color: #64748b;
+      font-size: 11px;
+      line-height: 1;
+      padding: 0;
+      margin-left: 4px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .btn-tab-close:hover {
+      background: #ef444433;
+      color: #f87171;
+    }
+    .btn-tab-add {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 26px;
+      height: 26px;
+      background: #0f172a;
+      border: 1px dashed #475569;
+      border-radius: 6px;
+      color: #38bdf8;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      flex-shrink: 0;
+      padding: 0;
+      line-height: 1;
+      margin-left: 4px;
+    }
+    .btn-tab-add:hover {
+      background: #1e293b;
+      border-color: #38bdf8;
+      color: #7dd3fc;
+      transform: scale(1.08);
+    }
     .tabs-actions {
       display: flex;
       align-items: center;
@@ -509,6 +555,7 @@
         <span class="tab-label">👑 Nadzorca</span>
       </button>
     </div>
+    <button id="btn-add-tab" class="btn-tab-add" title="Otwórz nowy terminal powłoki / workera">+</button>
     <div class="tabs-actions">
       <button id="btn-tab-grid" class="btn-tab-action" title="Auto-Siatka wszystkich agentów (Alt+1)">🪟 Auto-Siatka</button>
       <button id="btn-tab-master" class="btn-tab-action" title="Master-Detail: Nadzorca lewo, Workerzy prawo (Alt+4)">👑+👷 Master-Detail</button>
@@ -1101,12 +1148,14 @@
       const btnTabMaster = document.getElementById('btn-tab-master');
       const btnTabZoom = document.getElementById('btn-tab-zoom');
       const dLayoutMaster = document.getElementById('drawer-layout-master');
+      const btnAddTab = document.getElementById('btn-add-tab');
 
       if (btnLayoutMaster) btnLayoutMaster.addEventListener('click', () => sendLayout('main-vertical'));
       if (btnTabGrid) btnTabGrid.addEventListener('click', () => sendLayout('tiled'));
       if (btnTabMaster) btnTabMaster.addEventListener('click', () => sendLayout('main-vertical'));
       if (btnTabZoom) btnTabZoom.addEventListener('click', () => sendLayout('zoom'));
       if (dLayoutMaster) dLayoutMaster.addEventListener('click', () => sendLayout('main-vertical'));
+      if (btnAddTab) btnAddTab.addEventListener('click', () => window.createNewTab());
 
       // Obsługa przycisków szybkich poleceń (Quick Action Pills)
       document.querySelectorAll('.btn-quick-action').forEach(btn => {
@@ -1148,11 +1197,6 @@
           body: JSON.stringify({ action: 'focus', target: agentId })
         }).catch(() => {});
 
-        // Jeśli to Herdr, opcjonalnie podłącz do sesji
-        if (agentId !== 'supervisor') {
-          // Wysłanie skrótu lub dołączenie do workera
-        }
-
         // Zaktualizowanie wizualne aktywnej zakładki
         document.querySelectorAll('.agent-tab').forEach(t => {
           if (t.getAttribute('data-agent-id') === agentId) {
@@ -1164,19 +1208,49 @@
         term.focus();
       };
 
-      window.killAgentWorker = function (agentId, e) {
-        if (e) e.stopPropagation();
-        if (!confirm(`Czy na pewno zatrzymać proces i zamknąć terminal dla: ${agentId}?`)) return;
+      window.createNewTab = function () {
+        const name = prompt('Podaj opcjonalną nazwę nowego terminala/workera (np. worker-2 lub enter dla automatycznej):', '');
+        if (name === null) return;
         fetch('/api/terminal/pane/action', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'kill_worker', target: agentId })
+          body: JSON.stringify({ action: 'new_tab', name: name.trim() })
+        })
+          .then(res => res.json())
+          .then(data => {
+            if (data.status === 'ok') {
+              setTimeout(loadActiveAgents, 300);
+              if (data.id) {
+                setTimeout(() => window.focusAgent(data.id), 500);
+              }
+            } else {
+              alert(data.message || 'Nie udało się utworzyć nowego terminala');
+            }
+          })
+          .catch(err => alert('Błąd sieci: ' + err));
+      };
+
+      window.closeTab = function (agentId, e) {
+        if (e) e.stopPropagation();
+        if (!confirm(`Czy na pewno chcesz zamknąć kartę terminala: ${agentId}?`)) return;
+        fetch('/api/terminal/pane/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'close_tab', target: agentId })
         })
           .then(res => res.json())
           .then(() => {
-            setTimeout(loadActiveAgents, 400);
+            if (currentActiveAgentId === agentId) {
+              currentActiveAgentId = 'supervisor';
+              window.focusAgent('supervisor');
+            }
+            setTimeout(loadActiveAgents, 350);
           })
-          .catch(() => {});
+          .catch(err => alert('Błąd zamykania karty: ' + err));
+      };
+
+      window.killAgentWorker = function (agentId, e) {
+        window.closeTab(agentId, e);
       };
 
       function loadActiveAgents() {
@@ -1198,12 +1272,16 @@
                 const dotClass = ag.status === 'blocked' ? 'dot-blocked' : (ag.status === 'working' ? 'dot-working' : 'dot-idle');
                 const pendingBadge = ag.pending_questions_count > 0 ? `<span class="tab-badge">${ag.pending_questions_count}</span>` : '';
                 const roleIcon = ag.role === 'supervisor' ? '👑' : '🤖';
+                const closeBtn = ag.role !== 'supervisor'
+                  ? `<button class="btn-tab-close" title="Zamknij kartę ${escapeHtml(ag.name || ag.id)}" onclick="window.closeTab('${escapeHtml(ag.name || ag.id)}', event)">✕</button>`
+                  : '';
 
                 tabsHtml += `
                   <button class="agent-tab ${isSelected ? 'active' : ''} ${ag.status === 'blocked' ? 'has-pending' : ''}" data-agent-id="${escapeHtml(ag.id)}" onclick="window.focusAgent('${escapeHtml(ag.id)}')">
                     <span class="tab-dot ${dotClass}"></span>
                     <span class="tab-label">${roleIcon} ${escapeHtml(ag.name || ag.id)}</span>
                     ${pendingBadge}
+                    ${closeBtn}
                   </button>
                 `;
               });
@@ -1230,7 +1308,16 @@
                     <div class="agent-card-btns">
                       <button class="btn-agent-mini" title="Przełącz fokus na ten terminal" onclick="window.focusAgent('${escapeHtml(ag.id)}')">🎯 Fokus</button>
                       <button class="btn-agent-mini" title="Powiększ na cały ekran (Zoom)" onclick="window.focusAgent('${escapeHtml(ag.id)}'); sendLayout('zoom');">🔍 Zoom</button>
-                      ${ag.role !== 'supervisor' ? `<button class="btn-agent-mini btn-agent-mini-danger" title="Zatrzymaj tego workera" onclick="window.killAgentWorker('${escapeHtml(ag.name || ag.id)}', event)">🛑 Stop</button>` : ''}
+                      ${ag.role !== 'supervisor' ? `<button class="btn-agent-mini btn-agent-mini-danger" title="Zamknij ten terminal" onclick="window.closeTab('${escapeHtml(ag.name || ag.id)}', event)">✕ Zamknij</button>` : ''}
+                    </div>
+                  </div>
+                `;
+              });
+              drawerAgentsList.innerHTML = drawerHtml;
+            }
+          })
+          .catch(() => {});
+      }
                     </div>
                   </div>
                 `;

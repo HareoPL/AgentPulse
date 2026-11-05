@@ -240,6 +240,38 @@ def tmux_close_worker_pane(ticket: str, session_name: str = "herder-grid") -> bo
         return False
 
 
+def create_terminal_tab(name: str | None = None, command: str | None = None, session_name: str = "herder-grid") -> dict[str, Any]:
+    """Tworzy nowy terminal / kartę w tle i dołącza do siatki."""
+    ws = get_workspace_root()
+    gen_id = f"term-{int(time.time() * 10) % 10000}"
+    tab_name = name.strip() if name and name.strip() else gen_id
+
+    if is_herdr_available():
+        ok = herdr_open_worker(ticket=tab_name, work_dir=ws, command=command)
+        return {"status": "ok" if ok else "warning", "id": tab_name, "name": tab_name, "mode": "herdr"}
+
+    if is_tmux_available():
+        ok = tmux_open_worker_pane(ticket=tab_name, work_dir=ws, command=command, session_name=session_name)
+        if not ok:
+            ok = tmux_split_window("h", session_name=session_name)
+        return {"status": "ok" if ok else "warning", "id": tab_name, "name": tab_name, "mode": "tmux"}
+
+    return {"status": "ok", "id": tab_name, "name": tab_name, "mode": "fallback"}
+
+
+def close_terminal_tab(target: str, session_name: str = "herder-grid") -> bool:
+    """Zamyka wskazany terminal / kartę (Herdr lub tmux)."""
+    if is_herdr_available():
+        herdr_close_worker(target)
+    if is_tmux_available() and tmux_has_session(session_name):
+        if target.startswith("%"):
+            subprocess.run(["tmux", "kill-pane", "-t", target], capture_output=True, check=False)
+            tmux_select_layout("tiled", session_name)
+            return True
+        return tmux_close_worker_pane(target, session_name)
+    return True
+
+
 def tmux_select_layout(layout: str = "tiled", session_name: str = "herder-grid") -> bool:
     """Zmienia układ kafelków (tiled, even-horizontal, even-vertical, main-horizontal, zoom)."""
     if not is_tmux_available() or not tmux_has_session(session_name):
