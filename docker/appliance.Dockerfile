@@ -23,6 +23,14 @@ FROM python:3.12-slim-bookworm@sha256:34386ef0cb081344d7ec1c103ba398e6e9f64e9ab3
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         git \
+        git-lfs \
+        tig \
+        less \
+        nano \
+        jq \
+        diffutils \
+        patch \
+        bash-completion \
         make \
         bash \
         tmux \
@@ -34,14 +42,24 @@ RUN apt-get update \
         tar \
         nodejs \
         npm \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && git lfs install --system 2>/dev/null || true \
+    && git config --system --add safe.directory "*" \
+    && git config --system color.ui auto \
+    && git config --system core.pager "less -FRX" \
+    && git config --system alias.st "status -sb" \
+    && git config --system alias.lg "log --oneline --graph --decorate -n 25" \
+    && git config --system alias.wt "worktree list" \
+    && git config --system alias.br "branch -vv"
 
 # Instalacja oficjalnego Herdr TUI (herdr) oraz Herdr Core (hc) — dedykowany runtime i menedżer terminala agentów AI (herdr.dev)
 RUN curl -fsSL https://herdr.dev/install.sh | HERDR_INSTALL_DIR=/usr/local/bin sh \
     && curl -fsSL https://releases.herdr.dev/core/install.sh | HC_INSTALL_DIR=/usr/local/bin sh \
     && ln -sf /usr/local/bin/herdr /usr/local/bin/herder 2>/dev/null || true \
+    && printf '#!/bin/bash\nif [ $# -gt 0 ]; then\n  exec /bin/bash "$@"\nfi\nexec /bin/bash --rcfile /etc/git-bash.bashrc -i\n' > /usr/local/bin/git-bash \
+    && chmod +x /usr/local/bin/git-bash \
     && mkdir -p /root/.config/herdr \
-    && printf 'onboarding = false\n\n[terminal]\ndefault_shell = "/bin/bash"\nnew_cwd = "follow"\n\n[ui]\nprompt_new_tab_name = false\nconfirm_close = false\n\n[update]\nversion_check = false\nmanifest_check = false\n' > /root/.config/herdr/config.toml \
+    && printf 'onboarding = false\n\n[terminal]\ndefault_shell = "/usr/local/bin/git-bash"\nnew_cwd = "follow"\n\n[ui]\nprompt_new_tab_name = false\nconfirm_close = false\n\n[update]\nversion_check = false\nmanifest_check = false\n' > /root/.config/herdr/config.toml \
     && (herdr integration install claude 2>/dev/null || true) \
     && (herdr integration install antigravity-cli 2>/dev/null || true)
 

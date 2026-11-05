@@ -1113,3 +1113,19 @@ def test_herdr_pytest_guard_and_max_concurrent_agents_limit(tmp_path: Path):
         with pytest.raises(TaskBlockedError, match="maksymalny limit"):
             launch_agent_cli(tmp_path, "AGP-030", use_tmux=True, dry_run=False)
 
+    # 4. Weryfikacja środowiska Terminala Gita (git-bash) oraz powiększonego Centrum Decyzji (styl agy)
+    from src.terminal_bridge import _GIT_BASH_RC_CONTENT
+    assert "GIT-BASH" in _GIT_BASH_RC_CONTENT
+    assert "alias gs='git status -sb'" in _GIT_BASH_RC_CONTENT
+
+    dockerfile_txt = (ROOT / "docker" / "appliance.Dockerfile").read_text(encoding="utf-8")
+    assert "git-lfs" in dockerfile_txt
+    assert "tig" in dockerfile_txt
+    assert "/usr/local/bin/git-bash" in dockerfile_txt
+
+    term_html = (ROOT / "web" / "terminal.html").read_text(encoding="utf-8")
+    assert "selectQuestionForChat" in term_html
+    assert "pasteQuestionIntoChatWithNewline" in term_html
+    assert "textarea-agy-chat" in term_html
+
+

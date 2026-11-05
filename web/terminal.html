@@ -259,28 +259,29 @@
       color: #cbd5e1;
     }
 
-    /* Style dla Centrum Decyzji & Konsoli Zarządcy (Popup Modal) */
+    /* Style dla Centrum Decyzji & Konsoli Zarządcy (Popup Modal — Duży Widok Terminal-Chat) */
     .decision-modal-backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(5, 8, 15, 0.72);
+      background: rgba(5, 8, 15, 0.80);
       z-index: 1100;
       display: none;
       align-items: center;
       justify-content: center;
-      padding: 20px;
+      padding: 14px;
       box-sizing: border-box;
     }
     .decision-modal-backdrop.open {
       display: flex;
     }
     .decision-modal-window {
-      width: min(1060px, 95vw);
-      max-height: 88vh;
-      background: #0f172a;
-      border: 1px solid #38bdf888;
+      width: min(1720px, 96vw);
+      height: 92vh;
+      max-height: 94vh;
+      background: #0b1120;
+      border: 1px solid #38bdf899;
       border-radius: 12px;
-      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.85);
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.92);
       display: flex;
       flex-direction: column;
       overflow: hidden;
@@ -289,9 +290,10 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 14px 20px;
-      background: #090d16;
+      padding: 12px 20px;
+      background: #070b14;
       border-bottom: 1px solid #1e293b;
+      flex-shrink: 0;
     }
     .decision-modal-header h2 {
       margin: 0;
@@ -300,30 +302,34 @@
       color: #f8fafc;
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 10px;
     }
     .decision-modal-body {
       display: grid;
-      grid-template-columns: 1.15fr 1fr;
+      grid-template-columns: 420px 1fr;
       gap: 16px;
-      padding: 16px 20px;
-      overflow-y: auto;
+      padding: 14px 18px;
+      overflow: hidden;
       flex: 1;
+      min-height: 0;
     }
-    @media (max-width: 860px) {
+    @media (max-width: 1024px) {
       .decision-modal-body {
         grid-template-columns: 1fr;
+        overflow-y: auto;
       }
     }
     .modal-panel {
-      background: #131c2e;
+      background: #0f172a;
       border: 1px solid #1e293b;
-      border-radius: 8px;
+      border-radius: 10px;
       padding: 14px;
       display: flex;
       flex-direction: column;
       gap: 10px;
       min-width: 0;
+      min-height: 0;
+      overflow: hidden;
     }
     .modal-panel-title {
       font-size: 12px;
@@ -335,24 +341,91 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      flex-shrink: 0;
     }
     .supervisor-console-box {
-      background: #070a10;
+      background: #06090f;
       border: 1px solid #1e293b;
-      border-radius: 6px;
-      padding: 10px;
+      border-radius: 8px;
+      padding: 14px 16px;
       font-family: Consolas, "Fira Code", monospace;
-      font-size: 11px;
-      line-height: 1.4;
-      color: #cbd5e1;
-      height: 230px;
+      font-size: 13.5px;
+      line-height: 1.48;
+      color: #e2e8f0;
+      flex: 1;
+      min-height: 280px;
       overflow-y: auto;
       white-space: pre-wrap;
       word-break: break-word;
+      box-shadow: inset 0 2px 12px rgba(0, 0, 0, 0.65);
+    }
+    .agy-terminal-prompt-wrapper {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      background: #070b14;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 10px 12px;
+      flex-shrink: 0;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .agy-terminal-prompt-wrapper:focus-within {
+      border-color: #38bdf8;
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
+    }
+    .chat-selected-question-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: #172554;
+      border: 1px solid #38bdf866;
+      color: #bae6fd;
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-family: Consolas, monospace;
+    }
+    .chat-selected-question-banner.active {
+      display: flex;
     }
     .supervisor-chat-row {
       display: flex;
-      gap: 8px;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .agy-prompt-symbol {
+      color: #38bdf8;
+      font-family: Consolas, "Fira Code", monospace;
+      font-size: 16px;
+      font-weight: 700;
+      line-height: 1.5;
+      padding-top: 4px;
+      user-select: none;
+    }
+    .textarea-agy-chat {
+      flex: 1;
+      background: transparent;
+      border: none;
+      color: #f8fafc;
+      font-family: Consolas, "Fira Code", monospace;
+      font-size: 13.5px;
+      line-height: 1.5;
+      min-height: 92px;
+      max-height: 210px;
+      resize: vertical;
+      outline: none;
+      padding: 4px 0;
+    }
+    .textarea-agy-chat::placeholder {
+      color: #64748b;
+    }
+    .agy-chat-actions-col {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      flex-shrink: 0;
     }
     .context-menu-pills {
       display: flex;
@@ -363,16 +436,16 @@
       background: #1e293b;
       border: 1px solid #334155;
       color: #cbd5e1;
-      padding: 4px 8px;
+      padding: 4px 9px;
       border-radius: 5px;
       font-size: 11px;
       cursor: pointer;
       transition: all 0.15s;
     }
-    .btn-ctx-pill:hover {
-      background: #334155;
+    .btn-ctx-pill:hover, .btn-ctx-pill.active {
+      background: #1d4ed8;
       border-color: #38bdf8;
-      color: #38bdf8;
+      color: #ffffff;
     }
 
     .decision-hub-badge {
@@ -394,19 +467,40 @@
       border: 1px solid #047857;
     }
     .question-card {
-      background: #0b0f19;
+      background: #080d19;
       border: 1px solid #1e293b;
-      border-radius: 6px;
-      padding: 10px;
-      margin-bottom: 8px;
+      border-radius: 7px;
+      padding: 11px 12px;
+      margin-bottom: 9px;
       font-size: 12px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      position: relative;
+    }
+    .question-card:hover {
+      background: #111c33;
+      border-color: #38bdf8;
+      transform: translateX(2px);
+    }
+    .question-card.selected {
+      background: #132342;
+      border-color: #38bdf8;
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.28);
     }
     .question-card-pending {
-      border-left: 3px solid #f59e0b;
+      border-left: 4px solid #f59e0b;
     }
     .question-card-resolved {
-      border-left: 3px solid #10b981;
+      border-left: 4px solid #10b981;
       background: #061912;
+    }
+    .question-click-hint {
+      font-size: 10px;
+      color: #38bdf8;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
     }
     .question-card-header {
       display: flex;
@@ -994,67 +1088,123 @@
     </div>
   </aside>
 
-  <!-- POPUP MODAL: Centrum Decyzji Herdr & Bezpośredni Czat z Agentem Zarządcą -->
+  <!-- POPUP MODAL: Centrum Decyzji Herdr & Bezpośredni Terminal-Czat z Agentem (styl agy) -->
   <div id="decision-hub-modal" class="decision-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="decision-modal-title">
     <div class="decision-modal-window">
       <div class="decision-modal-header">
         <h2 id="decision-modal-title">
-          <span>🧠 Centrum Decyzji Herdr & Konsola Agenta Zarządcy</span>
+          <span>🧠 Centrum Decyzji Herdr & Terminal Czat Agenta (styl agy)</span>
+          <span style="font-size: 11px; color: #94a3b8; font-weight: 500;">Kliknij pytanie po lewej ➔ dopisz odpowiedź w nowej linii po prawej ➔ Enter</span>
         </h2>
         <div style="display: flex; align-items: center; gap: 8px;">
-          <button id="btn-refresh-questions" class="btn btn-sm btn-terminal-action" title="Odśwież podgląd Zarządcy i kolejkę pytań">🔄 Odśwież</button>
-          <button id="btn-close-decision-modal" class="btn btn-sm btn-terminal-action" style="color: #f87171;" title="Zamknij okno (Esc)">✕ Zamknij</button>
+          <button id="btn-refresh-questions" class="btn btn-sm btn-terminal-action" title="Odśwież podgląd terminala i kolejkę pytań">🔄 Odśwież</button>
+          <button id="btn-close-decision-modal" class="btn btn-sm btn-terminal-action" style="color: #f87171;" title="Zamknij okno (Esc)">✕ Zamknij (Esc)</button>
         </div>
       </div>
 
       <div class="decision-modal-body">
-        <!-- Lewa kolumna: Bezpośrednia rozmowa z Agentem Zarządcą + Menu Kontekstowe -->
+        <!-- LEWA KOLUMNA: Lista Pytań od Workerów + Szybkie Szablony (Kliknięcie wkleja pytanie z nową linią do czatu) -->
         <div class="modal-panel">
           <h3 class="modal-panel-title">
-            <span>👑 Czat z Agentem Zarządcą (Supervisor)</span>
-            <span style="font-size: 10px; color: #94a3b8; font-weight: 500;">Karta: supervisor</span>
-          </h3>
-          <div id="supervisor-live-output" class="supervisor-console-box">Ładowanie podglądu terminala Agenta Zarządcy...</div>
-
-          <div class="supervisor-chat-row">
-            <input type="text" id="supervisor-chat-input" class="input-question-reply" placeholder="Napisz wiadomość lub polecenie do Agenta Zarządcy (Enter wysyła)...">
-            <button id="btn-send-supervisor-chat" class="btn-question-send">Wyślij do Zarządcy ↵</button>
-          </div>
-
-          <div>
-            <div style="font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase; margin-bottom: 6px;">Menu kontekstowe Agenta Zarządcy:</div>
-            <div class="context-menu-pills">
-              <button class="btn-ctx-pill" onclick="window.runSupervisorCtx('start_agy')" title="Uruchom Antigravity CLI (agy) w oknie Zarządcy">🚀 Uruchom agy</button>
-              <button class="btn-ctx-pill" onclick="window.runSupervisorCtx('start_claude')" title="Uruchom Claude Code w oknie Zarządcy">🤖 Uruchom claude</button>
-              <button class="btn-ctx-pill" onclick="window.runSupervisorCtx('start_herder')" title="Uruchom pulpit statusu Herder TUI">📊 Pulpit Herder</button>
-              <button class="btn-ctx-pill" onclick="window.runSupervisorCtx('sync_worktrees')" title="Otwórz karty dla aktywnych zadań w .worktrees">📂 Otwórz Aktywne Worktrees</button>
-              <button class="btn-ctx-pill" onclick="window.runSupervisorCtx('master_detail')" title="Ułóż Zarządcę po lewej i Workerów po prawej">👑+👷 Układ Master-Detail</button>
-              <button class="btn-ctx-pill" onclick="window.runSupervisorCtx('focus_supervisor')" title="Zamknij popup i przejdź do pełnego terminala Zarządcy">🎯 Pełny Ekran Zarządcy</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Prawa kolumna: Oczekujące pytania od Workerów + Menu kontekstowe decyzji -->
-        <div class="modal-panel">
-          <h3 class="modal-panel-title">
-            <span>⚠️ Pytania od Workerów Oczekujące na Decyzję</span>
+            <span>⚠️ Lista Pytań (Kliknij ➔ Wklej do Czatu)</span>
             <span id="modal-badge-human-count" class="decision-hub-badge badge-amber">0 oczekujących</span>
           </h3>
 
-          <div id="container-pending-human" style="flex: 1; overflow-y: auto; max-height: 260px;">
-            <div style="font-size: 12px; color: #94a3b8; font-style: italic; padding: 10px 0;">
-              Brak pytań wymagających interwencji człowieka. Wszyscy agenci pracują autonomicznie.
+          <div style="flex: 1; overflow-y: auto; min-height: 0; padding-right: 4px; display: flex; flex-direction: column; gap: 10px;">
+            <div>
+              <div style="font-size: 10px; font-weight: 700; color: #f59e0b; text-transform: uppercase; margin-bottom: 6px; letter-spacing: 0.5px;">
+                🔔 Oczekujące pytania od Workerów:
+              </div>
+              <div id="container-pending-human">
+                <div style="font-size: 12px; color: #94a3b8; font-style: italic; padding: 6px 0;">
+                  Brak zablokowanych pytań od workerów. Możesz kliknąć dowolne pytanie poniżej lub pisać bezpośrednio w terminalu po prawej.
+                </div>
+              </div>
+            </div>
+
+            <div style="border-top: 1px solid #1e293b; padding-top: 10px;">
+              <div style="font-size: 10px; font-weight: 700; color: #38bdf8; text-transform: uppercase; margin-bottom: 6px; letter-spacing: 0.5px;">
+                ⚡ Szybkie Pytania & Decyzje (Kliknij, aby wkleić z nową linią):
+              </div>
+              <div id="container-quick-templates">
+                <div class="question-card" style="border-left: 4px solid #38bdf8;" onclick="window.selectTemplateQuestionForChat('supervisor', 'Jakie zadania są obecnie gotowe do odbioru technicznego i jaki jest stan testów?')">
+                  <div class="question-card-header">
+                    <span class="question-ticket">👑 Zarządca — Zadania do odbioru</span>
+                    <span class="question-click-hint">👆 Wklej do czatu ↵</span>
+                  </div>
+                  <div class="question-text" style="margin-bottom: 0;">Jakie zadania są obecnie gotowe do odbioru technicznego i jaki jest stan testów?</div>
+                </div>
+
+                <div class="question-card" style="border-left: 4px solid #38bdf8;" onclick="window.selectTemplateQuestionForChat('supervisor', 'Czy wprowadzić proponowane zmiany w architekturze i zsynchronizować płot zadania?')">
+                  <div class="question-card-header">
+                    <span class="question-ticket">📐 Decyzja Architektoniczna</span>
+                    <span class="question-click-hint">👆 Wklej do czatu ↵</span>
+                  </div>
+                  <div class="question-text" style="margin-bottom: 0;">Czy wprowadzić proponowane zmiany w architekturze i zsynchronizować płot zadania?</div>
+                </div>
+
+                <div class="question-card" style="border-left: 4px solid #a855f7;" onclick="window.selectTemplateQuestionForChat('supervisor', 'Jaki jest aktualny stan gałęzi Git, worktrees oraz ostatnich commitów?')">
+                  <div class="question-card-header">
+                    <span class="question-ticket">🟣 Git & Worktrees — Raport</span>
+                    <span class="question-click-hint">👆 Wklej do czatu ↵</span>
+                  </div>
+                  <div class="question-text" style="margin-bottom: 0;">Jaki jest aktualny stan gałęzi Git, worktrees oraz ostatnich commitów?</div>
+                </div>
+              </div>
+            </div>
+
+            <details style="border-top: 1px solid #1e293b; padding-top: 8px; cursor: pointer;" open>
+              <summary style="font-size: 11px; font-weight: 600; color: #a7f3d0; margin-bottom: 6px;">
+                ✓ Historia odpowiedzi Planisty Second Brain (<span id="modal-badge-planner-count">0</span>)
+              </summary>
+              <div id="container-resolved-planner" style="padding-top: 4px;">
+                <div style="font-size: 11px; color: #64748b; font-style: italic;">Brak zarejestrowanych odpowiedzi w bieżącej sesji.</div>
+              </div>
+            </details>
+          </div>
+        </div>
+
+        <!-- PRAWA KOLUMNA: Duży Terminal-Czat (jak w agy) do pisania i odpowiadania na pytania -->
+        <div class="modal-panel">
+          <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; flex-shrink: 0;">
+            <h3 class="modal-panel-title" style="gap: 10px;">
+              <span>👑 Terminal Czat Agenta (styl agy)</span>
+              <span id="modal-active-target-badge" class="decision-hub-badge badge-emerald">Aktywny cel: supervisor</span>
+            </h3>
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              <div id="modal-target-pills" class="context-menu-pills">
+                <button class="btn-ctx-pill active" onclick="window.switchModalChatTarget('supervisor')">👑 supervisor</button>
+              </div>
+              <span style="color: #334155;">|</span>
+              <div class="context-menu-pills">
+                <button class="btn-ctx-pill" onclick="window.runSupervisorCtx('start_agy')" title="Uruchom Antigravity CLI (agy)">🚀 agy</button>
+                <button class="btn-ctx-pill" onclick="window.runSupervisorCtx('start_claude')" title="Uruchom Claude Code (claude)">🤖 claude</button>
+                <button class="btn-ctx-pill" onclick="window.runSupervisorCtx('start_git_bash')" title="Uruchom Terminal Gita (git-bash)">🟣 Terminal Gita</button>
+                <button class="btn-ctx-pill" onclick="window.runSupervisorCtx('git_status')" title="Wyślij git status -sb">🔍 git status</button>
+                <button class="btn-ctx-pill" onclick="window.runSupervisorCtx('focus_supervisor')" title="Przejdź do pełnego terminala Herdr">🎯 Pełny Terminal</button>
+              </div>
             </div>
           </div>
 
-          <details style="border-top: 1px solid #1e293b; padding-top: 8px; cursor: pointer;">
-            <summary style="font-size: 11px; font-weight: 600; color: #a7f3d0; margin-bottom: 6px;">
-              ✓ Historia odpowiedzi Planisty Second Brain (<span id="modal-badge-planner-count">0</span>)
-            </summary>
-            <div id="container-resolved-planner" style="max-height: 150px; overflow-y: auto; padding-top: 4px;">
-              <div style="font-size: 11px; color: #64748b; font-style: italic;">Brak zarejestrowanych odpowiedzi w bieżącej sesji.</div>
+          <!-- Duży podgląd wyjścia terminala (jak w agy) -->
+          <div id="supervisor-live-output" class="supervisor-console-box">Ładowanie podglądu terminala Agenta Zarządcy...</div>
+
+          <!-- Konsolowy prompt czatu w stylu agy (wklejone pytanie + nowa linia na ręczną odpowiedź) -->
+          <div class="agy-terminal-prompt-wrapper">
+            <div id="chat-selected-question-banner" class="chat-selected-question-banner">
+              <span id="chat-selected-question-label">🎯 Odpowiadasz na pytanie — dopisz swoją decyzję w nowej linii poniżej:</span>
+              <button type="button" class="btn-ctx-pill" style="padding: 2px 7px; font-size: 10px;" onclick="window.clearSelectedQuestionForChat()">✕ Wyczyść wybór</button>
             </div>
-          </details>
+
+            <div class="supervisor-chat-row">
+              <span class="agy-prompt-symbol">❯</span>
+              <textarea id="supervisor-chat-input" class="textarea-agy-chat" rows="4" placeholder="Kliknij pytanie po lewej stronie (zostanie tu wklejone z nową linią) lub wpisz wiadomość / polecenie jak w terminalu agy... (Enter = wyślij, Shift+Enter = nowa linia)"></textarea>
+              <div class="agy-chat-actions-col">
+                <button id="btn-send-supervisor-chat" class="btn-question-send" style="padding: 10px 16px; font-size: 12px;">Wyślij ↵ (Enter)</button>
+                <button id="btn-send-to-supervisor-only" class="btn-ctx-pill" style="text-align: center;" onclick="window.sendChatExplicitlyToSupervisor()" title="Wyślij zawartość pola bezpośrednio do Agenta Zarządcy (supervisor)">👑 Do Zarządcy</button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -1879,7 +2029,7 @@
         }
       });
 
-      // --- POPUP MODAL: Centrum Decyzji Herdr & Konsola Agenta Zarządcy ---
+      // --- POPUP MODAL: Centrum Decyzji Herdr & Terminal Czat Agenta (styl agy) ---
       const decisionModal = document.getElementById('decision-hub-modal');
       const btnOpenDecisionModal = document.getElementById('btn-open-decision-modal');
       const btnDrawerOpenDecisionModal = document.getElementById('btn-drawer-open-decision-modal');
@@ -1887,6 +2037,10 @@
       const supervisorLiveOutput = document.getElementById('supervisor-live-output');
       const supervisorChatInput = document.getElementById('supervisor-chat-input');
       const btnSendSupervisorChat = document.getElementById('btn-send-supervisor-chat');
+      const chatSelectedQuestionBanner = document.getElementById('chat-selected-question-banner');
+      const chatSelectedQuestionLabel = document.getElementById('chat-selected-question-label');
+      const modalActiveTargetBadge = document.getElementById('modal-active-target-badge');
+      const modalTargetPills = document.getElementById('modal-target-pills');
 
       const containerPendingHuman = document.getElementById('container-pending-human');
       const containerResolvedPlanner = document.getElementById('container-resolved-planner');
@@ -1897,26 +2051,115 @@
       const modalBadgePlannerCount = document.getElementById('modal-badge-planner-count');
       const btnRefreshQuestions = document.getElementById('btn-refresh-questions');
 
+      let currentModalChatTarget = 'supervisor';
+      let activeSelectedQuestion = null;
+
+      window.switchModalChatTarget = function (targetName) {
+        currentModalChatTarget = targetName || 'supervisor';
+        if (modalActiveTargetBadge) {
+          modalActiveTargetBadge.textContent = `Aktywny cel: ${currentModalChatTarget}`;
+        }
+        if (modalTargetPills) {
+          modalTargetPills.querySelectorAll('.btn-ctx-pill').forEach(function (btn) {
+            btn.classList.toggle('active', btn.getAttribute('data-target') === currentModalChatTarget);
+          });
+        }
+        refreshSupervisorPreview();
+        if (supervisorChatInput) supervisorChatInput.focus();
+      };
+
+      function syncModalTargetPills() {
+        if (!modalTargetPills) return;
+        fetch('/api/terminal/agents')
+          .then(res => res.json())
+          .then(data => {
+            if (!data || !Array.isArray(data.agents)) return;
+            let html = '';
+            data.agents.forEach(function (ag) {
+              const name = ag.name || ag.id || 'supervisor';
+              const icon = name === 'supervisor' ? '👑' : (name.startsWith('git-') ? '🟣' : '👷');
+              const isAct = name === currentModalChatTarget ? 'active' : '';
+              html += `<button class="btn-ctx-pill ${isAct}" data-target="${escapeHtml(name)}" onclick="window.switchModalChatTarget('${escapeHtml(name)}')">${icon} ${escapeHtml(name)}</button>`;
+            });
+            if (html) modalTargetPills.innerHTML = html;
+          })
+          .catch(() => {});
+      }
+
       function refreshSupervisorPreview() {
         if (!decisionModal || !decisionModal.classList.contains('open')) return;
         fetch('/api/terminal/pane/action', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'supervisor_output', target: 'supervisor' })
+          body: JSON.stringify({ action: 'supervisor_output', target: currentModalChatTarget || 'supervisor' })
         })
           .then(res => res.json())
           .then(data => {
             if (supervisorLiveOutput && typeof data.output === 'string') {
-              supervisorLiveOutput.textContent = data.output.trim() || '(Terminal Zarządcy jest gotowy. Wyślij wiadomość lub uruchom agy / claude z menu poniżej.)';
+              supervisorLiveOutput.textContent = data.output.trim() || `(Terminal [${currentModalChatTarget}] jest gotowy. Kliknij pytanie po lewej stronie lub napisz wiadomość w polu poniżej.)`;
               supervisorLiveOutput.scrollTop = supervisorLiveOutput.scrollHeight;
             }
           })
           .catch(() => {});
       }
 
+      function pasteQuestionIntoChatWithNewline(prefixLabel, questionText) {
+        if (!supervisorChatInput) return;
+        const cleanQ = (questionText || '').trim().replace(/\s+/g, ' ');
+        const pasted = `> [${prefixLabel}] Pytanie: ${cleanQ}\n`;
+        supervisorChatInput.value = pasted;
+        supervisorChatInput.focus();
+        supervisorChatInput.setSelectionRange(pasted.length, pasted.length);
+        supervisorChatInput.scrollTop = supervisorChatInput.scrollHeight;
+      }
+
+      window.selectQuestionForChat = function (ticket, questionId, workerName, questionText) {
+        activeSelectedQuestion = {
+          ticket: ticket || 'supervisor',
+          id: questionId || '',
+          worker: workerName || ticket || 'supervisor',
+          question: questionText || ''
+        };
+        document.querySelectorAll('#decision-hub-modal .question-card').forEach(function (card) {
+          card.classList.toggle('selected', card.getAttribute('data-qid') === String(questionId));
+        });
+        if (chatSelectedQuestionBanner && chatSelectedQuestionLabel) {
+          chatSelectedQuestionLabel.textContent = `🎯 Odpowiadasz na pytanie z [${ticket}] (${workerName || ticket}) — dopisz ręcznie odpowiedź w nowej linii i naciśnij Enter ↵`;
+          chatSelectedQuestionBanner.classList.add('active');
+        }
+        pasteQuestionIntoChatWithNewline(ticket || 'worker', questionText);
+      };
+
+      window.selectTemplateQuestionForChat = function (target, questionText) {
+        activeSelectedQuestion = {
+          ticket: target || currentModalChatTarget || 'supervisor',
+          id: '',
+          worker: target || currentModalChatTarget || 'supervisor',
+          question: questionText || ''
+        };
+        document.querySelectorAll('#decision-hub-modal .question-card').forEach(function (card) {
+          card.classList.remove('selected');
+        });
+        if (chatSelectedQuestionBanner && chatSelectedQuestionLabel) {
+          chatSelectedQuestionLabel.textContent = `💬 Wklejono pytanie do [${activeSelectedQuestion.ticket}] — dopisz swoją uwagę/odpowiedź w nowej linii poniżej i naciśnij Enter ↵`;
+          chatSelectedQuestionBanner.classList.add('active');
+        }
+        pasteQuestionIntoChatWithNewline(activeSelectedQuestion.ticket, questionText);
+      };
+
+      window.clearSelectedQuestionForChat = function () {
+        activeSelectedQuestion = null;
+        if (chatSelectedQuestionBanner) chatSelectedQuestionBanner.classList.remove('active');
+        document.querySelectorAll('#decision-hub-modal .question-card').forEach(function (card) {
+          card.classList.remove('selected');
+        });
+        if (supervisorChatInput) supervisorChatInput.focus();
+      };
+
       function openDecisionModal() {
         closeDrawer();
         if (decisionModal) decisionModal.classList.add('open');
+        syncModalTargetPills();
         loadHerdrQuestions();
         refreshSupervisorPreview();
         if (supervisorChatInput) setTimeout(() => supervisorChatInput.focus(), 80);
@@ -1936,39 +2179,98 @@
         });
       }
 
-      function sendChatToSupervisor() {
+      function extractQuestionAndManualReply(rawText) {
+        const lines = (rawText || '').split(/\r?\n/);
+        if (lines.length > 0 && lines[0].trim().startsWith('>')) {
+          const header = lines[0].trim().replace(/^>\s*/, '');
+          const reply = lines.slice(1).join('\n').trim();
+          return { hasQuotedQuestion: true, header: header, manualReply: reply };
+        }
+        return { hasQuotedQuestion: false, header: '', manualReply: (rawText || '').trim() };
+      }
+
+      function sendChatToSupervisor(forceSupervisorTarget) {
         if (!supervisorChatInput) return;
-        const msg = supervisorChatInput.value.trim();
-        if (!msg) return;
+        const rawVal = supervisorChatInput.value;
+        if (!rawVal || !rawVal.trim()) return;
+
+        const parsed = extractQuestionAndManualReply(rawVal);
+        const selQ = activeSelectedQuestion;
         supervisorChatInput.value = '';
+        window.clearSelectedQuestionForChat();
+
+        // 1. Jeśli kliknięto oczekujące pytanie od workera (posiada question_id w buforze) i nie wymuszono wysyłki wyłącznie do Zarządcy:
+        if (selQ && selQ.id && !forceSupervisorTarget) {
+          const finalAnswer = parsed.manualReply || rawVal.trim();
+          if (supervisorLiveOutput) {
+            supervisorLiveOutput.textContent += `\n\n❯ [Odpowiedź dla ${selQ.ticket}]: ${finalAnswer}\n`;
+            supervisorLiveOutput.scrollTop = supervisorLiveOutput.scrollHeight;
+          }
+          window.sendQuestionReply(selQ.ticket, selQ.id, finalAnswer);
+          return;
+        }
+
+        // 2. Wysyłka do terminala docelowego (supervisor lub wybrany worker)
+        const targetPane = forceSupervisorTarget ? 'supervisor' : (currentModalChatTarget || 'supervisor');
+        let messageToSend = rawVal.trim();
+        if (parsed.hasQuotedQuestion) {
+          if (parsed.manualReply && selQ && selQ.question) {
+            messageToSend = `${selQ.question}\nOdpowiedź / Decyzja: ${parsed.manualReply}`;
+          } else if (parsed.manualReply) {
+            messageToSend = `${parsed.header}\n${parsed.manualReply}`;
+          } else if (selQ && selQ.question) {
+            messageToSend = selQ.question;
+          }
+        }
+
+        if (supervisorLiveOutput) {
+          supervisorLiveOutput.textContent += `\n\n❯ ${messageToSend}\n`;
+          supervisorLiveOutput.scrollTop = supervisorLiveOutput.scrollHeight;
+        }
+
         fetch('/api/terminal/pane/action', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'send_keys', keys: msg, target: 'supervisor' })
+          body: JSON.stringify({ action: 'send_keys', keys: messageToSend, target: targetPane })
         })
           .then(() => setTimeout(refreshSupervisorPreview, 350))
           .catch(() => {});
       }
 
-      if (btnSendSupervisorChat) btnSendSupervisorChat.addEventListener('click', sendChatToSupervisor);
+      window.sendChatExplicitlyToSupervisor = function () {
+        sendChatToSupervisor(true);
+      };
+
+      if (btnSendSupervisorChat) {
+        btnSendSupervisorChat.addEventListener('click', function () {
+          sendChatToSupervisor(false);
+        });
+      }
       if (supervisorChatInput) {
         supervisorChatInput.addEventListener('keydown', function (e) {
-          if (e.key === 'Enter') {
+          if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
-            sendChatToSupervisor();
+            sendChatToSupervisor(false);
           }
         });
       }
 
       window.runSupervisorCtx = function (cmdType) {
+        const tgt = currentModalChatTarget || 'supervisor';
         if (cmdType === 'start_agy') {
-          sendPaneAction('start_agent', { target: 'supervisor', agent: 'agy' });
+          sendPaneAction('start_agent', { target: tgt, agent: 'agy' });
           setTimeout(refreshSupervisorPreview, 400);
         } else if (cmdType === 'start_claude') {
-          sendPaneAction('start_agent', { target: 'supervisor', agent: 'claude' });
+          sendPaneAction('start_agent', { target: tgt, agent: 'claude' });
           setTimeout(refreshSupervisorPreview, 400);
+        } else if (cmdType === 'start_git_bash') {
+          sendPaneAction('start_agent', { target: tgt, agent: 'git-bash' });
+          setTimeout(refreshSupervisorPreview, 400);
+        } else if (cmdType === 'git_status') {
+          sendPaneAction('send_keys', { target: tgt, keys: 'git status -sb && git worktree list' });
+          setTimeout(refreshSupervisorPreview, 350);
         } else if (cmdType === 'start_herder') {
-          sendPaneAction('start_agent', { target: 'supervisor', agent: 'herder' });
+          sendPaneAction('start_agent', { target: tgt, agent: 'herder' });
           setTimeout(refreshSupervisorPreview, 400);
         } else if (cmdType === 'sync_worktrees') {
           sendPaneAction('sync_worktrees');
@@ -1978,7 +2280,7 @@
           sendLayout('main-vertical');
         } else if (cmdType === 'focus_supervisor') {
           closeDecisionModal();
-          window.focusAgent('supervisor', false);
+          window.focusAgent(tgt, false);
         }
       };
 
@@ -2001,6 +2303,13 @@
         const div = document.createElement('div');
         div.textContent = text || '';
         return div.innerHTML;
+      }
+
+      function escapeJsSingle(text) {
+        return String(text || '')
+          .replace(/\\/g, '\\\\')
+          .replace(/'/g, "\\'")
+          .replace(/\r?\n/g, ' ');
       }
 
       function loadHerdrQuestions() {
@@ -2038,27 +2347,29 @@
             if (containerPendingHuman) {
               const tickets = Object.keys(pending);
               if (tickets.length === 0) {
-                containerPendingHuman.innerHTML = '<div style="font-size: 12px; color: #94a3b8; font-style: italic; padding: 10px 0;">Brak pytań wymagających interwencji. Wszyscy agenci pracują autonomicznie.</div>';
+                containerPendingHuman.innerHTML = '<div style="font-size: 12px; color: #94a3b8; font-style: italic; padding: 6px 0;">Brak pytań wymagających interwencji. Kliknij dowolne szybkie pytanie poniżej lub pisz bezpośrednio w czacie po prawej.</div>';
               } else {
                 let html = '';
                 tickets.forEach(ticket => {
                   const questions = pending[ticket] || [];
                   questions.forEach(q => {
+                    const isSel = activeSelectedQuestion && activeSelectedQuestion.id === q.id ? 'selected' : '';
+                    const safeTicket = escapeJsSingle(ticket);
+                    const safeQid = escapeJsSingle(q.id);
+                    const safeWorker = escapeJsSingle(q.worker_name || ticket);
+                    const safeQuestion = escapeJsSingle(q.question);
                     html += `
-                      <div class="question-card question-card-pending" data-qid="${escapeHtml(q.id)}" data-ticket="${escapeHtml(ticket)}">
+                      <div class="question-card question-card-pending ${isSel}" data-qid="${escapeHtml(q.id)}" data-ticket="${escapeHtml(ticket)}" onclick="window.selectQuestionForChat('${safeTicket}', '${safeQid}', '${safeWorker}', '${safeQuestion}')">
                         <div class="question-card-header">
                           <span class="question-ticket">🎫 ${escapeHtml(ticket)} (${escapeHtml(q.worker_name)})</span>
+                          <span class="question-click-hint">👆 Kliknij ➔ Wklej do czatu ↵</span>
                         </div>
                         <div class="question-text">${escapeHtml(q.question)}</div>
-                        <div class="question-reply-row">
-                          <input type="text" class="input-question-reply" placeholder="Twoja odpowiedź lub decyzja..." id="reply-input-${escapeHtml(q.id)}" onkeydown="if(event.key==='Enter') window.sendQuestionReply('${escapeHtml(ticket)}', '${escapeHtml(q.id)}')">
-                          <button class="btn-question-send" onclick="window.sendQuestionReply('${escapeHtml(ticket)}', '${escapeHtml(q.id)}')">Wyślij ↵</button>
-                        </div>
-                        <div class="question-ctx-actions">
-                          <button class="btn-ctx-pill" onclick="window.quickQuestionReply('${escapeHtml(ticket)}', '${escapeHtml(q.id)}', 'y')" title="Szybko zatwierdź (wyślij y)">✓ Zatwierdź (y)</button>
-                          <button class="btn-ctx-pill" onclick="window.quickQuestionReply('${escapeHtml(ticket)}', '${escapeHtml(q.id)}', 'n')" title="Szybko odrzuć (wyślij n)">✕ Odrzuć (n)</button>
-                          <button class="btn-ctx-pill" onclick="window.consultSupervisorWithQuestion('${escapeHtml(ticket)}', '${escapeHtml(q.question)}')" title="Przekaż to pytanie do czatu Agenta Zarządcy">👑 Skonsultuj z Zarządcą</button>
-                          <button class="btn-ctx-pill" onclick="window.focusWorkerFromModal('${escapeHtml(ticket)}')" title="Przełącz fokus na terminal tego workera">🎯 Pokaż Terminal Workera</button>
+                        <div class="question-ctx-actions" onclick="event.stopPropagation();">
+                          <button class="btn-ctx-pill" onclick="window.selectQuestionForChat('${safeTicket}', '${safeQid}', '${safeWorker}', '${safeQuestion}')" title="Wklej pytanie do dużego czatu z nową linią na odpowiedź">✍️ Odpowiedz w czacie</button>
+                          <button class="btn-ctx-pill" onclick="window.quickQuestionReply('${safeTicket}', '${safeQid}', 'y')" title="Szybko zatwierdź (wyślij y)">✓ Tak (y)</button>
+                          <button class="btn-ctx-pill" onclick="window.quickQuestionReply('${safeTicket}', '${safeQid}', 'n')" title="Szybko odrzuć (wyślij n)">✕ Nie (n)</button>
+                          <button class="btn-ctx-pill" onclick="window.focusWorkerFromModal('${safeTicket}')" title="Przełącz fokus na terminal tego workera">🎯 Terminal Workera</button>
                         </div>
                       </div>
                     `;
@@ -2074,11 +2385,13 @@
               } else {
                 let html = '';
                 resolved.slice(-10).reverse().forEach(q => {
+                  const safeTicket = escapeJsSingle(q.ticket || 'supervisor');
+                  const safeQuestion = escapeJsSingle(q.question || '');
                   html += `
-                    <div class="question-card question-card-resolved">
+                    <div class="question-card question-card-resolved" onclick="window.selectTemplateQuestionForChat('${safeTicket}', '${safeQuestion}')">
                       <div class="question-card-header">
                         <span class="question-ticket">🎫 ${escapeHtml(q.ticket)}</span>
-                        <span style="color: #a7f3d0; font-size: 10px;">✓ Rozwiązane przez Planistę</span>
+                        <span style="color: #a7f3d0; font-size: 10px;">✓ Rozwiązane przez Planistę (Kliknij, aby wkleić)</span>
                       </div>
                       <div style="font-size: 11px; color: #cbd5e1; margin-bottom: 4px;"><strong>P:</strong> ${escapeHtml(q.question)}</div>
                       <div class="planner-answer-text"><strong>Odp:</strong> ${escapeHtml(q.planner_answer || '')}</div>
@@ -2106,6 +2419,7 @@
           .then(res => {
             if (res.status === 'ok') {
               loadHerdrQuestions();
+              setTimeout(refreshSupervisorPreview, 300);
             } else {
               alert(res.message || 'Błąd wysyłania odpowiedzi');
             }
@@ -2118,10 +2432,7 @@
       };
 
       window.consultSupervisorWithQuestion = function (ticket, questionText) {
-        if (supervisorChatInput) {
-          supervisorChatInput.value = `[Pytanie od ${ticket}]: ${questionText} — jaka decyzja wg architektury?`;
-          supervisorChatInput.focus();
-        }
+        window.selectTemplateQuestionForChat('supervisor', `[Pytanie od ${ticket}]: ${questionText}`);
       };
 
       window.focusWorkerFromModal = function (ticket) {
@@ -2131,6 +2442,7 @@
 
       if (btnRefreshQuestions) {
         btnRefreshQuestions.addEventListener('click', () => {
+          syncModalTargetPills();
           loadHerdrQuestions();
           refreshSupervisorPreview();
           loadActiveAgents();

@@ -63,13 +63,128 @@ def get_herdr_bin() -> str:
     return "hc"
 
 
+_GIT_BASH_RC_CONTENT = """# AgentPulse Git Bash Terminal Profile (Herdr Default Shell)
+export PATH="/usr/local/bin:$PATH"
+export GIT_PAGER="less -FRX"
+export PAGER="less -FRX"
+export EDITOR="nano"
+export GIT_EDITOR="nano"
+export LESS="-FRX"
+
+export LS_OPTIONS='--color=auto'
+alias ls='ls $LS_OPTIONS'
+alias ll='ls $LS_OPTIONS -la'
+alias l='ls $LS_OPTIONS -lA'
+alias grep='grep --color=auto'
+
+# Skróty i aliasy Git (jak w Git Bash)
+alias gs='git status -sb'
+alias gst='git status'
+alias gl='git log --oneline --graph --decorate -n 25'
+alias gd='git diff'
+alias gds='git diff --staged'
+alias gb='git branch -vv'
+alias gw='git worktree list'
+alias ga='git add'
+alias gc='git commit'
+alias gco='git checkout'
+alias gsw='git switch'
+alias gp='git push'
+alias gpl='git pull'
+
+if [ -f /usr/share/bash-completion/bash_completion ]; then
+    . /usr/share/bash-completion/bash_completion
+fi
+if [ -f /usr/share/bash-completion/completions/git ]; then
+    . /usr/share/bash-completion/completions/git
+fi
+if [ -f /usr/lib/git-core/git-sh-prompt ]; then
+    . /usr/lib/git-core/git-sh-prompt
+fi
+
+export GIT_PS1_SHOWDIRTYSTATE=1
+export GIT_PS1_SHOWSTASHSTATE=1
+export GIT_PS1_SHOWUNTRACKEDFILES=1
+export GIT_PS1_SHOWUPSTREAM="auto"
+
+__agentpulse_git_branch() {
+    if type __git_ps1 >/dev/null 2>&1; then
+        __git_ps1 " (%s)"
+    else
+        local br
+        br=$(git symbolic-ref --short HEAD 2>/dev/null || git rev-parse --short HEAD 2>/dev/null)
+        if [ -n "$br" ]; then
+            printf " (%s)" "$br"
+        fi
+    fi
+}
+
+if [ "$PWD" = "/workspace" ] && [ ! -d "/workspace/.git" ]; then
+    if [ -d "/workspace/AgentPulse/.git" ]; then
+        cd /workspace/AgentPulse
+    elif [ -d "/workspace/secound-brain/.git" ]; then
+        cd /workspace/secound-brain
+    fi
+fi
+
+PS1='\\[\\033[01;32m\\]\\u@agentpulse\\[\\033[00m\\] \\[\\033[01;35m\\]GIT-BASH\\[\\033[00m\\] \\[\\033[01;33m\\]\\w\\[\\033[01;36m\\]$(__agentpulse_git_branch)\\[\\033[00m\\]\\n\\$ '
+
+if [ -z "$AGENTPULSE_GIT_BANNER_SHOWN" ] && [[ $- == *i* ]]; then
+    export AGENTPULSE_GIT_BANNER_SHOWN=1
+    if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        _repo_name=$(basename "$(git rev-parse --show-toplevel 2>/dev/null)")
+        _branch_name=$(git symbolic-ref --short HEAD 2>/dev/null || git rev-parse --short HEAD 2>/dev/null)
+        printf "\\033[1;35m🟣 TERMINAL GITA (Git Bash)\\033[0m — Repo: \\033[1;36m%s\\033[0m | Gałąź: \\033[1;33m%s\\033[0m | Skróty: \\033[90mgs, gl, gd, gds, gb, gw, tig, agy, claude\\033[0m\\n" "$_repo_name" "$_branch_name"
+        git status -sb 2>/dev/null | head -n 8
+        printf "\\n"
+    else
+        printf "\\033[1;35m🟣 TERMINAL GITA (Git Bash)\\033[0m — Katalog: \\033[1;33m%s\\033[0m | Skróty: \\033[90mgs, gl, gd, gb, gw, tig\\033[0m\\n\\n" "$PWD"
+    fi
+fi
+"""
+
+
+def _ensure_git_bash_environment() -> str:
+    """Konfiguruje środowisko Terminala Gita (/usr/local/bin/git-bash oraz /etc/git-bash.bashrc) w kontenerze Linuksowym."""
+    if sys.platform == "win32":
+        return "/bin/bash"
+    git_bash_bin = Path("/usr/local/bin/git-bash")
+    git_bash_rc = Path("/etc/git-bash.bashrc")
+    try:
+        if Path("/etc").is_dir() and os.access("/etc", os.W_OK):
+            git_bash_rc.write_text(_GIT_BASH_RC_CONTENT, encoding="utf-8")
+        if Path("/usr/local/bin").is_dir() and os.access("/usr/local/bin", os.W_OK):
+            wrapper = (
+                "#!/bin/bash\n"
+                "if [ $# -gt 0 ]; then\n"
+                '  exec /bin/bash "$@"\n'
+                "fi\n"
+                "exec /bin/bash --rcfile /etc/git-bash.bashrc -i\n"
+            )
+            git_bash_bin.write_text(wrapper, encoding="utf-8")
+            git_bash_bin.chmod(0o755)
+        root_bashrc = Path("/root/.bashrc")
+        if root_bashrc.parent.is_dir() and os.access(root_bashrc.parent, os.W_OK):
+            cur_rc = root_bashrc.read_text(encoding="utf-8", errors="replace") if root_bashrc.exists() else ""
+            if "/etc/git-bash.bashrc" not in cur_rc:
+                root_bashrc.write_text(
+                    cur_rc.rstrip() + "\n\n# AgentPulse Git Bash Terminal\n[ -f /etc/git-bash.bashrc ] && . /etc/git-bash.bashrc\n",
+                    encoding="utf-8",
+                )
+    except Exception as e:
+        logger.debug("Nie udało się skonfigurować /usr/local/bin/git-bash: %s", e)
+    return str(git_bash_bin) if git_bash_bin.exists() else "/bin/bash"
+
+
 def _ensure_herdr_config_file(cfg_dir: Path | None = None) -> None:
-    """Zapewnia poprawną bazową konfigurację ~/.config/herdr/config.toml (brak onboardingu, powłoka /bin/bash)."""
+    """Zapewnia poprawną bazową konfigurację ~/.config/herdr/config.toml (brak onboardingu, powłoka Terminala Gita)."""
+    is_custom_dir = cfg_dir is not None
     if cfg_dir is None:
         cfg_dir = Path("/root/.config/herdr") if Path("/root").is_dir() else (Path.home() / ".config" / "herdr")
+    default_shell = "/bin/bash" if is_custom_dir else _ensure_git_bash_environment()
     cfg_file = cfg_dir / "config.toml"
     clean_toml = (
-        'onboarding = false\n\n[terminal]\ndefault_shell = "/bin/bash"\nnew_cwd = "follow"\n\n'
+        f'onboarding = false\n\n[terminal]\ndefault_shell = "{default_shell}"\nnew_cwd = "follow"\n\n'
         '[ui]\nprompt_new_tab_name = false\nconfirm_close = false\n\n'
         '[update]\nversion_check = false\nmanifest_check = false\n'
     )
@@ -78,7 +193,7 @@ def _ensure_herdr_config_file(cfg_dir: Path | None = None) -> None:
             cur = cfg_file.read_text(encoding="utf-8", errors="replace")
             if (
                 "onboarding = false" in cur
-                and 'default_shell = "/bin/bash"' in cur
+                and f'default_shell = "{default_shell}"' in cur
                 and "[update]" in cur
                 and "\\\n" not in cur
             ):
@@ -267,8 +382,8 @@ def sync_active_worktrees_to_herdr(workspace: Path | str | None = None) -> int:
             pane_id = (res["result"].get("root_pane") or {}).get("pane_id") or res["result"].get("pane_id")
             if pane_id:
                 banner_cmd = (
-                    f'clear && printf "\\033[1;32m👷 WORKER TASKA: {ticket_label}\\033[0m\\n'
-                    f'\\033[90mWorktree: {w_cwd} | Uruchom agenta: agy / claude\\033[0m\\n\\n"'
+                    f'clear && printf "\\033[1;35m🟣 TERMINAL GITA — WORKER TASKA: {ticket_label}\\033[0m\\n'
+                    f'\\033[90mWorktree: {w_cwd} | Skróty Git: gs, gl, gd, gw, tig | Agenci: agy / claude\\033[0m\\n\\n" && git status -sb'
                 )
                 client.send_terminal_input(str(pane_id), banner_cmd)
     return opened
@@ -557,9 +672,15 @@ def tmux_close_worker_pane(ticket: str, session_name: str = "herder-grid") -> bo
 
 
 def create_terminal_tab(name: str | None = None, command: str | None = None, session_name: str = "herder-grid") -> dict[str, Any]:
-    """Tworzy nowy terminal / kartę w Herdr (tab.create) lub w siatce tmux."""
+    """Tworzy nowy Terminal Gita / kartę w Herdr (tab.create) lub w siatce tmux."""
     ws = get_workspace_root()
-    gen_id = f"term-{int(time.time() * 10) % 10000}"
+    git_cwd = ws
+    if not (ws / ".git").exists():
+        for cand in ("AgentPulse", "secound-brain"):
+            if (ws / cand / ".git").exists():
+                git_cwd = ws / cand
+                break
+    gen_id = f"git-{int(time.time() * 10) % 10000}"
     tab_name = name.strip() if name and name.strip() else gen_id
 
     if is_herdr_available():
@@ -568,7 +689,7 @@ def create_terminal_tab(name: str | None = None, command: str | None = None, ses
             ensure_herdr_supervisor(ws)
             client = HerdrClient()
             if client.is_socket_available():
-                res = client.send_socket_request("tab.create", {"label": tab_name, "cwd": str(ws), "focus": True})
+                res = client.send_socket_request("tab.create", {"label": tab_name, "cwd": str(git_cwd), "focus": True})
                 if res and isinstance(res.get("result"), dict):
                     tab_obj = res["result"].get("tab", {})
                     pane_obj = res["result"].get("root_pane", {})
@@ -577,7 +698,7 @@ def create_terminal_tab(name: str | None = None, command: str | None = None, ses
                     if command and pane_id:
                         client.send_socket_request("pane.send_input", {"pane_id": pane_id, "text": command, "submit": True})
                     return {"status": "ok", "id": tab_id, "pane_id": pane_id, "name": tab_name, "mode": "herdr"}
-        ok = herdr_open_worker(ticket=tab_name, work_dir=ws, command=command)
+        ok = herdr_open_worker(ticket=tab_name, work_dir=git_cwd, command=command)
         return {"status": "ok" if ok else "warning", "id": tab_name, "name": tab_name, "mode": "herdr"}
 
     if is_tmux_available():
@@ -728,7 +849,7 @@ def herdr_pane_extra_action(action: str, target: str = "", direction: str = "rig
         return {"status": "warning", "action": action, "applied": False}
 
     if action == "supervisor_output":
-        out = client.read_terminal_output(target or "supervisor", lines=35)
+        out = client.read_terminal_output(target or "supervisor", lines=80)
         return {"status": "ok", "action": action, "applied": True, "output": out}
     if action == "swap_panes":
         pane_id = client.resolve_pane_id(target if target else None)
@@ -753,10 +874,15 @@ def herdr_pane_extra_action(action: str, target: str = "", direction: str = "rig
         opened = sync_active_worktrees_to_herdr()
         return {"status": "ok", "action": action, "applied": True, "opened_count": opened}
     if action == "start_agent":
-        agent_cli = direction if direction in ("claude", "agy", "herder") else "agy"
+        agent_cli = direction if direction in ("claude", "agy", "herder", "git-bash") else "agy"
         pane_id = client.resolve_pane_id(target if target else "supervisor")
         if pane_id:
-            cmd_txt = f'"{sys.executable}" -m src.terminal_bridge --herder' if agent_cli == "herder" else agent_cli
+            if agent_cli == "herder":
+                cmd_txt = f'"{sys.executable}" -m src.terminal_bridge --herder'
+            elif agent_cli == "git-bash":
+                cmd_txt = "/usr/local/bin/git-bash" if Path("/usr/local/bin/git-bash").exists() else "bash"
+            else:
+                cmd_txt = agent_cli
             ok = client.send_terminal_input(pane_id, cmd_txt)
             return {"status": "ok", "action": action, "applied": ok, "agent": agent_cli}
     return {"status": "warning", "action": action, "applied": False}
