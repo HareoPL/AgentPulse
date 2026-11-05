@@ -869,3 +869,106 @@ def test_ensure_herdr_config_file_repairs_invalid_toml_and_incremental_utf8(tmp_
     assert out1 == "settings "
     assert out2 == "─ integrations"
     assert (out1 + out2) == "settings ─ integrations"
+
+
+def test_herdr_arrange_layout_and_extra_actions(tmp_path: Path):
+    """Weryfikuje AGP-029: herdr_arrange_layout (Master-Detail, Auto-Siatka, Podział 1/N, Siatka->Karty) oraz herdr_pane_extra_action."""
+    from src.herdr_client import HerdrClient
+    from src.terminal_bridge import (
+        herdr_arrange_layout,
+        herdr_pane_extra_action,
+        sync_active_worktrees_to_herdr,
+    )
+
+    class FakeHerdrSocketClient(HerdrClient):
+        def __init__(self):
+            super().__init__()
+            self.calls = []
+
+        def is_socket_available(self):
+            return True
+
+        def send_socket_request(self, method, params=None):
+            self.calls.append((method, params or {}))
+            if method == "session.snapshot":
+                return {
+                    "id": "1",
+                    "result": {
+                        "snapshot": {
+                            "focused_workspace_id": "w1",
+                            "focused_tab_id": "w1:t1",
+                            "focused_pane_id": "w1:p1",
+                            "tabs": [
+                                {"tab_id": "w1:t1", "workspace_id": "w1", "index": 1, "label": "supervisor", "focused": True},
+                                {"tab_id": "w1:t2", "workspace_id": "w1", "index": 2, "label": "AGP-029", "focused": False},
+                                {"tab_id": "w1:t3", "workspace_id": "w1", "index": 3, "label": "AGP-030", "focused": False},
+                            ],
+                            "panes": [
+                                {"pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "title": "supervisor", "focused": True, "rect": {"x": 0, "y": 0, "width": 80, "height": 24}},
+                                {"pane_id": "w1:p2", "tab_id": "w1:t2", "workspace_id": "w1", "title": "AGP-029", "focused": False, "rect": {"x": 0, "y": 0, "width": 80, "height": 24}},
+                                {"pane_id": "w1:p3", "tab_id": "w1:t3", "workspace_id": "w1", "title": "AGP-030", "focused": False, "rect": {"x": 0, "y": 0, "width": 80, "height": 24}},
+                            ],
+                            "agents": [],
+                        }
+                    },
+                }
+            if method == "pane.read":
+                return {"id": "2", "result": {"read": {"text": "Antigravity Supervisor Ready >"}}}
+            if method == "tab.create":
+                return {"id": "3", "result": {"tab_id": "w1:t4", "pane_id": "w1:p4"}}
+            return {"id": "4", "result": {"changed": True}}
+
+    fake_client = FakeHerdrSocketClient()
+
+    # 1. Master-Detail (main-vertical): Zarządca 45% po lewej, workerzy w kolumnie po prawej
+    assert herdr_arrange_layout(fake_client, "main-vertical") is True
+    move_calls = [p for c, p in fake_client.calls if c == "pane.move"]
+    assert any(
+        p.get("pane_id") == "w1:p2"
+        and p.get("destination", {}).get("target_pane_id") == "w1:p1"
+        and p.get("destination", {}).get("split") == "right"
+        and p.get("destination", {}).get("ratio") == 0.45
+        for p in move_calls
+    )
+    assert any(
+        p.get("pane_id") == "w1:p3"
+        and p.get("destination", {}).get("target_pane_id") == "w1:p2"
+        and p.get("destination", {}).get("split") == "down"
+        and p.get("destination", {}).get("ratio") == 0.5
+        for p in move_calls
+    )
+
+    # 2. Auto-Siatka 2D (tiled)
+    fake_client.calls.clear()
+    assert herdr_arrange_layout(fake_client, "tiled") is True
+    assert any(c == "pane.move" for c, _ in fake_client.calls)
+
+    # 3. Proporcjonalny podział względem otwartych okien (rebalance / 1/N)
+    fake_client.calls.clear()
+    assert herdr_arrange_layout(fake_client, "rebalance") is True
+    move_calls_reb = [p for c, p in fake_client.calls if c == "pane.move"]
+    # Przy 3 otwartych oknach pierwszy podział ma ratio = 1/3 = 0.333, drugi 1/2 = 0.5
+    assert any(p.get("destination", {}).get("ratio") == 0.333 for p in move_calls_reb)
+    assert any(p.get("destination", {}).get("ratio") == 0.5 for p in move_calls_reb)
+
+    # 4. Dodatkowe akcje Herdr (supervisor_output, start_agent, reload_config)
+    with patch("src.herdr_client.HerdrClient", return_value=fake_client):
+        out_res = herdr_pane_extra_action("supervisor_output")
+        assert out_res["applied"] is True
+        assert "Antigravity Supervisor Ready" in out_res["output"]
+
+        ag_res = herdr_pane_extra_action("start_agent", target="supervisor", direction="agy")
+        assert ag_res["applied"] is True
+
+        cfg_res = herdr_pane_extra_action("reload_config")
+        assert cfg_res["applied"] is True
+
+    # 5. Synchronizacja aktywnych katalogów .worktrees/* do kart Herdr
+    wt_root = tmp_path / ".worktrees" / "AgentPulse-AGP-099"
+    wt_root.mkdir(parents=True)
+    with patch("src.terminal_bridge.is_herdr_available", return_value=True), \
+         patch("src.terminal_bridge.get_herdr_bin", return_value="herdr"), \
+         patch("src.herdr_client.HerdrClient", return_value=fake_client):
+        opened_count = sync_active_worktrees_to_herdr(tmp_path)
+        assert opened_count == 1
+        assert any(c == "tab.create" and p.get("label") == "AGP-099" for c, p in fake_client.calls)

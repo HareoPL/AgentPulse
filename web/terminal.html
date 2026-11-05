@@ -7,7 +7,13 @@
   <link rel="stylesheet" href="vendor/xterm/xterm.css">
   <link rel="stylesheet" href="styles.css">
   <style>
-    /* Boczny panel narzędzi Herder Grid (Right Drawer) */
+    html, body.terminal-body {
+      overflow: hidden !important;
+      max-width: 100vw;
+      box-sizing: border-box;
+    }
+
+    /* Boczny uchwyt i wysuwany panel narzędzi Herder Grid (Right Drawer) */
     .drawer-edge-tab {
       position: fixed;
       right: 0;
@@ -26,46 +32,49 @@
       text-orientation: mixed;
       z-index: 998;
       box-shadow: -3px 0 12px rgba(0, 0, 0, 0.45);
-      transition: background 0.2s, color 0.2s, transform 0.2s;
+      transition: background 0.2s, color 0.2s;
       letter-spacing: 1px;
     }
     .drawer-edge-tab:hover {
       background: #334155;
       color: #7dd3fc;
-      transform: translateY(-50%) translateX(-2px);
     }
+
+    /* Brak rozmycia terminala po wysunięciu narzędzi — przejrzyste tło zamykające po kliknięciu obok */
     .drawer-overlay {
       position: fixed;
-      top: 0;
-      left: 0;
-      width: 100vw;
-      height: 100vh;
-      background: rgba(0, 0, 0, 0.5);
-      backdrop-filter: blur(2px);
+      inset: 0;
+      background: rgba(0, 0, 0, 0.12);
+      backdrop-filter: none;
       z-index: 999;
       opacity: 0;
       pointer-events: none;
-      transition: opacity 0.22s ease-in-out;
+      transition: opacity 0.18s ease-in-out;
     }
     .drawer-overlay.active {
       opacity: 1;
       pointer-events: auto;
     }
+
+    /* Dopasowany rozmiar wysuwanego panelu — pionowy pasek przewijania, zero poziomego */
     .terminal-drawer {
       position: fixed;
       top: 0;
       right: 0;
-      width: 350px;
-      max-width: 90vw;
-      height: 100vh;
-      background: #111827;
-      border-left: 1px solid #1e293b;
-      box-shadow: -8px 0 30px rgba(0, 0, 0, 0.7);
+      width: clamp(330px, 28vw, 410px);
+      max-width: 92vw;
+      height: 100dvh;
+      max-height: 100vh;
+      background: #0f172a;
+      border-left: 1px solid #334155;
+      box-shadow: -8px 0 28px rgba(0, 0, 0, 0.65);
       z-index: 1000;
       display: flex;
       flex-direction: column;
-      transform: translateX(100%);
-      transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+      box-sizing: border-box;
+      overflow-x: hidden;
+      transform: translateX(102%);
+      transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
     }
     .terminal-drawer.open {
       transform: translateX(0);
@@ -74,9 +83,10 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 14px 18px;
-      background: #0d1117;
+      padding: 12px 16px;
+      background: #090d16;
       border-bottom: 1px solid #1e293b;
+      flex-shrink: 0;
     }
     .drawer-title {
       display: flex;
@@ -85,16 +95,16 @@
     }
     .drawer-title h3 {
       margin: 0;
-      font-size: 14px;
+      font-size: 13px;
       font-weight: 700;
       color: #f1f5f9;
-      letter-spacing: 0.5px;
+      letter-spacing: 0.4px;
     }
     .drawer-header .btn-close {
       background: transparent;
       border: none;
       color: #94a3b8;
-      font-size: 18px;
+      font-size: 16px;
       cursor: pointer;
       padding: 4px 8px;
       border-radius: 4px;
@@ -106,44 +116,85 @@
     .drawer-content {
       flex: 1;
       overflow-y: auto;
-      padding: 16px;
+      overflow-x: hidden;
+      padding: 12px 14px;
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 10px;
+      box-sizing: border-box;
     }
-    .drawer-section {
+
+    /* Rozwijane sekcje w wysuwanym panelu (<details class="drawer-collapsible">) */
+    details.drawer-collapsible {
       background: #161e2e;
       border: 1px solid #1e293b;
       border-radius: 8px;
-      padding: 12px;
+      overflow: hidden;
+      box-sizing: border-box;
     }
-    .drawer-section-title {
-      margin: 0 0 10px 0;
+    details.drawer-collapsible > summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
       font-size: 11px;
       font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.8px;
+      letter-spacing: 0.6px;
+      color: #38bdf8;
+      cursor: pointer;
+      user-select: none;
+      background: #131c2e;
+      transition: background 0.15s;
+    }
+    details.drawer-collapsible > summary::-webkit-details-marker {
+      display: none;
+    }
+    details.drawer-collapsible > summary:hover {
+      background: #1e293b;
+    }
+    details.drawer-collapsible > summary::after {
+      content: '▸';
+      font-size: 12px;
+      color: #64748b;
+      transition: transform 0.18s ease;
+    }
+    details.drawer-collapsible[open] > summary::after {
+      transform: rotate(90deg);
       color: #38bdf8;
     }
+    details.drawer-collapsible[open] > summary {
+      border-bottom: 1px solid #1e293b;
+    }
+    .drawer-collapsible-body {
+      padding: 10px;
+      box-sizing: border-box;
+    }
+
     .drawer-btn-grid {
       display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 7px;
+      box-sizing: border-box;
     }
     .drawer-btn-list {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 7px;
+      box-sizing: border-box;
     }
     .btn-drawer-action {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 6px;
+      min-width: 0;
+      box-sizing: border-box;
       background: #0f172a;
       border: 1px solid #334155;
       color: #e2e8f0;
-      padding: 8px 10px;
+      padding: 8px 9px;
       border-radius: 6px;
       font-size: 12px;
       font-weight: 500;
@@ -155,7 +206,6 @@
       background: #1e293b;
       border-color: #38bdf8;
       color: #38bdf8;
-      transform: translateY(-1px);
     }
     .btn-drawer-action .btn-icon {
       font-size: 13px;
@@ -163,6 +213,7 @@
     }
     .btn-drawer-action .btn-label {
       flex: 1;
+      min-width: 0;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -171,27 +222,166 @@
       font-size: 10px;
       background: #1e293b;
       color: #94a3b8;
-      padding: 2px 5px;
+      padding: 1px 4px;
       border-radius: 4px;
       border: 1px solid #334155;
       font-family: Consolas, monospace;
+      flex-shrink: 0;
+    }
+    .btn-drawer-full {
+      grid-column: 1 / -1;
     }
     .btn-drawer-danger:hover {
       border-color: #f87171 !important;
       color: #f87171 !important;
     }
     .btn-drawer-highlight {
-      border-color: #38bdf844;
-      background: #1e293b44;
+      border-color: #38bdf866;
+      background: #17255466;
     }
-    /* Style dla Centrum Decyzji Herdr (Decision Hub & Question Buffer) */
+
+    /* Karta podsumowania Centrum Decyzji w drawerze */
+    .decision-summary-card {
+      background: linear-gradient(135deg, #0c192c 0%, #111c2d 100%);
+      border: 1px solid #38bdf866;
+      border-radius: 8px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      box-sizing: border-box;
+    }
+    .decision-summary-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: #cbd5e1;
+    }
+
+    /* Style dla Centrum Decyzji & Konsoli Zarządcy (Popup Modal) */
+    .decision-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(5, 8, 15, 0.72);
+      z-index: 1100;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      box-sizing: border-box;
+    }
+    .decision-modal-backdrop.open {
+      display: flex;
+    }
+    .decision-modal-window {
+      width: min(1060px, 95vw);
+      max-height: 88vh;
+      background: #0f172a;
+      border: 1px solid #38bdf888;
+      border-radius: 12px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.85);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .decision-modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 20px;
+      background: #090d16;
+      border-bottom: 1px solid #1e293b;
+    }
+    .decision-modal-header h2 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      color: #f8fafc;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .decision-modal-body {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 16px;
+      padding: 16px 20px;
+      overflow-y: auto;
+      flex: 1;
+    }
+    @media (max-width: 860px) {
+      .decision-modal-body {
+        grid-template-columns: 1fr;
+      }
+    }
+    .modal-panel {
+      background: #131c2e;
+      border: 1px solid #1e293b;
+      border-radius: 8px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+    .modal-panel-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: #38bdf8;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      margin: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .supervisor-console-box {
+      background: #070a10;
+      border: 1px solid #1e293b;
+      border-radius: 6px;
+      padding: 10px;
+      font-family: Consolas, "Fira Code", monospace;
+      font-size: 11px;
+      line-height: 1.4;
+      color: #cbd5e1;
+      height: 230px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .supervisor-chat-row {
+      display: flex;
+      gap: 8px;
+    }
+    .context-menu-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .btn-ctx-pill {
+      background: #1e293b;
+      border: 1px solid #334155;
+      color: #cbd5e1;
+      padding: 4px 8px;
+      border-radius: 5px;
+      font-size: 11px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .btn-ctx-pill:hover {
+      background: #334155;
+      border-color: #38bdf8;
+      color: #38bdf8;
+    }
+
     .decision-hub-badge {
       display: inline-block;
       padding: 2px 7px;
       border-radius: 9999px;
       font-size: 10px;
       font-weight: 700;
-      margin-left: 6px;
+      margin-left: 4px;
     }
     .badge-amber {
       background: #78350f;
@@ -242,6 +432,14 @@
       gap: 6px;
       margin-top: 6px;
     }
+    .question-ctx-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 8px;
+      padding-top: 6px;
+      border-top: 1px dashed #1e293b;
+    }
     .input-question-reply {
       flex: 1;
       background: #1e293b;
@@ -260,7 +458,7 @@
       color: #fff;
       border: none;
       border-radius: 4px;
-      padding: 6px 10px;
+      padding: 6px 12px;
       font-size: 11px;
       font-weight: 600;
       cursor: pointer;
@@ -278,16 +476,17 @@
       font-size: 11px;
       line-height: 1.35;
     }
+
     /* Pasek zakładek agentów (Agent Tabs Bar) */
     .terminal-tabs-bar {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 6px 14px;
+      padding: 5px 14px;
       background: #090d16;
       border-bottom: 1px solid #1e293b;
-      min-height: 38px;
+      min-height: 36px;
       overflow-x: auto;
     }
     .agent-tabs-list {
@@ -316,7 +515,6 @@
       background: #1e293b;
       border-color: #38bdf8;
       color: #f1f5f9;
-      transform: translateY(-1px);
     }
     .agent-tab.active {
       background: #1e293b;
@@ -402,7 +600,6 @@
       background: #1e293b;
       border-color: #38bdf8;
       color: #7dd3fc;
-      transform: scale(1.08);
     }
     .tabs-actions {
       display: flex;
@@ -431,13 +628,13 @@
       display: flex;
       align-items: center;
       gap: 8px;
-      padding: 5px 14px;
+      padding: 4px 14px;
       background: #0b0f19;
       border-top: 1px solid #1e293b;
       overflow-x: auto;
     }
     .quick-actions-label {
-      font-size: 11px;
+      font-size: 10px;
       font-weight: 700;
       color: #64748b;
       white-space: nowrap;
@@ -448,7 +645,7 @@
       background: #161e2e;
       border: 1px solid #334155;
       color: #cbd5e1;
-      padding: 3px 8px;
+      padding: 2px 8px;
       border-radius: 4px;
       font-size: 11px;
       font-family: Consolas, monospace;
@@ -460,7 +657,6 @@
       background: #1e293b;
       border-color: #38bdf8;
       color: #38bdf8;
-      transform: translateY(-1px);
     }
     .btn-quick-action-danger:hover {
       border-color: #f87171 !important;
@@ -472,13 +668,14 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 6px;
       background: #0f172a;
       border: 1px solid #334155;
-      padding: 8px 10px;
+      padding: 7px 9px;
       border-radius: 6px;
-      font-size: 12px;
-      transition: all 0.15s ease;
+      font-size: 11px;
+      min-width: 0;
+      box-sizing: border-box;
     }
     .agent-card-item:hover {
       border-color: #38bdf8;
@@ -489,6 +686,7 @@
       align-items: center;
       gap: 6px;
       flex: 1;
+      min-width: 0;
       overflow: hidden;
     }
     .agent-card-title {
@@ -522,11 +720,6 @@
       border-color: #f87171 !important;
       color: #f87171 !important;
     }
-    .terminal-screen-pane {
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-    }
   </style>
 </head>
 <body class="terminal-body">
@@ -537,33 +730,28 @@
         <h1>AgentPulse <span class="header-sub">/ Web Terminal Zarządcy</span></h1>
         <span class="badge" id="terminal-pty-badge">PTY: Sprawdzanie...</span>
       </div>
-      <div class="header-actions">
-        <div class="grid-layout-toolbar" style="display: inline-flex; gap: 6px; margin-right: 12px;">
-          <button id="btn-layout-tiled" class="btn btn-sm btn-terminal-action" title="Auto-Siatka kafelków (Alt+1)">🪟 Auto-Siatka</button>
-          <button id="btn-layout-master" class="btn btn-sm btn-terminal-action" title="Master-Detail: Nadzorca lewo, Workerzy prawo (Alt+4)">👑+👷 Master-Detail</button>
-          <button id="btn-layout-horizontal" class="btn btn-sm btn-terminal-action" title="Układ poziomy (Alt+2)">═ Poziomy</button>
-          <button id="btn-layout-vertical" class="btn btn-sm btn-terminal-action" title="Układ pionowy (Alt+3)">║ Pionowy</button>
-          <button id="btn-layout-zoom" class="btn btn-sm btn-terminal-action" title="Powiększ/przywróć kafelek (Alt+Z)">🔍 Zoom (Alt+Z)</button>
-          <button id="btn-toggle-drawer" class="btn btn-sm btn-terminal-action" style="background: #1e293b; color: #38bdf8; font-weight: 600;" title="Wysuń boczny panel narzędzi i kafelków (F2)">⚡ Narzędzia ◀</button>
-        </div>
+      <div class="header-actions" style="display: flex; align-items: center; gap: 8px;">
+        <button id="btn-open-decision-modal" class="btn btn-sm btn-terminal-action" style="background: #172554; border-color: #38bdf866; color: #e0f2fe; font-weight: 600;" title="Otwórz Centrum Decyzji i bezpośredni czat z Agentem Zarządcą">
+          🧠 Centrum Decyzji & Zarządca <span id="header-human-badge" class="decision-hub-badge badge-emerald">0</span>
+        </button>
         <span class="badge status-badge" id="terminal-ws-indicator">🟡 Łączenie...</span>
+        <button id="btn-toggle-drawer" class="btn btn-sm btn-terminal-action" style="background: #1e293b; color: #38bdf8; font-weight: 600;" title="Wysuń boczny panel narzędzi i układów okien (F2)">⚡ Narzędzia (F2) ◀</button>
         <a href="/" class="btn btn-secondary" title="Powrót do głównego pulpitu AgentPulse">⬅️ Dashboard</a>
       </div>
     </div>
   </header>
 
-  <!-- Pasek zakładek agentów (Agent Tabs Bar) -->
+  <!-- Pasek zakładek agentów (Agent Tabs Bar) — bez zduplikowanych przycisków z menu -->
   <div class="terminal-tabs-bar" id="terminal-tabs-bar">
     <div class="agent-tabs-list" id="agent-tabs-list">
-      <button class="agent-tab active" data-agent-id="supervisor" title="Nadzorca (Herder Supervisor TUI)">
+      <button class="agent-tab active" data-agent-id="supervisor" title="Nadzorca (Herder Supervisor)">
         <span class="tab-dot dot-working"></span>
-        <span class="tab-label">👑 Nadzorca</span>
+        <span class="tab-label">👑 supervisor</span>
       </button>
     </div>
-    <button id="btn-add-tab" class="btn-tab-add" title="Otwórz nowy terminal powłoki / workera">+</button>
+    <button id="btn-add-tab" class="btn-tab-add" title="Otwórz nową kartę terminala w Herdr">+</button>
     <div class="tabs-actions">
-      <button id="btn-tab-grid" class="btn-tab-action" title="Auto-Siatka wszystkich agentów (Alt+1)">🪟 Auto-Siatka</button>
-      <button id="btn-tab-master" class="btn-tab-action" title="Master-Detail: Nadzorca lewo, Workerzy prawo (Alt+4)">👑+👷 Master-Detail</button>
+      <button id="btn-tab-rebalance" class="btn-tab-action" title="Podziel ekran proporcjonalnie względem aktualnie otwartych okien">⚖️ Podziel Otwarte</button>
       <button id="btn-tab-zoom" class="btn-tab-action" title="Powiększ/przywróć aktywny kafelek (Alt+Z)">🔍 Zoom</button>
     </div>
   </div>
@@ -578,7 +766,7 @@
     <button class="btn-quick-action" data-cmd="pytest -q" title="Wstrzyknij pytest -q do aktywnego terminala">▶ pytest -q</button>
     <button class="btn-quick-action" data-cmd="git status" title="Wstrzyknij git status do aktywnego terminala">🔍 git status</button>
     <button class="btn-quick-action" data-cmd="git diff" title="Wstrzyknij git diff do aktywnego terminala">📝 git diff</button>
-    <button class="btn-quick-action btn-quick-action-danger" data-cmd="" title="Wstrzyknij Ctrl+C (przerwij polecenie)">🛑 Przerwij (Ctrl+C)</button>
+    <button class="btn-quick-action btn-quick-action-danger" data-cmd=" " title="Wstrzyknij Ctrl+C (przerwij polecenie)">🛑 Przerwij (Ctrl+C)</button>
   </div>
 
   <footer class="terminal-status-bar">
@@ -588,200 +776,284 @@
       <span class="term-geometry" id="status-geometry">—x—</span>
     </div>
     <div class="status-actions">
-      <button id="btn-footer-tools" class="btn btn-sm btn-terminal-action" style="background: #1e293b; color: #38bdf8; font-weight: 600;" title="Wysuń boczny panel narzędzi i kafelków (F2)">⚡ Narzędzia ◀</button>
-      <button id="btn-paste" class="btn btn-sm btn-terminal-action" title="Wklej zawartość schowka (Ctrl+V)">📋 Wklej</button>
-      <button id="btn-restart" class="btn btn-sm btn-terminal-action" title="Zresetuj i uruchom ponownie sesję PTY Zarządcy">🔄 Restart Sesji</button>
-      <button id="btn-clear" class="btn btn-sm btn-terminal-action" title="Wyczyść ekran terminala">🧹 Wyczyść</button>
+      <button id="btn-restart" class="btn btn-sm btn-terminal-action" title="Zresetuj i uruchom ponownie sesję PTY">🔄 Restart Sesji</button>
     </div>
   </footer>
 
   <!-- Boczny uchwyt i wysuwany panel narzędzi Herder Grid -->
-  <button id="drawer-edge-tab" class="drawer-edge-tab" title="Otwórz panel narzędzi i kafelków (F2)">⚡ Narzędzia ◀</button>
+  <button id="drawer-edge-tab" class="drawer-edge-tab" title="Otwórz panel narzędzi i układów okien (F2)">⚡ Narzędzia ◀</button>
   <div id="terminal-drawer-overlay" class="drawer-overlay"></div>
+
   <aside id="terminal-drawer" class="terminal-drawer" aria-label="Panel narzędzi Herder Grid">
     <div class="drawer-header">
       <div class="drawer-title">
         <span class="logo-pulse">⚡</span>
-        <h3>Narzędzia Herder Grid</h3>
+        <h3>Narzędzia Herdr & Układy</h3>
       </div>
       <button id="btn-close-drawer" class="btn-close" title="Zamknij panel (Esc)">✕</button>
     </div>
 
     <div class="drawer-content">
-      <!-- Grupa 0: Aktywni Agenci i Okna (Przełącznik i Zarządzanie) -->
-      <section class="drawer-section" style="border-color: #38bdf866; background: #0c1424;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-          <h4 class="drawer-section-title" style="margin: 0; color: #38bdf8;">👥 Aktywni Agenci & Okna</h4>
-          <span id="drawer-agents-count" class="decision-hub-badge badge-emerald">1 aktywny</span>
+      <!-- Kompresowany widżet Centrum Decyzji (otwierający Popup z czatem Zarządcy i pytaniami) -->
+      <div class="decision-summary-card">
+        <div class="decision-summary-row">
+          <span style="font-weight: 700; color: #38bdf8;">🧠 Centrum Decyzji & Zarządca</span>
+          <span id="badge-human-count" class="decision-hub-badge badge-emerald">0 oczekujących</span>
         </div>
-        <div id="drawer-agents-list" class="drawer-btn-list">
-          <div style="font-size: 11px; color: #94a3b8; font-style: italic;">Ładowanie listy agentów...</div>
+        <div class="decision-summary-row" style="font-size: 10px; color: #94a3b8;">
+          <span>Rozwiązane przez Planistę Second Brain:</span>
+          <span id="badge-planner-count" class="decision-hub-badge badge-emerald">0</span>
         </div>
-      </section>
+        <button id="btn-drawer-open-decision-modal" class="btn-drawer-action btn-drawer-highlight" style="justify-content: center; font-weight: 700; color: #7dd3fc;">
+          <span>💬 Otwórz Czat Zarządcy & Pytania</span>
+          <span class="btn-shortcut">Popup</span>
+        </button>
+      </div>
 
-      <!-- Centrum Decyzji Agentów (Herdr Decision Hub & Question Buffer) -->
-      <section class="drawer-section" style="border-color: #38bdf866; background: #0c1424;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-          <h4 class="drawer-section-title" style="margin: 0; color: #38bdf8;">🧠 Centrum Decyzji (Herdr)</h4>
-          <button id="btn-refresh-questions" class="btn btn-sm btn-terminal-action" style="padding: 2px 6px; font-size: 10px;" title="Odśwież pytania z bufora">🔄 Odśwież</button>
-        </div>
-
-        <!-- Pytania oczekujące na Ciebie (Człowieka) -->
-        <div style="margin-bottom: 12px;">
-          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
-            <span style="font-size: 11px; font-weight: 700; color: #fde68a;">Pytania do Ciebie:</span>
-            <span id="badge-human-count" class="decision-hub-badge badge-amber">0 oczekujących</span>
-          </div>
-          <div id="container-pending-human">
-            <div style="font-size: 11px; color: #94a3b8; font-style: italic; padding: 6px 0;">Brak pytań wymagających interwencji. Wszyscy agenci pracują autonomicznie.</div>
+      <!-- Sekcja 1 (rozwijana): Aktywni Agenci & Otwarte Okna -->
+      <details class="drawer-collapsible" open>
+        <summary>
+          <span>👥 Aktywni Agenci & Okna <span id="drawer-agents-count" class="decision-hub-badge badge-emerald">1</span></span>
+        </summary>
+        <div class="drawer-collapsible-body">
+          <div id="drawer-agents-list" class="drawer-btn-list">
+            <div style="font-size: 11px; color: #94a3b8; font-style: italic;">Ładowanie listy agentów...</div>
           </div>
         </div>
+      </details>
 
-        <!-- Pytania rozwiązane przez Planistę (Second Brain) -->
-        <div>
-          <details style="cursor: pointer;">
+      <!-- Sekcja 2 (rozwijana): Układanie Otwartych Okien (Siatka & Proporcje) -->
+      <details class="drawer-collapsible" open>
+        <summary>
+          <span>📐 Układanie Otwartych Okien</span>
+        </summary>
+        <div class="drawer-collapsible-body">
+          <div class="drawer-btn-grid">
+            <button id="drawer-layout-rebalance" class="btn-drawer-action btn-drawer-highlight btn-drawer-full" data-autoclose="1" title="Podziel ekran proporcjonalnie (1/N) względem wszystkich aktualnie otwartych okien">
+              <span class="btn-icon">⚖️</span>
+              <span class="btn-label">Podziel Względem Otwartych (1/N)</span>
+              <span class="btn-shortcut">Auto</span>
+            </button>
+            <button id="drawer-layout-tiled" class="btn-drawer-action" data-autoclose="1" title="Zbalansowana Auto-Siatka 2D (kolumny x wiersze) wszystkich otwartych okien (Alt+1)">
+              <span class="btn-icon">🪟</span>
+              <span class="btn-label">Auto-Siatka 2D</span>
+              <span class="btn-shortcut">Alt+1</span>
+            </button>
+            <button id="drawer-layout-master" class="btn-drawer-action btn-drawer-highlight" data-autoclose="1" title="Master-Detail: Zarządca po lewej (45%), otwarte okna workerów w kolumnie po prawej (Alt+4)">
+              <span class="btn-icon">👑+👷</span>
+              <span class="btn-label">Master-Detail</span>
+              <span class="btn-shortcut">Alt+4</span>
+            </button>
+            <button id="drawer-layout-horiz" class="btn-drawer-action" data-autoclose="1" title="Ułóż otwarte okna w równych kolumnach obok siebie (Alt+2)">
+              <span class="btn-icon">║</span>
+              <span class="btn-label">Równe Kolumny</span>
+              <span class="btn-shortcut">Alt+2</span>
+            </button>
+            <button id="drawer-layout-vert" class="btn-drawer-action" data-autoclose="1" title="Ułóż otwarte okna w równych pasach poziomych jeden pod drugim (Alt+3)">
+              <span class="btn-icon">═</span>
+              <span class="btn-label">Równe Pasy</span>
+              <span class="btn-shortcut">Alt+3</span>
+            </button>
+            <button id="drawer-layout-gather" class="btn-drawer-action" data-autoclose="1" title="Zbierz wszystkie otwarte karty na jeden wspólny ekran siatki">
+              <span class="btn-icon">📥</span>
+              <span class="btn-label">Karty ➔ Siatka</span>
+            </button>
+            <button id="drawer-layout-disperse" class="btn-drawer-action" data-autoclose="1" title="Rozdziel kafelki z bieżącego ekranu na osobne karty">
+              <span class="btn-icon">📤</span>
+              <span class="btn-label">Siatka ➔ Karty</span>
+            </button>
+            <button id="drawer-layout-zoom" class="btn-drawer-action btn-drawer-full" data-autoclose="1" title="Powiększ aktywny kafelek na pełny ekran lub przywróć siatkę (Alt+Z)">
+              <span class="btn-icon">🔍</span>
+              <span class="btn-label">Zoom Aktywnego Kafelka</span>
+              <span class="btn-shortcut">Alt+Z</span>
+            </button>
+          </div>
+        </div>
+      </details>
+
+      <!-- Sekcja 3 (rozwijana): Zarządzanie Kafelkami (Podział Okien) -->
+      <details class="drawer-collapsible" open>
+        <summary>
+          <span>👷 Zarządzanie Kafelkami</span>
+        </summary>
+        <div class="drawer-collapsible-body">
+          <div class="drawer-btn-grid">
+            <button id="drawer-pane-split-h" class="btn-drawer-action" data-autoclose="1" title="Podziel aktywne okno pionowo — nowy kafelek po prawej">
+              <span class="btn-icon">➕║</span>
+              <span class="btn-label">+ Kafel Obok</span>
+            </button>
+            <button id="drawer-pane-split-v" class="btn-drawer-action" data-autoclose="1" title="Podziel aktywne okno poziomo — nowy kafelek na dole">
+              <span class="btn-icon">➕═</span>
+              <span class="btn-label">+ Kafel Na Dole</span>
+            </button>
+            <button id="drawer-pane-next" class="btn-drawer-action" data-autoclose="1" title="Przełącz fokus na kolejny kafelek">
+              <span class="btn-icon">⇥</span>
+              <span class="btn-label">Następny Kafel</span>
+            </button>
+            <button id="drawer-pane-swap" class="btn-drawer-action" data-autoclose="1" title="Zamień miejscami aktywny kafelek z sąsiednim w Herdr">
+              <span class="btn-icon">⇄</span>
+              <span class="btn-label">Zamień Kafelki</span>
+            </button>
+            <button id="drawer-pane-grow" class="btn-drawer-action" data-autoclose="1" title="Poszerz aktywny kafelek w Herdr">
+              <span class="btn-icon">◀▶</span>
+              <span class="btn-label">Poszerz Kafel</span>
+            </button>
+            <button id="drawer-pane-kill" class="btn-drawer-action btn-drawer-danger" data-autoclose="1" title="Zamknij aktywny kafelek">
+              <span class="btn-icon">✖️</span>
+              <span class="btn-label">Zamknij Kafel</span>
+            </button>
+          </div>
+        </div>
+      </details>
+
+      <!-- Sekcja 4 (rozwijana, domyślnie zwinięta): Specjalne Funkcje Herdr & Agenci AI -->
+      <details class="drawer-collapsible">
+        <summary>
+          <span>⚡ Funkcje Herdr & Agenci AI</span>
+        </summary>
+        <div class="drawer-collapsible-body">
+          <div class="drawer-btn-list">
+            <button id="drawer-start-agy" class="btn-drawer-action btn-drawer-highlight" data-autoclose="1" title="Uruchom czat Antigravity CLI (agy) w aktywnym kafelku">
+              <span class="btn-icon">🚀</span>
+              <span class="btn-label">Uruchom Antigravity (agy)</span>
+              <span class="btn-shortcut">agy</span>
+            </button>
+            <button id="drawer-start-claude" class="btn-drawer-action btn-drawer-highlight" data-autoclose="1" title="Uruchom czat Claude Code (claude) w aktywnym kafelku">
+              <span class="btn-icon">🤖</span>
+              <span class="btn-label">Uruchom Claude Code</span>
+              <span class="btn-shortcut">claude</span>
+            </button>
+            <button id="drawer-sync-worktrees" class="btn-drawer-action" data-autoclose="1" title="Otwórz karty dla wszystkich aktywnych katalogów .worktrees">
+              <span class="btn-icon">📂</span>
+              <span class="btn-label">Synchronizuj Worktrees</span>
+              <span class="btn-shortcut">.worktrees</span>
+            </button>
+            <button id="drawer-herdr-sidebar" class="btn-drawer-action" data-autoclose="1" title="Pokaż lub ukryj lewy pasek boczny Herdr (Spaces & Agents)">
+              <span class="btn-icon">▥</span>
+              <span class="btn-label">Pasek Boczny Herdr</span>
+              <span class="btn-shortcut">Ctrl+B b</span>
+            </button>
+            <button id="drawer-herdr-reload" class="btn-drawer-action" data-autoclose="1" title="Przeładuj config.toml Herdr i zamknij otwarte okna popup">
+              <span class="btn-icon">🔧</span>
+              <span class="btn-label">Przeładuj Config Herdr</span>
+              <span class="btn-shortcut">reload</span>
+            </button>
+            <button id="drawer-daemon-toggle" class="btn-drawer-action" data-autoclose="1" title="Przełącz tryb Demona DAG między Auto a Manual">
+              <span class="btn-icon">⚙️</span>
+              <span class="btn-label">Tryb Demona (Auto/Manual)</span>
+            </button>
+            <button id="drawer-daemon-pause" class="btn-drawer-action" data-autoclose="1" title="Wstrzymaj lub wznów automatyczną dyspozycję zadań">
+              <span class="btn-icon">⏸️</span>
+              <span class="btn-label">Pauza / Wznów Demona</span>
+            </button>
+          </div>
+        </div>
+      </details>
+
+      <!-- Sekcja 5 (rozwijana, domyślnie zwinięta): Schowek, Bufor i Narzędzia -->
+      <details class="drawer-collapsible">
+        <summary>
+          <span>🛠️ Schowek, Bufor i Sesja</span>
+        </summary>
+        <div class="drawer-collapsible-body">
+          <div class="drawer-btn-grid">
+            <button id="drawer-term-paste" class="btn-drawer-action" data-autoclose="1" title="Wklej zawartość schowka do terminala">
+              <span class="btn-icon">📋</span>
+              <span class="btn-label">Wklej</span>
+              <span class="btn-shortcut">Ctrl+V</span>
+            </button>
+            <button id="drawer-tmux-scroll" class="btn-drawer-action" data-autoclose="1" title="Przewiń bufor wyjścia aktywnego kafelka w górę">
+              <span class="btn-icon">📜</span>
+              <span class="btn-label">Przewiń Wyjście</span>
+            </button>
+            <button id="drawer-term-clear" class="btn-drawer-action" data-autoclose="1" title="Wyczyść ekran aktywnego kafelka">
+              <span class="btn-icon">🧹</span>
+              <span class="btn-label">Wyczyść Kafel</span>
+            </button>
+            <button id="drawer-term-save-log" class="btn-drawer-action" data-autoclose="1" title="Pobierz zapis bufora terminala do pliku .log">
+              <span class="btn-icon">💾</span>
+              <span class="btn-label">Pobierz Log</span>
+            </button>
+            <button id="drawer-term-fullscreen" class="btn-drawer-action" data-autoclose="1" title="Przełącz pełny ekran przeglądarki">
+              <span class="btn-icon">⛶</span>
+              <span class="btn-label">Pełny Ekran</span>
+              <span class="btn-shortcut">F11</span>
+            </button>
+            <button id="drawer-term-restart" class="btn-drawer-action" data-autoclose="1" title="Zrestartuj sesję PTY">
+              <span class="btn-icon">🔄</span>
+              <span class="btn-label">Restart PTY</span>
+            </button>
+          </div>
+        </div>
+      </details>
+    </div>
+  </aside>
+
+  <!-- POPUP MODAL: Centrum Decyzji Herdr & Bezpośredni Czat z Agentem Zarządcą -->
+  <div id="decision-hub-modal" class="decision-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="decision-modal-title">
+    <div class="decision-modal-window">
+      <div class="decision-modal-header">
+        <h2 id="decision-modal-title">
+          <span>🧠 Centrum Decyzji Herdr & Konsola Agenta Zarządcy</span>
+        </h2>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <button id="btn-refresh-questions" class="btn btn-sm btn-terminal-action" title="Odśwież podgląd Zarządcy i kolejkę pytań">🔄 Odśwież</button>
+          <button id="btn-close-decision-modal" class="btn btn-sm btn-terminal-action" style="color: #f87171;" title="Zamknij okno (Esc)">✕ Zamknij</button>
+        </div>
+      </div>
+
+      <div class="decision-modal-body">
+        <!-- Lewa kolumna: Bezpośrednia rozmowa z Agentem Zarządcą + Menu Kontekstowe -->
+        <div class="modal-panel">
+          <h3 class="modal-panel-title">
+            <span>👑 Czat z Agentem Zarządcą (Supervisor)</span>
+            <span style="font-size: 10px; color: #94a3b8; font-weight: 500;">Karta: supervisor</span>
+          </h3>
+          <div id="supervisor-live-output" class="supervisor-console-box">Ładowanie podglądu terminala Agenta Zarządcy...</div>
+
+          <div class="supervisor-chat-row">
+            <input type="text" id="supervisor-chat-input" class="input-question-reply" placeholder="Napisz wiadomość lub polecenie do Agenta Zarządcy (Enter wysyła)...">
+            <button id="btn-send-supervisor-chat" class="btn-question-send">Wyślij do Zarządcy ↵</button>
+          </div>
+
+          <div>
+            <div style="font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase; margin-bottom: 6px;">Menu kontekstowe Agenta Zarządcy:</div>
+            <div class="context-menu-pills">
+              <button class="btn-ctx-pill" onclick="window.runSupervisorCtx('start_agy')" title="Uruchom Antigravity CLI (agy) w oknie Zarządcy">🚀 Uruchom agy</button>
+              <button class="btn-ctx-pill" onclick="window.runSupervisorCtx('start_claude')" title="Uruchom Claude Code w oknie Zarządcy">🤖 Uruchom claude</button>
+              <button class="btn-ctx-pill" onclick="window.runSupervisorCtx('start_herder')" title="Uruchom pulpit statusu Herder TUI">📊 Pulpit Herder</button>
+              <button class="btn-ctx-pill" onclick="window.runSupervisorCtx('sync_worktrees')" title="Otwórz karty dla aktywnych zadań w .worktrees">📂 Otwórz Aktywne Worktrees</button>
+              <button class="btn-ctx-pill" onclick="window.runSupervisorCtx('master_detail')" title="Ułóż Zarządcę po lewej i Workerów po prawej">👑+👷 Układ Master-Detail</button>
+              <button class="btn-ctx-pill" onclick="window.runSupervisorCtx('focus_supervisor')" title="Zamknij popup i przejdź do pełnego terminala Zarządcy">🎯 Pełny Ekran Zarządcy</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Prawa kolumna: Oczekujące pytania od Workerów + Menu kontekstowe decyzji -->
+        <div class="modal-panel">
+          <h3 class="modal-panel-title">
+            <span>⚠️ Pytania od Workerów Oczekujące na Decyzję</span>
+            <span id="modal-badge-human-count" class="decision-hub-badge badge-amber">0 oczekujących</span>
+          </h3>
+
+          <div id="container-pending-human" style="flex: 1; overflow-y: auto; max-height: 260px;">
+            <div style="font-size: 12px; color: #94a3b8; font-style: italic; padding: 10px 0;">
+              Brak pytań wymagających interwencji człowieka. Wszyscy agenci pracują autonomicznie.
+            </div>
+          </div>
+
+          <details style="border-top: 1px solid #1e293b; padding-top: 8px; cursor: pointer;">
             <summary style="font-size: 11px; font-weight: 600; color: #a7f3d0; margin-bottom: 6px;">
-              Rozwiązane przez Planistę <span id="badge-planner-count" class="decision-hub-badge badge-emerald">0</span>
+              ✓ Historia odpowiedzi Planisty Second Brain (<span id="modal-badge-planner-count">0</span>)
             </summary>
-            <div id="container-resolved-planner" style="max-height: 200px; overflow-y: auto; padding-top: 4px;">
+            <div id="container-resolved-planner" style="max-height: 150px; overflow-y: auto; padding-top: 4px;">
               <div style="font-size: 11px; color: #64748b; font-style: italic;">Brak zarejestrowanych odpowiedzi w bieżącej sesji.</div>
             </div>
           </details>
         </div>
-      </section>
-
-      <!-- Grupa 1: Układy i Siatka Kafelków -->
-      <section class="drawer-section">
-        <h4 class="drawer-section-title">🪟 Układy Siatki (Tmux Layouts)</h4>
-        <div class="drawer-btn-grid">
-          <button id="drawer-layout-tiled" class="btn-drawer-action" title="Auto-Siatka wszystkich agentów (Alt+1)">
-            <span class="btn-icon">🪟</span>
-            <span class="btn-label">Auto-Siatka</span>
-            <span class="btn-shortcut">Alt+1</span>
-          </button>
-          <button id="drawer-layout-master" class="btn-drawer-action btn-drawer-highlight" title="Master-Detail: Nadzorca lewo, Workerzy prawo (Alt+4)">
-            <span class="btn-icon">👑+👷</span>
-            <span class="btn-label">Master-Detail</span>
-            <span class="btn-shortcut">Alt+4</span>
-          </button>
-          <button id="drawer-layout-horiz" class="btn-drawer-action" title="Układ poziomy pasów (Alt+2)">
-            <span class="btn-icon">═</span>
-            <span class="btn-label">Poziomy</span>
-            <span class="btn-shortcut">Alt+2</span>
-          </button>
-          <button id="drawer-layout-vert" class="btn-drawer-action" title="Układ pionowy kolumn (Alt+3)">
-            <span class="btn-icon">║</span>
-            <span class="btn-label">Pionowy</span>
-            <span class="btn-shortcut">Alt+3</span>
-          </button>
-          <button id="drawer-layout-zoom" class="btn-drawer-action" title="Powiększ/przywróć kafelek (Alt+Z)">
-            <span class="btn-icon">🔍</span>
-            <span class="btn-label">Zoom</span>
-            <span class="btn-shortcut">Alt+Z</span>
-          </button>
-        </div>
-      </section>
-
-      <!-- Grupa 2: Zarządzanie Kafelkami -->
-      <section class="drawer-section">
-        <h4 class="drawer-section-title">👷 Zarządzanie Kafelkami</h4>
-        <div class="drawer-btn-grid">
-          <button id="drawer-pane-split-h" class="btn-drawer-action" title="Otwórz nowy kafelek obok (podział pionowy)">
-            <span class="btn-icon">➕║</span>
-            <span class="btn-label">+ Kafel Obok</span>
-          </button>
-          <button id="drawer-pane-split-v" class="btn-drawer-action" title="Otwórz nowy kafelek poniżej (podział poziomy)">
-            <span class="btn-icon">➕═</span>
-            <span class="btn-label">+ Kafel Na Dole</span>
-          </button>
-          <button id="drawer-pane-next" class="btn-drawer-action" title="Przełącz fokus na kolejny kafelek (Alt+Strzałka)">
-            <span class="btn-icon">⇥</span>
-            <span class="btn-label">Następny Kafel</span>
-            <span class="btn-shortcut">Alt+→</span>
-          </button>
-          <button id="drawer-pane-kill" class="btn-drawer-action btn-drawer-danger" title="Zamknij aktywny kafelek">
-            <span class="btn-icon">✖️</span>
-            <span class="btn-label">Zamknij Kafel</span>
-          </button>
-        </div>
-      </section>
-
-      <!-- Grupa 3: Akcje Agenta Zarządcy -->
-      <section class="drawer-section">
-        <h4 class="drawer-section-title">⚡ Akcje Agenta Zarządcy (Herder)</h4>
-        <div class="drawer-btn-list">
-          <button id="drawer-herder-attach" class="btn-drawer-action btn-drawer-highlight" title="Dołącz bezpośrednio do sesji Agenta Zarządcy w Herdr (hc attach supervisor)">
-            <span class="btn-icon">🎯</span>
-            <span class="btn-label">Dołącz do Zarządcy</span>
-            <span class="btn-shortcut">hc attach</span>
-          </button>
-          <button id="drawer-herder-ls" class="btn-drawer-action" title="Wyświetl listę wszystkich aktywnych sesji i agentów (hc ls)">
-            <span class="btn-icon">📋</span>
-            <span class="btn-label">Lista Sesji Herdr</span>
-            <span class="btn-shortcut">hc ls</span>
-          </button>
-          <button id="drawer-herder-detach" class="btn-drawer-action" title="Odłącz od bieżącej sesji terminala (pozostawiając agenta w tle)">
-            <span class="btn-icon">🔌</span>
-            <span class="btn-label">Odłącz (Detach)</span>
-            <span class="btn-shortcut">Ctrl+\</span>
-          </button>
-          <button id="drawer-herder-refresh" class="btn-drawer-action" title="Odśwież stan demona, workerów i zadań">
-            <span class="btn-icon">🔄</span>
-            <span class="btn-label">Odśwież Herdera</span>
-            <span class="btn-shortcut">1 / Enter</span>
-          </button>
-          <button id="drawer-daemon-toggle" class="btn-drawer-action" title="Przełącz tryb Demona DAG między Auto a Manual">
-            <span class="btn-icon">⚙️</span>
-            <span class="btn-label">Tryb Demona (Auto/Manual)</span>
-            <span class="btn-shortcut">2</span>
-          </button>
-          <button id="drawer-daemon-pause" class="btn-drawer-action" title="Wstrzymaj lub wznów automatyczną dyspozycję zadań">
-            <span class="btn-icon">⏸️</span>
-            <span class="btn-label">Pauza / Wznów Demona</span>
-            <span class="btn-shortcut">3</span>
-          </button>
-          <button id="drawer-herder-bash" class="btn-drawer-action" title="Uruchom pełną powłokę Bash w /workspace">
-            <span class="btn-icon">🐚</span>
-            <span class="btn-label">Powłoka Bash (/workspace)</span>
-            <span class="btn-shortcut">4</span>
-          </button>
-        </div>
-      </section>
-
-      <!-- Grupa 4: Bufor i Narzędzia -->
-      <section class="drawer-section">
-        <h4 class="drawer-section-title">🛠️ Narzędzia i Bufor</h4>
-        <div class="drawer-btn-grid">
-          <button id="drawer-tmux-scroll" class="btn-drawer-action" title="Włącz tryb przewijania historii logów kółkiem myszy">
-            <span class="btn-icon">📜</span>
-            <span class="btn-label">Przewijanie</span>
-          </button>
-          <button id="drawer-term-paste" class="btn-drawer-action" title="Wklej zawartość schowka">
-            <span class="btn-icon">📋</span>
-            <span class="btn-label">Wklej</span>
-            <span class="btn-shortcut">Ctrl+V</span>
-          </button>
-          <button id="drawer-term-save-log" class="btn-drawer-action" title="Zapisz zawartość bufora do pliku logu">
-            <span class="btn-icon">💾</span>
-            <span class="btn-label">Pobierz Log</span>
-          </button>
-          <button id="drawer-term-fullscreen" class="btn-drawer-action" title="Włącz tryb pełnoekranowy przeglądarki">
-            <span class="btn-icon">⛶</span>
-            <span class="btn-label">Pełny Ekran</span>
-            <span class="btn-shortcut">F11</span>
-          </button>
-          <button id="drawer-term-clear" class="btn-drawer-action" title="Wyczyść bieżący ekran">
-            <span class="btn-icon">🧹</span>
-            <span class="btn-label">Wyczyść</span>
-          </button>
-          <button id="drawer-term-restart" class="btn-drawer-action" title="Restart sesji PTY i ponowne połączenie">
-            <span class="btn-icon">🔄</span>
-            <span class="btn-label">Restart PTY</span>
-          </button>
-        </div>
-      </section>
+      </div>
     </div>
-  </aside>
+  </div>
 
   <script src="vendor/xterm/xterm.js"></script>
   <script src="vendor/xterm/xterm-addon-fit.js"></script>
@@ -793,8 +1065,6 @@
       const ptyBadge = document.getElementById('terminal-pty-badge');
       const geometryLabel = document.getElementById('status-geometry');
       const btnRestart = document.getElementById('btn-restart');
-      const btnPaste = document.getElementById('btn-paste');
-      const btnClear = document.getElementById('btn-clear');
       const terminalContainer = document.getElementById('terminal-container');
 
       // 1. Sprawdzenie statusu PTY przez REST API /api/terminal/status
@@ -814,9 +1084,10 @@
           ptyBadge.className = 'badge badge-warning';
         });
 
-      // 2. Natywna sesja xterm.js połączona z Herdr TUI & Herdr Socket API
+      // 2. Natywna sesja xterm.js połączona z Herdr TUI & Herdr Socket API v22
       let currentActiveAgentId = 'supervisor';
       let ws = null;
+      let reconnectTimer = null;
 
       const term = new Terminal({
         cursorBlink: true,
@@ -861,8 +1132,6 @@
         fitAddon.fit();
         updateGeometry();
       } catch (e) {}
-
-      let reconnectTimer = null;
 
       function connectWebSocket() {
         if (reconnectTimer) {
@@ -952,66 +1221,34 @@
         } catch (e) {}
       });
 
-      // Przycisk Restart Sesji
-      btnRestart.addEventListener('click', function () {
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'restart' }));
-        } else {
-          connectWebSocket();
-        }
-        term.focus();
-      });
+      if (btnRestart) {
+        btnRestart.addEventListener('click', function () {
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'restart' }));
+          } else {
+            connectWebSocket();
+          }
+          term.focus();
+        });
+      }
 
-      // Przycisk Wklej
-      btnPaste.addEventListener('click', function () {
-        if (navigator.clipboard && navigator.clipboard.readText) {
-          navigator.clipboard.readText().then(text => {
-            if (text && ws && ws.readyState === WebSocket.OPEN) {
-              ws.send(text);
-            }
-            term.focus();
-          }).catch(err => {
-            console.warn('Błąd odczytu schowka:', err);
-          });
-        }
-      });
-
-      // Przycisk Wyczyść
-      btnClear.addEventListener('click', function () {
-        term.clear();
-        term.focus();
-      });
-
-      // Kontrola siatki kafelków Herdr / tmux (Herder Multi-Agent Grid AGP-029)
+      // Kontrola siatki i układania otwartych okien w Herdr (AGP-029)
       function sendLayout(layout) {
         try { fitAddon.fit(); updateGeometry(); } catch (e) {}
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
-          ws.send(JSON.stringify({ type: 'layout', layout: layout }));
-        }
         fetch('/api/terminal/layout', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ layout: layout, cols: term.cols, rows: term.rows })
-        }).catch(() => {});
+        })
+          .then(() => setTimeout(loadActiveAgents, 200))
+          .catch(() => {});
         term.focus();
       }
 
-      const btnTiled = document.getElementById('btn-layout-tiled');
-      const btnHoriz = document.getElementById('btn-layout-horizontal');
-      const btnVert = document.getElementById('btn-layout-vertical');
-      const btnZoom = document.getElementById('btn-layout-zoom');
-
-      if (btnTiled) btnTiled.addEventListener('click', () => sendLayout('tiled'));
-      if (btnHoriz) btnHoriz.addEventListener('click', () => sendLayout('even-horizontal'));
-      if (btnVert) btnVert.addEventListener('click', () => sendLayout('even-vertical'));
-      if (btnZoom) btnZoom.addEventListener('click', () => sendLayout('zoom'));
-
-      // Logika wysuwanego bocznego panelu narzędzi (Right Drawer)
+      // Logika wysuwanego bocznego panelu narzędzi (Right Drawer) — automatyczne chowanie po kliknięciu akcji
       const drawer = document.getElementById('terminal-drawer');
       const drawerOverlay = document.getElementById('terminal-drawer-overlay');
       const btnToggleDrawer = document.getElementById('btn-toggle-drawer');
-      const btnFooterTools = document.getElementById('btn-footer-tools');
       const drawerEdgeTab = document.getElementById('drawer-edge-tab');
       const btnCloseDrawer = document.getElementById('btn-close-drawer');
 
@@ -1035,23 +1272,23 @@
       }
 
       if (btnToggleDrawer) btnToggleDrawer.addEventListener('click', toggleDrawer);
-      if (btnFooterTools) btnFooterTools.addEventListener('click', toggleDrawer);
       if (drawerEdgeTab) drawerEdgeTab.addEventListener('click', toggleDrawer);
       if (btnCloseDrawer) btnCloseDrawer.addEventListener('click', closeDrawer);
       if (drawerOverlay) drawerOverlay.addEventListener('click', closeDrawer);
 
-      const btnLayoutMaster = document.getElementById('btn-layout-master');
-      const btnTabGrid = document.getElementById('btn-tab-grid');
-      const btnTabMaster = document.getElementById('btn-tab-master');
+      // Automatyczne chowanie panelu po kliknięciu dowolnego przycisku funkcyjnego z data-autoclose="1"
+      document.querySelectorAll('[data-autoclose="1"]').forEach(btn => {
+        btn.addEventListener('click', function () {
+          setTimeout(closeDrawer, 80);
+        });
+      });
+
+      const btnTabRebalance = document.getElementById('btn-tab-rebalance');
       const btnTabZoom = document.getElementById('btn-tab-zoom');
-      const dLayoutMaster = document.getElementById('drawer-layout-master');
       const btnAddTab = document.getElementById('btn-add-tab');
 
-      if (btnLayoutMaster) btnLayoutMaster.addEventListener('click', () => sendLayout('main-vertical'));
-      if (btnTabGrid) btnTabGrid.addEventListener('click', () => sendLayout('tiled'));
-      if (btnTabMaster) btnTabMaster.addEventListener('click', () => sendLayout('main-vertical'));
+      if (btnTabRebalance) btnTabRebalance.addEventListener('click', () => sendLayout('rebalance'));
       if (btnTabZoom) btnTabZoom.addEventListener('click', () => sendLayout('zoom'));
-      if (dLayoutMaster) dLayoutMaster.addEventListener('click', () => sendLayout('main-vertical'));
       if (btnAddTab) btnAddTab.addEventListener('click', () => window.createNewTab());
 
       // Obsługa przycisków szybkich poleceń (Quick Action Pills)
@@ -1059,19 +1296,12 @@
         btn.addEventListener('click', function () {
           const cmd = this.getAttribute('data-cmd');
           if (!cmd) return;
-          if (cmd === ' ') {
-            fetch('/api/terminal/pane/action', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ action: 'send_keys', keys: 'C-c', target: currentActiveAgentId })
-            }).catch(() => {});
-          } else {
-            fetch('/api/terminal/pane/action', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ action: 'send_keys', keys: cmd, target: currentActiveAgentId })
-            }).catch(() => {});
-          }
+          const keysToSend = cmd === ' ' ? 'C-c' : cmd;
+          fetch('/api/terminal/pane/action', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'send_keys', keys: keysToSend, target: currentActiveAgentId })
+          }).catch(() => {});
           term.focus();
         });
       });
@@ -1081,7 +1311,7 @@
       const drawerAgentsList = document.getElementById('drawer-agents-list');
       const drawerAgentsCount = document.getElementById('drawer-agents-count');
 
-      window.focusAgent = function (agentId) {
+      window.focusAgent = function (agentId, closeDrawerAfter) {
         if (!agentId) return;
         currentActiveAgentId = agentId;
 
@@ -1098,11 +1328,10 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'focus', target: agentId })
         })
-          .then(() => {
-            setTimeout(loadActiveAgents, 150);
-          })
+          .then(() => setTimeout(loadActiveAgents, 150))
           .catch(() => {});
 
+        if (closeDrawerAfter) closeDrawer();
         term.focus();
       };
 
@@ -1164,10 +1393,9 @@
             }
 
             if (drawerAgentsCount) {
-              drawerAgentsCount.textContent = `${agents.length} aktywny${agents.length > 1 ? 'ch' : ''}`;
+              drawerAgentsCount.textContent = `${agents.length}`;
             }
 
-            // 1. Renderowanie paska zakładek zsynchronizowanego z Herdr Socket API
             if (agentTabsList) {
               let tabsHtml = '';
               agents.forEach(ag => {
@@ -1180,7 +1408,7 @@
                   : '';
 
                 tabsHtml += `
-                  <button class="agent-tab ${isSelected ? 'active' : ''} ${ag.status === 'blocked' ? 'has-pending' : ''}" data-agent-id="${escapeHtml(ag.id)}" onclick="window.focusAgent('${escapeHtml(ag.id)}')">
+                  <button class="agent-tab ${isSelected ? 'active' : ''} ${ag.status === 'blocked' ? 'has-pending' : ''}" data-agent-id="${escapeHtml(ag.id)}" onclick="window.focusAgent('${escapeHtml(ag.id)}', false)">
                     <span class="tab-dot ${dotClass}"></span>
                     <span class="tab-label">${roleIcon} ${escapeHtml(ag.name || ag.id)}</span>
                     ${pendingBadge}
@@ -1191,27 +1419,26 @@
               agentTabsList.innerHTML = tabsHtml;
             }
 
-            // 2. Renderowanie listy w drawerze
             if (drawerAgentsList) {
               let drawerHtml = '';
               agents.forEach(ag => {
                 const dotClass = ag.status === 'blocked' ? 'dot-blocked' : (ag.status === 'working' ? 'dot-working' : 'dot-idle');
                 const roleIcon = ag.role === 'supervisor' ? '👑' : '🤖';
-                const statusLabel = ag.status === 'blocked' ? 'Oczekuje na odpowiedź' : (ag.status === 'working' ? 'Pracuje' : 'Czeka');
+                const statusLabel = ag.status === 'blocked' ? 'Oczekuje na decyzję' : (ag.status === 'working' ? 'Aktywny' : 'Czeka');
 
                 drawerHtml += `
                   <div class="agent-card-item">
-                    <div class="agent-card-info" style="cursor: pointer;" onclick="window.focusAgent('${escapeHtml(ag.id)}')">
+                    <div class="agent-card-info" style="cursor: pointer;" onclick="window.focusAgent('${escapeHtml(ag.id)}', true)">
                       <span class="tab-dot ${dotClass}"></span>
-                      <div>
+                      <div style="min-width: 0;">
                         <div class="agent-card-title">${roleIcon} ${escapeHtml(ag.title || ag.name || ag.id)}</div>
                         <div style="font-size: 10px; color: ${ag.status === 'blocked' ? '#fde68a' : '#94a3b8'};">${statusLabel} (${escapeHtml(ag.id)})</div>
                       </div>
                     </div>
                     <div class="agent-card-btns">
-                      <button class="btn-agent-mini" title="Przełącz fokus na tę kartę w Herdr" onclick="window.focusAgent('${escapeHtml(ag.id)}')">🎯 Fokus</button>
-                      <button class="btn-agent-mini" title="Powiększ na cały ekran (Zoom)" onclick="window.focusAgent('${escapeHtml(ag.id)}'); sendLayout('zoom');">🔍 Zoom</button>
-                      ${ag.role !== 'supervisor' ? `<button class="btn-agent-mini btn-agent-mini-danger" title="Zamknij tę kartę" onclick="window.closeTab('${escapeHtml(ag.id)}', event)">✕ Zamknij</button>` : ''}
+                      <button class="btn-agent-mini" title="Przełącz fokus na tę kartę i schowaj panel" onclick="window.focusAgent('${escapeHtml(ag.id)}', true)">🎯</button>
+                      <button class="btn-agent-mini" title="Powiększ na cały ekran (Zoom)" onclick="window.focusAgent('${escapeHtml(ag.id)}', true); sendLayout('zoom');">🔍</button>
+                      ${ag.role !== 'supervisor' ? `<button class="btn-agent-mini btn-agent-mini-danger" title="Zamknij tę kartę" onclick="window.closeTab('${escapeHtml(ag.id)}', event)">✕</button>` : ''}
                     </div>
                   </div>
                 `;
@@ -1222,23 +1449,13 @@
           .catch(() => {});
       }
 
-      // Klawisz F2 lub Alt+M do otwierania/zamykania panelu, Escape do zamykania
-      window.addEventListener('keydown', function (e) {
-        if (e.key === 'F2' || (e.altKey && (e.key === 'm' || e.key === 'M'))) {
-          e.preventDefault();
-          toggleDrawer();
-        } else if (e.key === 'Escape' && drawer && drawer.classList.contains('open')) {
-          e.preventDefault();
-          closeDrawer();
-        }
-      });
-
-      // Funkcja wysyłania akcji kafelków (split_h, split_v, kill, next, copy_mode)
-      function sendPaneAction(action) {
+      // Funkcja wysyłania akcji kafelków i Herdr
+      function sendPaneAction(action, extra) {
+        const payload = Object.assign({ action: action, target: currentActiveAgentId }, extra || {});
         fetch('/api/terminal/pane/action', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: action, target: currentActiveAgentId })
+          body: JSON.stringify(payload)
         })
           .then(() => setTimeout(loadActiveAgents, 150))
           .catch(() => {});
@@ -1252,39 +1469,55 @@
         term.focus();
       }
 
-      // Podpięcie przycisków wewnątrz panelu
+      // Podpięcie przycisków układania otwartych okien w drawerze
+      const dLayoutRebalance = document.getElementById('drawer-layout-rebalance');
       const dLayoutTiled = document.getElementById('drawer-layout-tiled');
+      const dLayoutMaster = document.getElementById('drawer-layout-master');
       const dLayoutHoriz = document.getElementById('drawer-layout-horiz');
       const dLayoutVert = document.getElementById('drawer-layout-vert');
+      const dLayoutGather = document.getElementById('drawer-layout-gather');
+      const dLayoutDisperse = document.getElementById('drawer-layout-disperse');
       const dLayoutZoom = document.getElementById('drawer-layout-zoom');
 
+      if (dLayoutRebalance) dLayoutRebalance.addEventListener('click', () => sendLayout('rebalance'));
       if (dLayoutTiled) dLayoutTiled.addEventListener('click', () => sendLayout('tiled'));
+      if (dLayoutMaster) dLayoutMaster.addEventListener('click', () => sendLayout('main-vertical'));
       if (dLayoutHoriz) dLayoutHoriz.addEventListener('click', () => sendLayout('even-horizontal'));
       if (dLayoutVert) dLayoutVert.addEventListener('click', () => sendLayout('even-vertical'));
+      if (dLayoutGather) dLayoutGather.addEventListener('click', () => sendLayout('gather-all'));
+      if (dLayoutDisperse) dLayoutDisperse.addEventListener('click', () => sendLayout('disperse-tabs'));
       if (dLayoutZoom) dLayoutZoom.addEventListener('click', () => sendLayout('zoom'));
 
+      // Podpięcie przycisków zarządzania kafelkami
       const dPaneSplitH = document.getElementById('drawer-pane-split-h');
       const dPaneSplitV = document.getElementById('drawer-pane-split-v');
       const dPaneNext = document.getElementById('drawer-pane-next');
+      const dPaneSwap = document.getElementById('drawer-pane-swap');
+      const dPaneGrow = document.getElementById('drawer-pane-grow');
       const dPaneKill = document.getElementById('drawer-pane-kill');
 
       if (dPaneSplitH) dPaneSplitH.addEventListener('click', () => sendPaneAction('split_h'));
       if (dPaneSplitV) dPaneSplitV.addEventListener('click', () => sendPaneAction('split_v'));
       if (dPaneNext) dPaneNext.addEventListener('click', () => sendPaneAction('next'));
+      if (dPaneSwap) dPaneSwap.addEventListener('click', () => sendPaneAction('swap_panes'));
+      if (dPaneGrow) dPaneGrow.addEventListener('click', () => sendPaneAction('resize_pane', { direction: 'right' }));
       if (dPaneKill) dPaneKill.addEventListener('click', () => sendPaneAction('kill'));
 
-      const dHerderAttach = document.getElementById('drawer-herder-attach');
-      const dHerderLs = document.getElementById('drawer-herder-ls');
-      const dHerderDetach = document.getElementById('drawer-herder-detach');
-      const dHerderRefresh = document.getElementById('drawer-herder-refresh');
+      // Podpięcie specjalnych funkcji Herdr & Agentów AI
+      const dStartAgy = document.getElementById('drawer-start-agy');
+      const dStartClaude = document.getElementById('drawer-start-claude');
+      const dSyncWorktrees = document.getElementById('drawer-sync-worktrees');
+      const dHerdrSidebar = document.getElementById('drawer-herdr-sidebar');
+      const dHerdrReload = document.getElementById('drawer-herdr-reload');
       const dDaemonToggle = document.getElementById('drawer-daemon-toggle');
       const dDaemonPause = document.getElementById('drawer-daemon-pause');
-      const dHerderBash = document.getElementById('drawer-herder-bash');
 
-      if (dHerderAttach) dHerderAttach.addEventListener('click', () => window.focusAgent('supervisor'));
-      if (dHerderLs) dHerderLs.addEventListener('click', () => sendInputToTerminal('herdr tab list\r'));
-      if (dHerderDetach) dHerderDetach.addEventListener('click', () => sendInputToTerminal('\x02q'));
-      if (dHerderRefresh) dHerderRefresh.addEventListener('click', () => { loadActiveAgents(); loadHerdrQuestions(); });
+      if (dStartAgy) dStartAgy.addEventListener('click', () => sendPaneAction('start_agent', { agent: 'agy' }));
+      if (dStartClaude) dStartClaude.addEventListener('click', () => sendPaneAction('start_agent', { agent: 'claude' }));
+      if (dSyncWorktrees) dSyncWorktrees.addEventListener('click', () => sendPaneAction('sync_worktrees'));
+      if (dHerdrSidebar) dHerdrSidebar.addEventListener('click', () => sendInputToTerminal('\x02b'));
+      if (dHerdrReload) dHerdrReload.addEventListener('click', () => sendPaneAction('reload_config'));
+
       if (dDaemonToggle) {
         dDaemonToggle.addEventListener('click', () => {
           fetch('/api/daemon/status').then(r => r.json()).then(st => {
@@ -1308,16 +1541,8 @@
           }).catch(() => {});
         });
       }
-      if (dHerderBash) {
-        dHerderBash.addEventListener('click', () => {
-          fetch('/api/terminal/pane/action', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'new_tab', name: 'bash' })
-          }).then(() => setTimeout(loadActiveAgents, 150)).catch(() => {});
-        });
-      }
 
+      // Narzędzia bufora i sesji
       const dTmuxScroll = document.getElementById('drawer-tmux-scroll');
       const dTermPaste = document.getElementById('drawer-term-paste');
       const dTermSaveLog = document.getElementById('drawer-term-save-log');
@@ -1326,10 +1551,27 @@
       const dTermRestart = document.getElementById('drawer-term-restart');
 
       if (dTmuxScroll) dTmuxScroll.addEventListener('click', () => sendPaneAction('copy_mode'));
-      if (dTermPaste) dTermPaste.addEventListener('click', () => btnPaste.click());
-      if (dTermClear) dTermClear.addEventListener('click', () => btnClear.click());
-      if (dTermRestart) dTermRestart.addEventListener('click', () => btnRestart.click());
-
+      if (dTermPaste) {
+        dTermPaste.addEventListener('click', () => {
+          if (navigator.clipboard && navigator.clipboard.readText) {
+            navigator.clipboard.readText().then(text => {
+              if (text && ws && ws.readyState === WebSocket.OPEN) ws.send(text);
+              term.focus();
+            }).catch(() => {});
+          }
+        });
+      }
+      if (dTermClear) {
+        dTermClear.addEventListener('click', () => {
+          sendPaneAction('clear_pane');
+          term.clear();
+        });
+      }
+      if (dTermRestart) {
+        dTermRestart.addEventListener('click', () => {
+          if (btnRestart) btnRestart.click();
+        });
+      }
       if (dTermFullscreen) {
         dTermFullscreen.addEventListener('click', () => {
           if (!document.fullscreenElement) {
@@ -1339,7 +1581,6 @@
           }
         });
       }
-
       if (dTermSaveLog) {
         dTermSaveLog.addEventListener('click', () => {
           let logText = '';
@@ -1356,22 +1597,10 @@
         });
       }
 
-      // Obsługa nawigacji Alt+Strzałki oraz Alt+Z dla siatki tmux w xterm
+      // Obsługa skrótów klawiszowych Alt+1..4 oraz Alt+Z
       terminalContainer.addEventListener('keydown', function (e) {
         if (e.altKey) {
-          if (e.key === 'ArrowLeft') {
-            e.preventDefault();
-            if (ws && ws.readyState === WebSocket.OPEN) ws.send('\x1b[1;3D');
-          } else if (e.key === 'ArrowRight') {
-            e.preventDefault();
-            if (ws && ws.readyState === WebSocket.OPEN) ws.send('\x1b[1;3C');
-          } else if (e.key === 'ArrowUp') {
-            e.preventDefault();
-            if (ws && ws.readyState === WebSocket.OPEN) ws.send('\x1b[1;3A');
-          } else if (e.key === 'ArrowDown') {
-            e.preventDefault();
-            if (ws && ws.readyState === WebSocket.OPEN) ws.send('\x1b[1;3B');
-          } else if (e.key === 'z' || e.key === 'Z') {
+          if (e.key === 'z' || e.key === 'Z') {
             e.preventDefault();
             sendLayout('zoom');
           } else if (e.key === '1') {
@@ -1390,12 +1619,123 @@
         }
       });
 
-      // Logika Centrum Decyzji Herdr (Herdr Decision Hub & Question Buffer)
+      // --- POPUP MODAL: Centrum Decyzji Herdr & Konsola Agenta Zarządcy ---
+      const decisionModal = document.getElementById('decision-hub-modal');
+      const btnOpenDecisionModal = document.getElementById('btn-open-decision-modal');
+      const btnDrawerOpenDecisionModal = document.getElementById('btn-drawer-open-decision-modal');
+      const btnCloseDecisionModal = document.getElementById('btn-close-decision-modal');
+      const supervisorLiveOutput = document.getElementById('supervisor-live-output');
+      const supervisorChatInput = document.getElementById('supervisor-chat-input');
+      const btnSendSupervisorChat = document.getElementById('btn-send-supervisor-chat');
+
       const containerPendingHuman = document.getElementById('container-pending-human');
       const containerResolvedPlanner = document.getElementById('container-resolved-planner');
       const badgeHumanCount = document.getElementById('badge-human-count');
       const badgePlannerCount = document.getElementById('badge-planner-count');
+      const headerHumanBadge = document.getElementById('header-human-badge');
+      const modalBadgeHumanCount = document.getElementById('modal-badge-human-count');
+      const modalBadgePlannerCount = document.getElementById('modal-badge-planner-count');
       const btnRefreshQuestions = document.getElementById('btn-refresh-questions');
+
+      function refreshSupervisorPreview() {
+        if (!decisionModal || !decisionModal.classList.contains('open')) return;
+        fetch('/api/terminal/pane/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'supervisor_output', target: 'supervisor' })
+        })
+          .then(res => res.json())
+          .then(data => {
+            if (supervisorLiveOutput && typeof data.output === 'string') {
+              supervisorLiveOutput.textContent = data.output.trim() || '(Terminal Zarządcy jest gotowy. Wyślij wiadomość lub uruchom agy / claude z menu poniżej.)';
+              supervisorLiveOutput.scrollTop = supervisorLiveOutput.scrollHeight;
+            }
+          })
+          .catch(() => {});
+      }
+
+      function openDecisionModal() {
+        closeDrawer();
+        if (decisionModal) decisionModal.classList.add('open');
+        loadHerdrQuestions();
+        refreshSupervisorPreview();
+        if (supervisorChatInput) setTimeout(() => supervisorChatInput.focus(), 80);
+      }
+
+      function closeDecisionModal() {
+        if (decisionModal) decisionModal.classList.remove('open');
+        term.focus();
+      }
+
+      if (btnOpenDecisionModal) btnOpenDecisionModal.addEventListener('click', openDecisionModal);
+      if (btnDrawerOpenDecisionModal) btnDrawerOpenDecisionModal.addEventListener('click', openDecisionModal);
+      if (btnCloseDecisionModal) btnCloseDecisionModal.addEventListener('click', closeDecisionModal);
+      if (decisionModal) {
+        decisionModal.addEventListener('click', function (e) {
+          if (e.target === decisionModal) closeDecisionModal();
+        });
+      }
+
+      function sendChatToSupervisor() {
+        if (!supervisorChatInput) return;
+        const msg = supervisorChatInput.value.trim();
+        if (!msg) return;
+        supervisorChatInput.value = '';
+        fetch('/api/terminal/pane/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'send_keys', keys: msg, target: 'supervisor' })
+        })
+          .then(() => setTimeout(refreshSupervisorPreview, 350))
+          .catch(() => {});
+      }
+
+      if (btnSendSupervisorChat) btnSendSupervisorChat.addEventListener('click', sendChatToSupervisor);
+      if (supervisorChatInput) {
+        supervisorChatInput.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            sendChatToSupervisor();
+          }
+        });
+      }
+
+      window.runSupervisorCtx = function (cmdType) {
+        if (cmdType === 'start_agy') {
+          sendPaneAction('start_agent', { target: 'supervisor', agent: 'agy' });
+          setTimeout(refreshSupervisorPreview, 400);
+        } else if (cmdType === 'start_claude') {
+          sendPaneAction('start_agent', { target: 'supervisor', agent: 'claude' });
+          setTimeout(refreshSupervisorPreview, 400);
+        } else if (cmdType === 'start_herder') {
+          sendPaneAction('start_agent', { target: 'supervisor', agent: 'herder' });
+          setTimeout(refreshSupervisorPreview, 400);
+        } else if (cmdType === 'sync_worktrees') {
+          sendPaneAction('sync_worktrees');
+          setTimeout(loadActiveAgents, 300);
+        } else if (cmdType === 'master_detail') {
+          closeDecisionModal();
+          sendLayout('main-vertical');
+        } else if (cmdType === 'focus_supervisor') {
+          closeDecisionModal();
+          window.focusAgent('supervisor', false);
+        }
+      };
+
+      window.addEventListener('keydown', function (e) {
+        if (e.key === 'F2' || (e.altKey && (e.key === 'm' || e.key === 'M'))) {
+          e.preventDefault();
+          toggleDrawer();
+        } else if (e.key === 'Escape') {
+          if (decisionModal && decisionModal.classList.contains('open')) {
+            e.preventDefault();
+            closeDecisionModal();
+          } else if (drawer && drawer.classList.contains('open')) {
+            e.preventDefault();
+            closeDrawer();
+          }
+        }
+      });
 
       function escapeHtml(text) {
         const div = document.createElement('div');
@@ -1424,14 +1764,21 @@
               badgeHumanCount.textContent = `${totalHuman} oczekujących`;
               badgeHumanCount.className = `decision-hub-badge ${totalHuman > 0 ? 'badge-amber' : 'badge-emerald'}`;
             }
-            if (badgePlannerCount) {
-              badgePlannerCount.textContent = `${totalPlanner}`;
+            if (headerHumanBadge) {
+              headerHumanBadge.textContent = `${totalHuman}`;
+              headerHumanBadge.className = `decision-hub-badge ${totalHuman > 0 ? 'badge-amber' : 'badge-emerald'}`;
             }
+            if (modalBadgeHumanCount) {
+              modalBadgeHumanCount.textContent = `${totalHuman} oczekujących`;
+              modalBadgeHumanCount.className = `decision-hub-badge ${totalHuman > 0 ? 'badge-amber' : 'badge-emerald'}`;
+            }
+            if (badgePlannerCount) badgePlannerCount.textContent = `${totalPlanner}`;
+            if (modalBadgePlannerCount) modalBadgePlannerCount.textContent = `${totalPlanner}`;
 
             if (containerPendingHuman) {
               const tickets = Object.keys(pending);
               if (tickets.length === 0) {
-                containerPendingHuman.innerHTML = '<div style="font-size: 11px; color: #94a3b8; font-style: italic; padding: 6px 0;">Brak pytań wymagających interwencji. Wszyscy agenci pracują autonomicznie.</div>';
+                containerPendingHuman.innerHTML = '<div style="font-size: 12px; color: #94a3b8; font-style: italic; padding: 10px 0;">Brak pytań wymagających interwencji. Wszyscy agenci pracują autonomicznie.</div>';
               } else {
                 let html = '';
                 tickets.forEach(ticket => {
@@ -1446,6 +1793,12 @@
                         <div class="question-reply-row">
                           <input type="text" class="input-question-reply" placeholder="Twoja odpowiedź lub decyzja..." id="reply-input-${escapeHtml(q.id)}" onkeydown="if(event.key==='Enter') window.sendQuestionReply('${escapeHtml(ticket)}', '${escapeHtml(q.id)}')">
                           <button class="btn-question-send" onclick="window.sendQuestionReply('${escapeHtml(ticket)}', '${escapeHtml(q.id)}')">Wyślij ↵</button>
+                        </div>
+                        <div class="question-ctx-actions">
+                          <button class="btn-ctx-pill" onclick="window.quickQuestionReply('${escapeHtml(ticket)}', '${escapeHtml(q.id)}', 'y')" title="Szybko zatwierdź (wyślij y)">✓ Zatwierdź (y)</button>
+                          <button class="btn-ctx-pill" onclick="window.quickQuestionReply('${escapeHtml(ticket)}', '${escapeHtml(q.id)}', 'n')" title="Szybko odrzuć (wyślij n)">✕ Odrzuć (n)</button>
+                          <button class="btn-ctx-pill" onclick="window.consultSupervisorWithQuestion('${escapeHtml(ticket)}', '${escapeHtml(q.question)}')" title="Przekaż to pytanie do czatu Agenta Zarządcy">👑 Skonsultuj z Zarządcą</button>
+                          <button class="btn-ctx-pill" onclick="window.focusWorkerFromModal('${escapeHtml(ticket)}')" title="Przełącz fokus na terminal tego workera">🎯 Pokaż Terminal Workera</button>
                         </div>
                       </div>
                     `;
@@ -1479,9 +1832,9 @@
           .catch(() => {});
       }
 
-      window.sendQuestionReply = function (ticket, questionId) {
+      window.sendQuestionReply = function (ticket, questionId, overrideAnswer) {
         const input = document.getElementById(`reply-input-${questionId}`);
-        const answer = input ? input.value.trim() : '';
+        const answer = overrideAnswer !== undefined ? overrideAnswer : (input ? input.value.trim() : '');
         if (!answer) return;
 
         fetch('/api/herdr/questions/answer', {
@@ -1500,14 +1853,34 @@
           .catch(err => alert('Błąd sieci: ' + err));
       };
 
+      window.quickQuestionReply = function (ticket, questionId, quickAns) {
+        window.sendQuestionReply(ticket, questionId, quickAns);
+      };
+
+      window.consultSupervisorWithQuestion = function (ticket, questionText) {
+        if (supervisorChatInput) {
+          supervisorChatInput.value = `[Pytanie od ${ticket}]: ${questionText} — jaka decyzja wg architektury?`;
+          supervisorChatInput.focus();
+        }
+      };
+
+      window.focusWorkerFromModal = function (ticket) {
+        closeDecisionModal();
+        window.focusAgent(ticket, false);
+      };
+
       if (btnRefreshQuestions) {
         btnRefreshQuestions.addEventListener('click', () => {
           loadHerdrQuestions();
+          refreshSupervisorPreview();
           loadActiveAgents();
         });
       }
 
-      setInterval(loadHerdrQuestions, 3500);
+      setInterval(() => {
+        loadHerdrQuestions();
+        refreshSupervisorPreview();
+      }, 3000);
       loadHerdrQuestions();
 
       setInterval(loadActiveAgents, 2000);

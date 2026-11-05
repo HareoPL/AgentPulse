@@ -273,11 +273,12 @@ class HerdrClient:
         return ""
 
     def send_terminal_input(self, name: str, text: str) -> bool:
-        """Wstrzykuje tekst odpowiedzi do stdin procesu workera w Herdr (pane.send_input)."""
+        """Wstrzykuje tekst odpowiedzi do stdin procesu workera w Herdr (pane.send_input + pane.send_keys enter)."""
         if self.is_socket_available():
             pane_id = self.resolve_pane_id(name) or name
             clean_text = text.rstrip("\r\n")
-            res_v22 = self.send_socket_request("pane.send_input", {"pane_id": pane_id, "text": clean_text, "submit": True})
+            res_v22 = self.send_socket_request("pane.send_input", {"pane_id": pane_id, "text": clean_text})
+            self.send_socket_request("pane.send_keys", {"pane_id": pane_id, "keys": ["enter"]})
             if res_v22 and "result" in res_v22 and "error" not in res_v22:
                 return True
 

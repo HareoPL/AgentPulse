@@ -11,6 +11,7 @@ import codecs
 import hashlib
 import json
 import logging
+import math
 import os
 import shlex
 import shutil
@@ -108,8 +109,74 @@ def herdr_has_terminal(name: str) -> bool:
         return False
 
 
+_SUPERVISOR_BOOTSTRAPPED_PANES: set[str] = set()
+
+
+def _resolve_supervisor_agent_cmd(ws: Path) -> str:
+    """Zwraca komendę startową Agenta Zarządcy (agy / claude) na podstawie konfiguracji i dostępnych CLI."""
+    preferred = os.environ.get("AGENTPULSE_SUPERVISOR_AGENT", "").strip().lower()
+    if not preferred:
+        cfg_file = ws / "agentpulse.json"
+        if cfg_file.is_file():
+            try:
+                cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
+                preferred = str(cfg.get("default_tool") or cfg.get("preferred_agent") or "").strip().lower()
+            except Exception:
+                pass
+    candidates = [preferred] if preferred in ("agy", "claude") else []
+    candidates.extend(c for c in ("agy", "claude") if c not in candidates)
+    chosen = next((c for c in candidates if shutil.which(c)), "")
+    sb_dir = ws / "secound-brain"
+    cd_part = f'cd "{sb_dir}" 2>/dev/null || cd "{ws}"; ' if sb_dir.is_dir() else ""
+    if chosen:
+        return (
+            f'{cd_part}clear && printf "\\033[1;36m👑 AGENT ZARZĄDCA (SUPERVISOR) — Czat Orkiestracji ({chosen})\\033[0m\\n'
+            f'\\033[90mPrzestrzeń: {ws} | Przełącz silnik: agy / claude / herder\\033[0m\\n\\n" && {chosen}'
+        )
+    return f'"{sys.executable}" -m src.terminal_bridge --herder'
+
+
+def sync_active_worktrees_to_herdr(workspace: Path | str | None = None) -> int:
+    """Otwiera w Herdr karty dla aktywnych katalogów worktree (.worktrees/<REPO>-<TICKET>), jeśli jeszcze nie istnieją."""
+    if not is_herdr_available() or get_herdr_bin() != "herdr":
+        return 0
+    from src.herdr_client import HerdrClient
+    ws = Path(workspace or get_workspace_root()).resolve()
+    wt_root = ws / ".worktrees"
+    if not wt_root.is_dir() and (ws.parent / ".worktrees").is_dir():
+        wt_root = ws.parent / ".worktrees"
+    if not wt_root.is_dir():
+        return 0
+    client = HerdrClient()
+    if not client.is_socket_available():
+        return 0
+    snap = client.get_snapshot() or {}
+    existing_labels = {str(t.get("label", "")).strip().lower() for t in snap.get("tabs", [])}
+    opened = 0
+    for item in sorted(wt_root.iterdir()):
+        if not item.is_dir() or item.name.startswith("."):
+            continue
+        parts = item.name.split("-")
+        ticket_label = f"{parts[-2]}-{parts[-1]}" if len(parts) >= 3 and parts[-1].isdigit() else item.name
+        if ticket_label.lower() in existing_labels or item.name.lower() in existing_labels:
+            continue
+        w_cwd = str(item.resolve())
+        res = client.send_socket_request("tab.create", {"label": ticket_label, "cwd": w_cwd, "focus": False})
+        if res and isinstance(res.get("result"), dict):
+            existing_labels.add(ticket_label.lower())
+            opened += 1
+            pane_id = (res["result"].get("root_pane") or {}).get("pane_id") or res["result"].get("pane_id")
+            if pane_id:
+                banner_cmd = (
+                    f'clear && printf "\\033[1;32m👷 WORKER TASKA: {ticket_label}\\033[0m\\n'
+                    f'\\033[90mWorktree: {w_cwd} | Uruchom agenta: agy / claude\\033[0m\\n\\n"'
+                )
+                client.send_terminal_input(str(pane_id), banner_cmd)
+    return opened
+
+
 def ensure_herdr_supervisor(workspace: Path | str | None = None) -> bool:
-    """Uruchamia serwer Herdr oraz domyślną przestrzeń roboczą (supervisor) w tle, jeśli jeszcze nie działa."""
+    """Uruchamia serwer Herdr, czat Agenta Zarządcy (supervisor) oraz karty aktywnych worktrees."""
     if not is_herdr_available():
         return False
     ws = Path(workspace or get_workspace_root()).resolve()
@@ -137,14 +204,35 @@ def ensure_herdr_supervisor(workspace: Path | str | None = None) -> bool:
             client.send_socket_request("server.reload_config", {})
             client.send_socket_request("popup.close", {})
             snap = client.get_snapshot()
+            created_ws = False
             if not snap or not snap.get("workspaces"):
                 client.send_socket_request("workspace.create", {"cwd": str(ws), "label": "AgentPulse", "focus": True})
                 snap = client.get_snapshot()
+                created_ws = True
             if snap and snap.get("tabs"):
                 first_tab = snap["tabs"][0]
                 t_id = str(first_tab.get("tab_id", "w1:t1"))
                 if first_tab.get("label") in ("1", "", None):
                     client.send_socket_request("tab.rename", {"tab_id": t_id, "label": "supervisor"})
+                    created_ws = True
+                sup_pane_id = client.resolve_pane_id("supervisor") or "w1:p1"
+                if sup_pane_id not in _SUPERVISOR_BOOTSTRAPPED_PANES:
+                    pinfo = client.send_socket_request("pane.process_info", {"pane_id": sup_pane_id})
+                    fg = ((pinfo or {}).get("result") or {}).get("process_info", {}).get("foreground_processes", [])
+                    is_idle_shell = len(fg) <= 1 and all(
+                        str(p.get("name", "")).lower() in ("bash", "sh", "zsh", "") for p in fg
+                    )
+                    if is_idle_shell:
+                        out_txt = client.read_terminal_output(sup_pane_id, lines=5).strip()
+                        if len(out_txt.splitlines()) <= 2:
+                            sup_cmd = _resolve_supervisor_agent_cmd(ws)
+                            client.send_terminal_input(sup_pane_id, sup_cmd)
+                    _SUPERVISOR_BOOTSTRAPPED_PANES.add(sup_pane_id)
+                if created_ws or "__worktrees_synced__" not in _SUPERVISOR_BOOTSTRAPPED_PANES:
+                    _SUPERVISOR_BOOTSTRAPPED_PANES.add("__worktrees_synced__")
+                    opened = sync_active_worktrees_to_herdr(ws)
+                    if created_ws or opened > 0:
+                        client.send_socket_request("tab.focus", {"tab_id": t_id})
             return True
 
     if herdr_has_terminal("supervisor"):
@@ -196,7 +284,7 @@ def herdr_open_worker(ticket: str, work_dir: Path | str, command: str | None = N
             if res and isinstance(res.get("result"), dict):
                 pane_id = res["result"].get("root_pane", {}).get("pane_id")
                 if command and pane_id:
-                    client.send_socket_request("pane.send_input", {"pane_id": str(pane_id), "text": command, "submit": True})
+                    client.send_terminal_input(str(pane_id), command)
                 return True
 
     cmd_args = [hc, "run", "--bg", "--name", ticket, "--cwd", wpath]
@@ -390,16 +478,174 @@ def close_terminal_tab(target: str, session_name: str = "herder-grid") -> bool:
     return True
 
 
+def herdr_arrange_layout(client: Any, layout: str = "tiled") -> bool:
+    """Układa aktualnie otwarte okna w Herdr (2D Auto-Siatka, Master-Detail, Proporcjonalne Kolumny/Wiersze, Rozdzielenie Kart)."""
+    if layout in ("zoom", "resize-pane -Z"):
+        res = client.send_socket_request("pane.zoom", {"mode": "toggle"})
+        return bool(res and "result" in res)
+
+    client.send_socket_request("pane.zoom", {"mode": "off"})
+    snap = client.get_snapshot()
+    if not snap or not isinstance(snap.get("panes"), list):
+        return False
+
+    all_panes_info = snap.get("panes", [])
+    if not all_panes_info:
+        return True
+
+    ws_id = str(snap.get("focused_workspace_id") or "w1")
+    focused_tab_id = str(snap.get("focused_tab_id") or all_panes_info[0].get("tab_id") or "w1:t1")
+    sup_tab_id = client.resolve_tab_id("supervisor") or focused_tab_id
+
+    if layout == "disperse-tabs":
+        tab_panes = [str(p["pane_id"]) for p in all_panes_info if str(p.get("tab_id")) == focused_tab_id]
+        for pid in tab_panes[1:]:
+            client.send_socket_request("pane.move", {"pane_id": pid, "destination": {"type": "new_tab", "workspace_id": ws_id}})
+        return True
+
+    target_tab_id = sup_tab_id if layout in ("main-vertical", "gather-all") else focused_tab_id
+    tab_panes_info = [p for p in all_panes_info if str(p.get("tab_id")) == target_tab_id]
+
+    # Jeśli w docelowej karcie jest tylko 1 okno (lub wybrano gather-all / main-vertical), zbierz wszystkie aktualnie otwarte okna
+    if layout in ("gather-all", "main-vertical") or len(tab_panes_info) <= 1:
+        selected_info = list(all_panes_info)
+    else:
+        selected_info = list(tab_panes_info)
+
+    if len(selected_info) <= 1:
+        return True
+
+    # Ustal główny kafel (Zarządca / pierwszy kafel w docelowej karcie)
+    sup_pane_id = client.resolve_pane_id("supervisor")
+    primary = next((p for p in selected_info if str(p.get("pane_id")) == sup_pane_id), None)
+    if primary is None:
+        primary = next((p for p in selected_info if str(p.get("tab_id")) == target_tab_id), selected_info[0])
+
+    p0 = str(primary["pane_id"])
+    others = [str(p["pane_id"]) for p in selected_info if str(p["pane_id"]) != p0]
+
+    # Jeśli p0 nie jest jeszcze w target_tab_id, przenieś go tam
+    if str(primary.get("tab_id")) != target_tab_id:
+        t_first = next((str(p["pane_id"]) for p in all_panes_info if str(p.get("tab_id")) == target_tab_id), None)
+        if t_first:
+            client.send_socket_request(
+                "pane.move",
+                {"pane_id": p0, "destination": {"type": "tab", "tab_id": target_tab_id, "target_pane_id": t_first, "split": "right", "ratio": 0.5}},
+            )
+
+    # Wyizoluj pozostałe kafelki z target_tab_id do tymczasowych kart, aby przebudować drzewo podziału od czystego p0
+    snap_cur = client.get_snapshot() or snap
+    cur_in_target = {str(p["pane_id"]) for p in snap_cur.get("panes", []) if str(p.get("tab_id")) == target_tab_id and str(p["pane_id"]) != p0}
+    for pid in others:
+        if pid in cur_in_target:
+            client.send_socket_request("pane.move", {"pane_id": pid, "destination": {"type": "new_tab", "workspace_id": ws_id}})
+
+    ordered = [p0] + others
+    n = len(ordered)
+
+    if layout == "main-vertical":
+        # Master-Detail: p0 (Zarządca) po lewej (45% szerokości), pozostałe otwarte okna równo w pionie po prawej (55%)
+        client.send_socket_request(
+            "pane.move",
+            {"pane_id": others[0], "destination": {"type": "tab", "tab_id": target_tab_id, "target_pane_id": p0, "split": "right", "ratio": 0.45}},
+        )
+        for i in range(1, len(others)):
+            ratio = round(1.0 / (len(others) - i + 1), 3)
+            client.send_socket_request(
+                "pane.move",
+                {"pane_id": others[i], "destination": {"type": "tab", "tab_id": target_tab_id, "target_pane_id": others[i - 1], "split": "down", "ratio": ratio}},
+            )
+    elif layout in ("even-horizontal", "rebalance"):
+        # Proporcjonalny podział w poziomie (N równych kolumn obok siebie)
+        for i in range(1, n):
+            ratio = round(1.0 / (n - i + 1), 3)
+            client.send_socket_request(
+                "pane.move",
+                {"pane_id": ordered[i], "destination": {"type": "tab", "tab_id": target_tab_id, "target_pane_id": ordered[i - 1], "split": "right", "ratio": ratio}},
+            )
+    elif layout in ("even-vertical", "main-horizontal"):
+        # Proporcjonalny podział w pionie (N równych wierszy jeden pod drugim)
+        for i in range(1, n):
+            ratio = round(1.0 / (n - i + 1), 3)
+            client.send_socket_request(
+                "pane.move",
+                {"pane_id": ordered[i], "destination": {"type": "tab", "tab_id": target_tab_id, "target_pane_id": ordered[i - 1], "split": "down", "ratio": ratio}},
+            )
+    else:
+        # Auto-Siatka 2D (tiled / gather-all): zbalansowana siatka ceil(sqrt(N)) kolumn x wierszy
+        cols = math.ceil(math.sqrt(n))
+        top_cols = min(cols, n)
+        for col in range(1, top_cols):
+            ratio = round(1.0 / (top_cols - col + 1), 3)
+            client.send_socket_request(
+                "pane.move",
+                {"pane_id": ordered[col], "destination": {"type": "tab", "tab_id": target_tab_id, "target_pane_id": ordered[col - 1], "split": "right", "ratio": ratio}},
+            )
+        for col in range(top_cols):
+            col_list = [ordered[idx] for idx in range(col, n, top_cols)]
+            m_c = len(col_list)
+            for r in range(1, m_c):
+                ratio = round(1.0 / (m_c - r + 1), 3)
+                client.send_socket_request(
+                    "pane.move",
+                    {"pane_id": col_list[r], "destination": {"type": "tab", "tab_id": target_tab_id, "target_pane_id": col_list[r - 1], "split": "down", "ratio": ratio}},
+                )
+
+    client.send_socket_request("tab.focus", {"tab_id": target_tab_id})
+    client.send_socket_request("pane.focus", {"pane_id": p0})
+    return True
+
+
+def herdr_pane_extra_action(action: str, target: str = "", direction: str = "right") -> dict[str, Any]:
+    """Wykonuje rozszerzone akcje Herdr Socket API v22 (swap, resize, clear, reload_config, sync_worktrees, start_agent, supervisor_output)."""
+    from src.herdr_client import HerdrClient
+    client = HerdrClient()
+    if not client.is_socket_available():
+        return {"status": "warning", "action": action, "applied": False}
+
+    if action == "supervisor_output":
+        out = client.read_terminal_output(target or "supervisor", lines=35)
+        return {"status": "ok", "action": action, "applied": True, "output": out}
+    if action == "swap_panes":
+        pane_id = client.resolve_pane_id(target if target else None)
+        res = client.send_socket_request("pane.swap", {"pane_id": pane_id, "direction": direction or "right"})
+        if not (res and "result" in res):
+            res = client.send_socket_request("pane.swap", {"pane_id": pane_id, "direction": "left"})
+        return {"status": "ok", "action": action, "applied": bool(res and "result" in res)}
+    if action == "resize_pane":
+        pane_id = client.resolve_pane_id(target if target else None)
+        res = client.send_socket_request("pane.resize", {"pane_id": pane_id, "direction": direction or "right", "amount": 0.1})
+        return {"status": "ok", "action": action, "applied": bool(res and "result" in res)}
+    if action == "clear_pane":
+        pane_id = client.resolve_pane_id(target if target else None)
+        res = client.send_socket_request("pane.clear", {"pane_id": pane_id} if pane_id else {})
+        return {"status": "ok", "action": action, "applied": bool(res and "result" in res)}
+    if action == "reload_config":
+        _ensure_herdr_config_file()
+        r1 = client.send_socket_request("server.reload_config", {})
+        client.send_socket_request("popup.close", {})
+        return {"status": "ok", "action": action, "applied": bool(r1 and "result" in r1)}
+    if action == "sync_worktrees":
+        opened = sync_active_worktrees_to_herdr()
+        return {"status": "ok", "action": action, "applied": True, "opened_count": opened}
+    if action == "start_agent":
+        agent_cli = direction if direction in ("claude", "agy", "herder") else "agy"
+        pane_id = client.resolve_pane_id(target if target else "supervisor")
+        if pane_id:
+            cmd_txt = f'"{sys.executable}" -m src.terminal_bridge --herder' if agent_cli == "herder" else agent_cli
+            ok = client.send_terminal_input(pane_id, cmd_txt)
+            return {"status": "ok", "action": action, "applied": ok, "agent": agent_cli}
+    return {"status": "warning", "action": action, "applied": False}
+
+
 def tmux_select_layout(layout: str = "tiled", session_name: str = "herder-grid") -> bool:
-    """Zmienia układ kafelków (Herdr pane.zoom lub tmux select-layout)."""
+    """Zmienia układ kafelków (Herdr Socket API v22 herdr_arrange_layout lub tmux select-layout)."""
     herdr_ok = False
     if is_herdr_available():
         from src.herdr_client import HerdrClient
         client = HerdrClient()
         if client.is_socket_available():
-            mode = "toggle" if layout in ("zoom", "resize-pane -Z") else "off"
-            res = client.send_socket_request("pane.zoom", {"mode": mode})
-            herdr_ok = bool(res and "result" in res)
+            herdr_ok = herdr_arrange_layout(client, layout)
 
     if not is_tmux_available() or not tmux_has_session(session_name):
         return herdr_ok
@@ -549,9 +795,12 @@ def tmux_send_keys(keys: str, target: str | None = None, session_name: str = "he
             if pane_id:
                 if keys in ("C-c", "ctrl+c", "\x03"):
                     res = client.send_socket_request("pane.send_keys", {"pane_id": pane_id, "keys": ["ctrl+c"]})
+                    herdr_ok = bool(res and "result" in res)
+                elif enter:
+                    herdr_ok = client.send_terminal_input(pane_id, keys)
                 else:
-                    res = client.send_socket_request("pane.send_input", {"pane_id": pane_id, "text": keys, "submit": enter})
-                herdr_ok = bool(res and "result" in res)
+                    res = client.send_socket_request("pane.send_input", {"pane_id": pane_id, "text": keys})
+                    herdr_ok = bool(res and "result" in res)
 
     if not is_tmux_available() or not tmux_has_session(session_name):
         return herdr_ok

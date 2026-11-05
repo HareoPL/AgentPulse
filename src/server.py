@@ -80,6 +80,7 @@ from src.terminal_bridge import (
     handle_websocket,
     herdr_close_worker,
     herdr_list_terminals,
+    herdr_pane_extra_action,
     is_herdr_available,
     is_tmux_available,
     sync_herder_grid,
@@ -495,6 +496,11 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                     ok = tmux_select_pane(target)
                 elif act == "send_keys" and keys:
                     ok = tmux_send_keys(keys, target=target if target else None)
+                elif act in ("swap_panes", "resize_pane", "clear_pane", "reload_config", "sync_worktrees", "start_agent", "supervisor_output"):
+                    direction = str(body.get("direction", "") or body.get("agent", "") or "right").strip() if isinstance(body, dict) else "right"
+                    res = herdr_pane_extra_action(act, target=target, direction=direction)
+                    self._send_json(200, res)
+                    return True
                 self._send_json(200, {"status": "ok" if ok else "warning", "action": act, "applied": ok, "target": target})
                 return True
             if parsed_path in ("/api/herdr/questions/answer", "/api/herdr/questions/answer/"):

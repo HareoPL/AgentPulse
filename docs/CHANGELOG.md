@@ -14,6 +14,9 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   - Klient Herdr Socket API (`src/herdr_client.py`):
     - Komunikacja JSON-RPC v22 przez gniazdo uniksowe (`~/.config/herdr/herdr.sock`): pełna obsługa metod `session.snapshot`, `workspace.create`, `tab.create`, `tab.focus`, `tab.close`, `tab.rename`, `pane.split`, `pane.zoom`, `pane.focus`, `pane.read` (`recent_unwrapped`), `pane.send_input`, `pane.send_keys`, `server.reload_config` oraz `popup.close`.
     - Automatyczna weryfikacja i naprawa `~/.config/herdr/config.toml` (`onboarding = false`, wyłączenie popupu `settings -> integrations` oraz inkrementalne dekodowanie strumienia UTF-8 w pętli `pty_reader_loop` zapobiegające rozłączaniu ramek WebSocket RFC 6455 przy znakach ramki TUI).
+    - Automatyczny bootstrap czatu Agenta Zarządcy (`agy` / `claude`) w oknie `supervisor` przy pierwszym uruchomieniu oraz automatyczne otwieranie kart dla aktywnych katalogów zadań w `.worktrees/*` (`sync_active_worktrees_to_herdr()`).
+    - Algorytm aranżacji układów okien w Herdr Socket API v22 (`herdr_arrange_layout()`): proporcjonalny podział $1/N$ względem aktualnie otwartych okien (`rebalance` / `even-horizontal`), Auto-Siatka 2D (`tiled`), układ Master-Detail (`main-vertical`: Zarządca 45% po lewej, workerzy równo w kolumnie po prawej), Równe Pasy (`even-vertical`), Karty $\rightarrow$ Siatka (`gather-all`) oraz Siatka $\rightarrow$ Karty (`disperse-tabs`).
+    - Rozszerzone akcje Herdr (`herdr_pane_extra_action()`): `supervisor_output`, `swap_panes`, `resize_pane`, `clear_pane`, `reload_config`, `sync_worktrees`, `start_agent`.
     - Metody `get_snapshot()`, `resolve_tab_id()`, `resolve_pane_id()`, `list_terminals()`, `read_terminal_output()`, `send_terminal_input()` oraz monitorowanie stanu workerów (`working`, `idle`, `blocked`, `done`).
     - Automatyczne wykrywanie zablokowanych terminali (`get_blocked_terminals()`) i wyodrębnianie treści zapytań/monitów CLI (`extract_question_prompt()`).
   - Asynchroniczny, bezblokujący bufor pytań (`src/question_buffer.py`):
@@ -26,9 +29,9 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   - Rozszerzenie REST API (`src/server.py`, `contracts/pulse-api.json`):
     - `GET /api/herdr/questions` — odczyt bufora pytań w podziale na rozwiązane przez Planistę oraz oczekujące na Człowieka.
     - `POST /api/herdr/questions/answer` — zatwierdzenie i przekazanie odpowiedzi człowieka do bufora i docelowego workera w Herdr.
-  - Centrum Decyzji Herdr w Web Terminalu (`web/terminal.html`):
-    - Dedykowana sekcja w wysuwanym panelu bocznym z odświeżaniem pytań na żywo co 3 sekundy.
-    - Wizualizacja pytań rozwiązanych autonomicznie przez Planistę oraz interaktywne formularze odpowiedzi dla oczekujących zapytań od poszczególnych workerów.
+  - Centrum Decyzji Herdr i Czat Agenta Zarządcy w Popupie (`web/terminal.html`):
+    - Kompaktowy widżet statusu decyzji w wysuwanym panelu bocznym otwierający dedykowany Popup Modal (`#decision-hub-modal`) z podglądem na żywo i czatem Agenta Zarządcy (`supervisor`), menu kontekstowym Zarządcy oraz listą pytań od workerów z menu kontekstowym decyzji (`✓ Zatwierdź (y)`, `✕ Odrzuć (n)`, `👑 Skonsultuj z Zarządcą`, `🎯 Pokaż Terminal Workera`).
+    - Przebudowa wysuwanego panelu narzędzi (`#terminal-drawer`): brak duplikatów przycisków w głównym oknie, rozwijane sekcje (`<details>`), osobna sekcja „Układanie Otwartych Okien”, wyłączenie rozmycia terminala (`backdrop-filter: none`), automatyczne chowanie panelu po kliknięciu akcji oraz brak poziomego paska przewijania.
   - Wieloagentowy Pasek Zakładek, Układy Siatki i Szybkie Akcje w Web Terminalu (`web/terminal.html`, `src/terminal_bridge.py`, `src/server.py`):
     - Górny pasek zakładek (Agent Tabs Bar): dynamiczne zakładki dla Nadzorcy i wszystkich aktywnych workerów ze wskaźnikami statusu (🟢 pracujący, 🟡 oczekujący na decyzję, ⚪ bezczynny), przyciskiem dodawania nowego taba `[+]` oraz przyciskami zamknięcia `✕` na każdej karcie workera, z przełączaniem fokusów jednym kliknięciem myszy.
     - Układ Master-Detail (`main-vertical`): Nadzorca w lewym oknie (30-40% szerokości) ze stałym podglądem logów orkiestracji, po prawej zbalansowana siatka pracujących workerów (`Alt+4`).
