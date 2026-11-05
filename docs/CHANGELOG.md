@@ -12,7 +12,8 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
     - Montowanie `${USERPROFILE:-C:/Users/Jan}/.claude.json` do `/root/.claude.json` rozwiązujące błędy autoryzacji Claude Code wewnątrz kontenera Appliance.
     - Montowanie katalogów `${USERPROFILE}/.claude`, `${USERPROFILE}/.gemini`, `${USERPROFILE}/.config` oraz przekazywanie zmiennych `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` i `HERDR_SOCKET_PATH=/root/.config/herdr/herdr.sock`.
   - Klient Herdr Socket API (`src/herdr_client.py`):
-    - Komunikacja JSON-RPC v22 przez gniazdo uniksowe (`~/.config/herdr/herdr.sock`): pełna obsługa metod `session.snapshot`, `workspace.create`, `tab.create`, `tab.focus`, `tab.close`, `tab.rename`, `pane.split`, `pane.zoom`, `pane.focus`, `pane.read` (`recent_unwrapped`), `pane.send_input` oraz `pane.send_keys`.
+    - Komunikacja JSON-RPC v22 przez gniazdo uniksowe (`~/.config/herdr/herdr.sock`): pełna obsługa metod `session.snapshot`, `workspace.create`, `tab.create`, `tab.focus`, `tab.close`, `tab.rename`, `pane.split`, `pane.zoom`, `pane.focus`, `pane.read` (`recent_unwrapped`), `pane.send_input`, `pane.send_keys`, `server.reload_config` oraz `popup.close`.
+    - Automatyczna weryfikacja i naprawa `~/.config/herdr/config.toml` (`onboarding = false`, wyłączenie popupu `settings -> integrations` oraz inkrementalne dekodowanie strumienia UTF-8 w pętli `pty_reader_loop` zapobiegające rozłączaniu ramek WebSocket RFC 6455 przy znakach ramki TUI).
     - Metody `get_snapshot()`, `resolve_tab_id()`, `resolve_pane_id()`, `list_terminals()`, `read_terminal_output()`, `send_terminal_input()` oraz monitorowanie stanu workerów (`working`, `idle`, `blocked`, `done`).
     - Automatyczne wykrywanie zablokowanych terminali (`get_blocked_terminals()`) i wyodrębnianie treści zapytań/monitów CLI (`extract_question_prompt()`).
   - Asynchroniczny, bezblokujący bufor pytań (`src/question_buffer.py`):

@@ -862,9 +862,19 @@
         updateGeometry();
       } catch (e) {}
 
+      let reconnectTimer = null;
+
       function connectWebSocket() {
+        if (reconnectTimer) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
         if (ws) {
-          try { ws.close(); } catch (e) {}
+          try {
+            ws.onclose = null;
+            ws.onerror = null;
+            ws.close();
+          } catch (e) {}
         }
         statusDot.textContent = '🟡';
         statusLabel.textContent = 'Łączenie z sesją Herdr PTY...';
@@ -873,21 +883,24 @@
 
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const wsUrl = `${protocol}//${window.location.host}/ws/terminal?cols=${term.cols || 100}&rows=${term.rows || 30}`;
-        ws = new WebSocket(wsUrl);
-        ws.binaryType = 'arraybuffer';
+        const socket = new WebSocket(wsUrl);
+        socket.binaryType = 'arraybuffer';
+        ws = socket;
 
-        ws.onopen = function () {
+        socket.onopen = function () {
+          if (ws !== socket) return;
           try { fitAddon.fit(); updateGeometry(); } catch (e) {}
           statusDot.textContent = '🟢';
           statusLabel.textContent = 'Połączono z sesją Herdr TUI (Socket API v22 aktywne)';
           wsIndicator.textContent = '🟢 Połączono';
           wsIndicator.className = 'badge status-badge badge-clean';
-          ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+          socket.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
           term.focus();
           setTimeout(loadActiveAgents, 400);
         };
 
-        ws.onmessage = function (event) {
+        socket.onmessage = function (event) {
+          if (ws !== socket) return;
           if (typeof event.data === 'string') {
             term.write(event.data);
           } else if (event.data instanceof ArrayBuffer) {
@@ -901,14 +914,17 @@
           }
         };
 
-        ws.onclose = function () {
+        socket.onclose = function () {
+          if (ws !== socket) return;
           statusDot.textContent = '🔴';
-          statusLabel.textContent = 'Rozłączono sesję PTY. Kliknij [Restart Sesji], aby połączyć ponownie.';
+          statusLabel.textContent = 'Rozłączono sesję PTY. Ponowne łączenie...';
           wsIndicator.textContent = '🔴 Rozłączono';
           wsIndicator.className = 'badge status-badge badge-error';
+          reconnectTimer = setTimeout(connectWebSocket, 1500);
         };
 
-        ws.onerror = function () {
+        socket.onerror = function () {
+          if (ws !== socket) return;
           statusDot.textContent = '🔴';
           statusLabel.textContent = 'Błąd połączenia WebSocket z mostkiem PTY.';
           wsIndicator.textContent = '🔴 Błąd';

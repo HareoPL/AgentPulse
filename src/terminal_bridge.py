@@ -7,6 +7,7 @@ oraz interaktywny pulpit Agenta Zarządcy (Herder Supervisor TUI).
 from __future__ import annotations
 
 import base64
+import codecs
 import hashlib
 import json
 import logging
@@ -59,19 +60,28 @@ def get_herdr_bin() -> str:
     return "hc"
 
 
-def _ensure_herdr_config_file() -> None:
-    """Zapewnia bazową konfigurację ~/.config/herdr/config.toml (brak onboardingu, powłoka /bin/bash)."""
-    cfg_dir = Path("/root/.config/herdr") if Path("/root").is_dir() else (Path.home() / ".config" / "herdr")
+def _ensure_herdr_config_file(cfg_dir: Path | None = None) -> None:
+    """Zapewnia poprawną bazową konfigurację ~/.config/herdr/config.toml (brak onboardingu, powłoka /bin/bash)."""
+    if cfg_dir is None:
+        cfg_dir = Path("/root/.config/herdr") if Path("/root").is_dir() else (Path.home() / ".config" / "herdr")
     cfg_file = cfg_dir / "config.toml"
-    if cfg_file.exists():
-        return
+    clean_toml = (
+        'onboarding = false\n\n[terminal]\ndefault_shell = "/bin/bash"\nnew_cwd = "follow"\n\n'
+        '[ui]\nprompt_new_tab_name = false\nconfirm_close = false\n\n'
+        '[update]\nversion_check = false\nmanifest_check = false\n'
+    )
     try:
+        if cfg_file.exists():
+            cur = cfg_file.read_text(encoding="utf-8", errors="replace")
+            if (
+                "onboarding = false" in cur
+                and 'default_shell = "/bin/bash"' in cur
+                and "[update]" in cur
+                and "\\\n" not in cur
+            ):
+                return
         cfg_dir.mkdir(parents=True, exist_ok=True)
-        cfg_file.write_text(
-            'onboarding = false\n\n[terminal]\ndefault_shell = "/bin/bash"\nnew_cwd = "follow"\n\n'
-            '[ui]\nprompt_new_tab_name = false\nconfirm_close = false\n',
-            encoding="utf-8",
-        )
+        cfg_file.write_text(clean_toml, encoding="utf-8")
     except Exception as e:
         logger.debug("Nie udało się zapisać config.toml dla Herdr: %s", e)
 
@@ -124,6 +134,8 @@ def ensure_herdr_supervisor(workspace: Path | str | None = None) -> bool:
             except Exception as e:
                 logger.warning("Nie udało się uruchomić serwera herdr: %s", e)
         if client.is_socket_available():
+            client.send_socket_request("server.reload_config", {})
+            client.send_socket_request("popup.close", {})
             snap = client.get_snapshot()
             if not snap or not snap.get("workspaces"):
                 client.send_socket_request("workspace.create", {"cwd": str(ws), "label": "AgentPulse", "focus": True})
@@ -796,10 +808,20 @@ class TerminalSession:
             master_fd, slave_fd = pty.openpty()
             self.master_fd = master_fd
             self.resize(self.cols, self.rows)
+
+            def _pty_child_setup() -> None:
+                if hasattr(os, "setsid"):
+                    os.setsid()
+                if fcntl is not None and termios is not None and hasattr(termios, "TIOCSCTTY"):
+                    try:
+                        fcntl.ioctl(slave_fd, termios.TIOCSCTTY, 0)
+                    except OSError:
+                        pass
+
             self.proc = subprocess.Popen(
                 shlex.split(cmd_str),
                 stdin=slave_fd, stdout=slave_fd, stderr=slave_fd,
-                preexec_fn=getattr(os, "setsid", None),
+                preexec_fn=_pty_child_setup,
                 close_fds=True, cwd=str(self.workspace), env=env,
             )
             os.close(slave_fd)
@@ -906,12 +928,15 @@ class TerminalBridgeManager:
             self.active_sessions[session_id] = session
 
         def pty_reader_loop() -> None:
+            utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
             while session.running:
                 try:
                     data = session.read(4096)
                     if not data:
                         break
-                    send_websocket_frame(sock, 0x1, data)
+                    text_chunk = utf8_decoder.decode(data, final=False)
+                    if text_chunk:
+                        send_websocket_frame(sock, 0x1, text_chunk.encode("utf-8"))
                 except (OSError, Exception):
                     break
 

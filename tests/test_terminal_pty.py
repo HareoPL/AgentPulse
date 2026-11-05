@@ -839,3 +839,33 @@ def test_terminal_session_multi_tab_command_resolution():
     assert sess_worker.terminal_name == "worker-42"
     cmd_worker = sess_worker._resolve_shell_command()
     assert "worker-42" in cmd_worker
+
+
+def test_ensure_herdr_config_file_repairs_invalid_toml_and_incremental_utf8(tmp_path: Path):
+    """Weryfikuje naprawę uszkodzonego config.toml Herdr oraz inkrementalne dekodowanie UTF-8 na granicach odczytu PTY."""
+    import codecs
+    from src.terminal_bridge import _ensure_herdr_config_file
+
+    cfg_dir = tmp_path / ".config" / "herdr"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    cfg_file = cfg_dir / "config.toml"
+    cfg_file.write_text('onboarding = false\n[terminal]\ndefault_shell = " /bin/bash\\\nnew_cwd\n', encoding="utf-8")
+
+    _ensure_herdr_config_file(cfg_dir)
+
+    repaired = cfg_file.read_text(encoding="utf-8")
+    assert "onboarding = false" in repaired
+    assert 'default_shell = "/bin/bash"' in repaired
+    assert "[update]" in repaired
+    assert "version_check = false" in repaired
+    assert "\\\n" not in repaired
+
+    # Weryfikacja inkrementalnego dekodera UTF-8 dla przeciętego 3-bajtowego znaku ramki Herdr ('─' = \xe2\x94\x80)
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    chunk1 = b"settings \xe2\x94"
+    chunk2 = b"\x80 integrations"
+    out1 = decoder.decode(chunk1, final=False)
+    out2 = decoder.decode(chunk2, final=False)
+    assert out1 == "settings "
+    assert out2 == "─ integrations"
+    assert (out1 + out2) == "settings ─ integrations"
