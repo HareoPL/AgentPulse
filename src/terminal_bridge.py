@@ -43,27 +43,49 @@ def is_pty_available() -> bool:
 
 
 def is_herdr_available() -> bool:
-    """Sprawdza czy oficjalne narzędzie Herdr (hc / herdr-core / herder) jest zainstalowane i dostępne w systemie."""
+    """Sprawdza czy oficjalne narzędzie Herdr (herdr / hc / herdr-core / herder) jest zainstalowane w systemie."""
     if os.environ.get("AGENTPULSE_NO_HERDR") == "1":
         return False
     if os.environ.get("AGENTPULSE_FORCE_HERDR") == "1":
         return True
-    return any(shutil.which(cmd) is not None for cmd in ("hc", "herdr-core", "herder"))
+    return any(shutil.which(cmd) is not None for cmd in ("herdr", "hc", "herdr-core", "herder"))
 
 
 def get_herdr_bin() -> str:
-    """Zwraca dostępny binarz Herdr (hc, herdr-core lub herder)."""
-    for cmd in ("hc", "herdr-core", "herder"):
+    """Zwraca dostępny binarz Herdr (preferuje natywny herdr TUI, fallback do hc)."""
+    for cmd in ("herdr", "hc", "herdr-core", "herder"):
         if shutil.which(cmd):
             return cmd
     return "hc"
 
 
+def _ensure_herdr_config_file() -> None:
+    """Zapewnia bazową konfigurację ~/.config/herdr/config.toml (brak onboardingu, powłoka /bin/bash)."""
+    cfg_dir = Path("/root/.config/herdr") if Path("/root").is_dir() else (Path.home() / ".config" / "herdr")
+    cfg_file = cfg_dir / "config.toml"
+    if cfg_file.exists():
+        return
+    try:
+        cfg_dir.mkdir(parents=True, exist_ok=True)
+        cfg_file.write_text(
+            'onboarding = false\n\n[terminal]\ndefault_shell = "/bin/bash"\nnew_cwd = "follow"\n\n'
+            '[ui]\nprompt_new_tab_name = false\nconfirm_close = false\n',
+            encoding="utf-8",
+        )
+    except Exception as e:
+        logger.debug("Nie udało się zapisać config.toml dla Herdr: %s", e)
+
+
 def herdr_has_terminal(name: str) -> bool:
-    """Sprawdza czy w Herdr istnieje aktywny terminal o zadanej nazwie/identyfikatorze."""
+    """Sprawdza czy w Herdr istnieje aktywny terminal / karta o zadanej nazwie lub identyfikatorze."""
     if not is_herdr_available():
         return False
     hc = get_herdr_bin()
+    if hc == "herdr":
+        from src.herdr_client import HerdrClient
+        client = HerdrClient()
+        if client.is_socket_available():
+            return bool(client.resolve_tab_id(name) or client.resolve_pane_id(name))
     try:
         res = subprocess.run([hc, "get", name], capture_output=True, text=True, check=False, timeout=3.0)
         if res.returncode == 0:
@@ -77,13 +99,44 @@ def herdr_has_terminal(name: str) -> bool:
 
 
 def ensure_herdr_supervisor(workspace: Path | str | None = None) -> bool:
-    """Uruchamia proces Agenta Zarządcy (supervisor) wewnątrz Herdr w tle, jeśli jeszcze nie działa."""
+    """Uruchamia serwer Herdr oraz domyślną przestrzeń roboczą (supervisor) w tle, jeśli jeszcze nie działa."""
     if not is_herdr_available():
         return False
-    if herdr_has_terminal("supervisor"):
-        return True
     ws = Path(workspace or get_workspace_root()).resolve()
     hc = get_herdr_bin()
+    if hc == "herdr":
+        from src.herdr_client import HerdrClient
+        _ensure_herdr_config_file()
+        client = HerdrClient()
+        if not client.is_socket_available():
+            try:
+                subprocess.Popen(
+                    [hc, "server"],
+                    start_new_session=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    cwd=str(ws),
+                )
+                for _ in range(15):
+                    time.sleep(0.1)
+                    if client.is_socket_available():
+                        break
+            except Exception as e:
+                logger.warning("Nie udało się uruchomić serwera herdr: %s", e)
+        if client.is_socket_available():
+            snap = client.get_snapshot()
+            if not snap or not snap.get("workspaces"):
+                client.send_socket_request("workspace.create", {"cwd": str(ws), "label": "AgentPulse", "focus": True})
+                snap = client.get_snapshot()
+            if snap and snap.get("tabs"):
+                first_tab = snap["tabs"][0]
+                t_id = str(first_tab.get("tab_id", "w1:t1"))
+                if first_tab.get("label") in ("1", "", None):
+                    client.send_socket_request("tab.rename", {"tab_id": t_id, "label": "supervisor"})
+            return True
+
+    if herdr_has_terminal("supervisor"):
+        return True
     herder_cmd = f'"{sys.executable}" -m src.terminal_bridge --herder'
     try:
         cmd_args = [hc, "run", "--bg", "--name", "supervisor", "--cwd", str(ws)]
@@ -96,8 +149,13 @@ def ensure_herdr_supervisor(workspace: Path | str | None = None) -> bool:
 
 
 def build_herdr_start_command(terminal_name: str = "supervisor") -> str:
-    """Buduje polecenie powłoki podpinające Web Terminal pod proces w Herdr (hc attach)."""
+    """Buduje polecenie powłoki podpinające Web Terminal pod sesję Herdr TUI (herdr) lub hc attach."""
     hc = get_herdr_bin()
+    if hc == "herdr" and sys.platform != "win32":
+        if terminal_name == "supervisor":
+            return f"bash -c 'exec herdr || \"{sys.executable}\" -m src.terminal_bridge --herder # supervisor'"
+        return f"bash -c 'exec herdr # {terminal_name}'"
+
     if terminal_name == "supervisor":
         herder_cmd = f'"{sys.executable}" -m src.terminal_bridge --herder'
     else:
@@ -112,11 +170,23 @@ def build_herdr_start_command(terminal_name: str = "supervisor") -> str:
 
 
 def herdr_open_worker(ticket: str, work_dir: Path | str, command: str | None = None) -> bool:
-    """Uruchamia nowego workera w Herdr w tle (hc run --bg) w dedykowanym katalogu worktree."""
+    """Tworzy nową kartę workera w Herdr (tab.create) lub uruchamia proces w tle (hc run --bg)."""
     if not is_herdr_available():
         return False
     hc = get_herdr_bin()
     wpath = str(Path(work_dir).resolve())
+    if hc == "herdr":
+        from src.herdr_client import HerdrClient
+        ensure_herdr_supervisor(work_dir)
+        client = HerdrClient()
+        if client.is_socket_available():
+            res = client.send_socket_request("tab.create", {"label": ticket, "cwd": wpath, "focus": True})
+            if res and isinstance(res.get("result"), dict):
+                pane_id = res["result"].get("root_pane", {}).get("pane_id")
+                if command and pane_id:
+                    client.send_socket_request("pane.send_input", {"pane_id": str(pane_id), "text": command, "submit": True})
+                return True
+
     cmd_args = [hc, "run", "--bg", "--name", ticket, "--cwd", wpath]
     if command:
         cmd_args.extend(shlex.split(command, posix=(sys.platform != "win32")))
@@ -131,10 +201,24 @@ def herdr_open_worker(ticket: str, work_dir: Path | str, command: str | None = N
 
 
 def herdr_close_worker(ticket: str) -> bool:
-    """Kończy proces workera w Herdr i usuwa jego terminal (hc kill && hc rm)."""
+    """Zamyka kartę lub kafel workera w Herdr (tab.close / pane.close lub hc kill && hc rm)."""
     if not is_herdr_available():
         return False
     hc = get_herdr_bin()
+    if hc == "herdr":
+        from src.herdr_client import HerdrClient
+        client = HerdrClient()
+        if client.is_socket_available():
+            tab_id = client.resolve_tab_id(ticket)
+            if tab_id:
+                res = client.send_socket_request("tab.close", {"tab_id": tab_id})
+                return bool(res and "result" in res)
+            pane_id = client.resolve_pane_id(ticket)
+            if pane_id:
+                res = client.send_socket_request("pane.close", {"pane_id": pane_id})
+                return bool(res and "result" in res)
+            return False
+
     try:
         subprocess.run([hc, "kill", ticket], capture_output=True, check=False, timeout=3.0)
         subprocess.run([hc, "rm", ticket], capture_output=True, check=False, timeout=3.0)
@@ -145,10 +229,15 @@ def herdr_close_worker(ticket: str) -> bool:
 
 
 def herdr_list_terminals() -> list[dict[str, Any]]:
-    """Pobiera listę aktywnych terminali zarządzanych przez Herdr (hc ls)."""
+    """Pobiera listę aktywnych kart/terminali zarządzanych przez Herdr (session.snapshot lub hc ls)."""
     if not is_herdr_available():
         return []
     hc = get_herdr_bin()
+    if hc == "herdr":
+        from src.herdr_client import HerdrClient
+        client = HerdrClient()
+        if client.is_socket_available():
+            return client.list_terminals()
     try:
         res = subprocess.run([hc, "ls"], capture_output=True, text=True, check=False, timeout=3.0)
         if res.returncode == 0 and res.stdout.strip().startswith("{"):
@@ -244,12 +333,26 @@ def tmux_close_worker_pane(ticket: str, session_name: str = "herder-grid") -> bo
 
 
 def create_terminal_tab(name: str | None = None, command: str | None = None, session_name: str = "herder-grid") -> dict[str, Any]:
-    """Tworzy nowy terminal / kartę w tle i dołącza do siatki."""
+    """Tworzy nowy terminal / kartę w Herdr (tab.create) lub w siatce tmux."""
     ws = get_workspace_root()
     gen_id = f"term-{int(time.time() * 10) % 10000}"
     tab_name = name.strip() if name and name.strip() else gen_id
 
     if is_herdr_available():
+        if get_herdr_bin() == "herdr":
+            from src.herdr_client import HerdrClient
+            ensure_herdr_supervisor(ws)
+            client = HerdrClient()
+            if client.is_socket_available():
+                res = client.send_socket_request("tab.create", {"label": tab_name, "cwd": str(ws), "focus": True})
+                if res and isinstance(res.get("result"), dict):
+                    tab_obj = res["result"].get("tab", {})
+                    pane_obj = res["result"].get("root_pane", {})
+                    tab_id = str(tab_obj.get("tab_id") or tab_name)
+                    pane_id = str(pane_obj.get("pane_id") or tab_id)
+                    if command and pane_id:
+                        client.send_socket_request("pane.send_input", {"pane_id": pane_id, "text": command, "submit": True})
+                    return {"status": "ok", "id": tab_id, "pane_id": pane_id, "name": tab_name, "mode": "herdr"}
         ok = herdr_open_worker(ticket=tab_name, work_dir=ws, command=command)
         return {"status": "ok" if ok else "warning", "id": tab_name, "name": tab_name, "mode": "herdr"}
 
@@ -276,18 +379,27 @@ def close_terminal_tab(target: str, session_name: str = "herder-grid") -> bool:
 
 
 def tmux_select_layout(layout: str = "tiled", session_name: str = "herder-grid") -> bool:
-    """Zmienia układ kafelków (tiled, even-horizontal, even-vertical, main-horizontal, zoom)."""
+    """Zmienia układ kafelków (Herdr pane.zoom lub tmux select-layout)."""
+    herdr_ok = False
+    if is_herdr_available():
+        from src.herdr_client import HerdrClient
+        client = HerdrClient()
+        if client.is_socket_available():
+            mode = "toggle" if layout in ("zoom", "resize-pane -Z") else "off"
+            res = client.send_socket_request("pane.zoom", {"mode": mode})
+            herdr_ok = bool(res and "result" in res)
+
     if not is_tmux_available() or not tmux_has_session(session_name):
-        return False
+        return herdr_ok
     try:
         if layout in ("zoom", "resize-pane -Z"):
             res = subprocess.run(["tmux", "resize-pane", "-t", session_name, "-Z"], capture_output=True, check=False)
         else:
             valid = layout if layout in ("tiled", "even-horizontal", "even-vertical", "main-horizontal", "main-vertical") else "tiled"
             res = subprocess.run(["tmux", "select-layout", "-t", session_name, valid], capture_output=True, check=False)
-        return res.returncode == 0
+        return res.returncode == 0 or herdr_ok
     except Exception:
-        return False
+        return herdr_ok
 
 
 def tmux_list_panes(session_name: str = "herder-grid") -> list[dict[str, Any]]:
@@ -338,9 +450,21 @@ def sync_herder_grid(session_name: str = "herder-grid") -> dict[str, Any]:
 
 
 def tmux_split_window(direction: str = "h", session_name: str = "herder-grid") -> bool:
-    """Otwiera nowy kafelek w zadanym kierunku (h=podział pionowy obok, v=podział poziomy)."""
+    """Otwiera nowy kafelek w zadanym kierunku (Herdr pane.split right/down lub tmux split-window)."""
+    herdr_ok = False
+    if is_herdr_available():
+        from src.herdr_client import HerdrClient
+        client = HerdrClient()
+        if client.is_socket_available():
+            herdr_dir = "right" if direction == "h" else "down"
+            res = client.send_socket_request(
+                "pane.split",
+                {"direction": herdr_dir, "cwd": str(get_workspace_root()), "focus": True},
+            )
+            herdr_ok = bool(res and "result" in res)
+
     if not is_tmux_available() or not tmux_has_session(session_name):
-        return False
+        return herdr_ok
     flag = "-h" if direction == "h" else "-v"
     try:
         res = subprocess.run(
@@ -349,39 +473,76 @@ def tmux_split_window(direction: str = "h", session_name: str = "herder-grid") -
             check=False,
         )
         tmux_select_layout("tiled", session_name)
-        return res.returncode == 0
+        return res.returncode == 0 or herdr_ok
     except Exception:
-        return False
+        return herdr_ok
 
 
 def tmux_kill_current_pane(session_name: str = "herder-grid") -> bool:
-    """Zamyka aktualnie aktywny kafelek i reorganizuje siatkę."""
+    """Zamyka aktualnie aktywny kafelek (Herdr pane.close lub tmux kill-pane)."""
+    herdr_ok = False
+    if is_herdr_available():
+        from src.herdr_client import HerdrClient
+        client = HerdrClient()
+        if client.is_socket_available():
+            pane_id = client.resolve_pane_id()
+            if pane_id:
+                res = client.send_socket_request("pane.close", {"pane_id": pane_id})
+                herdr_ok = bool(res and "result" in res)
+
     if not is_tmux_available() or not tmux_has_session(session_name):
-        return False
+        return herdr_ok
     try:
         res = subprocess.run(["tmux", "kill-pane", "-t", session_name], capture_output=True, check=False)
         tmux_select_layout("tiled", session_name)
-        return res.returncode == 0
+        return res.returncode == 0 or herdr_ok
     except Exception:
-        return False
+        return herdr_ok
 
 
 def tmux_select_pane(target: str, session_name: str = "herder-grid") -> bool:
-    """Przełącza fokus na konkretny kafelek (wg pane_id np. %0, indeksu lub nazwy)."""
+    """Przełącza fokus na konkretną kartę lub kafelek w Herdr (tab.focus / pane.focus) lub tmux."""
+    herdr_ok = False
+    if is_herdr_available():
+        from src.herdr_client import HerdrClient
+        client = HerdrClient()
+        if client.is_socket_available():
+            tab_id = client.resolve_tab_id(target)
+            if tab_id:
+                r_tab = client.send_socket_request("tab.focus", {"tab_id": tab_id})
+                herdr_ok = bool(r_tab and "result" in r_tab)
+            pane_id = client.resolve_pane_id(target)
+            if pane_id:
+                r_pane = client.send_socket_request("pane.focus", {"pane_id": pane_id})
+                herdr_ok = herdr_ok or bool(r_pane and "result" in r_pane)
+
     if not is_tmux_available() or not tmux_has_session(session_name):
-        return False
+        return herdr_ok
     try:
         cmd = ["tmux", "select-pane", "-t", target if target.startswith("%") else f"{session_name}:{target}"]
         res = subprocess.run(cmd, capture_output=True, check=False)
-        return res.returncode == 0
+        return res.returncode == 0 or herdr_ok
     except Exception:
-        return False
+        return herdr_ok
 
 
 def tmux_send_keys(keys: str, target: str | None = None, session_name: str = "herder-grid", enter: bool = True) -> bool:
-    """Wysyła ciąg znaków lub polecenie do kafelka tmux (domyślnie aktywnego)."""
+    """Wysyła ciąg znaków lub polecenie do kafelka Herdr (pane.send_input / pane.send_keys) lub tmux."""
+    herdr_ok = False
+    if is_herdr_available():
+        from src.herdr_client import HerdrClient
+        client = HerdrClient()
+        if client.is_socket_available():
+            pane_id = client.resolve_pane_id(target)
+            if pane_id:
+                if keys in ("C-c", "ctrl+c", "\x03"):
+                    res = client.send_socket_request("pane.send_keys", {"pane_id": pane_id, "keys": ["ctrl+c"]})
+                else:
+                    res = client.send_socket_request("pane.send_input", {"pane_id": pane_id, "text": keys, "submit": enter})
+                herdr_ok = bool(res and "result" in res)
+
     if not is_tmux_available() or not tmux_has_session(session_name):
-        return False
+        return herdr_ok
     try:
         cmd = ["tmux", "send-keys"]
         if target:
@@ -392,9 +553,9 @@ def tmux_send_keys(keys: str, target: str | None = None, session_name: str = "he
         if enter:
             cmd.append("C-m")
         res = subprocess.run(cmd, capture_output=True, check=False)
-        return res.returncode == 0
+        return res.returncode == 0 or herdr_ok
     except Exception:
-        return False
+        return herdr_ok
 
 
 def get_active_agents_list(session_name: str = "herder-grid") -> list[dict[str, Any]]:
@@ -469,25 +630,48 @@ def get_active_agents_list(session_name: str = "herder-grid") -> list[dict[str, 
 
 
 def tmux_select_next_pane(session_name: str = "herder-grid") -> bool:
-    """Przełącza fokus na kolejny kafelek."""
+    """Przełącza fokus na kolejny kafelek lub kartę (Herdr / tmux)."""
+    herdr_ok = False
+    if is_herdr_available():
+        from src.herdr_client import HerdrClient
+        client = HerdrClient()
+        if client.is_socket_available():
+            snap = client.get_snapshot()
+            if snap and isinstance(snap.get("tabs"), list) and len(snap["tabs"]) > 1:
+                tabs = snap["tabs"]
+                cur_idx = next((i for i, t in enumerate(tabs) if t.get("focused")), 0)
+                next_tab = tabs[(cur_idx + 1) % len(tabs)]
+                r_next = client.send_socket_request("tab.focus", {"tab_id": str(next_tab["tab_id"])})
+                herdr_ok = bool(r_next and "result" in r_next)
+
     if not is_tmux_available() or not tmux_has_session(session_name):
-        return False
+        return herdr_ok
     try:
         res = subprocess.run(["tmux", "select-pane", "-t", session_name, "-t", ":.+"], capture_output=True, check=False)
-        return res.returncode == 0
+        return res.returncode == 0 or herdr_ok
     except Exception:
-        return False
+        return herdr_ok
 
 
 def tmux_enter_copy_mode(session_name: str = "herder-grid") -> bool:
     """Włącza tryb copy-mode/scrollback pozwalający na swobodne przewijanie historii wyjścia."""
+    herdr_ok = False
+    if is_herdr_available():
+        from src.herdr_client import HerdrClient
+        client = HerdrClient()
+        if client.is_socket_available():
+            pane_id = client.resolve_pane_id()
+            if pane_id:
+                res = client.send_socket_request("pane.scroll", {"pane_id": pane_id, "lines": -10})
+                herdr_ok = bool(res and "result" in res)
+
     if not is_tmux_available() or not tmux_has_session(session_name):
-        return False
+        return herdr_ok
     try:
         res = subprocess.run(["tmux", "copy-mode", "-t", session_name], capture_output=True, check=False)
-        return res.returncode == 0
+        return res.returncode == 0 or herdr_ok
     except Exception:
-        return False
+        return herdr_ok
 
 
 def get_default_shell() -> str:
@@ -584,6 +768,8 @@ class TerminalSession:
             return build_herdr_start_command(self.terminal_name)
         if is_tmux_available() and is_pty_available():
             return build_tmux_start_command()
+        if self.terminal_name != "supervisor":
+            return build_herdr_start_command(self.terminal_name)
         return get_default_shell()
 
     def start(self) -> None:
@@ -598,7 +784,14 @@ class TerminalSession:
             except Exception as e:
                 logger.debug("Błąd inicjalizacji terminala %s w Herdr: %s", self.terminal_name, e)
         cmd_str = self._resolve_shell_command()
-        env = {**os.environ, "TERM": "xterm-256color", "COLORTERM": "truecolor", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
+        env = {
+            **os.environ,
+            "TERM": "xterm-256color",
+            "COLORTERM": "truecolor",
+            "LANG": "C.UTF-8",
+            "LC_ALL": "C.UTF-8",
+            "SHELL": os.environ.get("SHELL", "/bin/bash" if sys.platform != "win32" else "cmd.exe"),
+        }
         if is_pty_available() and pty:
             master_fd, slave_fd = pty.openpty()
             self.master_fd = master_fd

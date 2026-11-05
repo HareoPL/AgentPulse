@@ -12,8 +12,8 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
     - Montowanie `${USERPROFILE:-C:/Users/Jan}/.claude.json` do `/root/.claude.json` rozwiązujące błędy autoryzacji Claude Code wewnątrz kontenera Appliance.
     - Montowanie katalogów `${USERPROFILE}/.claude`, `${USERPROFILE}/.gemini`, `${USERPROFILE}/.config` oraz przekazywanie zmiennych `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` i `HERDR_SOCKET_PATH=/root/.config/herdr/herdr.sock`.
   - Klient Herdr Socket API (`src/herdr_client.py`):
-    - Komunikacja JSON-RPC przez gniazdo uniksowe (`~/.config/herdr/herdr.sock`).
-    - Metody `list_terminals()`, `read_terminal_output()`, `send_terminal_input()` oraz monitorowanie stanu workerów (`working`, `idle`, `blocked`, `finished`).
+    - Komunikacja JSON-RPC v22 przez gniazdo uniksowe (`~/.config/herdr/herdr.sock`): pełna obsługa metod `session.snapshot`, `workspace.create`, `tab.create`, `tab.focus`, `tab.close`, `tab.rename`, `pane.split`, `pane.zoom`, `pane.focus`, `pane.read` (`recent_unwrapped`), `pane.send_input` oraz `pane.send_keys`.
+    - Metody `get_snapshot()`, `resolve_tab_id()`, `resolve_pane_id()`, `list_terminals()`, `read_terminal_output()`, `send_terminal_input()` oraz monitorowanie stanu workerów (`working`, `idle`, `blocked`, `done`).
     - Automatyczne wykrywanie zablokowanych terminali (`get_blocked_terminals()`) i wyodrębnianie treści zapytań/monitów CLI (`extract_question_prompt()`).
   - Asynchroniczny, bezblokujący bufor pytań (`src/question_buffer.py`):
     - Wątkowo-bezpieczna klasa `QuestionBuffer` ze stanami `PENDING_PLANNER`, `RESOLVED_BY_PLANNER`, `PENDING_HUMAN`, `RESOLVED_BY_HUMAN`.
@@ -35,8 +35,9 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
     - Zarządzanie workerami w drawerze: sekcja „Aktywni Agenci & Okna” z przyciskami przełączania fokusu, powiększania na pełny ekran (Zoom) oraz bezpiecznego zatrzymywania workera (Emergency Stop).
     - Endpoint REST `GET /api/terminal/agents` oraz obsługa akcji `focus`, `send_keys`, `kill_worker` w `POST /api/terminal/pane/action`.
     - Dynamiczne powiadomienia w tytule karty przeglądarki (`(X) ⚠️ Pytanie od workera — AgentPulse`) informujące o oczekującej decyzji.
-  - Integracja oficjalnego Herdr Core (`herdr.dev` / `hc`) oraz Silników Agentów AI w Appliance (`AGP-029`):
-    - Wbudowanie binarza `herdr-core` (`hc`) do `docker/appliance.Dockerfile` ze skryptu instalacyjnego `releases.herdr.dev/core/install.sh` jako dedykowanego menedżera procesów i terminali agentów AI.
+  - Integracja oficjalnego Herdr TUI (`herdr.dev` v0.9.5) oraz Herdr Core (`hc`) w Appliance (`AGP-029`):
+    - Wbudowanie pełnej aplikacji `herdr` (Herdr TUI ze skryptu `https://herdr.dev/install.sh`) oraz `herdr-core` (`hc` z `releases.herdr.dev/core/install.sh`) do `docker/appliance.Dockerfile`.
+    - Podmontowanie kodu źródłowego `../src:/app/src:ro`, `../web:/app/web:ro` oraz `../contracts:/app/contracts:ro` w `docker/docker-compose.yml` zapewniające natychmiastową synchronizację zmian bez konieczności przebudowy obrazu.
     - Instalacja Claude Code (`@anthropic-ai/claude-code`) poprzez Node.js i npm oraz Google Antigravity CLI (`agy`) wewnątrz kontenera Linuksowego.
     - Propagacja sesji i tokenów uwierzytelnienia z Windows do kontenera w `docker/docker-compose.yml`: montowanie `~/.gemini`, `~/.claude`, `~/.config` oraz przekazywanie zmiennych `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`.
     - Dedykowany skrypt startowy `/usr/local/bin/herder` w kontenerze automatycznie tworzący lub dołączający się do sesji `supervisor` w `hc`.

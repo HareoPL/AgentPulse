@@ -814,191 +814,146 @@
           ptyBadge.className = 'badge badge-warning';
         });
 
-      // 2. Moduł Multi-Tab PTY & Niezależnych Sesji Terminala
-      const terminalSessions = {}; // agentId -> { term, fitAddon, ws, containerEl, connected, reconnect }
+      // 2. Natywna sesja xterm.js połączona z Herdr TUI & Herdr Socket API
       let currentActiveAgentId = 'supervisor';
+      let ws = null;
 
-      function getActiveSession() {
-        return terminalSessions[currentActiveAgentId] || terminalSessions['supervisor'] || null;
-      }
+      const term = new Terminal({
+        cursorBlink: true,
+        fontSize: 14,
+        fontFamily: 'Consolas, "Fira Code", monospace',
+        lineHeight: 1.2,
+        theme: {
+          background: '#0d1117',
+          foreground: '#c9d1d9',
+          cursor: '#58a6ff',
+          selectionBackground: '#1f6feb44',
+          black: '#0d1117',
+          red: '#ff7b72',
+          green: '#3fb950',
+          yellow: '#d29922',
+          blue: '#58a6ff',
+          magenta: '#bc8cff',
+          cyan: '#39c5cf',
+          white: '#b1bac4',
+          brightBlack: '#6e7681',
+          brightRed: '#ffa198',
+          brightGreen: '#56d364',
+          brightYellow: '#e3b341',
+          brightBlue: '#79c0ff',
+          brightMagenta: '#d2a8ff',
+          brightCyan: '#56d4dd',
+          brightWhite: '#f0f6fc'
+        }
+      });
+
+      const fitAddon = new FitAddon.FitAddon();
+      term.loadAddon(fitAddon);
+      term.open(terminalContainer);
 
       function updateGeometry() {
-        const sess = getActiveSession();
-        if (geometryLabel && sess && sess.term) {
-          geometryLabel.textContent = `${sess.term.cols}x${sess.term.rows}`;
+        if (geometryLabel && term) {
+          geometryLabel.textContent = `${term.cols}x${term.rows}`;
         }
       }
 
-      function createTerminalSession(agentId) {
-        if (terminalSessions[agentId]) {
-          return terminalSessions[agentId];
+      try {
+        fitAddon.fit();
+        updateGeometry();
+      } catch (e) {}
+
+      function connectWebSocket() {
+        if (ws) {
+          try { ws.close(); } catch (e) {}
         }
+        statusDot.textContent = '🟡';
+        statusLabel.textContent = 'Łączenie z sesją Herdr PTY...';
+        wsIndicator.textContent = '🟡 Łączenie';
+        wsIndicator.className = 'badge status-badge badge-warning';
 
-        const pane = document.createElement('div');
-        pane.id = 'term-pane-' + agentId;
-        pane.className = 'terminal-screen-pane';
-        pane.style.display = 'none';
-        terminalContainer.appendChild(pane);
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const wsUrl = `${protocol}//${window.location.host}/ws/terminal?cols=${term.cols || 100}&rows=${term.rows || 30}`;
+        ws = new WebSocket(wsUrl);
+        ws.binaryType = 'arraybuffer';
 
-        const term = new Terminal({
-          cursorBlink: true,
-          fontSize: 14,
-          fontFamily: 'Consolas, "Fira Code", monospace',
-          lineHeight: 1.2,
-          theme: {
-            background: '#0d1117',
-            foreground: '#c9d1d9',
-            cursor: '#58a6ff',
-            selectionBackground: '#1f6feb44',
-            black: '#0d1117',
-            red: '#ff7b72',
-            green: '#3fb950',
-            yellow: '#d29922',
-            blue: '#58a6ff',
-            magenta: '#bc8cff',
-            cyan: '#39c5cf',
-            white: '#b1bac4',
-            brightBlack: '#6e7681',
-            brightRed: '#ffa198',
-            brightGreen: '#56d364',
-            brightYellow: '#e3b341',
-            brightBlue: '#79c0ff',
-            brightMagenta: '#d2a8ff',
-            brightCyan: '#56d4dd',
-            brightWhite: '#f0f6fc'
-          }
-        });
-
-        const fitAddon = new FitAddon.FitAddon();
-        term.loadAddon(fitAddon);
-        term.open(pane);
-
-        const session = {
-          agentId: agentId,
-          term: term,
-          fitAddon: fitAddon,
-          containerEl: pane,
-          ws: null,
-          connected: false
+        ws.onopen = function () {
+          try { fitAddon.fit(); updateGeometry(); } catch (e) {}
+          statusDot.textContent = '🟢';
+          statusLabel.textContent = 'Połączono z sesją Herdr TUI (Socket API v22 aktywne)';
+          wsIndicator.textContent = '🟢 Połączono';
+          wsIndicator.className = 'badge status-badge badge-clean';
+          ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+          term.focus();
+          setTimeout(loadActiveAgents, 400);
         };
 
-        function connectWs() {
-          if (session.ws) {
-            try { session.ws.close(); } catch (e) {}
+        ws.onmessage = function (event) {
+          if (typeof event.data === 'string') {
+            term.write(event.data);
+          } else if (event.data instanceof ArrayBuffer) {
+            term.write(new Uint8Array(event.data));
+          } else if (event.data instanceof Blob) {
+            const reader = new FileReader();
+            reader.onload = function () {
+              term.write(new Uint8Array(reader.result));
+            };
+            reader.readAsArrayBuffer(event.data);
           }
-          if (currentActiveAgentId === agentId) {
-            statusDot.textContent = '🟡';
-            statusLabel.textContent = `Łączenie z terminalem [${agentId}]...`;
-            wsIndicator.textContent = '🟡 Łączenie';
-            wsIndicator.className = 'badge status-badge badge-warning';
-          }
-          const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-          const wsUrl = `${protocol}//${window.location.host}/ws/terminal?terminal=${encodeURIComponent(agentId)}&cols=${term.cols || 100}&rows=${term.rows || 30}`;
-          const ws = new WebSocket(wsUrl);
-          ws.binaryType = 'arraybuffer';
-          session.ws = ws;
+        };
 
-          ws.onopen = function () {
-            session.connected = true;
-            try { fitAddon.fit(); updateGeometry(); } catch (e) {}
-            if (currentActiveAgentId === agentId) {
-              statusDot.textContent = '🟢';
-              statusLabel.textContent = `Połączono z terminalem: ${agentId}`;
-              wsIndicator.textContent = '🟢 Połączono';
-              wsIndicator.className = 'badge status-badge badge-clean';
-            }
-            ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
-            if (currentActiveAgentId === agentId) {
-              term.focus();
-            }
-          };
+        ws.onclose = function () {
+          statusDot.textContent = '🔴';
+          statusLabel.textContent = 'Rozłączono sesję PTY. Kliknij [Restart Sesji], aby połączyć ponownie.';
+          wsIndicator.textContent = '🔴 Rozłączono';
+          wsIndicator.className = 'badge status-badge badge-error';
+        };
 
-          ws.onmessage = function (event) {
-            if (typeof event.data === 'string') {
-              term.write(event.data);
-            } else if (event.data instanceof ArrayBuffer) {
-              term.write(new Uint8Array(event.data));
-            } else if (event.data instanceof Blob) {
-              const reader = new FileReader();
-              reader.onload = function () {
-                term.write(new Uint8Array(reader.result));
-              };
-              reader.readAsArrayBuffer(event.data);
-            }
-          };
-
-          ws.onclose = function () {
-            session.connected = false;
-            if (currentActiveAgentId === agentId) {
-              statusDot.textContent = '🔴';
-              statusLabel.textContent = `Rozłączono terminal [${agentId}]. Kliknij [Restart Sesji].`;
-              wsIndicator.textContent = '🔴 Rozłączono';
-              wsIndicator.className = 'badge status-badge badge-error';
-            }
-          };
-
-          ws.onerror = function () {
-            session.connected = false;
-            if (currentActiveAgentId === agentId) {
-              statusDot.textContent = '🔴';
-              statusLabel.textContent = `Błąd połączenia z terminalem [${agentId}].`;
-              wsIndicator.textContent = '🔴 Błąd';
-              wsIndicator.className = 'badge status-badge badge-error';
-            }
-          };
-        }
-
-        term.onData(function (data) {
-          if (session.ws && session.ws.readyState === WebSocket.OPEN) {
-            session.ws.send(data);
-          }
-        });
-
-        term.onResize(function (size) {
-          if (currentActiveAgentId === agentId) {
-            updateGeometry();
-          }
-          if (session.ws && session.ws.readyState === WebSocket.OPEN) {
-            session.ws.send(JSON.stringify({ type: 'resize', cols: size.cols, rows: size.rows }));
-          }
-        });
-
-        session.reconnect = connectWs;
-        connectWs();
-
-        terminalSessions[agentId] = session;
-        return session;
+        ws.onerror = function () {
+          statusDot.textContent = '🔴';
+          statusLabel.textContent = 'Błąd połączenia WebSocket z mostkiem PTY.';
+          wsIndicator.textContent = '🔴 Błąd';
+          wsIndicator.className = 'badge status-badge badge-error';
+        };
       }
 
-      window.addEventListener('resize', function () {
-        Object.values(terminalSessions).forEach(sess => {
-          try { sess.fitAddon.fit(); } catch (e) {}
-        });
+      term.onData(function (data) {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(data);
+        }
+      });
+
+      term.onResize(function (size) {
         updateGeometry();
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'resize', cols: size.cols, rows: size.rows }));
+        }
+      });
+
+      window.addEventListener('resize', function () {
+        try {
+          fitAddon.fit();
+          updateGeometry();
+        } catch (e) {}
       });
 
       // Przycisk Restart Sesji
       btnRestart.addEventListener('click', function () {
-        const sess = getActiveSession();
-        if (sess) {
-          if (sess.ws && sess.ws.readyState === WebSocket.OPEN) {
-            sess.ws.send(JSON.stringify({ type: 'restart' }));
-          } else if (sess.reconnect) {
-            sess.reconnect();
-          }
-          if (sess.term) sess.term.focus();
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'restart' }));
+        } else {
+          connectWebSocket();
         }
+        term.focus();
       });
 
       // Przycisk Wklej
       btnPaste.addEventListener('click', function () {
         if (navigator.clipboard && navigator.clipboard.readText) {
           navigator.clipboard.readText().then(text => {
-            const sess = getActiveSession();
-            if (text && sess && sess.ws && sess.ws.readyState === WebSocket.OPEN) {
-              sess.ws.send(text);
+            if (text && ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(text);
             }
-            if (sess && sess.term) sess.term.focus();
+            term.focus();
           }).catch(err => {
             console.warn('Błąd odczytu schowka:', err);
           });
@@ -1007,29 +962,23 @@
 
       // Przycisk Wyczyść
       btnClear.addEventListener('click', function () {
-        const sess = getActiveSession();
-        if (sess && sess.term) {
-          sess.term.clear();
-          sess.term.focus();
-        }
+        term.clear();
+        term.focus();
       });
 
-      // Kontrola siatki kafelków tmux (Herder Multi-Agent Grid AGP-029)
+      // Kontrola siatki kafelków Herdr / tmux (Herder Multi-Agent Grid AGP-029)
       function sendLayout(layout) {
-        const sess = getActiveSession();
-        if (sess) {
-          try { sess.fitAddon.fit(); updateGeometry(); } catch (e) {}
-          if (sess.ws && sess.ws.readyState === WebSocket.OPEN) {
-            sess.ws.send(JSON.stringify({ type: 'resize', cols: sess.term.cols, rows: sess.term.rows }));
-            sess.ws.send(JSON.stringify({ type: 'layout', layout: layout }));
-          }
+        try { fitAddon.fit(); updateGeometry(); } catch (e) {}
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+          ws.send(JSON.stringify({ type: 'layout', layout: layout }));
         }
         fetch('/api/terminal/layout', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ layout: layout, cols: sess && sess.term ? sess.term.cols : 100, rows: sess && sess.term ? sess.term.rows : 30 })
+          body: JSON.stringify({ layout: layout, cols: term.cols, rows: term.rows })
         }).catch(() => {});
-        if (sess && sess.term) sess.term.focus();
+        term.focus();
       }
 
       const btnTiled = document.getElementById('btn-layout-tiled');
@@ -1058,8 +1007,7 @@
       function closeDrawer() {
         if (drawer) drawer.classList.remove('open');
         if (drawerOverlay) drawerOverlay.classList.remove('active');
-        const sess = getActiveSession();
-        if (sess && sess.term) sess.term.focus();
+        term.focus();
       }
 
       function toggleDrawer() {
@@ -1095,28 +1043,24 @@
         btn.addEventListener('click', function () {
           const cmd = this.getAttribute('data-cmd');
           if (!cmd) return;
-          const sess = getActiveSession();
           if (cmd === ' ') {
-            // Przerwanie Ctrl+C
-            if (sess && sess.ws && sess.ws.readyState === WebSocket.OPEN) sess.ws.send('\x03');
             fetch('/api/terminal/pane/action', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ action: 'send_keys', keys: 'C-c', target: sess ? sess.agentId : '' })
+              body: JSON.stringify({ action: 'send_keys', keys: 'C-c', target: currentActiveAgentId })
             }).catch(() => {});
           } else {
-            if (sess && sess.ws && sess.ws.readyState === WebSocket.OPEN) sess.ws.send(cmd + '\r');
             fetch('/api/terminal/pane/action', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ action: 'send_keys', keys: cmd, target: sess ? sess.agentId : '' })
+              body: JSON.stringify({ action: 'send_keys', keys: cmd, target: currentActiveAgentId })
             }).catch(() => {});
           }
-          if (sess && sess.term) sess.term.focus();
+          term.focus();
         });
       });
 
-      // Moduł Aktywnych Agentów & Zakładek (Agent Switcher & Multi-Tab Isolation)
+      // Moduł Aktywnych Agentów & Zakładek Herdr (Herdr Socket API v22 Tab Switcher)
       const agentTabsList = document.getElementById('agent-tabs-list');
       const drawerAgentsList = document.getElementById('drawer-agents-list');
       const drawerAgentsCount = document.getElementById('drawer-agents-count');
@@ -1125,44 +1069,6 @@
         if (!agentId) return;
         currentActiveAgentId = agentId;
 
-        fetch('/api/terminal/pane/action', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'focus', target: agentId })
-        }).catch(() => {});
-
-        const targetSession = createTerminalSession(agentId);
-
-        Object.entries(terminalSessions).forEach(([id, sess]) => {
-          if (id === agentId) {
-            sess.containerEl.style.display = 'block';
-            setTimeout(() => {
-              try {
-                sess.fitAddon.fit();
-                updateGeometry();
-                sess.term.focus();
-                if (sess.ws && sess.ws.readyState === WebSocket.OPEN) {
-                  sess.ws.send(JSON.stringify({ type: 'resize', cols: sess.term.cols, rows: sess.term.rows }));
-                }
-              } catch (e) {}
-            }, 30);
-          } else {
-            sess.containerEl.style.display = 'none';
-          }
-        });
-
-        if (targetSession.connected) {
-          statusDot.textContent = '🟢';
-          statusLabel.textContent = `Połączono z terminalem: ${agentId}`;
-          wsIndicator.textContent = '🟢 Połączono';
-          wsIndicator.className = 'badge status-badge badge-clean';
-        } else {
-          statusDot.textContent = '🟡';
-          statusLabel.textContent = `Łączenie z terminalem: ${agentId}...`;
-          wsIndicator.textContent = '🟡 Łączenie';
-          wsIndicator.className = 'badge status-badge badge-warning';
-        }
-
         document.querySelectorAll('.agent-tab').forEach(t => {
           if (t.getAttribute('data-agent-id') === agentId) {
             t.classList.add('active');
@@ -1170,10 +1076,22 @@
             t.classList.remove('active');
           }
         });
+
+        fetch('/api/terminal/pane/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'focus', target: agentId })
+        })
+          .then(() => {
+            setTimeout(loadActiveAgents, 150);
+          })
+          .catch(() => {});
+
+        term.focus();
       };
 
       window.createNewTab = function () {
-        const name = prompt('Podaj opcjonalną nazwę nowego terminala/workera (np. worker-2 lub enter dla automatycznej):', '');
+        const name = prompt('Podaj opcjonalną nazwę nowej karty w Herdr (np. worker-2 lub Enter dla automatycznej):', '');
         if (name === null) return;
         fetch('/api/terminal/pane/action', {
           method: 'POST',
@@ -1183,11 +1101,11 @@
           .then(res => res.json())
           .then(data => {
             if (data.status === 'ok') {
-              const newId = data.id || (name || '').trim() || 'worker';
-              window.focusAgent(newId);
-              setTimeout(loadActiveAgents, 300);
+              currentActiveAgentId = data.id || (name || '').trim() || 'worker';
+              setTimeout(loadActiveAgents, 150);
+              term.focus();
             } else {
-              alert(data.message || 'Nie udało się utworzyć nowego terminala');
+              alert(data.message || 'Nie udało się utworzyć nowej karty w Herdr');
             }
           })
           .catch(err => alert('Błąd sieci: ' + err));
@@ -1195,16 +1113,7 @@
 
       window.closeTab = function (agentId, e) {
         if (e) e.stopPropagation();
-        if (!confirm(`Czy na pewno chcesz zamknąć kartę terminala: ${agentId}?`)) return;
-
-        if (terminalSessions[agentId]) {
-          try {
-            if (terminalSessions[agentId].ws) terminalSessions[agentId].ws.close();
-            terminalSessions[agentId].term.dispose();
-            terminalSessions[agentId].containerEl.remove();
-          } catch (e) {}
-          delete terminalSessions[agentId];
-        }
+        if (!confirm(`Czy na pewno chcesz zamknąć kartę w Herdr: ${agentId}?`)) return;
 
         fetch('/api/terminal/pane/action', {
           method: 'POST',
@@ -1214,11 +1123,10 @@
           .then(res => res.json())
           .then(() => {
             if (currentActiveAgentId === agentId) {
-              const remaining = Object.keys(terminalSessions);
-              const nextId = remaining.length > 0 ? remaining[0] : 'supervisor';
-              window.focusAgent(nextId);
+              currentActiveAgentId = 'supervisor';
             }
-            setTimeout(loadActiveAgents, 350);
+            setTimeout(loadActiveAgents, 200);
+            term.focus();
           })
           .catch(err => alert('Błąd zamykania karty: ' + err));
       };
@@ -1234,20 +1142,25 @@
             if (data.status !== 'ok' || !Array.isArray(data.agents)) return;
             const agents = data.agents;
 
+            const activeFromHerdr = agents.find(a => a.active);
+            if (activeFromHerdr && activeFromHerdr.id) {
+              currentActiveAgentId = activeFromHerdr.id;
+            }
+
             if (drawerAgentsCount) {
               drawerAgentsCount.textContent = `${agents.length} aktywny${agents.length > 1 ? 'ch' : ''}`;
             }
 
-            // 1. Renderowanie paska zakładek
+            // 1. Renderowanie paska zakładek zsynchronizowanego z Herdr Socket API
             if (agentTabsList) {
               let tabsHtml = '';
               agents.forEach(ag => {
-                const isSelected = ag.id === currentActiveAgentId || (currentActiveAgentId === 'supervisor' && ag.role === 'supervisor');
+                const isSelected = Boolean(ag.active) || ag.id === currentActiveAgentId;
                 const dotClass = ag.status === 'blocked' ? 'dot-blocked' : (ag.status === 'working' ? 'dot-working' : 'dot-idle');
                 const pendingBadge = ag.pending_questions_count > 0 ? `<span class="tab-badge">${ag.pending_questions_count}</span>` : '';
                 const roleIcon = ag.role === 'supervisor' ? '👑' : '🤖';
                 const closeBtn = ag.role !== 'supervisor'
-                  ? `<button class="btn-tab-close" title="Zamknij kartę ${escapeHtml(ag.name || ag.id)}" onclick="window.closeTab('${escapeHtml(ag.name || ag.id)}', event)">✕</button>`
+                  ? `<button class="btn-tab-close" title="Zamknij kartę ${escapeHtml(ag.name || ag.id)}" onclick="window.closeTab('${escapeHtml(ag.id)}', event)">✕</button>`
                   : '';
 
                 tabsHtml += `
@@ -1276,13 +1189,13 @@
                       <span class="tab-dot ${dotClass}"></span>
                       <div>
                         <div class="agent-card-title">${roleIcon} ${escapeHtml(ag.title || ag.name || ag.id)}</div>
-                        <div style="font-size: 10px; color: ${ag.status === 'blocked' ? '#fde68a' : '#94a3b8'};">${statusLabel}</div>
+                        <div style="font-size: 10px; color: ${ag.status === 'blocked' ? '#fde68a' : '#94a3b8'};">${statusLabel} (${escapeHtml(ag.id)})</div>
                       </div>
                     </div>
                     <div class="agent-card-btns">
-                      <button class="btn-agent-mini" title="Przełącz fokus na ten terminal" onclick="window.focusAgent('${escapeHtml(ag.id)}')">🎯 Fokus</button>
+                      <button class="btn-agent-mini" title="Przełącz fokus na tę kartę w Herdr" onclick="window.focusAgent('${escapeHtml(ag.id)}')">🎯 Fokus</button>
                       <button class="btn-agent-mini" title="Powiększ na cały ekran (Zoom)" onclick="window.focusAgent('${escapeHtml(ag.id)}'); sendLayout('zoom');">🔍 Zoom</button>
-                      ${ag.role !== 'supervisor' ? `<button class="btn-agent-mini btn-agent-mini-danger" title="Zamknij ten terminal" onclick="window.closeTab('${escapeHtml(ag.name || ag.id)}', event)">✕ Zamknij</button>` : ''}
+                      ${ag.role !== 'supervisor' ? `<button class="btn-agent-mini btn-agent-mini-danger" title="Zamknij tę kartę" onclick="window.closeTab('${escapeHtml(ag.id)}', event)">✕ Zamknij</button>` : ''}
                     </div>
                   </div>
                 `;
@@ -1304,26 +1217,23 @@
         }
       });
 
-      // Funkcja wysyłania akcji kafelków (split, kill, next, copy_mode)
+      // Funkcja wysyłania akcji kafelków (split_h, split_v, kill, next, copy_mode)
       function sendPaneAction(action) {
-        const sess = getActiveSession();
-        if (sess && sess.ws && sess.ws.readyState === WebSocket.OPEN) {
-          sess.ws.send(JSON.stringify({ type: 'pane_action', action: action }));
-        }
         fetch('/api/terminal/pane/action', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: action, target: sess ? sess.agentId : '' })
-        }).catch(() => {});
-        if (sess && sess.term) sess.term.focus();
+          body: JSON.stringify({ action: action, target: currentActiveAgentId })
+        })
+          .then(() => setTimeout(loadActiveAgents, 150))
+          .catch(() => {});
+        term.focus();
       }
 
       function sendInputToTerminal(str) {
-        const sess = getActiveSession();
-        if (sess && sess.ws && sess.ws.readyState === WebSocket.OPEN) {
-          sess.ws.send(str);
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(str);
         }
-        if (sess && sess.term) sess.term.focus();
+        term.focus();
       }
 
       // Podpięcie przycisków wewnątrz panelu
@@ -1355,13 +1265,42 @@
       const dDaemonPause = document.getElementById('drawer-daemon-pause');
       const dHerderBash = document.getElementById('drawer-herder-bash');
 
-      if (dHerderAttach) dHerderAttach.addEventListener('click', () => sendInputToTerminal('hc attach supervisor\r'));
-      if (dHerderLs) dHerderLs.addEventListener('click', () => sendInputToTerminal('hc ls\r'));
-      if (dHerderDetach) dHerderDetach.addEventListener('click', () => sendInputToTerminal('\x1c'));
-      if (dHerderRefresh) dHerderRefresh.addEventListener('click', () => sendInputToTerminal('1\r'));
-      if (dDaemonToggle) dDaemonToggle.addEventListener('click', () => sendInputToTerminal('2\r'));
-      if (dDaemonPause) dDaemonPause.addEventListener('click', () => sendInputToTerminal('3\r'));
-      if (dHerderBash) dHerderBash.addEventListener('click', () => sendInputToTerminal('4\r'));
+      if (dHerderAttach) dHerderAttach.addEventListener('click', () => window.focusAgent('supervisor'));
+      if (dHerderLs) dHerderLs.addEventListener('click', () => sendInputToTerminal('herdr tab list\r'));
+      if (dHerderDetach) dHerderDetach.addEventListener('click', () => sendInputToTerminal('\x02q'));
+      if (dHerderRefresh) dHerderRefresh.addEventListener('click', () => { loadActiveAgents(); loadHerdrQuestions(); });
+      if (dDaemonToggle) {
+        dDaemonToggle.addEventListener('click', () => {
+          fetch('/api/daemon/status').then(r => r.json()).then(st => {
+            const nextMode = st.mode === 'auto' ? 'manual' : 'auto';
+            return fetch('/api/daemon/control', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ mode: nextMode })
+            });
+          }).catch(() => {});
+        });
+      }
+      if (dDaemonPause) {
+        dDaemonPause.addEventListener('click', () => {
+          fetch('/api/daemon/status').then(r => r.json()).then(st => {
+            return fetch('/api/daemon/control', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ global_pause: !st.global_pause })
+            });
+          }).catch(() => {});
+        });
+      }
+      if (dHerderBash) {
+        dHerderBash.addEventListener('click', () => {
+          fetch('/api/terminal/pane/action', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'new_tab', name: 'bash' })
+          }).then(() => setTimeout(loadActiveAgents, 150)).catch(() => {});
+        });
+      }
 
       const dTmuxScroll = document.getElementById('drawer-tmux-scroll');
       const dTermPaste = document.getElementById('drawer-term-paste');
@@ -1555,10 +1494,10 @@
       setInterval(loadHerdrQuestions, 3500);
       loadHerdrQuestions();
 
-      setInterval(loadActiveAgents, 3000);
+      setInterval(loadActiveAgents, 2000);
       loadActiveAgents();
 
-      window.focusAgent('supervisor');
+      connectWebSocket();
     })();
   </script>
 </body>

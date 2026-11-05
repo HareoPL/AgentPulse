@@ -15,12 +15,16 @@ services:
     environment:
       - AGENTPULSE_WORKSPACE_ROOT=/workspace
       - PYTHONUNBUFFERED=1
+      - SHELL=/bin/bash
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
       - HERDR_SOCKET_PATH=/root/.config/herdr/herdr.sock
     volumes:
       - ${WORKSPACE_ROOT:-C:/.Code/0_AI_Workspace}:/workspace
+      - ../src:/app/src:ro
+      - ../web:/app/web:ro
+      - ../contracts:/app/contracts:ro
       - ${USERPROFILE:-C:/Users/Jan}/.gitconfig:/root/.gitconfig:ro
       - ${USERPROFILE:-C:/Users/Jan}/.claude.json:/root/.claude.json:rw
       - ${USERPROFILE:-C:/Users/Jan}/.claude:/root/.claude:rw

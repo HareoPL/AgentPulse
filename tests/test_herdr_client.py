@@ -78,3 +78,48 @@ def test_herdr_client_send_terminal_input_mocked() -> None:
         # Sprawdzenie czy dodano \n
         call_args = mock_run.call_args[0][0]
         assert "tak\n" in call_args
+
+
+def test_herdr_client_socket_api_v22_snapshot_and_tabs() -> None:
+    """Weryfikuje obsługę natywnego protokołu Herdr Socket API v22 (session.snapshot, tab/pane resolution)."""
+    client = HerdrClient(HerdrSocketConfig(socket_path="/fake/herdr.sock"))
+
+    fake_snapshot = {
+        "id": "req-1",
+        "result": {
+            "type": "session_snapshot",
+            "snapshot": {
+                "version": "0.9.5",
+                "protocol": 22,
+                "focused_workspace_id": "w1",
+                "focused_tab_id": "w1:t2",
+                "focused_pane_id": "w1:p2",
+                "workspaces": [{"workspace_id": "w1", "label": "AgentPulse", "focused": True}],
+                "tabs": [
+                    {"tab_id": "w1:t1", "workspace_id": "w1", "label": "supervisor", "focused": False, "pane_count": 1, "agent_status": "idle"},
+                    {"tab_id": "w1:t2", "workspace_id": "w1", "label": "AGP-029", "focused": True, "pane_count": 1, "agent_status": "blocked"},
+                ],
+                "panes": [
+                    {"pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "cwd": "/workspace", "focused": True, "agent_status": "idle"},
+                    {"pane_id": "w1:p2", "tab_id": "w1:t2", "workspace_id": "w1", "cwd": "/workspace/.worktrees/wt", "focused": True, "agent_status": "blocked"},
+                ],
+                "agents": [],
+            },
+        },
+    }
+
+    with patch.object(client, "is_socket_available", return_value=True), \
+         patch.object(client, "send_socket_request", return_value=fake_snapshot):
+        terms = client.list_terminals()
+        assert len(terms) == 2
+        assert terms[0]["id"] == "w1:t1"
+        assert terms[0]["name"] == "supervisor"
+        assert terms[0]["active"] is False
+        assert terms[1]["id"] == "w1:t2"
+        assert terms[1]["name"] == "AGP-029"
+        assert terms[1]["state"] == "blocked"
+        assert terms[1]["active"] is True
+
+        assert client.resolve_tab_id("supervisor") == "w1:t1"
+        assert client.resolve_tab_id("AGP-029") == "w1:t2"
+        assert client.resolve_pane_id("AGP-029") == "w1:p2"

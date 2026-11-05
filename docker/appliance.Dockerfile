@@ -36,9 +36,10 @@ RUN apt-get update \
         npm \
     && rm -rf /var/lib/apt/lists/*
 
-# Instalacja oficjalnego Herdr Core (hc) — dedykowany runtime i menedżer terminala agentów AI (herdr.dev)
-RUN curl -fsSL https://releases.herdr.dev/core/install.sh | HC_INSTALL_DIR=/usr/local/bin sh \
-    && ln -sf /usr/local/bin/hc /usr/local/bin/herder 2>/dev/null || true
+# Instalacja oficjalnego Herdr TUI (herdr) oraz Herdr Core (hc) — dedykowany runtime i menedżer terminala agentów AI (herdr.dev)
+RUN curl -fsSL https://herdr.dev/install.sh | HERDR_INSTALL_DIR=/usr/local/bin sh \
+    && curl -fsSL https://releases.herdr.dev/core/install.sh | HC_INSTALL_DIR=/usr/local/bin sh \
+    && ln -sf /usr/local/bin/herdr /usr/local/bin/herder 2>/dev/null || true
 
 # Instalacja silników agentów AI w Linuksie: Claude Code oraz Antigravity CLI (agy)
 RUN npm install -g @anthropic-ai/claude-code \
@@ -54,6 +55,7 @@ COPY --from=builder /install /usr/local
 
 ENV LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \
+    SHELL=/bin/bash \
     PYTHONUNBUFFERED=1 \
     AGENTPULSE_WORKSPACE_ROOT=/workspace \
     PYTHONPATH=/app

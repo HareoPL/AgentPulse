@@ -1,8 +1,8 @@
-"""Natywny klient Herdr Socket API (herdr.dev) oraz menedżer stanów procesów agentów (AGP-029).
+"""Natywny klient Herdr Socket API (herdr.dev v0.9.5, protocol 22) oraz menedżer stanów agentów (AGP-029).
 
 Komunikuje się z lokalnym gniazdem Unix (~/.config/herdr/herdr.sock lub HERDR_SOCKET_PATH)
 za pomocą protokołu newline-delimited JSON (schema herdr api schema --json)
-z fallbackiem do wywołań binarza hc (herdr-core) w przypadku braku otwartego gniazda.
+z fallbackiem do wywołań binarza herdr / hc (herdr-core) w przypadku braku otwartego gniazda.
 """
 from __future__ import annotations
 
@@ -43,13 +43,13 @@ class HerdrSocketConfig:
 
 
 class HerdrClient:
-    """Klient Socket API oraz menedżer terminali runtime'u Herdr."""
+    """Klient Socket API (protocol v22) oraz menedżer przestrzeni roboczych, kart i kafelków Herdr."""
 
     def __init__(self, config: HerdrSocketConfig | None = None) -> None:
         self.config = config or HerdrSocketConfig()
 
     def _get_hc_bin(self) -> str:
-        for cmd in ("hc", "herdr-core", "herder"):
+        for cmd in ("herdr", "hc", "herdr-core", "herder"):
             if shutil.which(cmd):
                 return cmd
         return "hc"
@@ -69,7 +69,7 @@ class HerdrClient:
         except Exception:
             return False
 
-    def send_socket_request(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    def send_socket_request(self, method: str, params: dict[str, Any] | None = None, req_id: str = "req-1") -> dict[str, Any] | None:
         """Wysyła pojedyncze zapytanie RPC w formacie newline-delimited JSON do gniazda Herdr."""
         if not hasattr(socket, "AF_UNIX"):
             return None
@@ -77,7 +77,7 @@ class HerdrClient:
         if not sp.exists():
             return None
 
-        req = {"method": method, "params": params or {}}
+        req = {"id": req_id, "method": method, "params": params or {}}
         payload = json.dumps(req, ensure_ascii=False) + "\n"
 
         try:
@@ -85,16 +85,16 @@ class HerdrClient:
                 s.settimeout(self.config.timeout)
                 s.connect(str(sp))
                 s.sendall(payload.encode("utf-8"))
-                
+
                 resp_data = b""
                 while True:
-                    chunk = s.recv(4096)
+                    chunk = s.recv(16384)
                     if not chunk:
                         break
                     resp_data += chunk
                     if b"\n" in resp_data:
                         break
-                
+
                 line = resp_data.decode("utf-8", errors="replace").strip()
                 if line:
                     return json.loads(line)
@@ -103,16 +103,106 @@ class HerdrClient:
             logger.debug("Błąd komunikacji z gniazdem Herdr (%s): %s", method, e)
             return None
 
+    def get_snapshot(self) -> dict[str, Any] | None:
+        """Pobiera pełny snapshot sesji Herdr (workspaces, tabs, panes, agents) przez Socket API v22."""
+        res = self.send_socket_request("session.snapshot", {})
+        if res and isinstance(res.get("result"), dict):
+            snap = res["result"].get("snapshot")
+            if isinstance(snap, dict):
+                return snap
+        return None
+
+    def resolve_tab_id(self, name_or_id: str) -> str | None:
+        """Rozwiązuje nazwę karty (np. 'supervisor', 'AGP-029') lub ID ('w1:t1') do tab_id w Herdr."""
+        target = (name_or_id or "").strip()
+        if not target:
+            return None
+        snap = self.get_snapshot()
+        if not snap:
+            return None
+        tabs = snap.get("tabs", [])
+        for t in tabs:
+            if t.get("tab_id") == target:
+                return str(t["tab_id"])
+        for t in tabs:
+            if str(t.get("label", "")).strip() == target:
+                return str(t["tab_id"])
+        if target == "supervisor" and tabs:
+            return str(tabs[0]["tab_id"])
+        for p in snap.get("panes", []):
+            if p.get("pane_id") == target:
+                return str(p.get("tab_id", "")) or None
+        return None
+
+    def resolve_pane_id(self, name_or_id: str | None = None) -> str | None:
+        """Rozwiązuje nazwę karty/agenta lub ID do konkretnego pane_id (np. 'w1:p1') w Herdr."""
+        snap = self.get_snapshot()
+        if not snap:
+            return None
+        target = (name_or_id or "").strip()
+        if not target:
+            return str(snap.get("focused_pane_id") or "") or None
+
+        panes = snap.get("panes", [])
+        for p in panes:
+            if p.get("pane_id") == target:
+                return str(p["pane_id"])
+
+        for ag in snap.get("agents", []):
+            if ag.get("agent") == target and ag.get("pane_id"):
+                return str(ag["pane_id"])
+
+        tab_id = self.resolve_tab_id(target)
+        if tab_id:
+            tab_panes = [p for p in panes if p.get("tab_id") == tab_id]
+            for p in tab_panes:
+                if p.get("focused"):
+                    return str(p["pane_id"])
+            if tab_panes:
+                return str(tab_panes[0]["pane_id"])
+        return None
+
     def list_terminals(self) -> list[dict[str, Any]]:
-        """Pobiera listę wszystkich aktywnych terminali zarządzanych przez Herdr."""
-        # 1. Próba przez gniazdo Unix
+        """Pobiera listę wszystkich aktywnych kart i terminali zarządzanych przez Herdr."""
+        # 1. Natywny snapshot Herdr Socket API v22 (session.snapshot)
+        snap = self.get_snapshot()
+        if snap and isinstance(snap.get("tabs"), list):
+            tabs = snap.get("tabs", [])
+            panes = snap.get("panes", [])
+            agents_map = {a.get("pane_id"): a for a in snap.get("agents", []) if isinstance(a, dict)}
+            result: list[dict[str, Any]] = []
+            for idx, tab in enumerate(tabs):
+                t_id = str(tab.get("tab_id", f"w1:t{idx + 1}"))
+                label = str(tab.get("label") or ("supervisor" if idx == 0 else t_id))
+                if idx == 0 and label == "1":
+                    label = "supervisor"
+                tab_panes = [p for p in panes if p.get("tab_id") == t_id]
+                primary_pane = next((p for p in tab_panes if p.get("focused")), tab_panes[0] if tab_panes else {})
+                p_id = str(primary_pane.get("pane_id", t_id))
+                ag_status = str(tab.get("agent_status") or primary_pane.get("agent_status") or "unknown").lower()
+                if p_id in agents_map:
+                    ag_status = str(agents_map[p_id].get("agent_status") or ag_status).lower()
+                state = "blocked" if ag_status == "blocked" else ("idle" if ag_status in ("idle", "done") else "working")
+                result.append({
+                    "id": t_id,
+                    "tab_id": t_id,
+                    "pane_id": p_id,
+                    "name": label,
+                    "state": state,
+                    "active": bool(tab.get("focused", False)),
+                    "cwd": str(primary_pane.get("cwd", "/workspace")),
+                    "pane_count": int(tab.get("pane_count", max(1, len(tab_panes)))),
+                })
+            return result
+
+        # 2. Legacy metoda terminals.list
         res = self.send_socket_request("terminals.list")
         if res and isinstance(res.get("result"), list):
             return res["result"]
         if res and isinstance(res.get("terminals"), list):
             return res["terminals"]
 
-        # 2. Fallback przez CLI hc ls
+        # 3. Fallback przez CLI hc ls
         hc = self._get_hc_bin()
         try:
             proc = subprocess.run([hc, "ls"], capture_output=True, text=True, check=False, timeout=self.config.timeout)
@@ -121,7 +211,6 @@ class HerdrClient:
                 if out.startswith("{"):
                     data = json.loads(out)
                     return data.get("terminals", [])
-                # Prosty parser tekstowy dla starszych wersji hc
                 terminals: list[dict[str, Any]] = []
                 for line in out.splitlines():
                     parts = line.split()
@@ -133,7 +222,13 @@ class HerdrClient:
         return []
 
     def get_terminal(self, name: str) -> dict[str, Any] | None:
-        """Pobiera szczegółowe metadane terminala o zadanej nazwie."""
+        """Pobiera szczegółowe metadane terminala/karty o zadanej nazwie."""
+        if self.is_socket_available():
+            for t in self.list_terminals():
+                if t.get("name") == name or t.get("id") == name or t.get("pane_id") == name:
+                    return t
+            return None
+
         res = self.send_socket_request("terminals.get", {"name": name})
         if res and isinstance(res.get("result"), dict):
             return res["result"]
@@ -155,9 +250,17 @@ class HerdrClient:
         return [t for t in all_terms if str(t.get("state", "")).lower() == "blocked"]
 
     def read_terminal_output(self, name: str, lines: int = 25) -> str:
-        """Odczytuje ostatnie wiersze wyjścia terminala workera."""
+        """Odczytuje ostatnie wiersze wyjścia terminala workera (pane.read w Herdr Socket API v22)."""
+        if self.is_socket_available():
+            pane_id = self.resolve_pane_id(name) or name
+            res_v22 = self.send_socket_request("pane.read", {"pane_id": pane_id, "source": "recent_unwrapped", "lines": lines})
+            if res_v22 and isinstance(res_v22.get("result"), dict):
+                read_obj = res_v22["result"].get("read")
+                if isinstance(read_obj, dict) and "text" in read_obj:
+                    return str(read_obj["text"])
+
         res = self.send_socket_request("terminals.read", {"name": name, "lines": lines})
-        if res and "result" in res:
+        if res and "result" in res and isinstance(res["result"], str):
             return str(res["result"])
 
         hc = self._get_hc_bin()
@@ -170,12 +273,19 @@ class HerdrClient:
         return ""
 
     def send_terminal_input(self, name: str, text: str) -> bool:
-        """Wstrzykuje tekst odpowiedzi do stdin procesu workera w Herdr."""
+        """Wstrzykuje tekst odpowiedzi do stdin procesu workera w Herdr (pane.send_input)."""
+        if self.is_socket_available():
+            pane_id = self.resolve_pane_id(name) or name
+            clean_text = text.rstrip("\r\n")
+            res_v22 = self.send_socket_request("pane.send_input", {"pane_id": pane_id, "text": clean_text, "submit": True})
+            if res_v22 and "result" in res_v22 and "error" not in res_v22:
+                return True
+
         if not text.endswith("\n"):
             text += "\n"
 
         res = self.send_socket_request("terminals.send", {"name": name, "text": text})
-        if res and res.get("status") in ("ok", "success") or (res and "result" in res):
+        if res and (res.get("status") in ("ok", "success") or ("result" in res and "error" not in res)):
             return True
 
         hc = self._get_hc_bin()
@@ -183,7 +293,6 @@ class HerdrClient:
             proc = subprocess.run([hc, "send", name, text], capture_output=True, check=False, timeout=self.config.timeout)
             if proc.returncode == 0:
                 return True
-            # Alternatywne podpolecenie zapisu w niektórych wersjach hc
             proc_alt = subprocess.run([hc, "write", name, text], capture_output=True, check=False, timeout=self.config.timeout)
             return proc_alt.returncode == 0
         except Exception as e:
@@ -200,7 +309,6 @@ class HerdrClient:
         if not clean_lines:
             return None
 
-        # Szukamy od końca wiersza zawierającego znak zapytania lub znane prefiksy promptów
         prompt_patterns = [
             r"^(?:\?|\>|\#|\$)\s+(.+)",
             r".+\?\s*$",
@@ -208,7 +316,6 @@ class HerdrClient:
             r".*(?:choose|wybierz|select|option|decyzja|pytanie).*:",
         ]
 
-        # Sprawdzamy ostatnie 10 linii
         window = clean_lines[-10:]
         matched_lines: list[str] = []
         for line in reversed(window):
@@ -220,5 +327,4 @@ class HerdrClient:
         if matched_lines:
             return " ".join(matched_lines)
 
-        # Fallback: ostatnia niepusta linia
         return clean_lines[-1]
