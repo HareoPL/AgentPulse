@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import re
 import sqlite3
 import sys
@@ -118,13 +119,47 @@ DEFAULT_CONFIG: dict[str, Any] = {
 }
 
 
+def resolve_apcfg_path(repo_root: Path | None, filename: str) -> Path:
+    """Rozwiązuje ścieżkę pliku konfiguracyjnego/stanu w ukrytym katalogu .apcfg (lub repo_root w testach)."""
+    root = (repo_root or Path.cwd()).resolve()
+    apcfg_dir = root / ".apcfg"
+    use_apcfg = (
+        apcfg_dir.is_dir()
+        or str(root).replace("\\", "/") == "/workspace"
+        or ("PYTEST_CURRENT_TEST" not in os.environ and not (root / "src" / "server.py").is_file())
+    )
+    if use_apcfg:
+        try:
+            apcfg_dir.mkdir(parents=True, exist_ok=True)
+            legacy_file = root / filename
+            target_file = apcfg_dir / filename
+            if legacy_file.is_file() and not target_file.is_file():
+                legacy_file.replace(target_file)
+            elif legacy_file.is_file() and target_file.is_file():
+                legacy_file.unlink(missing_ok=True)
+            for suffix in ("-wal", "-shm"):
+                leg_s = root / f"{filename}{suffix}"
+                tgt_s = apcfg_dir / f"{filename}{suffix}"
+                if leg_s.is_file() and not tgt_s.is_file():
+                    leg_s.replace(tgt_s)
+                elif leg_s.is_file():
+                    leg_s.unlink(missing_ok=True)
+            stray_tmux = root / "tmux"
+            if stray_tmux.is_file():
+                stray_tmux.unlink(missing_ok=True)
+        except Exception as e:
+            logger.debug("Błąd migracji do .apcfg (%s): %s", filename, e)
+        return apcfg_dir / filename
+    return root / filename
+
+
 def load_config(config_path: str | Path | None = None) -> dict[str, Any]:
-    """Wczytuje plik konfiguracyjny agentpulse.json lub zwraca pusty słownik."""
+    """Wczytuje plik konfiguracyjny agentpulse.json (z .apcfg lub katalogu bieżącego) lub zwraca pusty słownik."""
     target_file: Path | None = None
     if config_path:
         target_file = Path(config_path)
     else:
-        default_file = Path.cwd() / "agentpulse.json"
+        default_file = resolve_apcfg_path(Path.cwd(), "agentpulse.json")
         if default_file.is_file():
             target_file = default_file
 
@@ -147,7 +182,7 @@ def get_merged_config(config_path: str | Path | None = None) -> dict[str, Any]:
 
 def save_config(config_data: dict[str, Any], config_path: str | Path | None = None) -> dict[str, Any]:
     """Zapisuje parametry konfiguracyjne do pliku agentpulse.json z zachowaniem formatu."""
-    target_file = Path(config_path) if config_path else (Path.cwd() / "agentpulse.json")
+    target_file = Path(config_path) if config_path else resolve_apcfg_path(Path.cwd(), "agentpulse.json")
     existing = load_config(target_file)
     merged = dict(DEFAULT_CONFIG)
     merged.update(existing)
@@ -496,9 +531,23 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 elif act == "focus" and target:
                     ok = tmux_select_pane(target)
                 elif act == "send_keys" and keys:
-                    ok = tmux_send_keys(keys, target=target if target else None)
-                elif act in ("swap_panes", "resize_pane", "clear_pane", "reload_config", "sync_worktrees", "start_agent", "supervisor_output"):
-                    direction = str(body.get("direction", "") or body.get("agent", "") or "right").strip() if isinstance(body, dict) else "right"
+                    enter_flag = bool(body.get("enter", True)) if isinstance(body, dict) else True
+                    ok = tmux_send_keys(keys, target=target if target else None, enter=enter_flag)
+                elif act in (
+                    "swap_panes",
+                    "resize_pane",
+                    "clear_pane",
+                    "reload_config",
+                    "sync_worktrees",
+                    "start_agent",
+                    "supervisor_output",
+                    "get_quick_actions",
+                    "save_quick_actions",
+                ):
+                    if act == "save_quick_actions" and isinstance(body, dict) and "actions" in body:
+                        direction = json.dumps(body.get("actions", []), ensure_ascii=False)
+                    else:
+                        direction = str(body.get("direction", "") or body.get("agent", "") or "right").strip() if isinstance(body, dict) else "right"
                     res = herdr_pane_extra_action(act, target=target, direction=direction)
                     self._send_json(200, res)
                     return True
@@ -543,7 +592,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 status_data = daemon_instance.get_status()
             else:
                 target_repos = [self._resolve_repo_path("default") or self.repo_root]
-                status_data = get_daemon_status(target_repos, control_file=self.repo_root / "daemon_control.json")
+                status_data = get_daemon_status(target_repos, control_file=resolve_apcfg_path(self.repo_root, "daemon_control.json"))
             self._send_json(200, status_data)
         except Exception as e:
             logger.exception("Błąd pobierania statusu demona: %s", e)
@@ -552,7 +601,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
     def _handle_daemon_control_get(self) -> None:
         """Obsługuje GET /api/daemon/control zwracający bieżący plik kontrolny daemon_control.json."""
         try:
-            control_data = load_daemon_control(self.repo_root / "daemon_control.json")
+            control_data = load_daemon_control(resolve_apcfg_path(self.repo_root, "daemon_control.json"))
             self._send_json(200, {"status": "ok", "control": control_data})
         except Exception as e:
             logger.exception("Błąd odczytu konfiguracji demona: %s", e)
@@ -562,7 +611,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         """Obsługuje POST /api/daemon/control aktualizujący parametry daemon_control.json."""
         body = self._read_json_body()
         try:
-            updated = save_daemon_control(body, self.repo_root / "daemon_control.json")
+            updated = save_daemon_control(body, resolve_apcfg_path(self.repo_root, "daemon_control.json"))
             daemon_instance = getattr(self.server, "daemon", None)
             if daemon_instance is not None:
                 daemon_instance.reload_config()
@@ -1043,14 +1092,14 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
 
     def _handle_get_config(self) -> None:
         """Obsługuje GET /api/config."""
-        config_file = self.repo_root / "agentpulse.json"
+        config_file = resolve_apcfg_path(self.repo_root, "agentpulse.json")
         cfg = get_merged_config(config_file)
         self._send_json(200, {"status": "ok", "config": cfg})
 
     def _handle_save_config(self) -> None:
         """Obsługuje POST /api/config."""
         body = self._read_json_body()
-        config_file = self.repo_root / "agentpulse.json"
+        config_file = resolve_apcfg_path(self.repo_root, "agentpulse.json")
         try:
             saved = save_config(body, config_path=config_file)
             self._send_json(200, {"status": "ok", "config": saved, "message": "Konfiguracja została pomyślnie zapisana."})
@@ -1070,7 +1119,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             body = self._read_json_body()
             tool = body.get("tool") or body.get("ai_tool") or ""
         if not tool:
-            cfg = get_merged_config(self.repo_root / "agentpulse.json")
+            cfg = get_merged_config(resolve_apcfg_path(self.repo_root, "agentpulse.json"))
             tool = cfg.get("default_ai_tool", "agy")
 
         try:
@@ -1130,7 +1179,7 @@ def run_server(
         default_root=repo_root,
     )
 
-    actual_db_path = db_path or (repo_root / "agentpulse.db")
+    actual_db_path = db_path or resolve_apcfg_path(repo_root, "agentpulse.db")
     conn = open_db(actual_db_path)
     init_schema(conn)
 
@@ -1154,11 +1203,11 @@ def run_server(
         scanner_thread.start()
 
     daemon_thread: TaskDaemon | None = None
-    daemon_control_path = repo_root / "daemon_control.json"
+    daemon_control_path = resolve_apcfg_path(repo_root, "daemon_control.json")
     daemon_thread = TaskDaemon(
         target_repos=target_repos,
         control_file=daemon_control_path,
-        config_file=config_path or (repo_root / "agentpulse.json"),
+        config_file=config_path or resolve_apcfg_path(repo_root, "agentpulse.json"),
     )
     daemon_thread.start()
 

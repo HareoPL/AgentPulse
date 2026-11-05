@@ -71,16 +71,21 @@ export EDITOR="nano"
 export GIT_EDITOR="nano"
 export LESS="-FRX"
 
+# Naprawa kolorów ls (brak zielonego tła ow=34;42 / tw=30;42 na zamontowanych z Windows katalogach 0777)
+eval "$(dircolors -b 2>/dev/null)" || true
+export LS_COLORS="${LS_COLORS}:di=01;36:ow=01;36:tw=01;36:st=01;36:ln=01;35:ex=01;32"
 export LS_OPTIONS='--color=auto'
 alias ls='ls $LS_OPTIONS'
 alias ll='ls $LS_OPTIONS -la'
 alias l='ls $LS_OPTIONS -lA'
 alias grep='grep --color=auto'
 
-# Skróty i aliasy Git (jak w Git Bash)
+# Skróty i aliasy Git (jak w Git Bash + VS Code Git Graph)
 alias gs='git status -sb'
 alias gst='git status'
 alias gl='git log --oneline --graph --decorate -n 25'
+alias git-graph='tig --all 2>/dev/null || git log --graph --all --decorate --oneline --color=always'
+alias gg='git log --graph --all --decorate --oneline -n 30'
 alias gd='git diff'
 alias gds='git diff --staged'
 alias gb='git branch -vv'
@@ -106,6 +111,24 @@ export GIT_PS1_SHOWDIRTYSTATE=1
 export GIT_PS1_SHOWSTASHSTATE=1
 export GIT_PS1_SHOWUNTRACKEDFILES=1
 export GIT_PS1_SHOWUPSTREAM="auto"
+
+# Automatyczna naprawa ścieżek Windows (C:/...) w pliku .git dla worktrees otwieranych w kontenerze
+if [ -f ".git" ] && grep -qE "gitdir: [A-Za-z]:/" ".git" 2>/dev/null; then
+    python3 -c '
+import os
+from pathlib import Path
+wt = Path.cwd()
+gfile = wt / ".git"
+txt = gfile.read_text(encoding="utf-8", errors="replace").strip()
+if "/.git/worktrees/" in txt:
+    tail = txt.split("/.git/worktrees/", 1)[1].strip()
+    repo_name = "-".join(wt.name.split("-")[:-2]) if len(wt.name.split("-")) >= 3 else "AgentPulse"
+    cand = wt.parent.parent / repo_name / ".git" / "worktrees" / tail
+    if cand.is_dir():
+        gfile.write_text(f"gitdir: {os.path.relpath(cand, wt)}\\n", encoding="utf-8")
+        (cand / "gitdir").write_text(f"{os.path.relpath(gfile, cand)}\\n", encoding="utf-8")
+' 2>/dev/null || true
+fi
 
 __agentpulse_git_branch() {
     if type __git_ps1 >/dev/null 2>&1; then
@@ -134,11 +157,11 @@ if [ -z "$AGENTPULSE_GIT_BANNER_SHOWN" ] && [[ $- == *i* ]]; then
     if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         _repo_name=$(basename "$(git rev-parse --show-toplevel 2>/dev/null)")
         _branch_name=$(git symbolic-ref --short HEAD 2>/dev/null || git rev-parse --short HEAD 2>/dev/null)
-        printf "\\033[1;35m🟣 TERMINAL GITA (Git Bash)\\033[0m — Repo: \\033[1;36m%s\\033[0m | Gałąź: \\033[1;33m%s\\033[0m | Skróty: \\033[90mgs, gl, gd, gds, gb, gw, tig, agy, claude\\033[0m\\n" "$_repo_name" "$_branch_name"
+        printf "\\033[1;35m🟣 TERMINAL GITA (Git Bash)\\033[0m — Repo: \\033[1;36m%s\\033[0m | Gałąź: \\033[1;33m%s\\033[0m | Skróty: \\033[90mgs, gl, git-graph, gd, gb, gw, tig, agy, claude\\033[0m\\n" "$_repo_name" "$_branch_name"
         git status -sb 2>/dev/null | head -n 8
         printf "\\n"
     else
-        printf "\\033[1;35m🟣 TERMINAL GITA (Git Bash)\\033[0m — Katalog: \\033[1;33m%s\\033[0m | Skróty: \\033[90mgs, gl, gd, gb, gw, tig\\033[0m\\n\\n" "$PWD"
+        printf "\\033[1;35m🟣 TERMINAL GITA (Git Bash)\\033[0m — Katalog: \\033[1;33m%s\\033[0m | Skróty: \\033[90mgs, gl, git-graph, gd, gb, gw, tig\\033[0m\\n\\n" "$PWD"
     fi
 fi
 """
@@ -254,17 +277,21 @@ def _resolve_supervisor_agent_cmd(ws: Path) -> str:
 
 
 def get_max_concurrent_agents_limit(repo_path: Path | str | None = None) -> int:
-    """Odczytuje maksymalną dozwoloną liczbę równoległych agentów (Max agentów) z daemon_control.json."""
+    """Odczytuje maksymalną dozwoloną liczbę równoległych agentów (Max agentów) z .apcfg/daemon_control.json."""
     ws = get_workspace_root()
     candidates = [
+        ws / ".apcfg" / "daemon_control.json",
         ws / "daemon_control.json",
+        Path.cwd() / ".apcfg" / "daemon_control.json",
         Path.cwd() / "daemon_control.json",
         Path("/app/daemon_control.json"),
     ]
     if repo_path:
         rp = Path(repo_path).resolve()
         candidates.insert(0, rp / "daemon_control.json")
-        candidates.insert(1, rp.parent / "daemon_control.json")
+        candidates.insert(1, rp / ".apcfg" / "daemon_control.json")
+        candidates.insert(2, rp.parent / ".apcfg" / "daemon_control.json")
+        candidates.insert(3, rp.parent / "daemon_control.json")
 
     ctrl: dict[str, Any] = {}
     for cpath in candidates:
@@ -345,6 +372,27 @@ def cleanup_orphaned_herdr_panes(client: Any | None = None) -> int:
     return closed
 
 
+def repair_worktree_gitdir_paths(wt_dir: Path) -> None:
+    """Naprawia bezwzględne ścieżki Windows (C:/...) w pliku .git worktree na względne ścieżki POSIX działające w Windows i Dockerze."""
+    try:
+        gfile = wt_dir / ".git"
+        if not gfile.is_file():
+            return
+        txt = gfile.read_text(encoding="utf-8", errors="replace").strip()
+        if "/.git/worktrees/" in txt and (":" in txt.replace("gitdir:", "", 1)):
+            tail = txt.split("/.git/worktrees/", 1)[1].strip()
+            parts = wt_dir.name.split("-")
+            repo_name = "-".join(parts[:-2]) if len(parts) >= 3 and parts[-1].isdigit() else "AgentPulse"
+            cand = wt_dir.parent.parent / repo_name / ".git" / "worktrees" / tail
+            if cand.is_dir():
+                rel_to_repo = os.path.relpath(cand, wt_dir).replace("\\", "/")
+                rel_to_wt = os.path.relpath(gfile, cand).replace("\\", "/")
+                gfile.write_text(f"gitdir: {rel_to_repo}\n", encoding="utf-8", newline="\n")
+                (cand / "gitdir").write_text(f"{rel_to_wt}\n", encoding="utf-8", newline="\n")
+    except Exception:
+        pass
+
+
 def sync_active_worktrees_to_herdr(workspace: Path | str | None = None) -> int:
     """Otwiera w Herdr karty dla aktywnych katalogów worktree (.worktrees/<REPO>-<TICKET>) z poszanowaniem limitu Max agentów."""
     if not is_herdr_available() or get_herdr_bin() != "herdr":
@@ -366,10 +414,11 @@ def sync_active_worktrees_to_herdr(workspace: Path | str | None = None) -> int:
     active_workers = count_active_herdr_workers()
     opened = 0
     for item in sorted(wt_root.iterdir()):
-        if (active_workers + opened) >= max_agents:
-            break
         if not item.is_dir() or item.name.startswith(".") or "pytest" in item.name.lower():
             continue
+        repair_worktree_gitdir_paths(item)
+        if (active_workers + opened) >= max_agents:
+            break
         parts = item.name.split("-")
         ticket_label = f"{parts[-2]}-{parts[-1]}" if len(parts) >= 3 and parts[-1].isdigit() else item.name
         if ticket_label.lower() in existing_labels or item.name.lower() in existing_labels:
@@ -841,8 +890,75 @@ def herdr_arrange_layout(client: Any, layout: str = "tiled") -> bool:
     return True
 
 
+DEFAULT_QUICK_ACTIONS: list[dict[str, Any]] = [
+    {"id": "qa-git-st", "label": "📌 git status -sb", "command": "git status -sb", "enter": True},
+    {"id": "qa-git-br", "label": "🌿 git branch -vv", "command": "git branch -vv", "enter": True},
+    {"id": "qa-git-wt", "label": "📂 git worktree list", "command": "git worktree list", "enter": True},
+    {"id": "qa-git-log", "label": "📜 git log -n 15", "command": "git log --oneline --graph --decorate -n 15", "enter": True},
+]
+
+
+def _get_quick_actions_file() -> Path:
+    """Zwraca ścieżkę do pliku .apcfg/quick_actions.json w przestrzeni roboczej."""
+    ws = get_workspace_root()
+    apcfg = ws / ".apcfg"
+    try:
+        apcfg.mkdir(parents=True, exist_ok=True)
+    except Exception:
+        pass
+    return apcfg / "quick_actions.json"
+
+
+def get_quick_actions() -> list[dict[str, Any]]:
+    """Wczytuje listę konfigurowalnych przycisków Szybkich Akcji z .apcfg/quick_actions.json."""
+    qfile = _get_quick_actions_file()
+    if qfile.is_file():
+        try:
+            data = json.loads(qfile.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                return data
+        except Exception as e:
+            logger.debug("Błąd odczytu quick_actions.json: %s", e)
+    return list(DEFAULT_QUICK_ACTIONS)
+
+
+def save_quick_actions(actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Zapisuje listę konfigurowalnych przycisków Szybkich Akcji w .apcfg/quick_actions.json."""
+    clean: list[dict[str, Any]] = []
+    for idx, item in enumerate(actions if isinstance(actions, list) else []):
+        if not isinstance(item, dict):
+            continue
+        lbl = str(item.get("label", "")).strip()
+        cmd = str(item.get("command", "")).strip()
+        if not lbl or not cmd:
+            continue
+        clean.append({
+            "id": str(item.get("id") or f"qa-{int(time.time() * 1000)}-{idx}"),
+            "label": lbl,
+            "command": cmd,
+            "enter": bool(item.get("enter", True)),
+        })
+    qfile = _get_quick_actions_file()
+    try:
+        qfile.parent.mkdir(parents=True, exist_ok=True)
+        qfile.write_text(json.dumps(clean, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    except Exception as e:
+        logger.warning("Błąd zapisu quick_actions.json: %s", e)
+    return clean
+
+
 def herdr_pane_extra_action(action: str, target: str = "", direction: str = "right") -> dict[str, Any]:
-    """Wykonuje rozszerzone akcje Herdr Socket API v22 (swap, resize, clear, reload_config, sync_worktrees, start_agent, supervisor_output)."""
+    """Wykonuje rozszerzone akcje Herdr Socket API v22 oraz obsługuje zapis Szybkich Akcji w .apcfg."""
+    if action == "get_quick_actions":
+        return {"status": "ok", "action": action, "applied": True, "actions": get_quick_actions()}
+    if action == "save_quick_actions":
+        try:
+            parsed = json.loads(direction) if direction and direction.startswith("[") else []
+        except Exception:
+            parsed = []
+        saved = save_quick_actions(parsed)
+        return {"status": "ok", "action": action, "applied": True, "actions": saved}
+
     from src.herdr_client import HerdrClient
     client = HerdrClient()
     if not client.is_socket_available():

@@ -1113,10 +1113,38 @@ def test_herdr_pytest_guard_and_max_concurrent_agents_limit(tmp_path: Path):
         with pytest.raises(TaskBlockedError, match="maksymalny limit"):
             launch_agent_cli(tmp_path, "AGP-030", use_tmux=True, dry_run=False)
 
-    # 4. Weryfikacja środowiska Terminala Gita (git-bash) oraz powiększonego Centrum Decyzji (styl agy)
-    from src.terminal_bridge import _GIT_BASH_RC_CONTENT
+    # 4. Weryfikacja środowiska Terminala Gita (git-bash), LS_COLORS bez zielonego tła (ow=01;36), .apcfg oraz konfigurowalnych Szybkich Akcji
+    from src.server import resolve_apcfg_path
+    from src.terminal_bridge import (
+        _GIT_BASH_RC_CONTENT,
+        get_quick_actions,
+        save_quick_actions,
+    )
     assert "GIT-BASH" in _GIT_BASH_RC_CONTENT
     assert "alias gs='git status -sb'" in _GIT_BASH_RC_CONTENT
+    assert "ow=01;36" in _GIT_BASH_RC_CONTENT
+    assert "git-graph" in _GIT_BASH_RC_CONTENT
+
+    # Test migracji i ścieżki .apcfg
+    ws_dir = tmp_path / "ws_test"
+    apcfg_dir = ws_dir / ".apcfg"
+    apcfg_dir.mkdir(parents=True)
+    old_ctrl = ws_dir / "daemon_control.json"
+    old_ctrl.write_text('{"mode":"manual"}', encoding="utf-8")
+    resolved_ctrl = resolve_apcfg_path(ws_dir, "daemon_control.json")
+    assert resolved_ctrl == apcfg_dir / "daemon_control.json"
+    assert resolved_ctrl.exists()
+    assert not old_ctrl.exists()
+
+    # Test zapisu i odczytu własnych przycisków szybkich akcji (.apcfg/quick_actions.json)
+    qa_file = apcfg_dir / "quick_actions.json"
+    with patch("src.terminal_bridge._resolve_quick_actions_file", return_value=qa_file):
+        saved = save_quick_actions([{"id": "qa1", "label": "🚀 Deploy", "command": "git push", "enter": True}])
+        assert len(saved) == 1
+        assert saved[0]["label"] == "🚀 Deploy"
+        loaded = get_quick_actions()
+        assert len(loaded) == 1
+        assert loaded[0]["command"] == "git push"
 
     dockerfile_txt = (ROOT / "docker" / "appliance.Dockerfile").read_text(encoding="utf-8")
     assert "git-lfs" in dockerfile_txt
@@ -1127,5 +1155,6 @@ def test_herdr_pytest_guard_and_max_concurrent_agents_limit(tmp_path: Path):
     assert "selectQuestionForChat" in term_html
     assert "pasteQuestionIntoChatWithNewline" in term_html
     assert "textarea-agy-chat" in term_html
-
-
+    assert "quick-action-modal" in term_html
+    assert "executeTerminalQuickCommand" in term_html
+    assert "Git Graph" in term_html
