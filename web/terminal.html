@@ -1731,18 +1731,54 @@
 
       if (btnRestart) {
         btnRestart.addEventListener('click', function () {
-          if (ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: 'restart' }));
-          } else {
-            connectWebSocket();
-          }
+          statusDot.textContent = '🟡';
+          statusLabel.textContent = 'Restartowanie sesji Herdr PTY...';
+          wsIndicator.textContent = '🟡 Restart...';
+          wsIndicator.className = 'badge status-badge badge-warning';
+          fetch('/api/terminal/pane/action', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'reload_config' })
+          }).catch(() => {});
+          try {
+            term.reset();
+          } catch (e) {}
+          connectWebSocket();
           term.focus();
         });
+      }
+
+      const btnTabRebalance = document.getElementById('btn-tab-rebalance');
+      const btnTabZoom = document.getElementById('btn-tab-zoom');
+      const btnAddTab = document.getElementById('btn-add-tab');
+      let isSplitOpenActive = false;
+
+      function updateSplitRestoreButton(isSplit) {
+        isSplitOpenActive = Boolean(isSplit);
+        if (!btnTabRebalance) return;
+        if (isSplitOpenActive) {
+          btnTabRebalance.innerHTML = '↩️ Przywróć';
+          btnTabRebalance.title = 'Przywróć podzielone okna z powrotem do osobnych kart';
+          btnTabRebalance.style.borderColor = '#f59e0b';
+          btnTabRebalance.style.color = '#fde68a';
+          btnTabRebalance.style.background = '#451a0366';
+        } else {
+          btnTabRebalance.innerHTML = '⚖️ Podziel Otwarte';
+          btnTabRebalance.title = 'Podziel ekran proporcjonalnie względem aktualnie otwartych okien';
+          btnTabRebalance.style.borderColor = '';
+          btnTabRebalance.style.color = '';
+          btnTabRebalance.style.background = '';
+        }
       }
 
       // Kontrola siatki i układania otwartych okien w Herdr (AGP-029)
       function sendLayout(layout) {
         try { fitAddon.fit(); updateGeometry(); } catch (e) {}
+        if (layout === 'disperse-tabs') {
+          updateSplitRestoreButton(false);
+        } else if (layout !== 'zoom') {
+          updateSplitRestoreButton(true);
+        }
         fetch('/api/terminal/layout', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1791,11 +1827,15 @@
         });
       });
 
-      const btnTabRebalance = document.getElementById('btn-tab-rebalance');
-      const btnTabZoom = document.getElementById('btn-tab-zoom');
-      const btnAddTab = document.getElementById('btn-add-tab');
-
-      if (btnTabRebalance) btnTabRebalance.addEventListener('click', () => sendLayout('rebalance'));
+      if (btnTabRebalance) {
+        btnTabRebalance.addEventListener('click', function () {
+          if (isSplitOpenActive) {
+            sendLayout('disperse-tabs');
+          } else {
+            sendLayout('rebalance');
+          }
+        });
+      }
       if (btnTabZoom) btnTabZoom.addEventListener('click', () => sendLayout('zoom'));
       if (btnAddTab) btnAddTab.addEventListener('click', () => window.createNewTab());
 
@@ -2060,6 +2100,9 @@
           .then(data => {
             if (data.status !== 'ok' || !Array.isArray(data.agents)) return;
             const agents = data.agents;
+
+            const hasSplitPanes = agents.some(a => (a.pane_count || 1) > 1);
+            updateSplitRestoreButton(hasSplitPanes);
 
             const activeFromHerdr = agents.find(a => a.active);
             if (activeFromHerdr && activeFromHerdr.id) {

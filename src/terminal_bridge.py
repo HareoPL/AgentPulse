@@ -772,8 +772,36 @@ def close_terminal_tab(target: str, session_name: str = "herder-grid") -> bool:
     return True
 
 
+_PANE_TAB_LABELS: dict[str, str] = {}
+
+
+def _infer_pane_label(pane_info: dict[str, Any], tabs_by_id: dict[str, dict[str, Any]], tab_pane_counts: dict[str, int]) -> str:
+    """Wyznacza oryginalną etykietę karty dla kafelka (z pamiętanej mapy, pojedynczej karty lub ścieżki worktree)."""
+    pid = str(pane_info.get("pane_id") or "")
+    tid = str(pane_info.get("tab_id") or "")
+    if tid in tabs_by_id and tab_pane_counts.get(tid, 1) == 1:
+        lbl = str(tabs_by_id[tid].get("label") or "").strip()
+        if lbl and lbl != "1":
+            _PANE_TAB_LABELS[pid] = lbl
+            return lbl
+    if pid in _PANE_TAB_LABELS and _PANE_TAB_LABELS[pid]:
+        return _PANE_TAB_LABELS[pid]
+    cwd = str(pane_info.get("cwd") or "").replace("\\", "/")
+    if "/.worktrees/" in cwd:
+        wt_part = cwd.split("/.worktrees/", 1)[1].split("/")[0]
+        m = re.search(r"([A-Z0-9]+-\d+)$", wt_part, re.IGNORECASE)
+        lbl = m.group(1).upper() if m else wt_part
+        if lbl:
+            _PANE_TAB_LABELS[pid] = lbl
+            return lbl
+    title = str(pane_info.get("title") or "").strip()
+    if title and not title.startswith("/") and title not in ("bash", "sh", "git-bash"):
+        return title
+    return ""
+
+
 def herdr_arrange_layout(client: Any, layout: str = "tiled") -> bool:
-    """Układa aktualnie otwarte okna w Herdr (2D Auto-Siatka, Master-Detail, Proporcjonalne Kolumny/Wiersze, Rozdzielenie Kart)."""
+    """Układa aktualnie otwarte okna w Herdr (2D Auto-Siatka, Master-Detail, Proporcjonalne Kolumny/Wiersze, Przywrócenie Kart)."""
     if layout in ("zoom", "resize-pane -Z"):
         res = client.send_socket_request("pane.zoom", {"mode": "toggle"})
         return bool(res and "result" in res)
@@ -787,14 +815,55 @@ def herdr_arrange_layout(client: Any, layout: str = "tiled") -> bool:
     if not all_panes_info:
         return True
 
+    tabs_list = snap.get("tabs", []) if isinstance(snap.get("tabs"), list) else []
+    tabs_by_id = {str(t.get("tab_id")): t for t in tabs_list if isinstance(t, dict) and t.get("tab_id")}
+    tab_pane_counts: dict[str, int] = {}
+    for p in all_panes_info:
+        tid = str(p.get("tab_id") or "")
+        tab_pane_counts[tid] = tab_pane_counts.get(tid, 0) + 1
+
+    # Zapamiętaj etykiety kart przed łączeniem/rozdzielaniem okien
+    for p in all_panes_info:
+        _infer_pane_label(p, tabs_by_id, tab_pane_counts)
+
     ws_id = str(snap.get("focused_workspace_id") or "w1")
     focused_tab_id = str(snap.get("focused_tab_id") or all_panes_info[0].get("tab_id") or "w1:t1")
     sup_tab_id = client.resolve_tab_id("supervisor") or focused_tab_id
+    sup_pane_id = client.resolve_pane_id("supervisor")
+    if sup_pane_id:
+        _PANE_TAB_LABELS[str(sup_pane_id)] = "supervisor"
 
     if layout == "disperse-tabs":
-        tab_panes = [str(p["pane_id"]) for p in all_panes_info if str(p.get("tab_id")) == focused_tab_id]
-        for pid in tab_panes[1:]:
-            client.send_socket_request("pane.move", {"pane_id": pid, "destination": {"type": "new_tab", "workspace_id": ws_id}})
+        # Rozdziel wszystkie podzielone karty z powrotem do osobnych kart i przywróć ich nazwy
+        split_tab_ids = [tid for tid, cnt in tab_pane_counts.items() if cnt > 1]
+        if not split_tab_ids and focused_tab_id in tab_pane_counts:
+            split_tab_ids = [focused_tab_id]
+        for s_tid in split_tab_ids:
+            t_panes = [p for p in all_panes_info if str(p.get("tab_id")) == s_tid]
+            if len(t_panes) <= 1:
+                continue
+            primary_p = next((p for p in t_panes if str(p.get("pane_id")) == sup_pane_id), t_panes[0])
+            primary_pid = str(primary_p.get("pane_id"))
+            primary_lbl = _PANE_TAB_LABELS.get(primary_pid) or _infer_pane_label(primary_p, tabs_by_id, tab_pane_counts)
+            if primary_lbl:
+                client.send_socket_request("tab.rename", {"tab_id": s_tid, "label": primary_lbl})
+            for p_other in t_panes:
+                pid = str(p_other.get("pane_id"))
+                if pid == primary_pid:
+                    continue
+                saved_lbl = _PANE_TAB_LABELS.get(pid) or _infer_pane_label(p_other, tabs_by_id, tab_pane_counts)
+                mv_res = client.send_socket_request("pane.move", {"pane_id": pid, "destination": {"type": "new_tab", "workspace_id": ws_id}})
+                new_tid = None
+                if mv_res and isinstance(mv_res.get("result"), dict):
+                    res_obj = mv_res["result"]
+                    new_tid = str(res_obj.get("tab_id") or (res_obj.get("tab") or {}).get("tab_id") or "") or None
+                if not new_tid:
+                    snap_after = client.get_snapshot()
+                    if snap_after and isinstance(snap_after.get("panes"), list):
+                        new_tid = next((str(px.get("tab_id")) for px in snap_after["panes"] if str(px.get("pane_id")) == pid), None)
+                if new_tid and saved_lbl:
+                    client.send_socket_request("tab.rename", {"tab_id": new_tid, "label": saved_lbl})
+        client.send_socket_request("tab.focus", {"tab_id": sup_tab_id})
         return True
 
     target_tab_id = sup_tab_id if layout in ("main-vertical", "gather-all") else focused_tab_id
@@ -810,7 +879,6 @@ def herdr_arrange_layout(client: Any, layout: str = "tiled") -> bool:
         return True
 
     # Ustal główny kafel (Zarządca / pierwszy kafel w docelowej karcie)
-    sup_pane_id = client.resolve_pane_id("supervisor")
     primary = next((p for p in selected_info if str(p.get("pane_id")) == sup_pane_id), None)
     if primary is None:
         primary = next((p for p in selected_info if str(p.get("tab_id")) == target_tab_id), selected_info[0])
@@ -1210,6 +1278,7 @@ def get_active_agents_list(session_name: str = "herder-grid") -> list[dict[str, 
                 "active": bool(t.get("active", False)),
                 "has_pending_question": t_name in pending_human,
                 "pending_questions_count": len(pending_human.get(t_name, [])),
+                "pane_count": int(t.get("pane_count", 1)),
             })
         if not has_supervisor:
             agents.insert(0, {
@@ -1542,20 +1611,25 @@ class TerminalBridgeManager:
         with self._lock:
             self.active_sessions[session_id] = session
 
-        def pty_reader_loop() -> None:
-            utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-            while session.running:
-                try:
-                    data = session.read(4096)
-                    if not data:
-                        break
-                    text_chunk = utf8_decoder.decode(data, final=False)
-                    if text_chunk:
-                        send_websocket_frame(sock, 0x1, text_chunk.encode("utf-8"))
-                except (OSError, Exception):
-                    break
+        reader_gen = [0]
 
-        threading.Thread(target=pty_reader_loop, daemon=True, name=f"PTYReader-{session_id}").start()
+        def start_pty_reader(gen_id: int) -> None:
+            def _pty_reader_loop() -> None:
+                utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+                while session.running and reader_gen[0] == gen_id:
+                    try:
+                        data = session.read(4096)
+                        if not data or reader_gen[0] != gen_id:
+                            break
+                        text_chunk = utf8_decoder.decode(data, final=False)
+                        if text_chunk and reader_gen[0] == gen_id:
+                            send_websocket_frame(sock, 0x1, text_chunk.encode("utf-8"))
+                    except (OSError, Exception):
+                        break
+
+            threading.Thread(target=_pty_reader_loop, daemon=True, name=f"PTYReader-{session_id}-{gen_id}").start()
+
+        start_pty_reader(reader_gen[0])
 
         try:
             while session.running:
@@ -1577,7 +1651,13 @@ class TerminalBridgeManager:
                                     session.resize(int(msg.get("cols", 100)), int(msg.get("rows", 30)))
                                     continue
                                 if msg.get("type") == "restart":
-                                    session.close(); session.start()
+                                    reader_gen[0] += 1
+                                    session.close()
+                                    _ensure_herdr_config_file()
+                                    repair_worktree_gitdir_paths(session.workspace)
+                                    session.start()
+                                    start_pty_reader(reader_gen[0])
+                                    session.resize(session.cols, session.rows)
                                     continue
                                 if msg.get("type") == "layout":
                                     tmux_select_layout(str(msg.get("layout", "tiled")))

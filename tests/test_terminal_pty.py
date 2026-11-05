@@ -1138,7 +1138,7 @@ def test_herdr_pytest_guard_and_max_concurrent_agents_limit(tmp_path: Path):
 
     # Test zapisu i odczytu własnych przycisków szybkich akcji (.apcfg/quick_actions.json)
     qa_file = apcfg_dir / "quick_actions.json"
-    with patch("src.terminal_bridge._resolve_quick_actions_file", return_value=qa_file):
+    with patch("src.terminal_bridge._get_quick_actions_file", return_value=qa_file):
         saved = save_quick_actions([{"id": "qa1", "label": "🚀 Deploy", "command": "git push", "enter": True}])
         assert len(saved) == 1
         assert saved[0]["label"] == "🚀 Deploy"
@@ -1158,3 +1158,5 @@ def test_herdr_pytest_guard_and_max_concurrent_agents_limit(tmp_path: Path):
     assert "quick-action-modal" in term_html
     assert "executeTerminalQuickCommand" in term_html
     assert "Git Graph" in term_html
+    assert "updateSplitRestoreButton" in term_html
+    assert "↩️ Przywróć" in term_html
