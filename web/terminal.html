@@ -938,118 +938,7 @@
         if (ws && ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'restart' }));
         } else {
-          // Logika Centrum Decyzji Herdr (Herdr Decision Hub & Question Buffer)
-      const containerPendingHuman = document.getElementById('container-pending-human');
-      const containerResolvedPlanner = document.getElementById('container-resolved-planner');
-      const badgeHumanCount = document.getElementById('badge-human-count');
-      const badgePlannerCount = document.getElementById('badge-planner-count');
-      const btnRefreshQuestions = document.getElementById('btn-refresh-questions');
-
-      function escapeHtml(text) {
-        const div = document.createElement('div');
-        div.textContent = text || '';
-        return div.innerHTML;
-      }
-
-      function loadHerdrQuestions() {
-        fetch('/api/herdr/questions')
-          .then(res => res.json())
-          .then(data => {
-            if (data.status !== 'ok') return;
-
-            const pending = data.pending_human || {};
-            const resolved = data.resolved_by_planner || [];
-            const totalHuman = data.total_pending_human_count || 0;
-            const totalPlanner = data.total_resolved_count || 0;
-
-            if (badgeHumanCount) {
-              badgeHumanCount.textContent = `${totalHuman} oczekujących`;
-              badgeHumanCount.className = `decision-hub-badge ${totalHuman > 0 ? 'badge-amber' : 'badge-emerald'}`;
-            }
-            if (badgePlannerCount) {
-              badgePlannerCount.textContent = `${totalPlanner}`;
-            }
-
-            if (containerPendingHuman) {
-              const tickets = Object.keys(pending);
-              if (tickets.length === 0) {
-                containerPendingHuman.innerHTML = '<div style="font-size: 11px; color: #94a3b8; font-style: italic; padding: 6px 0;">Brak pytań wymagających interwencji. Wszyscy agenci pracują autonomicznie.</div>';
-              } else {
-                let html = '';
-                tickets.forEach(ticket => {
-                  const questions = pending[ticket] || [];
-                  questions.forEach(q => {
-                    html += `
-                      <div class="question-card question-card-pending" data-qid="${escapeHtml(q.id)}" data-ticket="${escapeHtml(ticket)}">
-                        <div class="question-card-header">
-                          <span class="question-ticket">🎫 ${escapeHtml(ticket)} (${escapeHtml(q.worker_name)})</span>
-                        </div>
-                        <div class="question-text">${escapeHtml(q.question)}</div>
-                        <div class="question-reply-row">
-                          <input type="text" class="input-question-reply" placeholder="Twoja odpowiedź lub decyzja..." id="reply-input-${escapeHtml(q.id)}" onkeydown="if(event.key==='Enter') window.sendQuestionReply('${escapeHtml(ticket)}', '${escapeHtml(q.id)}')">
-                          <button class="btn-question-send" onclick="window.sendQuestionReply('${escapeHtml(ticket)}', '${escapeHtml(q.id)}')">Wyślij ↵</button>
-                        </div>
-                      </div>
-                    `;
-                  });
-                });
-                containerPendingHuman.innerHTML = html;
-              }
-            }
-
-            if (containerResolvedPlanner) {
-              if (resolved.length === 0) {
-                containerResolvedPlanner.innerHTML = '<div style="font-size: 11px; color: #64748b; font-style: italic;">Brak zarejestrowanych odpowiedzi w bieżącej sesji.</div>';
-              } else {
-                let html = '';
-                resolved.slice(-10).reverse().forEach(q => {
-                  html += `
-                    <div class="question-card question-card-resolved">
-                      <div class="question-card-header">
-                        <span class="question-ticket">🎫 ${escapeHtml(q.ticket)}</span>
-                        <span style="color: #a7f3d0; font-size: 10px;">✓ Rozwiązane przez Planistę</span>
-                      </div>
-                      <div style="font-size: 11px; color: #cbd5e1; margin-bottom: 4px;"><strong>P:</strong> ${escapeHtml(q.question)}</div>
-                      <div class="planner-answer-text"><strong>Odp:</strong> ${escapeHtml(q.planner_answer || '')}</div>
-                    </div>
-                  `;
-                });
-                containerResolvedPlanner.innerHTML = html;
-              }
-            }
-          })
-          .catch(() => {});
-      }
-
-      window.sendQuestionReply = function (ticket, questionId) {
-        const input = document.getElementById(`reply-input-${questionId}`);
-        const answer = input ? input.value.trim() : '';
-        if (!answer) return;
-
-        fetch('/api/herdr/questions/answer', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ticket: ticket, question_id: questionId, answer: answer })
-        })
-          .then(res => res.json())
-          .then(res => {
-            if (res.status === 'ok') {
-              loadHerdrQuestions();
-            } else {
-              alert(res.message || 'Błąd wysyłania odpowiedzi');
-            }
-          })
-          .catch(err => alert('Błąd sieci: ' + err));
-      };
-
-      if (btnRefreshQuestions) {
-        btnRefreshQuestions.addEventListener('click', loadHerdrQuestions);
-      }
-
-      setInterval(loadHerdrQuestions, 4000);
-      loadHerdrQuestions();
-
-      connectWebSocket();
+          connectWebSocket();
         }
         term.focus();
       });
@@ -1309,15 +1198,6 @@
                       <button class="btn-agent-mini" title="Przełącz fokus na ten terminal" onclick="window.focusAgent('${escapeHtml(ag.id)}')">🎯 Fokus</button>
                       <button class="btn-agent-mini" title="Powiększ na cały ekran (Zoom)" onclick="window.focusAgent('${escapeHtml(ag.id)}'); sendLayout('zoom');">🔍 Zoom</button>
                       ${ag.role !== 'supervisor' ? `<button class="btn-agent-mini btn-agent-mini-danger" title="Zamknij ten terminal" onclick="window.closeTab('${escapeHtml(ag.name || ag.id)}', event)">✕ Zamknij</button>` : ''}
-                    </div>
-                  </div>
-                `;
-              });
-              drawerAgentsList.innerHTML = drawerHtml;
-            }
-          })
-          .catch(() => {});
-      }
                     </div>
                   </div>
                 `;
