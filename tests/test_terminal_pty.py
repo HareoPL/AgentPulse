@@ -687,8 +687,54 @@ def test_docker_appliance_and_compose_herdr_integration():
     assert "/usr/local/bin/herder" in dockerfile
 
     compose = (ROOT / "docker" / "docker-compose.yml").read_text(encoding="utf-8")
-    assert "~/.gemini:/root/.gemini:rw" in compose
-    assert "~/.claude:/root/.claude:rw" in compose
-    assert "~/.config:/root/.config:rw" in compose
+    assert ".gemini:/root/.gemini:rw" in compose
+    assert ".claude:/root/.claude:rw" in compose
+    assert ".claude.json:/root/.claude.json:rw" in compose
+    assert ".config:/root/.config:rw" in compose
     assert "GEMINI_API_KEY" in compose
     assert "ANTHROPIC_API_KEY" in compose
+    assert "HERDR_SOCKET_PATH" in compose
+
+
+def test_herdr_questions_rest_endpoints(terminal_server: str):
+    """Weryfikuje AGP-029: endpointy GET /api/herdr/questions oraz POST /api/herdr/questions/answer."""
+    import urllib.request
+    from src.question_buffer import get_question_buffer
+
+    buf = get_question_buffer()
+    buf.clear()
+    buf.add_or_update("AGP-027", "Worker C", "Czy użyć xterm-addon-fit?", initial_state="RESOLVED_BY_PLANNER")
+    q_human = buf.add_or_update("AGP-029", "Worker A", "Jaki timeout Herdr?", initial_state="PENDING_HUMAN")
+
+    # 1. GET /api/herdr/questions
+    req_get = urllib.request.Request(f"{terminal_server}/api/herdr/questions")
+    with urllib.request.urlopen(req_get, timeout=3.0) as resp:
+        assert resp.status == 200
+        data = json.loads(resp.read().decode("utf-8"))
+        assert data["status"] == "ok"
+        assert "pending_human" in data
+        assert "resolved_by_planner" in data
+        assert "AGP-029" in data["pending_human"]
+        assert data["total_pending_human_count"] >= 1
+
+    # 2. POST /api/herdr/questions/answer
+    ans_payload = json.dumps({
+        "ticket": "AGP-029",
+        "question_id": q_human.id,
+        "answer": "5000ms"
+    }).encode("utf-8")
+    req_post = urllib.request.Request(
+        f"{terminal_server}/api/herdr/questions/answer",
+        data=ans_payload,
+        headers={"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(req_post, timeout=3.0) as resp2:
+        assert resp2.status == 200
+        data2 = json.loads(resp2.read().decode("utf-8"))
+        assert data2["ticket"] == "AGP-029"
+        assert data2["question_id"] == q_human.id
+
+    # Sprawdzenie czy w buforze stan został zaktualizowany
+    item = buf.get_item(q_human.id)
+    assert item is not None
+    assert item.human_answer == "5000ms"

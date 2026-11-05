@@ -184,6 +184,100 @@
       border-color: #38bdf844;
       background: #1e293b44;
     }
+    /* Style dla Centrum Decyzji Herdr (Decision Hub & Question Buffer) */
+    .decision-hub-badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 9999px;
+      font-size: 10px;
+      font-weight: 700;
+      margin-left: 6px;
+    }
+    .badge-amber {
+      background: #78350f;
+      color: #fde68a;
+      border: 1px solid #b45309;
+    }
+    .badge-emerald {
+      background: #064e3b;
+      color: #a7f3d0;
+      border: 1px solid #047857;
+    }
+    .question-card {
+      background: #0b0f19;
+      border: 1px solid #1e293b;
+      border-radius: 6px;
+      padding: 10px;
+      margin-bottom: 8px;
+      font-size: 12px;
+    }
+    .question-card-pending {
+      border-left: 3px solid #f59e0b;
+    }
+    .question-card-resolved {
+      border-left: 3px solid #10b981;
+      background: #061912;
+    }
+    .question-card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+      font-size: 11px;
+    }
+    .question-ticket {
+      font-weight: 700;
+      color: #38bdf8;
+      font-family: Consolas, monospace;
+    }
+    .question-text {
+      color: #e2e8f0;
+      font-size: 12px;
+      line-height: 1.4;
+      margin-bottom: 8px;
+      word-break: break-word;
+    }
+    .question-reply-row {
+      display: flex;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .input-question-reply {
+      flex: 1;
+      background: #1e293b;
+      border: 1px solid #334155;
+      color: #f1f5f9;
+      border-radius: 4px;
+      padding: 6px 8px;
+      font-size: 12px;
+      outline: none;
+    }
+    .input-question-reply:focus {
+      border-color: #38bdf8;
+    }
+    .btn-question-send {
+      background: #2563eb;
+      color: #fff;
+      border: none;
+      border-radius: 4px;
+      padding: 6px 10px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-question-send:hover {
+      background: #1d4ed8;
+    }
+    .planner-answer-text {
+      background: #0d2818;
+      border: 1px solid #10b98144;
+      color: #a7f3d0;
+      padding: 6px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      line-height: 1.35;
+    }
   </style>
 </head>
 <body class="terminal-body">
@@ -239,6 +333,37 @@
     </div>
 
     <div class="drawer-content">
+      <!-- Centrum Decyzji Agentów (Herdr Decision Hub & Question Buffer) -->
+      <section class="drawer-section" style="border-color: #38bdf866; background: #0c1424;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+          <h4 class="drawer-section-title" style="margin: 0; color: #38bdf8;">🧠 Centrum Decyzji (Herdr)</h4>
+          <button id="btn-refresh-questions" class="btn btn-sm btn-terminal-action" style="padding: 2px 6px; font-size: 10px;" title="Odśwież pytania z bufora">🔄 Odśwież</button>
+        </div>
+
+        <!-- Pytania oczekujące na Ciebie (Człowieka) -->
+        <div style="margin-bottom: 12px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
+            <span style="font-size: 11px; font-weight: 700; color: #fde68a;">Pytania do Ciebie:</span>
+            <span id="badge-human-count" class="decision-hub-badge badge-amber">0 oczekujących</span>
+          </div>
+          <div id="container-pending-human">
+            <div style="font-size: 11px; color: #94a3b8; font-style: italic; padding: 6px 0;">Brak pytań wymagających interwencji. Wszyscy agenci pracują autonomicznie.</div>
+          </div>
+        </div>
+
+        <!-- Pytania rozwiązane przez Planistę (Second Brain) -->
+        <div>
+          <details style="cursor: pointer;">
+            <summary style="font-size: 11px; font-weight: 600; color: #a7f3d0; margin-bottom: 6px;">
+              Rozwiązane przez Planistę <span id="badge-planner-count" class="decision-hub-badge badge-emerald">0</span>
+            </summary>
+            <div id="container-resolved-planner" style="max-height: 200px; overflow-y: auto; padding-top: 4px;">
+              <div style="font-size: 11px; color: #64748b; font-style: italic;">Brak zarejestrowanych odpowiedzi w bieżącej sesji.</div>
+            </div>
+          </details>
+        </div>
+      </section>
+
       <!-- Grupa 1: Układy i Siatka Kafelków -->
       <section class="drawer-section">
         <h4 class="drawer-section-title">🪟 Układy Siatki (Tmux Layouts)</h4>
@@ -527,7 +652,118 @@
         if (ws && ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'restart' }));
         } else {
-          connectWebSocket();
+          // Logika Centrum Decyzji Herdr (Herdr Decision Hub & Question Buffer)
+      const containerPendingHuman = document.getElementById('container-pending-human');
+      const containerResolvedPlanner = document.getElementById('container-resolved-planner');
+      const badgeHumanCount = document.getElementById('badge-human-count');
+      const badgePlannerCount = document.getElementById('badge-planner-count');
+      const btnRefreshQuestions = document.getElementById('btn-refresh-questions');
+
+      function escapeHtml(text) {
+        const div = document.createElement('div');
+        div.textContent = text || '';
+        return div.innerHTML;
+      }
+
+      function loadHerdrQuestions() {
+        fetch('/api/herdr/questions')
+          .then(res => res.json())
+          .then(data => {
+            if (data.status !== 'ok') return;
+
+            const pending = data.pending_human || {};
+            const resolved = data.resolved_by_planner || [];
+            const totalHuman = data.total_pending_human_count || 0;
+            const totalPlanner = data.total_resolved_count || 0;
+
+            if (badgeHumanCount) {
+              badgeHumanCount.textContent = `${totalHuman} oczekujących`;
+              badgeHumanCount.className = `decision-hub-badge ${totalHuman > 0 ? 'badge-amber' : 'badge-emerald'}`;
+            }
+            if (badgePlannerCount) {
+              badgePlannerCount.textContent = `${totalPlanner}`;
+            }
+
+            if (containerPendingHuman) {
+              const tickets = Object.keys(pending);
+              if (tickets.length === 0) {
+                containerPendingHuman.innerHTML = '<div style="font-size: 11px; color: #94a3b8; font-style: italic; padding: 6px 0;">Brak pytań wymagających interwencji. Wszyscy agenci pracują autonomicznie.</div>';
+              } else {
+                let html = '';
+                tickets.forEach(ticket => {
+                  const questions = pending[ticket] || [];
+                  questions.forEach(q => {
+                    html += `
+                      <div class="question-card question-card-pending" data-qid="${escapeHtml(q.id)}" data-ticket="${escapeHtml(ticket)}">
+                        <div class="question-card-header">
+                          <span class="question-ticket">🎫 ${escapeHtml(ticket)} (${escapeHtml(q.worker_name)})</span>
+                        </div>
+                        <div class="question-text">${escapeHtml(q.question)}</div>
+                        <div class="question-reply-row">
+                          <input type="text" class="input-question-reply" placeholder="Twoja odpowiedź lub decyzja..." id="reply-input-${escapeHtml(q.id)}" onkeydown="if(event.key==='Enter') window.sendQuestionReply('${escapeHtml(ticket)}', '${escapeHtml(q.id)}')">
+                          <button class="btn-question-send" onclick="window.sendQuestionReply('${escapeHtml(ticket)}', '${escapeHtml(q.id)}')">Wyślij ↵</button>
+                        </div>
+                      </div>
+                    `;
+                  });
+                });
+                containerPendingHuman.innerHTML = html;
+              }
+            }
+
+            if (containerResolvedPlanner) {
+              if (resolved.length === 0) {
+                containerResolvedPlanner.innerHTML = '<div style="font-size: 11px; color: #64748b; font-style: italic;">Brak zarejestrowanych odpowiedzi w bieżącej sesji.</div>';
+              } else {
+                let html = '';
+                resolved.slice(-10).reverse().forEach(q => {
+                  html += `
+                    <div class="question-card question-card-resolved">
+                      <div class="question-card-header">
+                        <span class="question-ticket">🎫 ${escapeHtml(q.ticket)}</span>
+                        <span style="color: #a7f3d0; font-size: 10px;">✓ Rozwiązane przez Planistę</span>
+                      </div>
+                      <div style="font-size: 11px; color: #cbd5e1; margin-bottom: 4px;"><strong>P:</strong> ${escapeHtml(q.question)}</div>
+                      <div class="planner-answer-text"><strong>Odp:</strong> ${escapeHtml(q.planner_answer || '')}</div>
+                    </div>
+                  `;
+                });
+                containerResolvedPlanner.innerHTML = html;
+              }
+            }
+          })
+          .catch(() => {});
+      }
+
+      window.sendQuestionReply = function (ticket, questionId) {
+        const input = document.getElementById(`reply-input-${questionId}`);
+        const answer = input ? input.value.trim() : '';
+        if (!answer) return;
+
+        fetch('/api/herdr/questions/answer', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ticket: ticket, question_id: questionId, answer: answer })
+        })
+          .then(res => res.json())
+          .then(res => {
+            if (res.status === 'ok') {
+              loadHerdrQuestions();
+            } else {
+              alert(res.message || 'Błąd wysyłania odpowiedzi');
+            }
+          })
+          .catch(err => alert('Błąd sieci: ' + err));
+      };
+
+      if (btnRefreshQuestions) {
+        btnRefreshQuestions.addEventListener('click', loadHerdrQuestions);
+      }
+
+      setInterval(loadHerdrQuestions, 4000);
+      loadHerdrQuestions();
+
+      connectWebSocket();
         }
         term.focus();
       });
@@ -757,6 +993,117 @@
           }
         }
       });
+
+      // Logika Centrum Decyzji Herdr (Herdr Decision Hub & Question Buffer)
+      const containerPendingHuman = document.getElementById('container-pending-human');
+      const containerResolvedPlanner = document.getElementById('container-resolved-planner');
+      const badgeHumanCount = document.getElementById('badge-human-count');
+      const badgePlannerCount = document.getElementById('badge-planner-count');
+      const btnRefreshQuestions = document.getElementById('btn-refresh-questions');
+
+      function escapeHtml(text) {
+        const div = document.createElement('div');
+        div.textContent = text || '';
+        return div.innerHTML;
+      }
+
+      function loadHerdrQuestions() {
+        fetch('/api/herdr/questions')
+          .then(res => res.json())
+          .then(data => {
+            if (data.status !== 'ok') return;
+
+            const pending = data.pending_human || {};
+            const resolved = data.resolved_by_planner || [];
+            const totalHuman = data.total_pending_human_count || 0;
+            const totalPlanner = data.total_resolved_count || 0;
+
+            if (badgeHumanCount) {
+              badgeHumanCount.textContent = `${totalHuman} oczekujących`;
+              badgeHumanCount.className = `decision-hub-badge ${totalHuman > 0 ? 'badge-amber' : 'badge-emerald'}`;
+            }
+            if (badgePlannerCount) {
+              badgePlannerCount.textContent = `${totalPlanner}`;
+            }
+
+            if (containerPendingHuman) {
+              const tickets = Object.keys(pending);
+              if (tickets.length === 0) {
+                containerPendingHuman.innerHTML = '<div style="font-size: 11px; color: #94a3b8; font-style: italic; padding: 6px 0;">Brak pytań wymagających interwencji. Wszyscy agenci pracują autonomicznie.</div>';
+              } else {
+                let html = '';
+                tickets.forEach(ticket => {
+                  const questions = pending[ticket] || [];
+                  questions.forEach(q => {
+                    html += `
+                      <div class="question-card question-card-pending" data-qid="${escapeHtml(q.id)}" data-ticket="${escapeHtml(ticket)}">
+                        <div class="question-card-header">
+                          <span class="question-ticket">🎫 ${escapeHtml(ticket)} (${escapeHtml(q.worker_name)})</span>
+                        </div>
+                        <div class="question-text">${escapeHtml(q.question)}</div>
+                        <div class="question-reply-row">
+                          <input type="text" class="input-question-reply" placeholder="Twoja odpowiedź lub decyzja..." id="reply-input-${escapeHtml(q.id)}" onkeydown="if(event.key==='Enter') window.sendQuestionReply('${escapeHtml(ticket)}', '${escapeHtml(q.id)}')">
+                          <button class="btn-question-send" onclick="window.sendQuestionReply('${escapeHtml(ticket)}', '${escapeHtml(q.id)}')">Wyślij ↵</button>
+                        </div>
+                      </div>
+                    `;
+                  });
+                });
+                containerPendingHuman.innerHTML = html;
+              }
+            }
+
+            if (containerResolvedPlanner) {
+              if (resolved.length === 0) {
+                containerResolvedPlanner.innerHTML = '<div style="font-size: 11px; color: #64748b; font-style: italic;">Brak zarejestrowanych odpowiedzi w bieżącej sesji.</div>';
+              } else {
+                let html = '';
+                resolved.slice(-10).reverse().forEach(q => {
+                  html += `
+                    <div class="question-card question-card-resolved">
+                      <div class="question-card-header">
+                        <span class="question-ticket">🎫 ${escapeHtml(q.ticket)}</span>
+                        <span style="color: #a7f3d0; font-size: 10px;">✓ Rozwiązane przez Planistę</span>
+                      </div>
+                      <div style="font-size: 11px; color: #cbd5e1; margin-bottom: 4px;"><strong>P:</strong> ${escapeHtml(q.question)}</div>
+                      <div class="planner-answer-text"><strong>Odp:</strong> ${escapeHtml(q.planner_answer || '')}</div>
+                    </div>
+                  `;
+                });
+                containerResolvedPlanner.innerHTML = html;
+              }
+            }
+          })
+          .catch(() => {});
+      }
+
+      window.sendQuestionReply = function (ticket, questionId) {
+        const input = document.getElementById(`reply-input-${questionId}`);
+        const answer = input ? input.value.trim() : '';
+        if (!answer) return;
+
+        fetch('/api/herdr/questions/answer', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ticket: ticket, question_id: questionId, answer: answer })
+        })
+          .then(res => res.json())
+          .then(res => {
+            if (res.status === 'ok') {
+              loadHerdrQuestions();
+            } else {
+              alert(res.message || 'Błąd wysyłania odpowiedzi');
+            }
+          })
+          .catch(err => alert('Błąd sieci: ' + err));
+      };
+
+      if (btnRefreshQuestions) {
+        btnRefreshQuestions.addEventListener('click', loadHerdrQuestions);
+      }
+
+      setInterval(loadHerdrQuestions, 4000);
+      loadHerdrQuestions();
 
       connectWebSocket();
     })();

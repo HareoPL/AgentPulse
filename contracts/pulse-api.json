@@ -527,6 +527,28 @@
         "status_code": 200,
         "content_type": "application/json"
       }
+    },
+    {
+      "path": "/api/herdr/questions",
+      "method": "GET",
+      "description": "Odczyt asynchronicznego bufora pytań agentów Herdr (rozwiązane przez Planistę vs oczekujące na Człowieka)",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json"
+      }
+    },
+    {
+      "path": "/api/herdr/questions/answer",
+      "method": "POST",
+      "description": "Wstrzyknięcie odpowiedzi człowieka na pytanie workera przez Herdr Socket API",
+      "request": {
+        "content_type": "application/json",
+        "required_fields": ["ticket", "answer"]
+      },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json"
+      }
     }
   ]
 }

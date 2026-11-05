@@ -396,6 +396,22 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                     "terminals": terminals,
                 })
                 return True
+            if parsed_path in ("/api/herdr/questions", "/api/herdr/questions/"):
+                from src.herdr_client import HerdrClient
+                from src.planner_consultant import process_pending_questions_cycle
+                from src.question_buffer import get_question_buffer
+
+                hc = HerdrClient()
+                try:
+                    process_pending_questions_cycle(hc)
+                except Exception as e:
+                    logger.debug("Błąd cyklu pytań Herdr: %s", e)
+                buf = get_question_buffer()
+                summary = buf.get_grouped_summary()
+                summary["status"] = "ok"
+                summary["herdr_available"] = is_herdr_available()
+                self._send_json(200, summary)
+                return True
             if parsed_path in ("/ws/terminal", "/ws/terminal/"):
                 upgrade = self.headers.get("Upgrade", "").strip().lower()
                 if upgrade == "websocket":
@@ -449,6 +465,35 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 elif act == "copy_mode":
                     ok = tmux_enter_copy_mode()
                 self._send_json(200, {"status": "ok" if ok else "warning", "action": act, "applied": ok})
+                return True
+            if parsed_path in ("/api/herdr/questions/answer", "/api/herdr/questions/answer/"):
+                body = self._read_json_body()
+                if not isinstance(body, dict):
+                    self._send_json(400, {"status": "error", "message": "Niepoprawne ciało JSON"})
+                    return True
+                ticket = str(body.get("ticket", "")).strip()
+                q_id = str(body.get("question_id", "")).strip()
+                answer = str(body.get("answer", "")).strip()
+                if not ticket or not answer:
+                    self._send_json(400, {"status": "error", "message": "Wymagane pola: ticket oraz answer"})
+                    return True
+
+                from src.herdr_client import HerdrClient
+                from src.question_buffer import get_question_buffer
+
+                buf = get_question_buffer()
+                if q_id:
+                    buf.mark_resolved_by_human(q_id, answer)
+
+                hc = HerdrClient()
+                sent = hc.send_terminal_input(ticket, answer)
+                self._send_json(200, {
+                    "status": "ok" if sent else "warning",
+                    "ticket": ticket,
+                    "question_id": q_id,
+                    "sent_to_terminal": sent,
+                    "message": f"Odpowiedź przekazana do workera {ticket}." if sent else f"Odpowiedź zapisana w buforze, ale terminal {ticket} nie przyjął wejścia."
+                })
                 return True
         return False
 

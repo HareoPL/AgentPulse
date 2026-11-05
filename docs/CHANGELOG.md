@@ -4,10 +4,30 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
-## AgentPulse Core 0.2.6 — 2026-11-04
+## AgentPulse Core 0.2.6 — 2026-11-05
 
 ### Dodano
-- Herder Multi-Agent Grid (Tmux & Kafelki Terminala dla Nadzorcy i Workerów) (`AGP-029`):
+- Herdr Multi-Agent Grid, Socket API & Intelligent Question Escalator (`AGP-029`):
+  - Deterministyczne montowanie profilu hosta Windows (`${USERPROFILE}`) dla Claude Code i Antigravity w `docker/docker-compose.yml`:
+    - Montowanie `${USERPROFILE:-C:/Users/Jan}/.claude.json` do `/root/.claude.json` rozwiązujące błędy autoryzacji Claude Code wewnątrz kontenera Appliance.
+    - Montowanie katalogów `${USERPROFILE}/.claude`, `${USERPROFILE}/.gemini`, `${USERPROFILE}/.config` oraz przekazywanie zmiennych `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` i `HERDR_SOCKET_PATH=/root/.config/herdr/herdr.sock`.
+  - Klient Herdr Socket API (`src/herdr_client.py`):
+    - Komunikacja JSON-RPC przez gniazdo uniksowe (`~/.config/herdr/herdr.sock`).
+    - Metody `list_terminals()`, `read_terminal_output()`, `send_terminal_input()` oraz monitorowanie stanu workerów (`working`, `idle`, `blocked`, `finished`).
+    - Automatyczne wykrywanie zablokowanych terminali (`get_blocked_terminals()`) i wyodrębnianie treści zapytań/monitów CLI (`extract_question_prompt()`).
+  - Asynchroniczny, bezblokujący bufor pytań (`src/question_buffer.py`):
+    - Wątkowo-bezpieczna klasa `QuestionBuffer` ze stanami `PENDING_PLANNER`, `RESOLVED_BY_PLANNER`, `PENDING_HUMAN`, `RESOLVED_BY_HUMAN`.
+    - Grupowanie pytań według identyfikatora zadania / workera (`to_dict()`) zapobiegające blokowaniu obsługi wielu workerów naraz podczas oczekiwania na decyzję człowieka.
+  - Moduł integracji z Planistą Second Brain (`src/planner_consultant.py`):
+    - Generator systemowego promptu anty-konfabulacyjnego (`build_planner_system_prompt()`) z bezwzględnym zakazem zgadywania i tokenem `[BRAK_WIEDZY_W_SECOND_BRAIN]`.
+    - Parser odpowiedzi Planisty (`parse_planner_response()`) deterministycznie kwalifikujący czy wiedza istnieje w Second Brain.
+    - Automatyczna pętla cyklu eskalacji pytań (`process_pending_questions_cycle()`): natychmiastowe odblokowanie workera przez socket Herdr przy znanej odpowiedzi lub eskalacja do człowieka przy braku wiedzy.
+  - Rozszerzenie REST API (`src/server.py`, `contracts/pulse-api.json`):
+    - `GET /api/herdr/questions` — odczyt bufora pytań w podziale na rozwiązane przez Planistę oraz oczekujące na Człowieka.
+    - `POST /api/herdr/questions/answer` — zatwierdzenie i przekazanie odpowiedzi człowieka do bufora i docelowego workera w Herdr.
+  - Centrum Decyzji Herdr w Web Terminalu (`web/terminal.html`):
+    - Dedykowana sekcja w wysuwanym panelu bocznym z odświeżaniem pytań na żywo co 3 sekundy.
+    - Wizualizacja pytań rozwiązanych autonomicznie przez Planistę oraz interaktywne formularze odpowiedzi dla oczekujących zapytań od poszczególnych workerów.
   - Integracja oficjalnego Herdr Core (`herdr.dev` / `hc`) oraz Silników Agentów AI w Appliance (`AGP-029`):
     - Wbudowanie binarza `herdr-core` (`hc`) do `docker/appliance.Dockerfile` ze skryptu instalacyjnego `releases.herdr.dev/core/install.sh` jako dedykowanego menedżera procesów i terminali agentów AI.
     - Instalacja Claude Code (`@anthropic-ai/claude-code`) poprzez Node.js i npm oraz Google Antigravity CLI (`agy`) wewnątrz kontenera Linuksowego.
