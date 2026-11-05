@@ -529,6 +529,15 @@
       }
     },
     {
+      "path": "/api/terminal/agents",
+      "method": "GET",
+      "description": "Lista aktywnych agentów i terminali Herdr/tmux ze statusem gotowości i buforem pytań",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json"
+      }
+    },
+    {
       "path": "/api/herdr/questions",
       "method": "GET",
       "description": "Odczyt asynchronicznego bufora pytań agentów Herdr (rozwiązane przez Planistę vs oczekujące na Człowieka)",

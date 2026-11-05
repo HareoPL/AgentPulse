@@ -331,6 +331,108 @@ def tmux_kill_current_pane(session_name: str = "herder-grid") -> bool:
         return False
 
 
+def tmux_select_pane(target: str, session_name: str = "herder-grid") -> bool:
+    """Przełącza fokus na konkretny kafelek (wg pane_id np. %0, indeksu lub nazwy)."""
+    if not is_tmux_available() or not tmux_has_session(session_name):
+        return False
+    try:
+        cmd = ["tmux", "select-pane", "-t", target if target.startswith("%") else f"{session_name}:{target}"]
+        res = subprocess.run(cmd, capture_output=True, check=False)
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def tmux_send_keys(keys: str, target: str | None = None, session_name: str = "herder-grid", enter: bool = True) -> bool:
+    """Wysyła ciąg znaków lub polecenie do kafelka tmux (domyślnie aktywnego)."""
+    if not is_tmux_available() or not tmux_has_session(session_name):
+        return False
+    try:
+        cmd = ["tmux", "send-keys"]
+        if target:
+            cmd.extend(["-t", target if target.startswith("%") else f"{session_name}:{target}"])
+        else:
+            cmd.extend(["-t", session_name])
+        cmd.append(keys)
+        if enter:
+            cmd.append("C-m")
+        res = subprocess.run(cmd, capture_output=True, check=False)
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def get_active_agents_list(session_name: str = "herder-grid") -> list[dict[str, Any]]:
+    """Zwraca ujednoliconą listę aktywnych agentów i terminali (Herdr/tmux) ze statusami."""
+    agents: list[dict[str, Any]] = []
+    from src.question_buffer import get_question_buffer
+    buf = get_question_buffer()
+    summary = buf.get_grouped_summary()
+    pending_human = summary.get("pending_human", {})
+
+    if is_herdr_available():
+        terminals = herdr_list_terminals()
+        has_supervisor = False
+        for t in terminals:
+            t_name = str(t.get("name") or t.get("id") or "worker")
+            if t_name == "supervisor":
+                has_supervisor = True
+            is_blocked = t_name in pending_human or t.get("state") == "blocked"
+            agents.append({
+                "id": str(t.get("id") or t_name),
+                "name": t_name,
+                "title": f"Nadzorca (Herder)" if t_name == "supervisor" else f"Worker {t_name}",
+                "role": "supervisor" if t_name == "supervisor" else "worker",
+                "status": "blocked" if is_blocked else (t.get("state") or "working"),
+                "active": bool(t.get("active", False)),
+                "has_pending_question": t_name in pending_human,
+                "pending_questions_count": len(pending_human.get(t_name, [])),
+            })
+        if not has_supervisor:
+            agents.insert(0, {
+                "id": "supervisor",
+                "name": "supervisor",
+                "title": "Nadzorca (Herder)",
+                "role": "supervisor",
+                "status": "working",
+                "active": True,
+                "has_pending_question": False,
+                "pending_questions_count": 0,
+            })
+        return agents
+
+    # Fallback tmux
+    panes = tmux_list_panes(session_name)
+    if not panes:
+        return [{
+            "id": "supervisor",
+            "name": "supervisor",
+            "title": "Nadzorca (Herder)",
+            "role": "supervisor",
+            "status": "working",
+            "active": True,
+            "has_pending_question": False,
+            "pending_questions_count": 0,
+        }]
+
+    for idx, p in enumerate(panes):
+        title = p.get("title") or ("supervisor" if idx == 0 else f"worker-{idx}")
+        is_sup = idx == 0 or "supervisor" in title.lower() or "herder" in title.lower()
+        t_name = "supervisor" if is_sup else title
+        is_blocked = t_name in pending_human
+        agents.append({
+            "id": p.get("pane_id") or f"%{idx}",
+            "name": t_name,
+            "title": "Nadzorca (Herder)" if is_sup else f"Worker {t_name}",
+            "role": "supervisor" if is_sup else "worker",
+            "status": "blocked" if is_blocked else "working",
+            "active": bool(p.get("active", False)),
+            "has_pending_question": is_blocked,
+            "pending_questions_count": len(pending_human.get(t_name, [])),
+        })
+    return agents
+
+
 def tmux_select_next_pane(session_name: str = "herder-grid") -> bool:
     """Przełącza fokus na kolejny kafelek."""
     if not is_tmux_available() or not tmux_has_session(session_name):

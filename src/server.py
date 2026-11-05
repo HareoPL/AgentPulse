@@ -73,8 +73,10 @@ from src.task_manager import (
     signoff_task,
 )
 from src.terminal_bridge import (
+    get_active_agents_list,
     get_terminal_status,
     handle_websocket,
+    herdr_close_worker,
     herdr_list_terminals,
     is_herdr_available,
     is_tmux_available,
@@ -85,6 +87,8 @@ from src.terminal_bridge import (
     tmux_list_panes,
     tmux_select_layout,
     tmux_select_next_pane,
+    tmux_select_pane,
+    tmux_send_keys,
     tmux_split_window,
 )
 
@@ -384,6 +388,14 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             if parsed_path in ("/api/terminal/status", "/api/terminal/status/"):
                 self._send_json(200, get_terminal_status())
                 return True
+            if parsed_path in ("/api/terminal/agents", "/api/terminal/agents/"):
+                agents = get_active_agents_list()
+                self._send_json(200, {
+                    "status": "ok",
+                    "agents_count": len(agents),
+                    "agents": agents,
+                })
+                return True
             if parsed_path in ("/api/terminal/grid", "/api/terminal/grid/"):
                 panes = tmux_list_panes()
                 herdr_avail = is_herdr_available()
@@ -453,6 +465,8 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             if parsed_path in ("/api/terminal/pane/action", "/api/terminal/pane/action/"):
                 body = self._read_json_body()
                 act = str(body.get("action", "")) if isinstance(body, dict) else ""
+                target = str(body.get("target", "")).strip() if isinstance(body, dict) else ""
+                keys = str(body.get("keys", "")).strip() if isinstance(body, dict) else ""
                 ok = False
                 if act == "split_h":
                     ok = tmux_split_window("h")
@@ -464,7 +478,15 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                     ok = tmux_select_next_pane()
                 elif act == "copy_mode":
                     ok = tmux_enter_copy_mode()
-                self._send_json(200, {"status": "ok" if ok else "warning", "action": act, "applied": ok})
+                elif act == "focus" and target:
+                    ok = tmux_select_pane(target)
+                elif act == "send_keys" and keys:
+                    ok = tmux_send_keys(keys, target=target if target else None)
+                elif act == "kill_worker" and target:
+                    herdr_close_worker(target)
+                    tmux_close_worker_pane(target)
+                    ok = True
+                self._send_json(200, {"status": "ok" if ok else "warning", "action": act, "applied": ok, "target": target})
                 return True
             if parsed_path in ("/api/herdr/questions/answer", "/api/herdr/questions/answer/"):
                 body = self._read_json_body()

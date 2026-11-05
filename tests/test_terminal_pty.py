@@ -738,3 +738,58 @@ def test_herdr_questions_rest_endpoints(terminal_server: str):
     item = buf.get_item(q_human.id)
     assert item is not None
     assert item.human_answer == "5000ms"
+
+
+def test_active_agents_list_and_endpoints(terminal_server: str):
+    """Weryfikuje pobieranie listy aktywnych agentów i akcji focus / send_keys / layout main-vertical."""
+    from src.terminal_bridge import (
+        get_active_agents_list,
+        tmux_select_pane,
+        tmux_send_keys,
+    )
+    agents = get_active_agents_list()
+    assert len(agents) >= 1
+    assert agents[0]["role"] == "supervisor"
+    assert "status" in agents[0]
+
+    # Test endpointu GET /api/terminal/agents
+    req_agents = urllib.request.Request(f"{terminal_server}/api/terminal/agents")
+    with urllib.request.urlopen(req_agents, timeout=3.0) as resp:
+        assert resp.status == 200
+        data = json.loads(resp.read().decode("utf-8"))
+        assert data["status"] == "ok"
+        assert "agents" in data
+        assert isinstance(data["agents"], list)
+
+    # Test POST /api/terminal/pane/action z akcją focus
+    req_focus = urllib.request.Request(
+        f"{terminal_server}/api/terminal/pane/action",
+        data=json.dumps({"action": "focus", "target": "%0"}).encode("utf-8"),
+        headers={"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(req_focus, timeout=3.0) as resp:
+        assert resp.status == 200
+        res = json.loads(resp.read().decode("utf-8"))
+        assert res["action"] == "focus"
+
+    # Test POST /api/terminal/pane/action z akcją send_keys
+    req_keys = urllib.request.Request(
+        f"{terminal_server}/api/terminal/pane/action",
+        data=json.dumps({"action": "send_keys", "keys": "echo test"}).encode("utf-8"),
+        headers={"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(req_keys, timeout=3.0) as resp:
+        assert resp.status == 200
+        res = json.loads(resp.read().decode("utf-8"))
+        assert res["action"] == "send_keys"
+
+    # Test POST /api/terminal/layout z layoutem main-vertical (Master-Detail)
+    req_layout = urllib.request.Request(
+        f"{terminal_server}/api/terminal/layout",
+        data=json.dumps({"layout": "main-vertical"}).encode("utf-8"),
+        headers={"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(req_layout, timeout=3.0) as resp:
+        assert resp.status == 200
+        res = json.loads(resp.read().decode("utf-8"))
+        assert res["layout"] == "main-vertical"
