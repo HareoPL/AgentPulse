@@ -86,6 +86,7 @@ from src.terminal_bridge import (
     sync_herder_grid,
     tmux_close_worker_pane,
     tmux_enter_copy_mode,
+    tmux_has_session,
     tmux_kill_current_pane,
     tmux_list_panes,
     tmux_select_layout,

@@ -50,6 +50,8 @@ def is_herdr_available() -> bool:
         return False
     if os.environ.get("AGENTPULSE_FORCE_HERDR") == "1":
         return True
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        return False
     return any(shutil.which(cmd) is not None for cmd in ("herdr", "hc", "herdr-core", "herder"))
 
 
@@ -136,8 +138,100 @@ def _resolve_supervisor_agent_cmd(ws: Path) -> str:
     return f'"{sys.executable}" -m src.terminal_bridge --herder'
 
 
+def get_max_concurrent_agents_limit(repo_path: Path | str | None = None) -> int:
+    """Odczytuje maksymalną dozwoloną liczbę równoległych agentów (Max agentów) z daemon_control.json."""
+    ws = get_workspace_root()
+    candidates = [
+        ws / "daemon_control.json",
+        Path.cwd() / "daemon_control.json",
+        Path("/app/daemon_control.json"),
+    ]
+    if repo_path:
+        rp = Path(repo_path).resolve()
+        candidates.insert(0, rp / "daemon_control.json")
+        candidates.insert(1, rp.parent / "daemon_control.json")
+
+    ctrl: dict[str, Any] = {}
+    for cpath in candidates:
+        try:
+            if cpath.is_file():
+                ctrl = json.loads(cpath.read_text(encoding="utf-8"))
+                if isinstance(ctrl, dict):
+                    break
+        except Exception:
+            continue
+
+    repos = ctrl.get("repositories", {})
+    if isinstance(repos, list):
+        repos = {item["name"]: item for item in repos if isinstance(item, dict) and "name" in item}
+
+    repo_name = ""
+    if repo_path:
+        rp_str = Path(repo_path).resolve().name
+        # Jeśli to worktree np. AgentPulse-AGP-029 -> wyciągnij nazwę bazowego repozytorium
+        parts = rp_str.split("-")
+        repo_name = "-".join(parts[:-2]) if len(parts) >= 3 and parts[-1].isdigit() else rp_str
+
+    if isinstance(repos, dict) and repos:
+        cfg = repos.get(repo_name) or repos.get("AgentPulse") or repos.get("default")
+        if not isinstance(cfg, dict):
+            first_val = next(iter(repos.values()), None)
+            if isinstance(first_val, dict):
+                cfg = first_val
+        if isinstance(cfg, dict):
+            if str(cfg.get("execution_mode", "sequential")).lower() == "sequential":
+                return 1
+            try:
+                return max(1, int(cfg.get("max_concurrent_agents", 1)))
+            except Exception:
+                return 1
+
+    try:
+        return max(1, int(ctrl.get("max_concurrent_agents", 1)))
+    except Exception:
+        return 1
+
+
+def count_active_herdr_workers(exclude_ticket: str | None = None) -> int:
+    """Zwraca liczbę aktualnie otwartych kart/terminali workerów w Herdr (z wyłączeniem supervisor)."""
+    terms = herdr_list_terminals()
+    excl = (exclude_ticket or "").strip().lower()
+    count = 0
+    for idx, t in enumerate(terms):
+        name = str(t.get("name") or t.get("id") or "").strip().lower()
+        if idx == 0 and name in ("supervisor", "1", "w1:t1"):
+            continue
+        if name == "supervisor":
+            continue
+        if excl and name == excl:
+            continue
+        count += 1
+    return count
+
+
+def cleanup_orphaned_herdr_panes(client: Any | None = None) -> int:
+    """Zamyka osierocone panele Herdr utworzone w skasowanych katalogach lub testach pytest (/tmp/pytest...)."""
+    if client is None:
+        from src.herdr_client import HerdrClient
+        client = HerdrClient()
+    if not client.is_socket_available():
+        return 0
+    snap = client.get_snapshot() or {}
+    panes = snap.get("panes", [])
+    closed = 0
+    for idx, p in enumerate(panes):
+        pid = str(p.get("pane_id", ""))
+        cwd = str(p.get("cwd", "")).replace("\\", "/")
+        if idx == 0 or pid == "w1:p1":
+            continue
+        if "/tmp/pytest" in cwd or "pytest-of-" in cwd or "(deleted)" in cwd:
+            client.send_socket_request("pane.close", {"pane_id": pid})
+            closed += 1
+    return closed
+
+
 def sync_active_worktrees_to_herdr(workspace: Path | str | None = None) -> int:
-    """Otwiera w Herdr karty dla aktywnych katalogów worktree (.worktrees/<REPO>-<TICKET>), jeśli jeszcze nie istnieją."""
+    """Otwiera w Herdr karty dla aktywnych katalogów worktree (.worktrees/<REPO>-<TICKET>) z poszanowaniem limitu Max agentów."""
     if not is_herdr_available() or get_herdr_bin() != "herdr":
         return 0
     from src.herdr_client import HerdrClient
@@ -150,11 +244,16 @@ def sync_active_worktrees_to_herdr(workspace: Path | str | None = None) -> int:
     client = HerdrClient()
     if not client.is_socket_available():
         return 0
+    cleanup_orphaned_herdr_panes(client)
     snap = client.get_snapshot() or {}
     existing_labels = {str(t.get("label", "")).strip().lower() for t in snap.get("tabs", [])}
+    max_agents = get_max_concurrent_agents_limit(ws)
+    active_workers = count_active_herdr_workers()
     opened = 0
     for item in sorted(wt_root.iterdir()):
-        if not item.is_dir() or item.name.startswith("."):
+        if (active_workers + opened) >= max_agents:
+            break
+        if not item.is_dir() or item.name.startswith(".") or "pytest" in item.name.lower():
             continue
         parts = item.name.split("-")
         ticket_label = f"{parts[-2]}-{parts[-1]}" if len(parts) >= 3 and parts[-1].isdigit() else item.name
@@ -203,6 +302,7 @@ def ensure_herdr_supervisor(workspace: Path | str | None = None) -> bool:
         if client.is_socket_available():
             client.send_socket_request("server.reload_config", {})
             client.send_socket_request("popup.close", {})
+            cleanup_orphaned_herdr_panes(client)
             snap = client.get_snapshot()
             created_ws = False
             if not snap or not snap.get("workspaces"):
@@ -212,7 +312,7 @@ def ensure_herdr_supervisor(workspace: Path | str | None = None) -> bool:
             if snap and snap.get("tabs"):
                 first_tab = snap["tabs"][0]
                 t_id = str(first_tab.get("tab_id", "w1:t1"))
-                if first_tab.get("label") in ("1", "", None):
+                if first_tab.get("label") in ("1", "", None) or str(first_tab.get("label", "")).startswith("AGP-10"):
                     client.send_socket_request("tab.rename", {"tab_id": t_id, "label": "supervisor"})
                     created_ws = True
                 sup_pane_id = client.resolve_pane_id("supervisor") or "w1:p1"
@@ -270,16 +370,38 @@ def build_herdr_start_command(terminal_name: str = "supervisor") -> str:
 
 
 def herdr_open_worker(ticket: str, work_dir: Path | str, command: str | None = None) -> bool:
-    """Tworzy nową kartę workera w Herdr (tab.create) lub uruchamia proces w tle (hc run --bg)."""
+    """Tworzy nową kartę workera w Herdr (tab.create) z kontrolą duplikatów i limitu max_concurrent_agents."""
     if not is_herdr_available():
         return False
-    hc = get_herdr_bin()
     wpath = str(Path(work_dir).resolve())
+    wpath_norm = wpath.replace("\\", "/").lower()
+    if ("pytest-of-" in wpath_norm or "/tmp/pytest" in wpath_norm) and "PYTEST_CURRENT_TEST" not in os.environ:
+        logger.warning("Zablokowano herdr_open_worker dla katalogu testowego pytest: %s (%s)", ticket, wpath)
+        return False
+
+    hc = get_herdr_bin()
     if hc == "herdr":
         from src.herdr_client import HerdrClient
         ensure_herdr_supervisor(work_dir)
         client = HerdrClient()
         if client.is_socket_available():
+            cleanup_orphaned_herdr_panes(client)
+            # 1. Jeśli karta dla tego ticketa już istnieje, przełącz na nią fokus (brak duplikatów!)
+            existing_tab_id = client.resolve_tab_id(ticket)
+            if existing_tab_id:
+                client.send_socket_request("tab.focus", {"tab_id": existing_tab_id})
+                return True
+            # 2. Egzekwowanie limitu Max agentów (max_concurrent_agents z daemon_control.json)
+            max_agents = get_max_concurrent_agents_limit(work_dir)
+            active_workers = count_active_herdr_workers(exclude_ticket=ticket)
+            if active_workers >= max_agents:
+                logger.warning(
+                    "Zablokowano powołanie workera %s w Herdr: osiągnięto limit max_concurrent_agents (%d/%d).",
+                    ticket,
+                    active_workers,
+                    max_agents,
+                )
+                return False
             res = client.send_socket_request("tab.create", {"label": ticket, "cwd": wpath, "focus": True})
             if res and isinstance(res.get("result"), dict):
                 pane_id = res["result"].get("root_pane", {}).get("pane_id")
@@ -354,6 +476,8 @@ def is_tmux_available() -> bool:
         return False
     if os.environ.get("AGENTPULSE_FORCE_TMUX") == "1":
         return True
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        return False
     return shutil.which("tmux") is not None
 
 

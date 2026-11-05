@@ -963,12 +963,25 @@ def test_herdr_arrange_layout_and_extra_actions(tmp_path: Path):
         cfg_res = herdr_pane_extra_action("reload_config")
         assert cfg_res["applied"] is True
 
-    # 5. Synchronizacja aktywnych katalogów .worktrees/* do kart Herdr
+    # 5. Synchronizacja aktywnych katalogów .worktrees/* do kart Herdr z poszanowaniem max_concurrent_agents
     wt_root = tmp_path / ".worktrees" / "AgentPulse-AGP-099"
     wt_root.mkdir(parents=True)
     with patch("src.terminal_bridge.is_herdr_available", return_value=True), \
          patch("src.terminal_bridge.get_herdr_bin", return_value="herdr"), \
          patch("src.herdr_client.HerdrClient", return_value=fake_client):
+        # Domyślnie max_concurrent_agents = 1, a w fake_client działają już 2 workerzy (AGP-029, AGP-030) -> blokada
+        assert sync_active_worktrees_to_herdr(tmp_path) == 0
+
+        # Po zwiększeniu limitu max_concurrent_agents w daemon_control.json -> otwiera AGP-099
+        (tmp_path / "daemon_control.json").write_text(
+            json.dumps({
+                "mode": "auto",
+                "repositories": {
+                    tmp_path.name: {"enabled": True, "execution_mode": "worktree", "max_concurrent_agents": 5}
+                },
+            }),
+            encoding="utf-8",
+        )
         opened_count = sync_active_worktrees_to_herdr(tmp_path)
         assert opened_count == 1
         assert any(c == "tab.create" and p.get("label") == "AGP-099" for c, p in fake_client.calls)
@@ -1004,3 +1017,99 @@ def test_terminal_clipboard_osc52_shortcuts_and_contextmenu():
 
     c = AltScreenHerdrClient()
     assert c.read_terminal_output("supervisor") == "Welcome to the Antigravity CLI"
+
+
+def test_herdr_pytest_guard_and_max_concurrent_agents_limit(tmp_path: Path):
+    """Weryfikuje AGP-029: blokadę produkcyjnego gniazda Herdr podczas pytest (ochrona przed AGP-103/AGP-106) oraz egzekwowanie max_concurrent_agents."""
+    import pytest
+    from src.herdr_client import HerdrClient
+    from src.launcher import TaskBlockedError, launch_agent_cli
+    from src.terminal_bridge import (
+        cleanup_orphaned_herdr_panes,
+        herdr_open_worker,
+        is_herdr_available,
+    )
+
+    # 1. Podczas działania pytest is_herdr_available() musi zwracać False, nawet gdy binarka herdr jest zainstalowana
+    with patch("shutil.which", return_value="/usr/local/bin/herdr"):
+        assert is_herdr_available() is False
+
+    # 2. HerdrClient blokuje dostęp do domyślnego produkcyjnego gniazda podczas pytest
+    prod_client = HerdrClient(socket_path="/root/.config/herdr/herdr.sock")
+    assert prod_client._is_blocked_by_pytest_guard() is True
+    assert prod_client.is_socket_available() is False
+    assert prod_client.send_socket_request("session.snapshot") is None
+
+    # 3. Egzekwowanie limitu max_concurrent_agents oraz czyszczenie osieroconych paneli pytest
+    class GuardedFakeHerdrClient(HerdrClient):
+        def __init__(self):
+            super().__init__(socket_path=tmp_path / "herdr.sock")
+            self.calls = []
+            self.tabs = [
+                {"tab_id": "w1:t1", "label": "supervisor", "focused": True},
+                {"tab_id": "w1:t2", "label": "AGP-029", "focused": False},
+            ]
+            self.panes = [
+                {"pane_id": "w1:p1", "tab_id": "w1:t1", "title": "supervisor", "cwd": "/workspace"},
+                {"pane_id": "w1:p2", "tab_id": "w1:t2", "title": "AGP-029", "cwd": "/workspace/.worktrees/AgentPulse-AGP-029"},
+                {"pane_id": "w1:p99", "tab_id": "w1:t99", "title": "AGP-106", "cwd": "/tmp/pytest-of-root/pytest-0/.worktrees/test-AGP-106 (deleted)"},
+            ]
+
+        def is_socket_available(self):
+            return True
+
+        def send_socket_request(self, method, params=None):
+            self.calls.append((method, params or {}))
+            if method == "session.snapshot":
+                return {"id": "1", "result": {"snapshot": {"workspaces": [{"workspace_id": "w1"}], "tabs": list(self.tabs), "panes": list(self.panes)}}}
+            if method == "pane.close":
+                pid = (params or {}).get("pane_id")
+                self.panes = [p for p in self.panes if p["pane_id"] != pid]
+                return {"id": "2", "result": {"changed": True}}
+            if method == "tab.create":
+                lbl = (params or {}).get("label", "new")
+                self.tabs.append({"tab_id": f"w1:t_{lbl}", "label": lbl, "focused": True})
+                return {"id": "3", "result": {"root_pane": {"pane_id": f"w1:p_{lbl}"}}}
+            return {"id": "4", "result": {"changed": True}}
+
+    fake_c = GuardedFakeHerdrClient()
+
+    # 3a. Czyszczenie osieroconego panelu z /tmp/pytest-of-root
+    closed = cleanup_orphaned_herdr_panes(fake_c)
+    assert closed == 1
+    assert any(m == "pane.close" and p.get("pane_id") == "w1:p99" for m, p in fake_c.calls)
+
+    # 3b. Przy max_concurrent_agents = 1 i 1 aktywnym workerze (AGP-029), otwarcie nowego workera (AGP-030) jest blokowane
+    (tmp_path / "daemon_control.json").write_text(
+        json.dumps({
+            "mode": "manual",
+            "repositories": {
+                tmp_path.name: {"enabled": True, "execution_mode": "sequential", "max_concurrent_agents": 1}
+            },
+        }),
+        encoding="utf-8",
+    )
+
+    with patch("src.terminal_bridge.is_herdr_available", return_value=True), \
+         patch("src.terminal_bridge.get_herdr_bin", return_value="herdr"), \
+         patch("src.terminal_bridge.ensure_herdr_supervisor", return_value=True), \
+         patch("src.herdr_client.HerdrClient", return_value=fake_c):
+        # Próba uruchomienia drugiego workera (AGP-030) powyżej limitu 1 -> False
+        assert herdr_open_worker("AGP-030", tmp_path, "agy") is False
+        # Ponowne wywołanie dla już otwartego workera (AGP-029) -> przełącza fokus bez tworzenia duplikatu
+        assert herdr_open_worker("AGP-029", tmp_path, "agy") is True
+        assert any(m == "tab.focus" and p.get("tab_id") == "w1:t2" for m, p in fake_c.calls)
+
+    # 3c. launch_agent_cli również rzuca TaskBlockedError, gdy osiągnięto limit max_concurrent_agents
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    (tasks_dir / "AGP-030.md").write_text("# AGP-030\n## Cel\nTest limitu\n", encoding="utf-8")
+
+    with patch("src.launcher.is_herdr_available", return_value=True), \
+         patch("src.terminal_bridge.is_herdr_available", return_value=True), \
+         patch("src.terminal_bridge.get_herdr_bin", return_value="herdr"), \
+         patch("src.herdr_client.HerdrClient", return_value=fake_c), \
+         patch("src.launcher.prepare_worktree", return_value=(tmp_path, "feat/AGP-030-test")):
+        with pytest.raises(TaskBlockedError, match="maksymalny limit"):
+            launch_agent_cli(tmp_path, "AGP-030", use_tmux=True, dry_run=False)
+

@@ -45,8 +45,13 @@ class HerdrSocketConfig:
 class HerdrClient:
     """Klient Socket API (protocol v22) oraz menedżer przestrzeni roboczych, kart i kafelków Herdr."""
 
-    def __init__(self, config: HerdrSocketConfig | None = None) -> None:
-        self.config = config or HerdrSocketConfig()
+    def __init__(self, config: HerdrSocketConfig | None = None, socket_path: str | Path | None = None) -> None:
+        if config is not None:
+            self.config = config
+        elif socket_path is not None:
+            self.config = HerdrSocketConfig(socket_path=str(socket_path))
+        else:
+            self.config = HerdrSocketConfig()
 
     def _get_hc_bin(self) -> str:
         for cmd in ("herdr", "hc", "herdr-core", "herder"):
@@ -54,8 +59,23 @@ class HerdrClient:
                 return cmd
         return "hc"
 
+    def _is_blocked_by_pytest_guard(self) -> bool:
+        """Blokuje dotyk produkcyjnego gniazda Herdr podczas wykonywania testów pytest."""
+        if "PYTEST_CURRENT_TEST" in os.environ and os.environ.get("AGENTPULSE_FORCE_HERDR") != "1":
+            try:
+                sp_norm = str(self.config.socket_path).replace("\\", "/")
+                if sp_norm == "/root/.config/herdr/herdr.sock":
+                    return True
+                if Path(self.config.socket_path).resolve() == Path(get_default_socket_path()).resolve():
+                    return True
+            except Exception:
+                return True
+        return False
+
     def is_socket_available(self) -> bool:
         """Sprawdza czy gniazdo Unix jest aktywne i przyjmuje połączenia."""
+        if self._is_blocked_by_pytest_guard():
+            return False
         sp = Path(self.config.socket_path)
         if not sp.exists():
             return False
@@ -71,6 +91,8 @@ class HerdrClient:
 
     def send_socket_request(self, method: str, params: dict[str, Any] | None = None, req_id: str = "req-1") -> dict[str, Any] | None:
         """Wysyła pojedyncze zapytanie RPC w formacie newline-delimited JSON do gniazda Herdr."""
+        if self._is_blocked_by_pytest_guard():
+            return None
         if not hasattr(socket, "AF_UNIX"):
             return None
         sp = Path(self.config.socket_path)

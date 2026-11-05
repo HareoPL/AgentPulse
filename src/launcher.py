@@ -20,6 +20,8 @@ from src.git_ops import detect_base_branch, prepare_branch, prepare_worktree
 from src.scanner import extract_task_role
 from src.second_brain_sync import DEFAULT_SECOND_BRAIN_DIR
 from src.terminal_bridge import (
+    count_active_herdr_workers,
+    get_max_concurrent_agents_limit,
     herdr_open_worker,
     is_herdr_available,
     is_tmux_available,
@@ -401,13 +403,20 @@ def launch_agent_cli(
     herdr_opened = False
     tmux_opened = False
     if not dry_run:
+        if should_use_herdr:
+            max_agents = get_max_concurrent_agents_limit(repo)
+            active_workers = count_active_herdr_workers(exclude_ticket=ticket)
+            if active_workers >= max_agents:
+                raise TaskBlockedError(
+                    f"Osiągnięto maksymalny limit równoległych agentów ({active_workers}/{max_agents}) skonfigurowany w ustawieniach Demona (Max agentów)."
+                )
         worker_cmd = builder.build_worker_cli_command()
         if should_use_herdr:
             herdr_opened = herdr_open_worker(ticket=ticket, work_dir=target_dir, command=worker_cmd)
         if not herdr_opened and should_use_tmux:
             tmux_opened = tmux_open_worker_pane(ticket=ticket, work_dir=target_dir, command=worker_cmd)
 
-    if not dry_run and not herdr_opened and not tmux_opened:
+    if not dry_run and not herdr_opened and not tmux_opened and not should_use_herdr:
         try:
             subprocess.Popen(cmd, cwd=str(target_dir))
         except Exception as e:
