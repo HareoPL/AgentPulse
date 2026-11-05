@@ -817,3 +817,25 @@ def test_active_agents_list_and_endpoints(terminal_server: str):
         res = json.loads(resp.read().decode("utf-8"))
         assert res["action"] == "close_tab"
         assert res["applied"] is True
+
+
+def test_terminal_session_multi_tab_command_resolution():
+    """Weryfikuje izolację poleceń startowych PTY dla poszczególnych kart (supervisor vs worker)."""
+    from src.terminal_bridge import TerminalSession, build_herdr_start_command
+
+    # 1. Polecenie dla Zarządcy (supervisor)
+    sup_cmd = build_herdr_start_command("supervisor")
+    assert "supervisor" in sup_cmd
+    assert "--herder" in sup_cmd
+
+    # 2. Polecenie dla dedykowanego workera / karty
+    worker_cmd = build_herdr_start_command("worker-42")
+    assert "worker-42" in worker_cmd
+    assert "--herder" not in worker_cmd
+    assert ("bash" in worker_cmd or "cmd.exe" in worker_cmd)
+
+    # 3. Sesja PTY z parametrem terminal_name
+    sess_worker = TerminalSession(terminal_name="worker-42")
+    assert sess_worker.terminal_name == "worker-42"
+    cmd_worker = sess_worker._resolve_shell_command()
+    assert "worker-42" in cmd_worker

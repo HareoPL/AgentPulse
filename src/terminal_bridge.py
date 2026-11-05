@@ -96,9 +96,12 @@ def ensure_herdr_supervisor(workspace: Path | str | None = None) -> bool:
 
 
 def build_herdr_start_command(terminal_name: str = "supervisor") -> str:
-    """Buduje polecenie powłoki podpinające Web Terminal pod Zarządcę w Herdr (hc attach)."""
+    """Buduje polecenie powłoki podpinające Web Terminal pod proces w Herdr (hc attach)."""
     hc = get_herdr_bin()
-    herder_cmd = f'"{sys.executable}" -m src.terminal_bridge --herder'
+    if terminal_name == "supervisor":
+        herder_cmd = f'"{sys.executable}" -m src.terminal_bridge --herder'
+    else:
+        herder_cmd = "bash" if sys.platform != "win32" else "cmd.exe"
     if sys.platform != "win32":
         return (
             f"bash -c '{hc} get {terminal_name} >/dev/null 2>&1 || "
@@ -564,21 +567,37 @@ def send_websocket_frame(sock: socket.socket, opcode: int, payload: bytes) -> No
 class TerminalSession:
     """Reprezentuje interaktywną sesję terminala PTY powiązaną z procesem powłoki."""
 
-    def __init__(self, cols: int = 100, rows: int = 30) -> None:
+    def __init__(self, cols: int = 100, rows: int = 30, terminal_name: str = "supervisor") -> None:
         self.cols, self.rows = cols, rows
+        self.terminal_name = terminal_name.strip() if terminal_name and terminal_name.strip() else "supervisor"
         self.master_fd: int | None = None
         self.proc: subprocess.Popen[bytes] | None = None
         self.running = False
         self.workspace = get_workspace_root()
 
+    def _resolve_shell_command(self) -> str:
+        """Określa polecenie powłoki dla danej sesji (Herdr attach, tmux lub domyślny shell)."""
+        env_cmd = os.environ.get("AGENTPULSE_TERMINAL_CMD")
+        if env_cmd and self.terminal_name == "supervisor":
+            return env_cmd
+        if is_herdr_available() and is_pty_available():
+            return build_herdr_start_command(self.terminal_name)
+        if is_tmux_available() and is_pty_available():
+            return build_tmux_start_command()
+        return get_default_shell()
+
     def start(self) -> None:
         """Inicjalizuje deskryptory PTY lub proces potomny."""
         if is_herdr_available():
             try:
-                ensure_herdr_supervisor(self.workspace)
+                if self.terminal_name == "supervisor":
+                    ensure_herdr_supervisor(self.workspace)
+                else:
+                    if not herdr_has_terminal(self.terminal_name):
+                        herdr_open_worker(ticket=self.terminal_name, work_dir=self.workspace)
             except Exception as e:
-                logger.debug("Błąd ensure_herdr_supervisor: %s", e)
-        cmd_str = get_default_shell()
+                logger.debug("Błąd inicjalizacji terminala %s w Herdr: %s", self.terminal_name, e)
+        cmd_str = self._resolve_shell_command()
         env = {**os.environ, "TERM": "xterm-256color", "COLORTERM": "truecolor", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
         if is_pty_available() and pty:
             master_fd, slave_fd = pty.openpty()
@@ -680,15 +699,15 @@ class TerminalBridgeManager:
             "workspace_root": str(get_workspace_root()),
         }
 
-    def handle_connection(self, sock: socket.socket, sec_key: str, cols: int = 100, rows: int = 30) -> None:
+    def handle_connection(self, sock: socket.socket, sec_key: str, cols: int = 100, rows: int = 30, terminal_name: str = "supervisor") -> None:
         """Obsługuje pełny cykl życia połączenia WebSocket i mostka PTY."""
         accept_key = compute_accept_key(sec_key)
         sock.sendall(
             f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
             f"Sec-WebSocket-Accept: {accept_key}\r\n\r\n".encode("utf-8")
         )
-        session_id = f"term_{time.time()}_{id(sock)}"
-        session = TerminalSession(cols=cols, rows=rows)
+        session_id = f"term_{terminal_name}_{time.time()}_{id(sock)}"
+        session = TerminalSession(cols=cols, rows=rows, terminal_name=terminal_name)
         session.start()
         with self._lock:
             self.active_sessions[session_id] = session
@@ -876,9 +895,9 @@ def get_terminal_status() -> dict[str, Any]:
     return bridge_manager.get_status()
 
 
-def handle_websocket(sock: socket.socket, sec_key: str, cols: int = 100, rows: int = 30) -> None:
+def handle_websocket(sock: socket.socket, sec_key: str, cols: int = 100, rows: int = 30, terminal_name: str = "supervisor") -> None:
     """Punkt wejścia serwera HTTP do obsługi mostka WebSocket PTY."""
-    bridge_manager.handle_connection(sock, sec_key, cols=cols, rows=rows)
+    bridge_manager.handle_connection(sock, sec_key, cols=cols, rows=rows, terminal_name=terminal_name)
 
 
 if __name__ == "__main__":

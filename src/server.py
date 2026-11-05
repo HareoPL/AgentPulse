@@ -435,17 +435,20 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                         return True
                     self.close_connection = True
                     cols, rows = 100, 30
+                    terminal_name = "supervisor"
                     if "?" in self.path:
                         try:
                             import urllib.parse
                             q = urllib.parse.parse_qs(self.path.split("?", 1)[1])
+                            if "terminal" in q and q["terminal"][0]:
+                                terminal_name = q["terminal"][0].strip()
                             if "cols" in q and q["cols"][0].isdigit():
                                 cols = int(q["cols"][0])
                             if "rows" in q and q["rows"][0].isdigit():
                                 rows = int(q["rows"][0])
                         except Exception:
                             pass
-                    handle_websocket(self.connection, key, cols=cols, rows=rows)
+                    handle_websocket(self.connection, key, cols=cols, rows=rows, terminal_name=terminal_name)
                     return True
                 self.send_error(400, "Wymagany protokół WebSocket (nagłówek Upgrade: websocket)")
                 return True
