@@ -73,6 +73,16 @@ function updateDaemonBadge(state) {
   }
 }
 
+// AGP-036: przyczyny `signoff_error_response` (contracts/pulse-api.schema.json).
+const SIGNOFF_REASON_LABELS = {
+  worktree_path_mismatch: 'worktree z innego środowiska (Windows / Docker)',
+  dirty_main_tree: 'niezatwierdzone zmiany w głównym repozytorium',
+  already_closed: 'zadanie już zamknięte',
+  branch_checkout_failed: 'nie udało się przełączyć gałęzi',
+  merge_failed: 'scalenie do main nie powiodło się',
+  signoff_failed: 'odbiór nie powiódł się',
+};
+
 // AGP-035: globalne przełączenie AI (active / requested, oczekiwanie na zakończenie workerów w Herdr).
 let aiSwitchState = null;
 const AI_SWITCH_POLL_MS = 5000;
@@ -813,7 +823,8 @@ async function submitSignoff(event) {
     const conflictList = document.getElementById('signoff-conflict-list');
     if (conflictBox) conflictBox.classList.add('hidden');
 
-    if (res.status === 409 || data.is_conflict || data.status === 'conflict') {
+    // AGP-036: ramka konfliktu wyłącznie przy prawdziwym konflikcie rebase (`signoff_conflict_response`).
+    if (data.is_conflict === true || data.status === 'conflict') {
       if (conflictBox) {
         if (conflictMsg) {
           conflictMsg.textContent = data.message || `Zadanie ${currentTask.ticket} ukończone, konflikt do zatwierdzenia przez człowieka.`;
@@ -849,7 +860,9 @@ async function submitSignoff(event) {
     }
 
     if (!res.ok || data.status !== 'ok') {
-      throw new Error(data.message || `Błąd serwera (HTTP ${res.status})`);
+      // AGP-036: `signoff_error_response` — konkretna przyczyna zamiast „konfliktu Git”.
+      const reason = SIGNOFF_REASON_LABELS[data.reason] ? ` [${SIGNOFF_REASON_LABELS[data.reason]}]` : '';
+      throw new Error(`${data.message || `Błąd serwera (HTTP ${res.status})`}${reason}`);
     }
 
     if (!data.commit_sha) {

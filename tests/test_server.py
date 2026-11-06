@@ -245,7 +245,9 @@ def test_resolve_target_repositories_sources(tmp_path: Path):
 
 
 def test_resolve_target_repositories_fallback(tmp_path: Path):
-    """Weryfikuje fallback do domyślnego folderu, gdy żadne repozytoria nie zostały podane."""
+    """Weryfikuje fallback do domyślnego folderu (tylko repozytorium Git — AGP-036), gdy żadne repozytoria nie zostały podane."""
+    assert resolve_target_repositories(repos=None, discover=None, config=None, default_root=tmp_path) == []
+    (tmp_path / ".git").mkdir()
     targets = resolve_target_repositories(
         repos=None,
         discover=None,
@@ -253,6 +255,27 @@ def test_resolve_target_repositories_fallback(tmp_path: Path):
         default_root=tmp_path,
     )
     assert targets == [tmp_path.resolve()]
+
+
+# (i) AGP-036: jawny wpis repositories bez .git (np. "." = /workspace w kontenerze) nie trafia na listę
+def test_i_explicit_repositories_entry_requires_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    workspace = tmp_path / "workspace"
+    real_repo = workspace / "AgentPulse"
+    (real_repo / ".git").mkdir(parents=True)
+    worktree = workspace / ".worktrees" / "AgentPulse-AGP-901"
+    worktree.mkdir(parents=True)
+    (worktree / ".git").write_text("gitdir: x\n", encoding="utf-8")
+    monkeypatch.chdir(workspace)
+
+    targets = resolve_target_repositories(
+        repos=None,
+        discover=[str(workspace)],
+        config={"repositories": [".", str(worktree)], "discover_directories": []},
+        default_root=workspace,
+    )
+
+    assert workspace.resolve() not in targets
+    assert real_repo.resolve() in targets and worktree.resolve() in targets
 
 
 def test_background_scanner_lifecycle(tmp_path: Path):
@@ -1427,3 +1450,62 @@ def test_daemon_ui_elements_and_styles():
     assert "saveDaemonSettings" in js
     assert "updateDaemonBadge" in js
     assert "switchSettingsTab" in js
+
+
+# (g) AGP-036: jawne --host/--port z CLI wygrywają z agentpulse.json; bez CLI obowiązuje plik
+def test_g_cli_listen_address_wins_over_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import src.server as srv
+
+    cfg = {"host": "127.0.0.1", "port": 9999}
+    assert srv.resolve_listen_address("0.0.0.0", 8765, cfg) == ("0.0.0.0", 8765, "cli")
+    assert srv.resolve_listen_address(None, None, cfg) == ("127.0.0.1", 9999, "config")
+    assert srv.resolve_listen_address(None, None, {}) == (srv.DEFAULT_HOST, srv.DEFAULT_PORT, "default")
+    assert srv.resolve_listen_address("0.0.0.0", None, cfg) == ("0.0.0.0", 9999, "host=cli, port=config")
+
+    repo = tmp_path / "AgentPulse"
+    (repo / ".git").mkdir(parents=True)
+    config_file = tmp_path / "agentpulse.json"
+    config_file.write_text(json.dumps({"host": "127.0.0.1", "repositories": [str(repo)], "discover_directories": []}), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    bound: dict[str, object] = {}
+
+    class FakeServer:
+        server_address = ("0.0.0.0", 8765)
+
+        def serve_forever(self) -> None:
+            raise KeyboardInterrupt
+
+        def server_close(self) -> None:
+            bound["closed"] = True
+
+    def fake_create_server(host, port, **kwargs):
+        bound.update(host=host, port=port)
+        return FakeServer()
+
+    monkeypatch.setattr(srv, "create_server", fake_create_server)
+    srv.run_server(host="0.0.0.0", port=8765, db_path=tmp_path / "t.db", config_path=config_file, scan_interval=0)
+
+    assert bound == {"host": "0.0.0.0", "port": 8765, "closed": True}
+
+
+# (h) AGP-036: POST /api/config zapisuje wyłącznie jawne klucze (bez DEFAULT_CONFIG)
+def test_h_save_config_persists_only_explicit_keys(test_server):
+    config_file = test_server["repo_path"] / "agentpulse.json"
+    config_file.write_text(json.dumps({"scan_interval_seconds": 30}), encoding="utf-8")
+
+    def post(body: dict) -> dict:
+        req = urllib.request.Request(f"{test_server['url']}/api/config", data=json.dumps(body).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req) as resp:
+            assert resp.status == 200
+            return json.loads(resp.read().decode("utf-8"))
+
+    data = post({"default_ai_tool": "claude"})
+
+    stored = json.loads(config_file.read_text(encoding="utf-8"))
+    assert stored == {"scan_interval_seconds": 30, "default_ai_tool": "claude"}
+    for key in ("host", "port", "repositories", "discover_directories"):
+        assert key not in stored
+    assert data["config"]["host"] == "127.0.0.1" and data["config"]["default_ai_tool"] == "claude"
+
+    post({"host": "0.0.0.0"})
+    assert json.loads(config_file.read_text(encoding="utf-8"))["host"] == "0.0.0.0"

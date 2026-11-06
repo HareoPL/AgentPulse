@@ -65,6 +65,7 @@ from src.scanner import (
 )
 from src.task_manager import (
     RebaseConflictError,
+    SignoffError,
     TaskBlockedError,
     cleanup_worktree,
     delete_idea,
@@ -104,6 +105,9 @@ logger = logging.getLogger("agentpulse.server")
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DEFAULT_INTERVAL_SECONDS = 60
+
+# AGP-036: przyczyna dla błędów odbioru spoza `SignoffError` (np. odrzucenie commita przez bramkę gita).
+SIGNOFF_GENERIC_REASON = "signoff_failed"
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "repositories": ["."],
@@ -149,14 +153,19 @@ def get_merged_config(config_path: str | Path | None = None) -> dict[str, Any]:
 
 
 def save_config(config_data: dict[str, Any], config_path: str | Path | None = None) -> dict[str, Any]:
-    """Zapisuje parametry konfiguracyjne do pliku agentpulse.json z zachowaniem formatu."""
-    target_file = Path(config_path) if config_path else resolve_apcfg_path(Path.cwd(), "agentpulse.json")
-    existing = load_config(target_file)
-    merged = dict(DEFAULT_CONFIG)
-    merged.update(existing)
-    merged.update(config_data)
+    """Zapisuje do agentpulse.json wyłącznie klucze jawne: wysłane teraz albo już obecne w pliku (AGP-036).
 
-    atomic_write_json(target_file, merged)
+    Wartości z `DEFAULT_CONFIG` (m.in. `host`, `port`, `repositories`, `discover_directories`) nie trafiają do
+    pliku — inaczej np. `"host": "127.0.0.1"` lub `"repositories": ["."]` z domyślnych psują serwer w kontenerze.
+    Zwracana jest konfiguracja scalona z domyślnymi (jak `GET /api/config`).
+    """
+    target_file = Path(config_path) if config_path else resolve_apcfg_path(Path.cwd(), "agentpulse.json")
+    stored = dict(load_config(target_file))
+    stored.update(config_data)
+
+    atomic_write_json(target_file, stored)
+    merged = dict(DEFAULT_CONFIG)
+    merged.update(stored)
     return merged
 
 
@@ -177,11 +186,13 @@ def resolve_target_repositories(
             if p.is_dir():
                 resolved_paths.add(p)
 
-    # 2. Ścieżki jawne z pliku konfiguracyjnego (repositories: [...])
+    # 2. Ścieżki jawne z pliku konfiguracyjnego (repositories: [...]) — tylko prawdziwe repozytoria (AGP-036)
     for r in cfg.get("repositories", []):
         p = Path(r).resolve()
-        if p.is_dir():
+        if p.is_dir() and (p / ".git").exists():
             resolved_paths.add(p)
+        elif p.is_dir():
+            logger.warning("Pominięto wpis repositories '%s' (%s): katalog nie jest repozytorium Git (brak .git).", r, p)
 
     # 3. Auto-discovery z CLI (--discover)
     if discover:
@@ -194,10 +205,13 @@ def resolve_target_repositories(
         for found in discover_repositories(d):
             resolved_paths.add(found)
 
-    # 5. Domyślny fallback, jeśli lista jest pusta: katalog bieżący
+    # 5. Domyślny fallback, jeśli lista jest pusta: katalog bieżący — również tylko z .git (AGP-036)
     if not resolved_paths:
         fallback = (default_root or Path.cwd()).resolve()
-        resolved_paths.add(fallback)
+        if (fallback / ".git").exists():
+            resolved_paths.add(fallback)
+        else:
+            logger.warning("Brak repozytoriów do monitorowania: katalog bieżący %s nie jest repozytorium Git.", fallback)
 
     return sorted(resolved_paths)
 
@@ -822,8 +836,10 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 },
             )
         except RuntimeError as e:
-            logger.warning("Błąd walidacji odbioru dla zadania %s w %s: %s", ticket, repo_id, e)
-            self._send_json(409, {"status": "error", "message": str(e)})
+            # AGP-036: błąd inny niż konflikt rebase — `signoff_error_response` z przyczyną, bez `is_conflict`.
+            reason = e.reason if isinstance(e, SignoffError) else SIGNOFF_GENERIC_REASON
+            logger.warning("Odbiór zadania %s w %s nie powiódł się (%s): %s", ticket, repo_id, reason, e)
+            self._send_json(409, {"status": "error", "is_conflict": False, "reason": reason, "ticket": ticket, "message": str(e)})
         except FileNotFoundError as e:
             logger.warning("Nie znaleziono pliku zadania %s w %s: %s", ticket, repo_id, e)
             self._send_json(404, {"status": "error", "message": str(e)})
@@ -1170,9 +1186,27 @@ def create_server(
     return server
 
 
+def resolve_listen_address(host: str | None, port: int | None, config: dict[str, Any]) -> tuple[str, int, str]:
+    """Adres nasłuchu: jawne `--host`/`--port` (CLI) > `agentpulse.json` > domyślne; zwraca (host, port, źródło) — AGP-036."""
+    if host:
+        actual_host, src_host = host, "cli"
+    elif config.get("host"):
+        actual_host, src_host = str(config["host"]), "config"
+    else:
+        actual_host, src_host = DEFAULT_HOST, "default"
+    if port is not None:
+        actual_port, src_port = int(port), "cli"
+    elif config.get("port") is not None:
+        actual_port, src_port = int(config["port"]), "config"
+    else:
+        actual_port, src_port = DEFAULT_PORT, "default"
+    sources = [src_host] if src_host == src_port else [f"host={src_host}", f"port={src_port}"]
+    return actual_host, actual_port, ", ".join(sources)
+
+
 def run_server(
-    host: str = DEFAULT_HOST,
-    port: int = DEFAULT_PORT,
+    host: str | None = None,
+    port: int | None = None,
     db_path: Path | None = None,
     web_dir: Path | None = None,
     repos: list[str] | None = None,
@@ -1227,8 +1261,7 @@ def run_server(
     )
     daemon_thread.start()
 
-    actual_host = config.get("host", host)
-    actual_port_cfg = config.get("port", port)
+    actual_host, actual_port_cfg, address_source = resolve_listen_address(host, port, config)
     server = create_server(
         actual_host,
         actual_port_cfg,
@@ -1240,9 +1273,10 @@ def run_server(
     )
     bound_port = server.server_address[1]
     logger.info(
-        "Uruchomiono serwer AgentPulse na http://%s:%d (REST API: /api/pulse, Repozytoriów: %d)",
+        "Uruchomiono serwer AgentPulse na http://%s:%d (źródło adresu: %s; REST API: /api/pulse, Repozytoriów: %d)",
         actual_host,
         bound_port,
+        address_source,
         len(target_repos),
     )
 
@@ -1262,8 +1296,8 @@ def run_server(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Serwer HTTP REST i Dashboard AgentPulse")
-    parser.add_argument("--host", default=DEFAULT_HOST, help="Adres nasłuchu (domyślnie 127.0.0.1)")
-    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Port serwera (domyślnie 8765)")
+    parser.add_argument("--host", default=None, help="Adres nasłuchu; wygrywa z agentpulse.json (domyślnie 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=None, help="Port serwera; wygrywa z agentpulse.json (domyślnie 8765)")
     parser.add_argument("--db", type=Path, default=None, help="Ścieżka do bazy SQLite")
     parser.add_argument("--web", type=Path, default=None, help="Katalog zasobów WWW")
     parser.add_argument("--repos", nargs="*", default=None, help="Lista ścieżek do repozytoriów Git")

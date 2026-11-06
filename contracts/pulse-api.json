@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "updated": "2026-11-06",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -382,6 +382,20 @@
           "ticket": "string",
           "conflicted_files": ["string"],
           "message": "string"
+        },
+        "error_schema_ref": "#/$defs/signoff_error_response",
+        "error_responses": {
+          "409": {
+            "description": "Błąd odbioru inny niż konflikt rebase (AGP-036): is_conflict false, przyczyna w reason; GUI pokazuje ramkę konfliktu wyłącznie przy is_conflict true",
+            "reasons": ["worktree_path_mismatch", "dirty_main_tree", "already_closed", "branch_checkout_failed", "merge_failed", "signoff_failed"],
+            "example": {
+              "status": "error",
+              "is_conflict": false,
+              "reason": "worktree_path_mismatch",
+              "ticket": "AGP-035",
+              "message": "Gałąź 'feat/AGP-035-globalne-przelaczenie-ai' jest wybrana w worktree 'C:/.Code/0_AI_Workspace/.worktrees/AgentPulse-AGP-035', którego nie ma w tym środowisku."
+            }
+          }
         }
       }
     },

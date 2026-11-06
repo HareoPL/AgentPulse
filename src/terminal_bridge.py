@@ -493,24 +493,22 @@ def cleanup_orphaned_herdr_panes(client: Any | None = None) -> int:
 
 
 def repair_worktree_gitdir_paths(wt_dir: Path) -> None:
-    """Naprawia bezwzględne ścieżki Windows (C:/...) w pliku .git worktree na względne ścieżki POSIX działające w Windows i Dockerze."""
+    """Naprawia metadane worktree zapisane w innym środowisku przez `git worktree repair` po bieżącej stronie (AGP-036).
+
+    Wcześniej plik `.git` był przepisywany na ścieżki względne, których git < 2.48 nie rozumie po stronie
+    repozytorium — worktree zostawał `prunable`, a `git worktree prune` go wyrejestrowywał.
+    """
+    from src.git_ops import ensure_worktree_usable, resolve_base_repo
+
     try:
-        gfile = wt_dir / ".git"
-        if not gfile.is_file():
+        wt = Path(wt_dir)
+        if not (wt / ".git").is_file():
             return
-        txt = gfile.read_text(encoding="utf-8", errors="replace").strip()
-        if "/.git/worktrees/" in txt and (":" in txt.replace("gitdir:", "", 1)):
-            tail = txt.split("/.git/worktrees/", 1)[1].strip()
-            parts = wt_dir.name.split("-")
-            repo_name = "-".join(parts[:-2]) if len(parts) >= 3 and parts[-1].isdigit() else "AgentPulse"
-            cand = wt_dir.parent.parent / repo_name / ".git" / "worktrees" / tail
-            if cand.is_dir():
-                rel_to_repo = os.path.relpath(cand, wt_dir).replace("\\", "/")
-                rel_to_wt = os.path.relpath(gfile, cand).replace("\\", "/")
-                gfile.write_text(f"gitdir: {rel_to_repo}\n", encoding="utf-8", newline="\n")
-                (cand / "gitdir").write_text(f"{rel_to_wt}\n", encoding="utf-8", newline="\n")
-    except Exception:
-        pass
+        base = resolve_base_repo(wt)
+        if base != wt.resolve():
+            ensure_worktree_usable(base, wt)
+    except Exception as e:
+        logger.debug("Naprawa metadanych worktree %s nie powiodła się: %s", wt_dir, e)
 
 
 def sync_active_worktrees_to_herdr(workspace: Path | str | None = None) -> int:

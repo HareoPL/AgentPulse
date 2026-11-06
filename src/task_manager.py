@@ -24,8 +24,14 @@ from src.fence_parser import (
 from src.git_ops import (
     GitOpsPort,
     RebaseConflictError,
+    SignoffError,
     SubprocessGitAdapter,
+    WorktreePathMismatchError,
     abort_rebase,
+    branch_checked_out_elsewhere,
+    ensure_worktree_usable,
+    resolve_task_worktree,
+    safe_prune_worktrees,
     cleanup_worktree,
     commit_task_signoff,
     configure_worktree_hooks,
@@ -68,7 +74,7 @@ from src.launcher import (
     launch_planner_cli,
     resolve_agent_file,
 )
-from src.scanner import scan_worktrees
+from src.scanner import scan_worktrees  # noqa: F401  re-eksport zgodności wstecznej
 from src.second_brain_sync import (
     DEFAULT_SECOND_BRAIN_DIR,
     resolve_second_brain_dir,
@@ -115,21 +121,21 @@ def signoff_task(
         except Exception:
             pass
 
-    worktrees = scan_worktrees(main_repo)
-    task_worktree_path: Path | None = None
-    if ticket in worktrees:
-        candidate_wt = Path(worktrees[ticket]).resolve()
-        if candidate_wt.is_dir():
-            task_worktree_path = candidate_wt
-    elif (repo / ".git").is_file() and repo != main_repo:
+    # AGP-036: jedno źródło lokalizacji worktree (wpis gita lub katalog konwencji) z naprawą metadanych
+    # zapisanych w innym środowisku (Windows `C:/...` vs Docker `/workspace/...`).
+    task_worktree_path = resolve_task_worktree(main_repo, ticket)
+    if task_worktree_path is None and (repo / ".git").is_file() and repo != main_repo:
+        if not ensure_worktree_usable(main_repo, repo):
+            raise WorktreePathMismatchError(f"Worktree '{repo}' ma metadane gita z innego środowiska i nie dało się ich naprawić.")
         task_worktree_path = repo
 
     if task_worktree_path is not None:
         # --- ŚCIEŻKA DEDYKOWANEGO DRZEWA ROBOCZEGO (GIT WORKTREE) ---
         if not is_tree_clean(main_repo):
-            raise RuntimeError(
+            raise SignoffError(
                 f"Główne drzewo robocze repozytorium '{main_repo.name}' posiada niezatwierdzone zmiany (uncommitted changes). "
-                "Uporządkuj lub zabezpiecz zmiany w głównym repozytorium (git stash / commit) przed scaleniem zadania."
+                "Uporządkuj lub zabezpiecz zmiany w głównym repozytorium (git stash / commit) przed scaleniem zadania.",
+                reason="dirty_main_tree",
             )
 
         task_branch = find_task_branch(main_repo, ticket)
@@ -168,7 +174,7 @@ def signoff_task(
                 if res_wt_rm.returncode != 0 and "not a working tree" not in (res_wt_rm.stderr or "").lower():
                     res_wt_rm = subprocess.run(["git", "-C", str(main_repo), "worktree", "remove", "--force", str(task_worktree_path)], capture_output=True, text=True, check=False)
 
-                subprocess.run(["git", "-C", str(main_repo), "worktree", "prune"], capture_output=True, check=False)
+                safe_prune_worktrees(main_repo)
 
                 if task_worktree_path.exists():
                     try:
@@ -266,7 +272,7 @@ def signoff_task(
 
         # 5. Bezpieczne scalenie do gałęzi bazowej w głównym repozytorium
         if not is_tree_clean(main_repo):
-            raise RuntimeError(f"Główne drzewo robocze repozytorium '{main_repo.name}' posiada niezatwierdzone zmiany (uncommitted changes).")
+            raise SignoffError(f"Główne drzewo robocze repozytorium '{main_repo.name}' posiada niezatwierdzone zmiany (uncommitted changes).", reason="dirty_main_tree")
 
         res_curr_main = subprocess.run(["git", "-C", str(main_repo), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=False)
         curr_main = (res_curr_main.stdout or "").strip()
@@ -274,12 +280,12 @@ def signoff_task(
             res_co_main = subprocess.run(["git", "-C", str(main_repo), "checkout", base_branch], capture_output=True, text=True, check=False)
             if res_co_main.returncode != 0:
                 err_co = (res_co_main.stderr or res_co_main.stdout or "").strip()
-                raise RuntimeError(f"Błąd przełączania na gałąź bazową '{base_branch}' w {main_repo.name}: {err_co}")
+                raise SignoffError(f"Błąd przełączania na gałąź bazową '{base_branch}' w {main_repo.name}: {err_co}", reason="branch_checkout_failed")
 
         res_merge = subprocess.run(["git", "-C", str(main_repo), "merge", "--ff-only", task_branch], capture_output=True, text=True, check=False)
         if res_merge.returncode != 0:
             err_mg = (res_merge.stderr or res_merge.stdout or "").strip()
-            raise RuntimeError(f"Błąd 'git merge --ff-only {task_branch}': {err_mg}")
+            raise SignoffError(f"Błąd 'git merge --ff-only {task_branch}': {err_mg}", reason="merge_failed")
 
         # 6. Usunięcie drzewa roboczego worktree po udanym scaleniu do main
         cleanup_pending = False
@@ -288,7 +294,7 @@ def signoff_task(
         if res_wt_rm.returncode != 0 and "not a working tree" not in (res_wt_rm.stderr or "").lower():
             res_wt_rm = subprocess.run(["git", "-C", str(main_repo), "worktree", "remove", "--force", str(task_worktree_path)], capture_output=True, text=True, check=False)
 
-        subprocess.run(["git", "-C", str(main_repo), "worktree", "prune"], capture_output=True, check=False)
+        safe_prune_worktrees(main_repo)
 
         if task_worktree_path.exists():
             try:
@@ -348,15 +354,25 @@ def signoff_task(
     current_branch = (res_curr.stdout or "").strip() if res_curr.returncode == 0 else ""
 
     if task_branch and current_branch != task_branch:
+        elsewhere = branch_checked_out_elsewhere(repo, task_branch)
+        if elsewhere:
+            # AGP-036: gałąź jest wybrana w innym worktree, którego nie udało się zlokalizować w tym środowisku —
+            # `git checkout` w głównym drzewie zawsze by się nie udał („already checked out”).
+            raise WorktreePathMismatchError(
+                f"Gałąź '{task_branch}' jest wybrana w worktree '{elsewhere}', którego nie ma w tym środowisku "
+                f"(np. worktree założony na Windows, odbiór w kontenerze). Przenieś worktree do "
+                f"'{repo.parent.as_posix()}/.worktrees/{repo.name}-{ticket}' albo uruchom: git -C {repo.as_posix()} worktree repair <katalog worktree>."
+            )
         if not is_tree_clean(repo):
-            raise RuntimeError(
+            raise SignoffError(
                 f"Bieżąca aktywna gałąź to '{current_branch}' i zawiera niezacommitowane zmiany. "
-                f"Wyczyść drzewo robocze przed odbiorem zadania {ticket} na gałęzi '{task_branch}'."
+                f"Wyczyść drzewo robocze przed odbiorem zadania {ticket} na gałęzi '{task_branch}'.",
+                reason="dirty_main_tree",
             )
         res_co = subprocess.run(["git", "-C", str(repo), "checkout", task_branch], capture_output=True, text=True, check=False)
         if res_co.returncode != 0:
             err = (res_co.stderr or res_co.stdout or "").strip()
-            raise RuntimeError(f"Błąd przełączania na gałąź zadania '{task_branch}': {err}")
+            raise SignoffError(f"Błąd przełączania na gałąź zadania '{task_branch}': {err}", reason="branch_checkout_failed")
         current_branch = task_branch
 
     base_branch = detect_base_branch(repo)
@@ -387,7 +403,7 @@ def signoff_task(
             logger.info("Zadanie %s na gałęzi %s ma status CLOSED, ale nie jest scalone — Recovery Mode.", ticket, task_branch)
             recovery_mode = True
         else:
-            raise RuntimeError(f"Zadanie {ticket} jest już zamknięte (status: CLOSED).")
+            raise SignoffError(f"Zadanie {ticket} jest już zamknięte (status: CLOSED).", reason="already_closed")
 
     if not recovery_mode:
         write_task_signoff(

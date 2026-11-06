@@ -518,3 +518,27 @@ def test_ai_switch_contract_parity(contract, schema, tmp_path):
     app_source = CONSUMER_PATH.read_text(encoding="utf-8")
     assert "/api/ai-switch" in app_source and "/api/ai-switch/retry" in app_source
     assert PENDING_REASON in app_source, "web/app.js musi opisywać powód ai_switch_pending"
+
+
+def test_signoff_error_response_contract_parity(contract, schema):
+    """AGP-036: błędy odbioru inne niż konflikt rebase — kontrakt, schemat, serwer i UI."""
+    endpoints = contract.get("additional_endpoints", [])
+    signoff_ep = next((e for e in endpoints if e["path"] == "/api/tasks/{repo_id}/{ticket}/signoff"), None)
+    assert signoff_ep is not None, "Brak endpointu /signoff w additional_endpoints"
+    response = signoff_ep["response"]
+    assert response["error_schema_ref"] == "#/$defs/signoff_error_response"
+
+    error_schema = schema["$defs"]["signoff_error_response"]
+    documented = set(response["error_responses"]["409"]["reasons"])
+    assert documented == set(error_schema["properties"]["reason"]["enum"]), "Powody w kontrakcie i enum reason w schemacie muszą być identyczne"
+    jsonschema.validate(instance=response["error_responses"]["409"]["example"], schema=_defs_validator(schema, "signoff_error_response"))
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance={**response["conflict_response"], "conflicted_files": []}, schema=_defs_validator(schema, "signoff_error_response"))
+
+    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    assert '"is_conflict": False' in server_source and "SIGNOFF_GENERIC_REASON" in server_source
+    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    assert "data.is_conflict === true" in app_source, "web/app.js musi pokazywać ramkę konfliktu tylko przy is_conflict"
+    assert "res.status === 409 ||" not in app_source, "web/app.js nie może traktować każdego 409 jako konfliktu"
+    for reason in documented:
+        assert reason in app_source, f"web/app.js nie opisuje powodu {reason}"

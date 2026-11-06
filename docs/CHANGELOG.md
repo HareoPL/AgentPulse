@@ -4,6 +4,33 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-06 (AGP-036)
+
+### Naprawiono
+- Odbiór zadania, którego worktree założono na Windows, działa w kontenerze Docker Appliance (i odwrotnie). Wcześniej
+  git w kontenerze widział ścieżkę `C:/...`, odbiór uznawał, że worktree nie istnieje, i kończył się
+  `fatal: '<gałąź>' is already checked out at ...`. Teraz worktree jest szukany w jednym miejscu (wpis gita albo katalog
+  `.worktrees/<repo>-<TICKET>`), a metadane z innego środowiska są naprawiane `git worktree repair` po bieżącej stronie (`AGP-036`).
+- Odbiór nigdy nie robi `git checkout` gałęzi wybranej w innym worktree — zamiast błędu gita dostaje się komunikat,
+  gdzie jest worktree i jak go naprawić (`AGP-036`).
+- `git worktree prune` (odbiór, sprzątanie, wycofanie po AGP-034) nie wyrejestrowuje już żywych worktree z innego
+  środowiska, a „Realizuj zadanie” nie usuwa istniejącego worktree z niezacommitowaną pracą agenta (`AGP-036`).
+- Ramka „⚠️ Wykryto konflikt Git” pojawia się wyłącznie przy prawdziwym konflikcie rebase. Inne błędy odbioru są
+  pokazywane na czerwono z przyczyną (np. „worktree z innego środowiska”, „niezatwierdzone zmiany w głównym repozytorium”) (`AGP-036`).
+- Aplikacja w kontenerze jest osiągalna z hosta po zapisie Ustawień i restarcie: `--host` / `--port` z wiersza poleceń
+  wygrywają z `agentpulse.json`, a log startu podaje źródło adresu (`cli` / `config` / `default`) (`AGP-036`).
+- Zapis Ustawień zapisuje do `agentpulse.json` wyłącznie wysłane lub już obecne klucze — bez wartości domyślnych
+  (`host`, `port`, `repositories`, `discover_directories`) (`AGP-036`).
+- „Monitorowane Repozytoria” nie pokazują już fałszywego wpisu „workspace”: jawne `repositories` (i fallback na katalog
+  bieżący) są przyjmowane tylko z `.git`; inne są pomijane z ostrzeżeniem w logu (`AGP-036`).
+- `repair_worktree_gitdir_paths` używa `git worktree repair` zamiast ścieżek względnych, których git < 2.48 nie rozumie
+  (worktree zostawał `prunable`) (`AGP-036`).
+
+### Zmieniono
+- Kontrakt `pulse-api` 1.6.0: `$defs/signoff_error_response` (`is_conflict: false`, enum `reason`: `worktree_path_mismatch`,
+  `dirty_main_tree`, `already_closed`, `branch_checkout_failed`, `merge_failed`, `signoff_failed`) i opis odpowiedzi
+  błędu w endpointcie `signoff` (`AGP-036`).
+
 ## Niewydane — 2026-11-06 (AGP-035)
 
 ### Naprawiono

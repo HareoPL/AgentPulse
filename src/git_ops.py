@@ -29,6 +29,13 @@ __all__ = [
     "GitOpsPort",
     "SubprocessGitAdapter",
     "RebaseConflictError",
+    "SignoffError",
+    "WorktreePathMismatchError",
+    "list_worktrees",
+    "ensure_worktree_usable",
+    "resolve_task_worktree",
+    "branch_checked_out_elsewhere",
+    "safe_prune_worktrees",
     "slugify",
     "is_tree_clean",
     "is_repo_clean",
@@ -106,7 +113,7 @@ class SubprocessGitAdapter:
         if res.returncode != 0:
             err = (res.stderr or res.stdout or "").strip()
             raise RuntimeError(f"Błąd usuwania worktree '{target_dir}': {err}")
-        subprocess.run(["git", "-C", str(repo_path), "worktree", "prune"], capture_output=True, check=False)
+        safe_prune_worktrees(repo_path)
 
 
 def slugify(text: str, max_words: int = 4, max_len: int = 35) -> str:
@@ -188,13 +195,14 @@ def cleanup_worktree(repo_path: Path | str, ticket: str) -> dict[str, Any]:
 
     worktrees_parent = repo.parent / ".worktrees"
     worktree_path = worktrees_parent / f"{repo.name}-{ticket}"
+    ensure_worktree_usable(repo, worktree_path)  # AGP-036: metadane z innego środowiska -> `remove` zadziała po naprawie
     subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(worktree_path)], capture_output=True, text=True, check=False)
     if worktree_path.exists():
         try:
             shutil.rmtree(worktree_path, ignore_errors=True)
         except Exception as e:
             logger.warning("Nie udało się usunąć resztek worktree %s: %s", worktree_path, e)
-    subprocess.run(["git", "-C", str(repo), "worktree", "prune"], capture_output=True, check=False)
+    safe_prune_worktrees(repo)
 
     still_exists = worktree_path.exists()
     task_branch = find_task_branch(repo, ticket)
@@ -214,8 +222,14 @@ def prepare_worktree(repo: Path, ticket: str, title: str, base_branch: str, dry_
     worktrees_parent.mkdir(parents=True, exist_ok=True)
 
     target_branch = find_task_branch(repo, ticket) or f"feat/{ticket}-{slugify(title)}"
-    res_list = subprocess.run(["git", "-C", str(repo), "worktree", "list", "--porcelain"], capture_output=True, text=True, check=False)
-    active = (worktree_path.as_posix() in (res_list.stdout or "").replace("\\", "/")) and (worktree_path / ".git").is_file()
+    # AGP-036: istniejący katalog z `.git` to żywy worktree (może mieć niezacommitowaną pracę agenta) —
+    # nigdy go nie usuwamy; metadane z innego środowiska naprawiamy po bieżącej stronie.
+    active = (worktree_path / ".git").is_file()
+    if active and not dry_run and not ensure_worktree_usable(repo, worktree_path):
+        raise WorktreePathMismatchError(
+            f"Worktree '{worktree_path}' istnieje, ale jego metadane gita nie dają się naprawić w tym środowisku "
+            f"(git worktree repair). Katalog pozostawiono nietknięty."
+        )
 
     if not active and not dry_run:
         if worktree_path.exists():
@@ -280,7 +294,8 @@ def resolve_base_repo(path: Path | str) -> Path:
         if line.lower().startswith("gitdir:"):
             gitdir = Path(line.split(":", 1)[1].strip())
             gitdir = gitdir if gitdir.is_absolute() else (p / gitdir)
-            if gitdir.parent.name == "worktrees" and gitdir.parent.parent.name == ".git":
+            if gitdir.parent.name == "worktrees" and gitdir.parent.parent.name == ".git" and gitdir.parent.parent.is_dir():
+                # AGP-036: ścieżka z innego środowiska (nie istnieje tutaj) -> rozstrzyga konwencja `.worktrees/` niżej.
                 return gitdir.parent.parent.parent.resolve()
     if p.parent.name == ".worktrees" and p.parent.parent.is_dir():
         bases = [d for d in p.parent.parent.iterdir() if d.is_dir() and p.name.startswith(f"{d.name}-") and (d / ".git").exists()]
@@ -291,6 +306,140 @@ def resolve_base_repo(path: Path | str) -> Path:
 
 def _task_worktree_path(repo: Path, ticket: str) -> Path:
     return repo.parent / ".worktrees" / f"{repo.name}-{ticket}"
+
+
+# --- Przenośność worktree między Windows a Docker Appliance (AGP-036) -------------------------------
+# Git zapisuje w metadanych worktree bezwzględne ścieżki środowiska, w którym worktree powstał
+# (`C:/...` na Windows, `/workspace/...` w kontenerze). W drugim środowisku wpis jest `prunable`,
+# a `git worktree prune` go wyrejestrowuje. `git worktree repair <katalog>` wykonany po bieżącej
+# stronie naprawia oba kierunki (zmierzone: git 2.39 w kontenerze, 2.45 na Windows).
+
+
+def list_worktrees(repo: Path | str) -> list[dict[str, Any]]:
+    """Wpisy `git worktree list --porcelain`: `path`, `branch` (bez refs/heads/), `prunable`."""
+    res = subprocess.run(
+        ["git", "-C", str(repo), "worktree", "list", "--porcelain"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+    )
+    entries: list[dict[str, Any]] = []
+    for block in (res.stdout or "").strip().split("\n\n") if res.returncode == 0 else []:
+        entry: dict[str, Any] = {"path": "", "branch": "", "prunable": False}
+        for line in block.splitlines():
+            line = line.strip()
+            if line.startswith("worktree "):
+                entry["path"] = line[len("worktree "):].strip()
+            elif line.startswith("branch "):
+                entry["branch"] = line[len("branch "):].strip().removeprefix("refs/heads/")
+            elif line.startswith("prunable"):
+                entry["prunable"] = True
+        if entry["path"]:
+            entries.append(entry)
+    return entries
+
+
+def _same_path(a: Path | str, b: Path | str) -> bool:
+    try:
+        return Path(a).resolve() == Path(b).resolve()
+    except OSError:
+        return False
+
+
+def _worktree_head(worktree: Path) -> str | None:
+    res = subprocess.run(["git", "-C", str(worktree), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        return None
+    return (res.stdout or "").strip() or None
+
+
+def _registered_here(repo: Path, worktree: Path) -> bool:
+    return any(_same_path(e["path"], worktree) and not e["prunable"] for e in list_worktrees(repo))
+
+
+def ensure_worktree_usable(repo: Path | str, worktree: Path | str, repair: bool = True) -> bool:
+    """True, gdy worktree działa w bieżącym środowisku; przy rozjeździe metadanych wykonuje `git worktree repair`."""
+    repo_p, wt = Path(repo).resolve(), Path(worktree).resolve()
+    if not (wt / ".git").is_file():
+        return False
+    if _worktree_head(wt) and _registered_here(repo_p, wt):
+        return True
+    if not repair:
+        return False
+    res = subprocess.run(["git", "-C", str(repo_p), "worktree", "repair", str(wt)], capture_output=True, text=True, check=False)
+    ok = bool(_worktree_head(wt)) and _registered_here(repo_p, wt)
+    log = logger.info if ok else logger.warning
+    log("git worktree repair %s -> %s (%s)", wt, "OK" if ok else "BŁĄD", (res.stderr or res.stdout or "").strip())
+    return ok
+
+
+class SignoffError(RuntimeError):
+    """Błąd odbioru inny niż konflikt rebase; `reason` trafia do `signoff_error_response` (AGP-036)."""
+
+    def __init__(self, message: str, reason: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+class WorktreePathMismatchError(SignoffError):
+    """Worktree zadania istnieje, ale nie da się go naprawić w bieżącym środowisku (AGP-036)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, reason="worktree_path_mismatch")
+
+
+def _ticket_re(ticket: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<![A-Za-z0-9]){re.escape(ticket)}(?![0-9])", re.IGNORECASE)
+
+
+def resolve_task_worktree(repo: Path | str, ticket: str, repair: bool = True) -> Path | None:
+    """Jedno źródło lokalizacji worktree zadania (AGP-036).
+
+    Kolejno: (a) wpis `git worktree list` dla gałęzi/katalogu ticketu, jeśli istnieje w bieżącym środowisku;
+    (b) katalog konwencji `<rodzic repo>/.worktrees/<repo>-<TICKET>` z plikiem `.git` (po `repair`).
+    None — zadanie nie ma worktree. WorktreePathMismatchError — katalog jest, ale naprawa się nie udała.
+    """
+    repo_p = Path(repo).resolve()
+    pattern = _ticket_re(ticket)
+    for entry in list_worktrees(repo_p):
+        if _same_path(entry["path"], repo_p):
+            continue
+        if not (pattern.search(entry["branch"]) or pattern.search(Path(entry["path"]).name)):
+            continue
+        candidate = Path(entry["path"])
+        if candidate.is_dir() and ensure_worktree_usable(repo_p, candidate, repair=repair):
+            return candidate.resolve()
+    conventional = _task_worktree_path(repo_p, ticket)
+    if (conventional / ".git").is_file():
+        if ensure_worktree_usable(repo_p, conventional, repair=repair):
+            return conventional.resolve()
+        raise WorktreePathMismatchError(
+            f"Worktree zadania {ticket} ('{conventional}') ma metadane gita z innego środowiska i nie dało się ich naprawić "
+            f"(git worktree repair). Uruchom ręcznie: git -C {repo_p.as_posix()} worktree repair {conventional.as_posix()}."
+        )
+    return None
+
+
+def branch_checked_out_elsewhere(repo: Path | str, branch: str) -> str | None:
+    """Ścieżka innego worktree, w którym wybrana jest gałąź `branch` (także z obcego środowiska); None, gdy brak."""
+    repo_p = Path(repo).resolve()
+    for entry in list_worktrees(repo_p):
+        if entry["branch"] == branch and not _same_path(entry["path"], repo_p):
+            return str(entry["path"])
+    return None
+
+
+def safe_prune_worktrees(repo: Path | str) -> None:
+    """`git worktree prune`, który nie wyrejestrowuje żywych worktree z obcego środowiska (AGP-036).
+
+    Wpis `prunable`, którego katalog konwencji (`.worktrees/<nazwa>`) istnieje z plikiem `.git`, jest najpierw
+    naprawiany; usuwane są wyłącznie wpisy bez katalogu na dysku.
+    """
+    repo_p = Path(repo).resolve()
+    for entry in list_worktrees(repo_p):
+        if entry["prunable"]:
+            local = repo_p.parent / ".worktrees" / Path(entry["path"]).name
+            if (local / ".git").is_file():
+                ensure_worktree_usable(repo_p, local)
+    subprocess.run(["git", "-C", str(repo_p), "worktree", "prune"], capture_output=True, check=False)
 
 
 def snapshot_task_workspace(repo: Path, ticket: str) -> dict[str, Any]:
@@ -313,7 +462,7 @@ def rollback_task_workspace(repo: Path, ticket: str, snapshot: dict[str, Any], t
     wt_path = _task_worktree_path(repo, ticket)
     if not snapshot.get("worktree_existed") and wt_path.exists():
         res_rm = subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(wt_path)], capture_output=True, text=True, check=False)
-        subprocess.run(["git", "-C", str(repo), "worktree", "prune"], capture_output=True, check=False)
+        safe_prune_worktrees(repo)
         result["worktree_removed"] = res_rm.returncode == 0 and not wt_path.exists()
         if not result["worktree_removed"]:
             logger.warning("Nie udało się usunąć worktree %s: %s", wt_path, (res_rm.stderr or "").strip())

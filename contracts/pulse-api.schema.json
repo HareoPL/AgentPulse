@@ -362,6 +362,19 @@
       },
       "additionalProperties": false
     },
+    "signoff_error_response": {
+      "type": "object",
+      "description": "AGP-036: błąd odbioru inny niż konflikt rebase",
+      "required": ["status", "is_conflict", "reason", "message"],
+      "properties": {
+        "status": { "type": "string", "const": "error" },
+        "is_conflict": { "type": "boolean", "const": false },
+        "reason": { "type": "string", "enum": ["worktree_path_mismatch", "dirty_main_tree", "already_closed", "branch_checkout_failed", "merge_failed", "signoff_failed"] },
+        "ticket": { "type": "string" },
+        "message": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
     "signoff_conflict_response": {
       "type": "object",
       "required": ["status", "is_conflict", "message"],
