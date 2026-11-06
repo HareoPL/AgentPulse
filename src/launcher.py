@@ -22,7 +22,7 @@ from typing import Any
 
 from src.cli_tool import build_tool_flags, prompt_args, resolve_cli_tool
 from src.fence_parser import parse_task_file
-from src.git_ops import detect_base_branch, prepare_branch, prepare_worktree
+from src.git_ops import detect_base_branch, prepare_branch, prepare_worktree, rollback_task_workspace, snapshot_task_workspace
 from src.scanner import extract_task_role
 from src.second_brain_sync import resolve_second_brain_dir
 from src.terminal_bridge import (
@@ -74,7 +74,21 @@ ROLE_ALIASES: dict[str, str] = {
 
 
 class TaskBlockedError(RuntimeError):
-    """Wyjątek rzucany przy próbie uruchomienia zadania zablokowanego przez zależności DAG lub cykl."""
+    """Zadanie nie może wystartować (HTTP 409): zależności DAG, cykl lub limit równoległych agentów."""
+
+    def __init__(self, message: str, reason: str = "dependency_blocked") -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+class TerminalUnavailableError(RuntimeError):
+    """Terminal agenta nie powstał (HTTP 503, AGP-034); `rollback` opisuje wycofanie miejsca pracy."""
+
+    reason = "terminal_unavailable"
+
+    def __init__(self, message: str, rollback: dict[str, bool] | None = None) -> None:
+        super().__init__(message)
+        self.rollback = rollback or {}
 
 
 class AgentCommandBuilder:
@@ -439,7 +453,7 @@ def launch_agent_cli(
     if task_data.get("status") == "CLOSED":
         raise RuntimeError(f"Zadanie {ticket} posiada już status CLOSED. Nie można uruchomić agenta.")
     if task_data.get("has_dependency_cycle"):
-        raise TaskBlockedError(f"Zadanie {ticket} posiada cykl w grafie zależności. Nie można uruchomić agenta.")
+        raise TaskBlockedError(f"Zadanie {ticket} posiada cykl w grafie zależności. Nie można uruchomić agenta.", reason="dependency_cycle")
     if task_data.get("is_blocked"):
         blocked_by = task_data.get("blocked_by", [])
         raise TaskBlockedError(f"Zadanie {ticket} jest zablokowane przez niezamknięte zadania: {', '.join(blocked_by) or 'poprzednicy'}.")
@@ -454,6 +468,20 @@ def launch_agent_cli(
     effective_role, agent_file = resolve_agent_file(repo, task_role, second_brain_dir=second_brain_dir)
     base_branch = detect_base_branch(repo)
 
+    should_use_herdr = is_herdr_available()
+    max_agents: int | None = None
+    if should_use_herdr and not dry_run:
+        # AGP-034: jedno sprawdzenie limitu dla repozytorium bazowego, ZANIM powstanie gałąź i worktree.
+        max_agents = get_max_concurrent_agents_limit(repo)
+        active_workers = count_active_herdr_workers(exclude_ticket=ticket)
+        if active_workers >= max_agents:
+            raise TaskBlockedError(
+                f"Osiągnięto limit równoległych agentów ({active_workers}/{max_agents}) dla {repo.name} — "
+                f"zamknij kartę innego agenta w Herdr albo zwiększ „Max agentów” w ustawieniach Demona.",
+                reason="agent_limit",
+            )
+
+    snapshot = snapshot_task_workspace(repo, ticket) if not dry_run else {}
     should_worktree = use_worktree is not False
     if should_worktree:
         target_dir, target_branch = prepare_worktree(repo, ticket, title, base_branch, dry_run=dry_run)
@@ -470,41 +498,25 @@ def launch_agent_cli(
     builder = AgentCommandBuilder(cli_tool).with_model(model).with_effort(effort).with_mode(mode).with_sandbox(sandbox).with_skip_permissions(skip_permissions).with_interactive(interactive).with_prompt(prompt_text).with_work_dir(target_dir)
 
     cmd = builder.build_terminal_command()
-    should_use_herdr = is_herdr_available()
     should_use_tmux = use_tmux is True or (
         use_tmux is None
         and is_tmux_available()
         and (tmux_has_session("herder-grid") or os.environ.get("AGENTPULSE_HERDER_GRID") == "1")
     )
-    herdr_opened = False
-    tmux_opened = False
+    opened_via = "dry_run"
     if not dry_run:
-        if should_use_herdr:
-            max_agents = get_max_concurrent_agents_limit(repo)
-            active_workers = count_active_herdr_workers(exclude_ticket=ticket)
-            if active_workers >= max_agents:
-                raise TaskBlockedError(
-                    f"Osiągnięto maksymalny limit równoległych agentów ({active_workers}/{max_agents}) skonfigurowany w ustawieniach Demona (Max agentów)."
-                )
-        worker_cmd = builder.build_worker_cli_command()
-        if should_use_herdr:
-            herdr_opened = herdr_open_worker(ticket=ticket, work_dir=target_dir, command=worker_cmd)
-        if not herdr_opened and should_use_tmux:
-            tmux_opened = tmux_open_worker_pane(ticket=ticket, work_dir=target_dir, command=worker_cmd)
-
-    if not dry_run and not herdr_opened and not tmux_opened and not should_use_herdr:
         try:
-            subprocess.Popen(cmd, cwd=str(target_dir))
-        except Exception as e:
-            logger.warning("Nie udało się uruchomić terminala: %s", e)
-            return {"status": "warning", "ticket": ticket, "repo": repo.name, "branch": target_branch, "role": effective_role, "command": cmd, "worktree_path": str(worktree_path.as_posix()) if worktree_path else None, "message": f"Błąd otwarcia terminala: {e}"}
+            opened_via = _open_agent_terminal(ticket, target_dir, cmd, builder.build_worker_cli_command(), should_use_herdr, should_use_tmux, max_agents)
+        except TerminalUnavailableError as e:
+            rollback = rollback_task_workspace(repo, ticket, snapshot, target_branch, base_branch)
+            logger.warning("Terminal agenta %s nie powstał (%s); wycofanie miejsca pracy: %s", ticket, e, rollback)
+            raise TerminalUnavailableError(f"{e} Zadanie zostaje w stanie „Ogrodzone”.", rollback=rollback) from e
 
-    if herdr_opened:
-        msg = f"Uruchomiono terminal w Herdr (hc run) dla Agenta Wykonawczego ({effective_role}) dla zadania {ticket}."
-    elif tmux_opened:
-        msg = f"Otwarto kafelek tmux dla Agenta Wykonawczego ({effective_role}) dla zadania {ticket} w siatce herder-grid."
-    else:
-        msg = f"Uruchomiono terminal Agenta Wykonawczego ({effective_role}) dla zadania {ticket}."
+    messages = {
+        "herdr": f"Uruchomiono terminal w Herdr dla Agenta Wykonawczego ({effective_role}) dla zadania {ticket}.",
+        "tmux": f"Otwarto kafelek tmux dla Agenta Wykonawczego ({effective_role}) dla zadania {ticket} w siatce herder-grid.",
+    }
+    msg = messages.get(opened_via, f"Uruchomiono terminal Agenta Wykonawczego ({effective_role}) dla zadania {ticket}.")
 
     return {
         "status": "ok",
@@ -518,7 +530,26 @@ def launch_agent_cli(
         "prompt": prompt_text,
         "command": cmd,
         "worktree_path": str(worktree_path.as_posix()) if worktree_path else None,
-        "herdr_pane": herdr_opened,
-        "tmux_pane": tmux_opened,
+        "herdr_pane": opened_via == "herdr",
+        "tmux_pane": opened_via == "tmux",
         "message": msg,
     }
+
+
+def _open_agent_terminal(
+    ticket: str, target_dir: Path, cmd: list[str], worker_cmd: str, use_herdr: bool, use_tmux: bool, max_agents: int | None
+) -> str:
+    """Otwiera terminal agenta i zwraca kanał (herdr | tmux | terminal); TerminalUnavailableError, gdy nic nie powstało."""
+    if use_herdr:
+        if herdr_open_worker(ticket=ticket, work_dir=target_dir, command=worker_cmd, max_agents=max_agents):
+            return "herdr"
+        if use_tmux and tmux_open_worker_pane(ticket=ticket, work_dir=target_dir, command=worker_cmd):
+            return "tmux"
+        raise TerminalUnavailableError(f"Herdr nie utworzył karty terminala dla {ticket} (sprawdź `hc ls` i log serwera).")
+    if use_tmux and tmux_open_worker_pane(ticket=ticket, work_dir=target_dir, command=worker_cmd):
+        return "tmux"
+    try:
+        subprocess.Popen(cmd, cwd=str(target_dir))
+    except Exception as e:
+        raise TerminalUnavailableError(f"Nie udało się otworzyć terminala agenta dla {ticket}: {e}.") from e
+    return "terminal"

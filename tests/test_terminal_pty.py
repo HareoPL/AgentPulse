@@ -662,7 +662,7 @@ def test_launch_agent_cli_with_herdr(tmp_path: Path):
 
     fake_workers = []
 
-    def mock_herdr_worker(ticket, work_dir, command=None):
+    def mock_herdr_worker(ticket, work_dir, command=None, max_agents=None):
         fake_workers.append((ticket, str(work_dir), command))
         return True
 
@@ -1110,7 +1110,7 @@ def test_herdr_pytest_guard_and_max_concurrent_agents_limit(tmp_path: Path):
          patch("src.terminal_bridge.get_herdr_bin", return_value="herdr"), \
          patch("src.herdr_client.HerdrClient", return_value=fake_c), \
          patch("src.launcher.prepare_worktree", return_value=(tmp_path, "feat/AGP-030-test")):
-        with pytest.raises(TaskBlockedError, match="maksymalny limit"):
+        with pytest.raises(TaskBlockedError, match="limit równoległych agentów"):
             launch_agent_cli(tmp_path, "AGP-030", use_tmux=True, dry_run=False)
 
     # 4. Weryfikacja środowiska Terminala Gita (git-bash), LS_COLORS bez zielonego tła (ow=01;36), .apcfg oraz konfigurowalnych Szybkich Akcji
@@ -1197,8 +1197,3 @@ def test_herdr_pytest_guard_and_max_concurrent_agents_limit(tmp_path: Path):
     dup_client = DupSupervisorHerdrClient()
     repair_herdr_tab_labels(dup_client)
     assert any(r.get("tab_id") == "w1:t2Y" and r.get("label") == "AGP-029" for r in dup_client.renames)
-
-
-
-
-

@@ -317,6 +317,26 @@
         }
       }
     },
+    "launch_agent_error_response": {
+      "type": "object",
+      "required": ["status", "reason", "message"],
+      "properties": {
+        "status": { "type": "string", "const": "error" },
+        "reason": { "type": "string", "enum": ["agent_limit", "dependency_blocked", "dependency_cycle", "terminal_unavailable"] },
+        "message": { "type": "string" },
+        "is_blocked": { "type": "boolean" },
+        "ticket": { "type": "string" },
+        "rollback": {
+          "type": "object",
+          "properties": {
+            "worktree_removed": { "type": "boolean" },
+            "branch_deleted": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "signoff_conflict_response": {
       "type": "object",
       "required": ["status", "is_conflict", "message"],

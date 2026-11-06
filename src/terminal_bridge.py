@@ -284,7 +284,14 @@ def _resolve_supervisor_agent_cmd(ws: Path) -> str:
 
 
 def get_max_concurrent_agents_limit(repo_path: Path | str | None = None) -> int:
-    """Odczytuje maksymalną dozwoloną liczbę równoległych agentów (Max agentów) z .apcfg/daemon_control.json."""
+    """Odczytuje maksymalną dozwoloną liczbę równoległych agentów (Max agentów) z .apcfg/daemon_control.json.
+
+    Ścieżka worktree (`.worktrees/<repo>-<TICKET>`) jest zamieniana na repozytorium bazowe (AGP-034),
+    więc limit jest zawsze liczony dla repozytorium, a nie dla katalogu roboczego zadania.
+    """
+    from src.git_ops import resolve_base_repo
+
+    repo_path = resolve_base_repo(repo_path) if repo_path else None
     ws = get_workspace_root()
     candidates = [
         ws / ".apcfg" / "daemon_control.json",
@@ -538,8 +545,12 @@ def build_herdr_start_command(terminal_name: str = "supervisor") -> str:
     return f"{hc} attach {terminal_name} || {herder_cmd}"
 
 
-def herdr_open_worker(ticket: str, work_dir: Path | str, command: str | None = None) -> bool:
-    """Tworzy nową kartę workera w Herdr (tab.create) z kontrolą duplikatów i limitu max_concurrent_agents."""
+def herdr_open_worker(ticket: str, work_dir: Path | str, command: str | None = None, max_agents: int | None = None) -> bool:
+    """Tworzy nową kartę workera w Herdr (tab.create) z kontrolą duplikatów i limitu max_concurrent_agents.
+
+    `max_agents` podaje wywołujący (launcher liczy go raz dla repozytorium bazowego, AGP-034);
+    bez niego limit jest rozwiązywany od repozytorium bazowego ścieżki `work_dir`.
+    """
     if not is_herdr_available():
         return False
     wpath = str(Path(work_dir).resolve())
@@ -561,7 +572,8 @@ def herdr_open_worker(ticket: str, work_dir: Path | str, command: str | None = N
                 client.send_socket_request("tab.focus", {"tab_id": existing_tab_id})
                 return True
             # 2. Egzekwowanie limitu Max agentów (max_concurrent_agents z daemon_control.json)
-            max_agents = get_max_concurrent_agents_limit(work_dir)
+            if max_agents is None:
+                max_agents = get_max_concurrent_agents_limit(work_dir)
             active_workers = count_active_herdr_workers(exclude_ticket=ticket)
             if active_workers >= max_agents:
                 logger.warning(

@@ -268,6 +268,73 @@ def prepare_branch(repo: Path, ticket: str, title: str, base_branch: str, dry_ru
     return target_branch
 
 
+def resolve_base_repo(path: Path | str) -> Path:
+    """Zwraca repozytorium bazowe dla ścieżki worktree (`.git` → `gitdir: <repo>/.git/worktrees/<n>`); inaczej ścieżkę bez zmian (AGP-034)."""
+    p = Path(path).resolve()
+    git_file = p / ".git"
+    if git_file.is_file():
+        try:
+            line = git_file.read_text(encoding="utf-8").strip()
+        except OSError:
+            line = ""
+        if line.lower().startswith("gitdir:"):
+            gitdir = Path(line.split(":", 1)[1].strip())
+            gitdir = gitdir if gitdir.is_absolute() else (p / gitdir)
+            if gitdir.parent.name == "worktrees" and gitdir.parent.parent.name == ".git":
+                return gitdir.parent.parent.parent.resolve()
+    if p.parent.name == ".worktrees" and p.parent.parent.is_dir():
+        bases = [d for d in p.parent.parent.iterdir() if d.is_dir() and p.name.startswith(f"{d.name}-") and (d / ".git").exists()]
+        if bases:
+            return max(bases, key=lambda d: len(d.name)).resolve()
+    return p
+
+
+def _task_worktree_path(repo: Path, ticket: str) -> Path:
+    return repo.parent / ".worktrees" / f"{repo.name}-{ticket}"
+
+
+def snapshot_task_workspace(repo: Path, ticket: str) -> dict[str, Any]:
+    """Zapamiętuje stan sprzed uruchomienia agenta, by wycofać tylko to, co utworzy bieżące wywołanie (AGP-034)."""
+    res_head = subprocess.run(["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=False)
+    return {
+        "branch_existed": find_task_branch(repo, ticket) is not None,
+        "worktree_existed": (_task_worktree_path(repo, ticket) / ".git").is_file(),
+        "previous_branch": (res_head.stdout or "").strip() if res_head.returncode == 0 else "",
+    }
+
+
+def rollback_task_workspace(repo: Path, ticket: str, snapshot: dict[str, Any], target_branch: str, base_branch: str) -> dict[str, bool]:
+    """Usuwa worktree i gałąź utworzone przez nieudane uruchomienie agenta.
+
+    Nigdy nie rusza worktree/gałęzi istniejących przed wywołaniem; gałąź jest kasowana tylko
+    wtedy, gdy nie ma żadnego commita ponad gałęzią bazową.
+    """
+    result = {"worktree_removed": False, "branch_deleted": False}
+    wt_path = _task_worktree_path(repo, ticket)
+    if not snapshot.get("worktree_existed") and wt_path.exists():
+        res_rm = subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(wt_path)], capture_output=True, text=True, check=False)
+        subprocess.run(["git", "-C", str(repo), "worktree", "prune"], capture_output=True, check=False)
+        result["worktree_removed"] = res_rm.returncode == 0 and not wt_path.exists()
+        if not result["worktree_removed"]:
+            logger.warning("Nie udało się usunąć worktree %s: %s", wt_path, (res_rm.stderr or "").strip())
+
+    if snapshot.get("branch_existed") or not target_branch:
+        return result
+    res_head = subprocess.run(["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=False)
+    prev = str(snapshot.get("previous_branch") or "")
+    if (res_head.stdout or "").strip() == target_branch:
+        if not prev or prev in (target_branch, "HEAD"):
+            return result
+        subprocess.run(["git", "-C", str(repo), "checkout", prev], capture_output=True, check=False)
+    res_cnt = subprocess.run(["git", "-C", str(repo), "rev-list", "--count", f"{base_branch}..{target_branch}"], capture_output=True, text=True, check=False)
+    if res_cnt.returncode == 0 and (res_cnt.stdout or "").strip() == "0":
+        res_del = subprocess.run(["git", "-C", str(repo), "branch", "-D", target_branch], capture_output=True, text=True, check=False)
+        result["branch_deleted"] = res_del.returncode == 0
+    else:
+        logger.warning("Gałąź %s ma commity ponad %s lub nie da się tego sprawdzić — pozostawiona.", target_branch, base_branch)
+    return result
+
+
 def merge_to_main_if_needed(repo_path: Path, branch_to_merge: str | None = None) -> dict[str, Any]:
     """Przełącza repozytorium na gałąź bazową (main/master) i wykonuje git merge --ff-only."""
     base_branch = detect_base_branch(repo_path)

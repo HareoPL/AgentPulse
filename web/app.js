@@ -481,6 +481,7 @@ function renderTasksAndContracts(repositories) {
 async function openTaskModal(repoName, ticket) {
   const modal = document.getElementById('task-modal');
   if (!modal) return;
+  modal.querySelectorAll('.launch-agent-feedback').forEach(el => el.remove());
 
   const task = loadedTasks.find(t => t.repoName === repoName && t.ticket === ticket) || {
     ticket,
@@ -1663,16 +1664,40 @@ async function launchAgentForTask(repoName, ticket) {
     });
 
     const data = await res.json();
-    if (!res.ok || data.status === 'error') {
-      throw new Error(data.message || `HTTP ${res.status}`);
+    if (!res.ok || data.status !== 'ok') {
+      // AGP-034: 409 (agent_limit / zależności) i 503 (terminal_unavailable) — terminal NIE powstał.
+      const reasonLabels = { agent_limit: 'limit agentów', terminal_unavailable: 'terminal niedostępny', dependency_blocked: 'zależności', dependency_cycle: 'cykl zależności' };
+      const reason = reasonLabels[data.reason] ? ` [${reasonLabels[data.reason]}]` : '';
+      showLaunchAgentFeedback(ticket, `❌ Agent nie został uruchomiony${reason} (HTTP ${res.status}): ${data.message || 'nieznany błąd'}`, true);
+      fetchPulse();
+      return;
     }
 
-    alert(data.message || `Uruchomiono terminal agenta dla zadania ${ticket}`);
+    showLaunchAgentFeedback(ticket, `✓ ${data.message || `Uruchomiono terminal agenta dla zadania ${ticket}`}`, false);
     fetchPulse();
   } catch (err) {
     console.error('Błąd uruchamiania agenta:', err);
-    alert(`Błąd uruchamiania agenta: ${err.message}`);
+    showLaunchAgentFeedback(ticket, `❌ Błąd uruchamiania agenta: ${err.message}`, true);
   }
+}
+
+function showLaunchAgentFeedback(ticket, message, isError) {
+  const modal = document.getElementById('task-modal');
+  const actions = document.getElementById('modal-agent-actions');
+  const modalOpen = modal && !modal.classList.contains('hidden') && currentTask && currentTask.ticket === ticket;
+  if (!modalOpen || !actions) {
+    alert(message);
+    return;
+  }
+  // Element tworzony dynamicznie (web/index.html poza płotem AGP-034) — identyfikowany klasą, nie id.
+  let box = modal.querySelector('.launch-agent-feedback');
+  if (!box) {
+    box = document.createElement('div');
+    box.setAttribute('role', 'alert');
+    actions.insertAdjacentElement('afterend', box);
+  }
+  box.className = `launch-agent-feedback feedback-msg ${isError ? 'error' : 'alert-success'}`;
+  box.textContent = message;
 }
 
 async function cleanupWorktree(repoName, ticket) {

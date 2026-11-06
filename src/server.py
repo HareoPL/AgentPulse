@@ -52,7 +52,7 @@ from src.daemon import (
 from src.db import build_pulse_payload, init_schema, open_db
 from src.cli_tool import resolve_cli_tool
 from src.io_utils import atomic_write_json, resolve_apcfg_path  # noqa: F401  re-eksport zgodności wstecznej (AGP-032)
-from src.launcher import discover_available_models
+from src.launcher import TerminalUnavailableError, discover_available_models
 from src.scanner import (
     discover_repositories,
     extract_task_role,
@@ -889,8 +889,11 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             )
             self._send_json(200, result)
         except TaskBlockedError as e:
-            logger.warning("Zadanie %s w %s jest zablokowane: %s", ticket, repo_id, e)
-            self._send_json(409, {"status": "error", "message": str(e), "is_blocked": True})
+            logger.warning("launch-agent %s w %s -> 409 (%s): %s", ticket, repo_id, e.reason, e)
+            self._send_json(409, {"status": "error", "message": str(e), "is_blocked": True, "reason": e.reason, "ticket": ticket})
+        except TerminalUnavailableError as e:
+            logger.warning("launch-agent %s w %s -> 503 (%s): %s", ticket, repo_id, e.reason, e)
+            self._send_json(503, {"status": "error", "message": str(e), "reason": e.reason, "ticket": ticket, "rollback": e.rollback})
         except RuntimeError as e:
             err_msg = str(e)
             if "zablokowan" in err_msg.lower() or "cykl" in err_msg.lower() or "konflikt" in err_msg.lower():

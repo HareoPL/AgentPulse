@@ -2,8 +2,8 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.3.0",
-  "updated": "2026-11-04",
+  "version": "1.4.0",
+  "updated": "2026-11-06",
   "endpoint": "/api/pulse",
   "method": "GET",
   "producer": "src/server.py",
@@ -408,7 +408,33 @@
       },
       "response": {
         "status_code": 200,
-        "content_type": "application/json"
+        "content_type": "application/json",
+        "success_condition": "status ok wyłącznie wtedy, gdy terminal agenta naprawdę powstał (karta Herdr, kafelek tmux lub okno terminala) — AGP-034",
+        "error_schema_ref": "#/$defs/launch_agent_error_response",
+        "error_responses": {
+          "409": {
+            "description": "Zadanie nie może wystartować; gałąź i worktree nie są tworzone",
+            "reasons": ["agent_limit", "dependency_blocked", "dependency_cycle"],
+            "example": {
+              "status": "error",
+              "is_blocked": true,
+              "reason": "agent_limit",
+              "ticket": "AGP-034",
+              "message": "Osiągnięto limit równoległych agentów (3/3) dla AgentPulse — zamknij kartę innego agenta w Herdr albo zwiększ „Max agentów” w ustawieniach Demona."
+            }
+          },
+          "503": {
+            "description": "Terminal agenta nie powstał; gałąź i worktree utworzone przez to wywołanie są wycofane (gałąź tylko bez commitów ponad bazą)",
+            "reasons": ["terminal_unavailable"],
+            "example": {
+              "status": "error",
+              "reason": "terminal_unavailable",
+              "ticket": "AGP-034",
+              "message": "Herdr nie utworzył karty terminala dla AGP-034 (sprawdź `hc ls` i log serwera). Zadanie zostaje w stanie „Ogrodzone”.",
+              "rollback": { "worktree_removed": true, "branch_deleted": true }
+            }
+          }
+        }
       }
     },
     {

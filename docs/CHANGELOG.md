@@ -4,6 +4,27 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-06 (AGP-034)
+
+### Naprawiono
+- „Realizuj zadanie” zgłasza sukces tylko wtedy, gdy terminal agenta naprawdę powstał (karta Herdr, kafelek tmux
+  albo okno terminala). Wcześniej przy porażce Herdr API zwracało HTTP 200 „zlecone”, a terminal nie istniał (`AGP-034`).
+- Osiągnięty limit równoległych agentów daje HTTP 409 (`reason: agent_limit`) z komunikatem
+  „Osiągnięto limit równoległych agentów (N/M) dla <repo> …”. Limit jest sprawdzany raz, **przed** utworzeniem
+  gałęzi i worktree, więc nic po nim nie zostaje (`AGP-034`).
+- Inna porażka otwarcia terminala (Herdr bez karty, wyjątek `Popen`) daje HTTP 503 (`reason: terminal_unavailable`).
+  Gałąź i worktree utworzone przez to wywołanie są wycofywane, a zadanie zostaje „Ogrodzone” zamiast fałszywego
+  „W realizacji”. Gałęzi i worktree istniejących wcześniej oraz gałęzi z commitem ponad bazą nie rusza się nigdy (`AGP-034`).
+- Limit `max_concurrent_agents` jest liczony dla repozytorium bazowego także wtedy, gdy podana jest ścieżka worktree
+  (`.worktrees/<repo>-<TICKET>`). Wcześniej `herdr_open_worker` trafiał na pusty `/workspace/.apcfg/daemon_control.json`
+  i liczył limit 1 zamiast 3 (`AGP-034`).
+- GUI pokazuje błąd uruchomienia na czerwono w modalu zadania (z przyczyną), zamiast okna „zlecone” (`AGP-034`).
+
+### Zmieniono
+- Kontrakt `pulse-api` 1.4.0: `launch-agent` dokumentuje odpowiedzi 409/503, a w schemacie jest
+  `$defs/launch_agent_error_response` z enum `reason` (`agent_limit`, `dependency_blocked`, `dependency_cycle`,
+  `terminal_unavailable`). Wartość `reason` dostaje też dotychczasowa odpowiedź 409 dla zależności DAG (`AGP-034`).
+
 ## Niewydane — 2026-11-06
 
 ### Naprawiono

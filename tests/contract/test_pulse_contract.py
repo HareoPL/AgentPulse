@@ -451,3 +451,30 @@ def test_available_models_response_source_contract_parity(schema, monkeypatch):
 
     assert '"source": source' in PRODUCER_PATH.read_text(encoding="utf-8"), "src/server.py nie zwraca pola source"
     assert "data.source" in CONSUMER_PATH.read_text(encoding="utf-8"), "web/app.js nie czyta pola source"
+
+
+def test_launch_agent_error_responses_contract_parity(contract, schema):
+    """Weryfikuje AGP-034: 409 (agent_limit, zależności) i 503 (terminal_unavailable) w kontrakcie, schemacie, serwerze i UI."""
+    endpoints = contract.get("additional_endpoints", [])
+    agent_ep = next((e for e in endpoints if e["path"] == "/api/tasks/{repo_id}/{ticket}/launch-agent"), None)
+    assert agent_ep is not None, "Brak endpointu /launch-agent w additional_endpoints"
+
+    errors = agent_ep["response"].get("error_responses", {})
+    assert set(errors) == {"409", "503"}, "launch-agent musi dokumentować odpowiedzi 409 i 503"
+    assert "agent_limit" in errors["409"]["reasons"]
+    assert errors["503"]["reasons"] == ["terminal_unavailable"]
+
+    error_schema = schema["$defs"]["launch_agent_error_response"]
+    reason_enum = set(error_schema["properties"]["reason"]["enum"])
+    documented = set(errors["409"]["reasons"]) | set(errors["503"]["reasons"])
+    assert documented == reason_enum, "Powody w kontrakcie i enum reason w schemacie muszą być identyczne"
+    for code in ("409", "503"):
+        jsonschema.validate(instance=errors[code]["example"], schema=error_schema)
+
+    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    assert "TerminalUnavailableError" in server_source and "503" in server_source
+    assert '"reason": e.reason' in server_source, "src/server.py musi przekazywać pole reason"
+
+    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    assert "data.reason" in app_source, "web/app.js musi obsługiwać pole reason"
+    assert "agent_limit" in app_source and "terminal_unavailable" in app_source
