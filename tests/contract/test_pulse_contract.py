@@ -429,13 +429,14 @@ def test_available_models_response_source_contract_parity(schema, monkeypatch):
     import sys
 
     sys.path.insert(0, str(ROOT))
+    from src.cli_tool import tool_capabilities
     from src.launcher import discover_available_models
 
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     extra = {"claude": [{"id": "claude-custom-x", "name": "Własny"}]}
     for tool, extra_models, expected_source in (("claude", None, "static"), ("claude", extra, "static+config")):
         models, source = discover_available_models(tool, extra_models)
-        payload = {"status": "ok", "cli_tool": tool, "models": models, "source": source}
+        payload = {"status": "ok", "cli_tool": tool, "models": models, "source": source, "capabilities": tool_capabilities(tool)}
         jsonschema.validate(instance=payload, schema=_defs_validator(schema, "available_models_response"))
         assert source == expected_source
 
@@ -542,3 +543,28 @@ def test_signoff_error_response_contract_parity(contract, schema):
     assert "res.status === 409 ||" not in app_source, "web/app.js nie może traktować każdego 409 jako konfliktu"
     for reason in documented:
         assert reason in app_source, f"web/app.js nie opisuje powodu {reason}"
+
+
+def test_tool_capabilities_contract_parity(contract, schema):
+    """AGP-037: `$defs/tool_capabilities` = `tool_capabilities()` producenta, pole capabilities w odpowiedzi i GUI."""
+    import sys
+
+    sys.path.insert(0, str(ROOT))
+    from src.cli_tool import SUPPORTED_TOOLS, tool_capabilities
+
+    caps_schema = _defs_validator(schema, "tool_capabilities")
+    for tool in SUPPORTED_TOOLS:
+        caps = tool_capabilities(tool)
+        jsonschema.validate(instance=caps, schema=caps_schema)
+        assert set(caps) == set(schema["$defs"]["tool_capabilities"]["required"]), "pola producenta ≠ schemat"
+        mode_enum = set(schema["$defs"]["config_object"]["properties"]["agent_mode"]["enum"])
+        assert {m["value"] for m in caps["modes"]} <= mode_enum, f"tryby {tool} spoza config_object.agent_mode"
+
+    assert "capabilities" in schema["$defs"]["available_models_response"]["required"]
+    models_ep = next(e for e in contract["additional_endpoints"] if (e["path"], e["method"]) == ("/api/models/available", "GET"))
+    assert models_ep["response"]["schema_ref"] == "#/$defs/available_models_response"
+    config_post = next(e for e in contract["additional_endpoints"] if (e["path"], e["method"]) == ("/api/config", "POST"))
+    assert "400" in config_post["response"]["error_responses"]
+
+    assert '"capabilities": tool_capabilities(tool)' in PRODUCER_PATH.read_text(encoding="utf-8"), "src/server.py nie zwraca capabilities"
+    assert "data.capabilities" in CONSUMER_PATH.read_text(encoding="utf-8"), "web/app.js nie czyta pola capabilities"

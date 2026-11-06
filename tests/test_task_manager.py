@@ -2077,7 +2077,7 @@ def test_launch_agent_cli_with_model_mode_effort_flags(tmp_path: Path, monkeypat
     res_wt = launch_agent_cli(
         tmp_path,
         "AGP-099",
-        model="gemini-4-argon-high",
+        model="gemini-4-argon",
         mode="auto",
         effort="high",
         sandbox=True,
@@ -2088,7 +2088,7 @@ def test_launch_agent_cli_with_model_mode_effort_flags(tmp_path: Path, monkeypat
     cmd_wt = res_wt["command"]
     assert "--model" in cmd_wt
     idx_m = cmd_wt.index("--model")
-    assert cmd_wt[idx_m + 1] == "gemini-4-argon-high"
+    assert cmd_wt[idx_m + 1] == "gemini-4-argon"
 
     assert "--mode" in cmd_wt
     idx_mode = cmd_wt.index("--mode")
@@ -2116,7 +2116,8 @@ def test_launch_agent_cli_with_model_mode_effort_flags(tmp_path: Path, monkeypat
     ps_cmd = " ".join(res_ps["command"])
     assert "--model gemini-3.8-flash-low" in ps_cmd
     assert "--mode accept-edits" in ps_cmd
-    assert "--effort medium" in ps_cmd
+    # AGP-037: model agy z sufiksem poziomu niesie effort — bez sprzecznego --effort medium
+    assert "--effort" not in ps_cmd
     assert " -p " in ps_cmd
 
 
@@ -2130,7 +2131,7 @@ def test_launch_planner_cli_with_model_mode_effort_flags(tmp_path: Path, monkeyp
     res = launch_planner_cli(
         feature_description="Architektura nowego modułu",
         ai_tool="agy",
-        model="gemini-4-argon-medium",
+        model="gemini-4-argon",
         mode="plan",
         effort="max",
         sandbox=True,
@@ -2139,7 +2140,7 @@ def test_launch_planner_cli_with_model_mode_effort_flags(tmp_path: Path, monkeyp
     )
     cmd = res["command"]
     assert "--model" in cmd
-    assert cmd[cmd.index("--model") + 1] == "gemini-4-argon-medium"
+    assert cmd[cmd.index("--model") + 1] == "gemini-4-argon"
     assert "--mode" in cmd
     assert cmd[cmd.index("--mode") + 1] == "plan"
     assert "--effort" in cmd

@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "updated": "2026-11-06",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -504,7 +504,7 @@
     {
       "path": "/api/config",
       "method": "POST",
-      "description": "Zapis i aktualizacja parametrów globalnej konfiguracji w pliku agentpulse.json; zmiana default_ai_tool lub default_model względem active uruchamia globalne przełączenie AI, a odpowiedź niesie jego stan w polu ai_switch (AGP-035)",
+      "description": "Zapis i aktualizacja parametrów globalnej konfiguracji w pliku agentpulse.json; zmiana default_ai_tool lub default_model względem active uruchamia globalne przełączenie AI, a odpowiedź niesie jego stan w polu ai_switch (AGP-035); agent_mode lub effort nieobsługiwane przez wybrane narzędzie (tool_capabilities) ⇒ 400 bez zapisu (AGP-037)",
       "request": {
         "content_type": "application/json",
         "optional_fields": [
@@ -520,7 +520,13 @@
       },
       "response": {
         "status_code": 200,
-        "content_type": "application/json"
+        "content_type": "application/json",
+        "error_responses": {
+          "400": {
+            "description": "AGP-037: tryb lub effort nieobsługiwany przez wybrane narzędzie CLI — plik konfiguracji bez zmian",
+            "example": { "status": "error", "message": "Narzędzie agy nie obsługuje trybu 'dontAsk' (dozwolone: accept-edits, auto, plan)." }
+          }
+        }
       }
     },
     {
@@ -556,10 +562,11 @@
     {
       "path": "/api/models/available",
       "method": "GET",
-      "description": "Dynamiczna inspekcja dostępnych modeli AI dla wybranego narzędzia CLI (agy models / claude: aliasy + rodzina 5.x + opcjonalnie Anthropic Models API przy ANTHROPIC_API_KEY + extra_models z konfiguracji); pole source wskazuje pochodzenie listy (AGP-031)",
+      "description": "Dynamiczna inspekcja dostępnych modeli AI dla wybranego narzędzia CLI (agy models / claude: aliasy + rodzina 5.x + opcjonalnie Anthropic Models API przy ANTHROPIC_API_KEY + extra_models z konfiguracji); pole source wskazuje pochodzenie listy (AGP-031); pole capabilities niesie możliwości zwróconego cli_tool: tryby, effort, sandbox, tryb interaktywny (AGP-037)",
       "response": {
         "status_code": 200,
-        "content_type": "application/json"
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/available_models_response"
       }
     },
     {

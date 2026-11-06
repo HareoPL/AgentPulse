@@ -264,7 +264,7 @@
         "scan_interval_seconds": { "type": "integer", "minimum": 1 },
         "default_ai_tool": { "type": "string", "enum": ["agy", "claude"] },
         "default_model": { "type": "string" },
-        "agent_mode": { "type": "string", "enum": ["auto", "accept-edits", "plan"] },
+        "agent_mode": { "type": "string", "description": "AGP-037: zbiór dozwolony zależy od default_ai_tool ($defs/tool_capabilities.modes)", "enum": ["auto", "accept-edits", "plan", "acceptEdits", "manual", "dontAsk", "bypassPermissions"] },
         "effort": { "type": "string", "enum": ["low", "medium", "high", "xhigh", "max"] },
         "interactive": { "type": "boolean" },
         "sandbox": { "type": "boolean" },
@@ -293,12 +293,46 @@
         }
       }
     },
+    "tool_capabilities": {
+      "type": "object",
+      "description": "AGP-037: możliwości narzędzia CLI wg specyfikacji claude --help 2.1.318 / agy --help 1.5.1 (src/cli_tool.py TOOL_CAPABILITIES)",
+      "required": ["tool", "mode_flag", "modes", "default_mode", "effort_flag", "effort_levels", "default_effort", "effort_in_model", "sandbox", "skip_permissions", "interactive_flag", "interactive_label"],
+      "properties": {
+        "tool": { "type": "string", "enum": ["agy", "claude"] },
+        "mode_flag": { "type": "string", "enum": ["--mode", "--permission-mode"] },
+        "modes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["value", "flag", "label"],
+            "properties": {
+              "value": { "type": "string", "minLength": 1 },
+              "flag": { "type": "string", "minLength": 1 },
+              "label": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "default_mode": { "type": "string", "minLength": 1 },
+        "effort_flag": { "type": "string", "const": "--effort" },
+        "effort_levels": { "type": "array", "minItems": 1, "items": { "type": "string", "enum": ["low", "medium", "high", "xhigh", "max"] } },
+        "default_effort": { "type": "string", "enum": ["low", "medium", "high", "xhigh", "max"] },
+        "effort_in_model": { "type": "boolean", "description": "true: model z sufiksem -low|-medium|-high|-xhigh|-max niesie poziom effort, --effort nie jest przekazywane" },
+        "sandbox": { "type": "boolean" },
+        "skip_permissions": { "type": "boolean" },
+        "interactive_flag": { "type": "string" },
+        "interactive_label": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
     "available_models_response": {
       "type": "object",
-      "required": ["status", "cli_tool", "models", "source"],
+      "required": ["status", "cli_tool", "models", "source", "capabilities"],
       "properties": {
         "status": { "type": "string", "const": "ok" },
         "cli_tool": { "type": "string", "enum": ["agy", "claude"] },
+        "capabilities": { "$ref": "#/$defs/tool_capabilities" },
         "source": {
           "type": "string",
           "description": "AGP-031: pochodzenie listy (cli = agy models, api = Anthropic Models API, static = lista wbudowana; +config = dopisane extra_models)",

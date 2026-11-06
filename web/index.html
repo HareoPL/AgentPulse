@@ -305,14 +305,14 @@
                     Model:
                     <span class="tooltip-icon" data-tooltip="Model AI wykorzystywany w sesji Planera Architekta">ℹ️</span>
                   </label>
-                  <select id="planner-model-select" class="form-select-sm" data-tooltip="Wybór modelu AI dla sesji Planera"></select>
+                  <select id="planner-model-select" class="form-select-sm" onchange="updateEffortState('planner')" data-tooltip="Wybór modelu AI dla sesji Planera"></select>
                 </div>
                 <div class="form-group-sm">
                   <label for="planner-mode-select">
                     Tryb:
                     <span class="tooltip-icon" data-tooltip="Tryb pracy agenta: auto (autonomiczny), accept-edits (pół-automatyczny) lub plan (tylko planowanie)">ℹ️</span>
                   </label>
-                  <select id="planner-mode-select" class="form-select-sm" data-tooltip="Tryb pracy agenta">
+                  <select id="planner-mode-select" class="form-select-sm" data-tooltip="Tryb pracy agenta (lista zależy od narzędzia CLI)">
                     <option value="plan">plan (Tylko planowanie)</option>
                     <option value="accept-edits">accept-edits (Pół-automatyczny)</option>
                     <option value="auto">auto (Autonomiczny)</option>
@@ -330,6 +330,7 @@
                     <option value="xhigh">xhigh (Bardzo wysoki)</option>
                     <option value="max">max (Maksymalny)</option>
                   </select>
+                  <div id="planner-effort-hint" class="effort-hint hidden"></div>
                 </div>
               </div>
               <div class="idea-form-actions">
@@ -477,7 +478,7 @@
                   </label>
                   <button type="button" id="btn-fetch-models" class="btn btn-sm btn-action-launch" onclick="fetchAvailableModels()" data-tooltip="Wykonaj dynamiczną komendę agy models lub pobierz modele Claude">🔄 Pobierz dostępne modele</button>
                 </div>
-                <select id="global-model-select" class="form-control" data-tooltip="Wybierz model domyślny dla aplikacji AgentPulse"></select>
+                <select id="global-model-select" class="form-control" onchange="updateEffortState('global')" data-tooltip="Wybierz model domyślny dla aplikacji AgentPulse"></select>
                 <div id="models-fetch-status" class="models-status-text"></div>
               </div>
 
@@ -496,7 +497,7 @@
               
               <div class="form-group">
                 <label for="global-mode-select">
-                  Tryb wykonania agenta (--mode)
+                  Tryb wykonania agenta (<code id="global-mode-flag">--mode</code>)
                   <span class="tooltip-icon" data-tooltip="Tryb auto: agent autonomicznie edytuje pliki i uruchamia polecenia bez monitów o zgodę; zalecany przy izolacji w git worktree. Tryb accept-edits oczekuje akceptacji zmian, tryb plan nie modyfikuje kodu.">ℹ️</span>
                 </label>
                 <select id="global-mode-select" class="form-control" data-tooltip="auto (Autonomiczny), accept-edits (Pół-automatyczny) lub plan (Tylko planowanie)">
@@ -518,6 +519,7 @@
                   <option value="xhigh">xhigh (Bardzo wysoki wysiłek — rozszerzony budżet myślenia)</option>
                   <option value="max">max (Maksymalny wysiłek — pełny budżet myślenia dla skomplikowanych problemów architektonicznych)</option>
                 </select>
+                <div id="global-effort-hint" class="effort-hint hidden"></div>
               </div>
             </div>
 
@@ -527,7 +529,7 @@
               <div class="checkbox-group">
                 <label class="checkbox-label" data-tooltip="Tryb interaktywny (-i zamiast -p): pozwala agentowi na pętlę naprawczą i interaktywną konwersację z człowiekiem w oknie konsoli terminala.">
                   <input type="checkbox" id="global-interactive-checkbox" checked>
-                  <span>Tryb interaktywny terminala (<code>-i</code> / <code>--prompt-interactive</code>)</span>
+                  <span id="global-interactive-label">Tryb interaktywny terminala (-i / --prompt-interactive)</span>
                   <span class="tooltip-icon">ℹ️</span>
                 </label>
               </div>

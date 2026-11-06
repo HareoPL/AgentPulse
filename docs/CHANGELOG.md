@@ -4,6 +4,28 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-06 (AGP-037)
+
+### Naprawiono
+- `agy` z modelem, który ma poziom w nazwie (`gemini-3.8-flash-low`, `claude-opus-5-5-high`…), nie dostaje już
+  sprzecznego `--effort`: obowiązuje poziom z modelu. W Ustawieniach i w Planerze pole „Poziom wysiłku” jest wtedy
+  nieaktywne z opisem „Poziom zawarty w modelu: <poziom>”. Model bez sufiksu i `claude` — `--effort` jak dotąd (`AGP-037`).
+- Zmiana „Głównego narzędzia CLI” od razu czyści i blokuje listę modeli („Wczytywanie modeli dla <narzędzie>…”), a przycisk
+  zapisu czeka na wczytanie. Na liście `agy` nie pojawia się już model `claude` jako „(zapisany, niezweryfikowany)” i odwrotnie;
+  odpowiedź starszego zapytania przy szybkim przełączaniu jest ignorowana (`AGP-037`).
+
+### Zmieniono
+- Tryby w Ustawieniach i Planerze zależą od narzędzia: `claude` — acceptEdits, auto, plan, manual, dontAsk,
+  bypassPermissions (`--permission-mode`); `agy` — accept-edits, auto, plan (`--mode`). Wartości wg `claude --help` 2.1.318
+  i `agy --help` 1.5.1, jedno źródło `TOOL_CAPABILITIES` w `src/cli_tool.py` (`AGP-037`).
+- „Izolacja piaskownicy” jest nieaktywna dla `claude` (brak `--sandbox`, wyjaśnienie w dymku), a etykieta trybu interaktywnego
+  opisuje składnię wybranego narzędzia (`agy -i`, `claude` prompt pozycyjny) (`AGP-037`).
+- `POST /api/config` z trybem lub effort nieobsługiwanym przez wybrane narzędzie zwraca 400 z komunikatem i nie zapisuje
+  pliku (np. `agy` + `dontAsk`) (`AGP-037`).
+- `agy` z trybem spoza swojej listy (np. `dontAsk`) nie dostaje `--mode` — flaga jest pomijana z ostrzeżeniem w logu (`AGP-037`).
+- Kontrakt `pulse-api` 1.7.0: `$defs/tool_capabilities`, wymagane pole `capabilities` w `available_models_response`,
+  rozszerzony enum `config_object.agent_mode`, odpowiedź 400 w `POST /api/config` (`AGP-037`).
+
 ## Niewydane — 2026-11-06 (AGP-036)
 
 ### Naprawiono

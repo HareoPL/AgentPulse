@@ -51,7 +51,7 @@ from src.daemon import (
     save_daemon_control,
 )
 from src.db import build_pulse_payload, init_schema, open_db
-from src.cli_tool import resolve_cli_tool
+from src.cli_tool import SUPPORTED_TOOLS, resolve_cli_tool, tool_capabilities, validate_tool_settings
 from src.io_utils import atomic_write_json, resolve_apcfg_path  # noqa: F401  re-eksport zgodności wstecznej (AGP-032)
 from src.launcher import TerminalUnavailableError, discover_available_models
 from src.scanner import (
@@ -1124,6 +1124,12 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         config_file = resolve_apcfg_path(self.repo_root, "agentpulse.json")
         try:
             previous = get_merged_config(config_file)
+            # AGP-037: tryb i effort muszą być obsługiwane przez narzędzie, które będzie wybrane po zapisie.
+            effective = {**previous, **body}
+            invalid = validate_tool_settings(str(effective.get("default_ai_tool") or ""), effective.get("agent_mode"), effective.get("effort"))
+            if invalid:
+                self._send_json(400, {"status": "error", "message": invalid})
+                return
             saved = save_config(body, config_path=config_file)
             # AGP-035: zmiana narzędzia/modelu ⇒ przełączenie całego systemu (od razu albo po zakończeniu workerów).
             switch = self._ai_switch_service().on_config_saved(previous, saved)
@@ -1151,8 +1157,12 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             tool = cfg.get("default_ai_tool", "agy")
 
         try:
+            tool = str(tool).strip().lower()
+            if tool not in SUPPORTED_TOOLS:
+                tool = str(cfg.get("default_ai_tool") or "agy").strip().lower()
             models, source = discover_available_models(tool, cfg.get("extra_models"))
-            self._send_json(200, {"status": "ok", "cli_tool": tool, "models": models, "source": source})
+            # AGP-037: możliwości narzędzia (tryby, effort, sandbox) — GUI buduje z nich pola Ustawień i Planera.
+            self._send_json(200, {"status": "ok", "cli_tool": tool, "models": models, "source": source, "capabilities": tool_capabilities(tool)})
         except Exception as e:
             logger.exception("Błąd pobierania modeli dla %s: %s", tool, e)
             self._send_json(500, {"status": "error", "message": str(e)})

@@ -24,6 +24,29 @@ let globalConfig = {
   scan_interval_seconds: 60,
 };
 let availableModelsList = [];
+// AGP-037: modele i możliwości per narzędzie CLI; licznik żądań odrzuca odpowiedzi starszych zapytań.
+let modelsByTool = {};
+let toolCapabilities = {};
+let modelsRequestSeq = 0;
+const latestModelsSeqByTool = {};
+let settingsDesired = null;
+const FALLBACK_MODELS = {
+  claude: [
+    { id: 'sonnet', name: 'Sonnet — najnowszy dostępny w subskrypcji (alias)' },
+    { id: 'opus', name: 'Opus — najnowszy dostępny w subskrypcji (alias)' },
+  ],
+  agy: [
+    { id: 'gemini-3.8-flash-high', name: 'Gemini 3.8 Flash (High)' },
+    { id: 'gemini-4-argon-medium', name: 'Gemini 4 Argon (Medium)' },
+  ],
+};
+const EFFORT_LABELS = {
+  low: 'low (Niski wysiłek — szybka odpowiedź, oszczędność tokenów)',
+  medium: 'medium (Średni wysiłek — zrównoważony tryb standardowy)',
+  high: 'high (Wysoki wysiłek — głębokie rozumowanie, zalecany dla Standardu 1.8.5)',
+  xhigh: 'xhigh (Bardzo wysoki wysiłek — rozszerzony budżet myślenia)',
+  max: 'max (Maksymalny wysiłek — pełny budżet myślenia)',
+};
 
 let daemonState = {
   mode: 'manual',
@@ -927,7 +950,8 @@ function openSettingsModal(initialTab = 'daemon') {
   const modal = document.getElementById('settings-modal');
   if (!modal) return;
 
-  setVal('global-tool-select', globalConfig.default_ai_tool || 'agy');
+  const savedTool = globalConfig.default_ai_tool || 'agy';
+  setVal('global-tool-select', savedTool);
   setVal('global-mode-select', globalConfig.agent_mode || 'accept-edits');
   setVal('global-effort-select', globalConfig.effort || 'high');
   setChecked('global-interactive-checkbox', globalConfig.interactive !== false);
@@ -935,7 +959,16 @@ function openSettingsModal(initialTab = 'daemon') {
   setChecked('global-skip-permissions-checkbox', Boolean(globalConfig.skip_permissions));
   setVal('global-scan-interval', globalConfig.scan_interval_seconds || 60);
 
+  // AGP-037: pola trybu/effort/piaskownicy wg możliwości zapisanego narzędzia; lista modeli tylko tego narzędzia.
+  const modelSelect = document.getElementById('global-model-select');
+  if (modelSelect) modelSelect.innerHTML = '';
+  settingsDesired = { mode: globalConfig.agent_mode, effort: globalConfig.effort };
+  if (toolCapabilities[savedTool]) {
+    applyToolCapabilities('global', savedTool, settingsDesired.mode, settingsDesired.effort);
+    settingsDesired = null;
+  }
   populateModelDropdowns();
+  if (!modelsByTool[savedTool]) fetchAvailableModels(savedTool, true);
   populateDaemonSettingsForm();
   switchSettingsTab(initialTab);
 
@@ -1144,17 +1177,39 @@ function handleSettingsBackdropClick(event) {
 
 async function onGlobalToolChanged() {
   const tool = getVal('global-tool-select') || 'agy';
+  // AGP-037: natychmiastowe wyczyszczenie i blokada listy — bez modeli poprzedniego narzędzia.
+  settingsDesired = { mode: getVal('global-mode-select'), effort: getVal('global-effort-select') };
+  delete modelsByTool[tool];
+  setModelSelectLoading(document.getElementById('global-model-select'), tool);
+  syncSettingsSaveLock();
+  if (toolCapabilities[tool]) {
+    applyToolCapabilities('global', tool, settingsDesired.mode, settingsDesired.effort);
+  }
   await fetchAvailableModels(tool, true);
 }
 
+function settingsTool() {
+  return getVal('global-tool-select') || globalConfig.default_ai_tool || 'agy';
+}
+
+function plannerTool() {
+  return globalConfig.default_ai_tool || 'agy';
+}
+
 async function fetchAvailableModels(tool, updateStatus = true) {
-  const selectedTool = tool || getVal('global-tool-select') || globalConfig.default_ai_tool || 'agy';
+  const selectedTool = tool || settingsTool();
+  const seq = ++modelsRequestSeq;
+  latestModelsSeqByTool[selectedTool] = seq;
   const statusEl = document.getElementById('models-fetch-status');
   const btnFetch = document.getElementById('btn-fetch-models');
 
   if (btnFetch) btnFetch.disabled = true;
+  if (selectedTool === settingsTool()) {
+    setModelSelectLoading(document.getElementById('global-model-select'), selectedTool);
+    syncSettingsSaveLock();
+  }
   if (statusEl && updateStatus) {
-    statusEl.textContent = `Pobieranie modeli dla ${selectedTool}...`;
+    statusEl.textContent = `Wczytywanie modeli dla ${selectedTool}…`;
     statusEl.style.color = 'var(--text-muted)';
   }
 
@@ -1162,22 +1217,37 @@ async function fetchAvailableModels(tool, updateStatus = true) {
     const res = await fetch(`/api/models/available?tool=${encodeURIComponent(selectedTool)}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
+    // Odpowiedź starszego żądania dla tego narzędzia jest ignorowana (licznik żądań).
+    if (latestModelsSeqByTool[selectedTool] !== seq) return;
     if (data.status === 'ok' && Array.isArray(data.models)) {
-      availableModelsList = data.models;
+      const respTool = data.cli_tool || selectedTool;
+      modelsByTool[respTool] = data.models;
+      if (data.capabilities) toolCapabilities[respTool] = data.capabilities;
+      availableModelsList = modelsByTool[plannerTool()] || [];
+      if (respTool === settingsTool()) {
+        const desired = settingsDesired || {};
+        applyToolCapabilities('global', respTool, desired.mode, desired.effort);
+        settingsDesired = null;
+      }
+      if (respTool === plannerTool()) applyToolCapabilities('planner', respTool);
       populateModelDropdowns();
-      if (statusEl && updateStatus) {
-        statusEl.textContent = describeModelsSource(data.source, data.models.length, data.cli_tool || selectedTool);
+      if (statusEl && updateStatus && seq === modelsRequestSeq) {
+        statusEl.textContent = describeModelsSource(data.source, data.models.length, respTool);
         statusEl.style.color = String(data.source || '').startsWith('static') ? 'var(--text-muted)' : 'var(--accent-green)';
       }
     }
   } catch (err) {
     console.error('Błąd pobierania modeli:', err);
+    if (latestModelsSeqByTool[selectedTool] !== seq) return;
+    if (!modelsByTool[selectedTool]) modelsByTool[selectedTool] = FALLBACK_MODELS[selectedTool] || [];
+    populateModelDropdowns();
     if (statusEl && updateStatus) {
-      statusEl.textContent = `Błąd pobierania modeli: ${err.message}`;
+      statusEl.textContent = `Błąd pobierania modeli dla ${selectedTool}: ${err.message} — lista awaryjna`;
       statusEl.style.color = 'var(--accent-red)';
     }
   } finally {
-    if (btnFetch) btnFetch.disabled = false;
+    if (btnFetch && seq === modelsRequestSeq) btnFetch.disabled = false;
+    syncSettingsSaveLock();
   }
 }
 
@@ -1191,47 +1261,126 @@ function describeModelsSource(source, count, tool) {
   return `Lista wbudowana dla ${tool}${withConfig} — ${count} modeli`;
 }
 
-function populateModelDropdowns() {
-  const globalSelect = document.getElementById('global-model-select');
-  const plannerSelect = document.getElementById('planner-model-select');
+function setModelSelectLoading(selectEl, tool) {
+  if (!selectEl) return;
+  selectEl.innerHTML = '';
+  const opt = document.createElement('option');
+  opt.value = '';
+  opt.textContent = `Wczytywanie modeli dla ${tool}…`;
+  selectEl.appendChild(opt);
+  selectEl.disabled = true;
+}
 
-  // Lista awaryjna (przed odpowiedzią API): aliasy Claude Code nie starzeją się, Gemini dla agy.
-  const models = (availableModelsList && availableModelsList.length > 0)
-    ? availableModelsList
-    : [
-        { id: 'sonnet', name: 'Sonnet — najnowszy dostępny w subskrypcji (alias)' },
-        { id: 'opus', name: 'Opus — najnowszy dostępny w subskrypcji (alias)' },
-        { id: 'gemini-3.8-flash-high', name: 'Gemini 3.8 Flash (High)' },
-        { id: 'gemini-4-argon-medium', name: 'Gemini 4 Argon (Medium)' },
-      ];
-
-  const appendOption = (selectEl, id, label) => {
+// AGP-037: lista wyłącznie modeli danego narzędzia; zapisany model tylko, gdy należy do tego narzędzia.
+function fillModelSelect(selectEl, tool, preferred) {
+  if (!selectEl) return;
+  const models = modelsByTool[tool];
+  if (!models) {
+    setModelSelectLoading(selectEl, tool);
+    return;
+  }
+  const appendOption = (id, label) => {
     const opt = document.createElement('option');
     opt.value = id;
     opt.textContent = label;
     selectEl.appendChild(opt);
   };
+  selectEl.innerHTML = '';
+  models.forEach(m => appendOption(m.id, m.name ? `${m.name} (${m.id})` : m.id));
+  const savedVal = tool === (globalConfig.default_ai_tool || 'agy') ? globalConfig.default_model : '';
+  const wanted = [preferred, savedVal].find(v => v && models.some(m => m.id === v));
+  if (wanted) {
+    selectEl.value = wanted;
+  } else if (savedVal) {
+    // Zapisany model TEGO narzędzia spoza listy: jawnie zamiast cichej podmiany (AGP-031).
+    appendOption(savedVal, `${savedVal} (zapisany, niezweryfikowany)`);
+    selectEl.value = savedVal;
+  } else if (models.length > 0) {
+    selectEl.value = models[0].id;
+  }
+  selectEl.disabled = false;
+}
 
-  const updateSelect = (selectEl, savedVal) => {
-    if (!selectEl) return;
-    const currentVal = selectEl.value || savedVal;
-    selectEl.innerHTML = '';
-    models.forEach(m => appendOption(selectEl, m.id, m.name ? `${m.name} (${m.id})` : m.id));
-    if (models.some(m => m.id === currentVal)) {
-      selectEl.value = currentVal;
-    } else if (savedVal && !models.some(m => m.id === savedVal)) {
-      // Zapisany model spoza listy: pokazujemy go jawnie zamiast cichej podmiany na pierwszy element.
-      appendOption(selectEl, savedVal, `${savedVal} (zapisany, niezweryfikowany)`);
-      selectEl.value = savedVal;
-    } else if (models.some(m => m.id === savedVal)) {
-      selectEl.value = savedVal;
-    } else if (models.length > 0) {
-      selectEl.value = models[0].id;
+function populateModelDropdowns() {
+  const globalSelect = document.getElementById('global-model-select');
+  const plannerSelect = document.getElementById('planner-model-select');
+  fillModelSelect(globalSelect, settingsTool(), globalSelect && !globalSelect.disabled ? globalSelect.value : '');
+  fillModelSelect(plannerSelect, plannerTool(), plannerSelect && !plannerSelect.disabled ? plannerSelect.value : '');
+  updateEffortState('global');
+  updateEffortState('planner');
+  syncSettingsSaveLock();
+}
+
+function syncSettingsSaveLock() {
+  const saveBtn = document.getElementById('btn-save-settings');
+  const modelSelect = document.getElementById('global-model-select');
+  if (!saveBtn || saveBtn.textContent === 'Zapisywanie...') return;
+  const loading = Boolean(modelSelect && modelSelect.disabled);
+  saveBtn.disabled = loading;
+  saveBtn.title = loading ? `Poczekaj na wczytanie modeli dla ${settingsTool()}` : '';
+}
+
+function rebuildOptions(selectEl, items, value) {
+  if (!selectEl) return;
+  selectEl.innerHTML = '';
+  items.forEach(([val, label]) => {
+    const opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = label;
+    selectEl.appendChild(opt);
+  });
+  selectEl.value = value;
+}
+
+// AGP-037: tryby, effort, piaskownica i etykieta trybu interaktywnego z `capabilities` narzędzia.
+function applyToolCapabilities(prefix, tool, desiredMode, desiredEffort) {
+  const caps = toolCapabilities[tool];
+  if (!caps) return;
+  const modeSel = document.getElementById(`${prefix}-mode-select`);
+  const effortSel = document.getElementById(`${prefix}-effort-select`);
+  const wantedMode = desiredMode !== undefined ? desiredMode : (modeSel ? modeSel.value : globalConfig.agent_mode);
+  const wantedEffort = desiredEffort !== undefined ? desiredEffort : (effortSel ? effortSel.value : globalConfig.effort);
+  const mode = caps.modes.find(m => m.value === wantedMode || m.flag === wantedMode);
+  rebuildOptions(modeSel, caps.modes.map(m => [m.value, m.label]), mode ? mode.value : caps.default_mode);
+  const effort = caps.effort_levels.includes(wantedEffort) ? wantedEffort : caps.default_effort;
+  rebuildOptions(effortSel, caps.effort_levels.map(l => [l, EFFORT_LABELS[l] || l]), effort);
+
+  if (prefix === 'global') {
+    const flagEl = document.getElementById('global-mode-flag');
+    if (flagEl) flagEl.textContent = caps.mode_flag;
+    const interactiveEl = document.getElementById('global-interactive-label');
+    if (interactiveEl) interactiveEl.textContent = caps.interactive_label;
+    const sandbox = document.getElementById('global-sandbox-checkbox');
+    const label = sandbox ? sandbox.closest('label') : null;
+    if (sandbox) sandbox.disabled = !caps.sandbox;
+    if (label) {
+      label.classList.toggle('is-unsupported', !caps.sandbox);
+      label.setAttribute('data-tooltip', caps.sandbox
+        ? 'Izolacja piaskownicy (--sandbox): uruchamia agenta w restrykcyjnej piaskownicy z ograniczeniami uprawnień terminala.'
+        : `${tool} nie ma flagi --sandbox (specyfikacja ${tool} --help) — opcja nie jest przekazywana do tego narzędzia.`);
     }
-  };
+  }
+  updateEffortState(prefix);
+}
 
-  updateSelect(globalSelect, globalConfig.default_model);
-  updateSelect(plannerSelect, globalConfig.default_model);
+function effortLevelInModel(caps, model) {
+  if (!caps || !caps.effort_in_model || !model) return null;
+  const levels = [...caps.effort_levels].sort((a, b) => b.length - a.length);
+  const match = String(model).toLowerCase().match(new RegExp(`-(${levels.join('|')})$`));
+  return match ? match[1] : null;
+}
+
+// AGP-037: agy z modelem `-low|-medium|-high…` — poziom z modelu, pole effort nieaktywne (bez --effort).
+function updateEffortState(prefix) {
+  const tool = prefix === 'global' ? settingsTool() : plannerTool();
+  const effortSel = document.getElementById(`${prefix}-effort-select`);
+  const hint = document.getElementById(`${prefix}-effort-hint`);
+  const level = effortLevelInModel(toolCapabilities[tool], getVal(`${prefix}-model-select`));
+  if (effortSel) effortSel.disabled = Boolean(level);
+  if (hint) {
+    hint.textContent = level ? `Poziom zawarty w modelu: ${level} (flaga --effort nie jest przekazywana)` : '';
+    hint.classList.toggle('hidden', !level);
+  }
 }
 
 async function saveGlobalSettings(event) {
@@ -1268,6 +1417,8 @@ async function saveGlobalSettings(event) {
 
     globalConfig = { ...globalConfig, ...data.config };
     localStorage.setItem('agentpulse_ai_tool', globalConfig.default_ai_tool);
+    availableModelsList = modelsByTool[plannerTool()] || [];
+    populateModelDropdowns();
     if (data.ai_switch) renderAiSwitch(data.ai_switch);
     const switchState = data.ai_switch ? data.ai_switch.state : 'idle';
 
@@ -1292,8 +1443,9 @@ async function saveGlobalSettings(event) {
     }
   } finally {
     if (saveBtn) {
-      saveBtn.disabled = false;
       saveBtn.textContent = '💾 Zapisz konfigurację';
+      saveBtn.disabled = false;
+      syncSettingsSaveLock();
     }
   }
 }
@@ -1316,20 +1468,12 @@ function openPlannerModal(defaultRepoName) {
     }
   }
 
-  // Wypełnienie opcji planera bieżącymi wartościami
-  populateModelDropdowns();
+  // Wypełnienie opcji planera wartościami zapisanego narzędzia (AGP-037: tylko jego modele i tryby)
   const plannerModelSelect = document.getElementById('planner-model-select');
-  if (plannerModelSelect && globalConfig.default_model) {
-    plannerModelSelect.value = globalConfig.default_model;
-  }
-  const plannerModeSelect = document.getElementById('planner-mode-select');
-  if (plannerModeSelect && globalConfig.agent_mode) {
-    plannerModeSelect.value = globalConfig.agent_mode;
-  }
-  const plannerEffortSelect = document.getElementById('planner-effort-select');
-  if (plannerEffortSelect && globalConfig.effort) {
-    plannerEffortSelect.value = globalConfig.effort;
-  }
+  if (plannerModelSelect) plannerModelSelect.innerHTML = '';
+  applyToolCapabilities('planner', plannerTool(), globalConfig.agent_mode, globalConfig.effort);
+  populateModelDropdowns();
+  if (!modelsByTool[plannerTool()]) fetchAvailableModels(plannerTool(), false);
 
   // Resetujemy formularz do trybu zwiniętego i wczytujemy listę szkiców
   cancelIdeaForm();
