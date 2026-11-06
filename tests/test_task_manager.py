@@ -15,7 +15,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.test_server import _no_real_terminal_spawn  # noqa: F401  autouse: blokada realnych okien terminala
 from src.task_manager import (
     TaskBlockedError,
     commit_task_signoff,

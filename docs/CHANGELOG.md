@@ -27,6 +27,19 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   Wybrane narzędzie spoza PATH daje ostrzeżenie w logu, bez cichej podmiany (`AGP-032`).
 - `resolve_apcfg_path` przeniesiona do `src/io_utils.py`; `src/server.py` re-eksportuje dotychczasową nazwę (`AGP-032`).
 
+## Niewydane — 2026-11-06
+
+### Naprawiono
+- Pełny `pytest tests/` nie otwiera już okien Windows Terminal ani procesów `agy` / `claude` / `herdr`.
+  Globalny strażnik w `tests/conftest.py` przechwytuje takie uruchomienia w `src.launcher` i `src.terminal_bridge`
+  we wszystkich plikach testów, także w `test_terminal_pty.py`, `test_daemon.py` i nowych. Git i sesje PTY zwykłej
+  powłoki działają naprawdę, własne mocki `Popen` w testach mają pierwszeństwo, a wyłącznikiem jest
+  `AGENTPULSE_ALLOW_REAL_TERMINAL=1` (`AGP-033`).
+
+### Usunięto
+- Lokalny strażnik `_no_real_terminal_spawn` z `tests/test_server.py` i jego import w `tests/test_task_manager.py`.
+  Zastępuje go fixture z `tests/conftest.py` (`AGP-033`).
+
 ## AgentPulse Core 0.2.8 — 2026-11-06
 
 ### Dodano

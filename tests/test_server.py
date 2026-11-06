@@ -29,47 +29,6 @@ from src.server import (
 from tests.contract.test_pulse_contract import validate_pulse_response
 
 
-@pytest.fixture(autouse=True)
-def _no_real_terminal_spawn(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
-    """Blokuje otwieranie prawdziwych okien terminala (wt.exe / agy / claude) przez launcher w testach serwera.
-
-    Podmieniany jest wyłącznie `subprocess` widziany przez `src.launcher`; git i pozostałe moduły
-    korzystają dalej z prawdziwego `subprocess`.
-    """
-    import types
-
-    import src.launcher as launcher_mod
-
-    real_popen = subprocess.Popen
-    spawned: list[list[str]] = []
-
-    class _FakeTerminal:
-        pid = 0
-        returncode = None
-
-        def poll(self) -> None:
-            return None
-
-        def wait(self, timeout: float | None = None) -> int:
-            raise subprocess.TimeoutExpired(cmd="fake-terminal", timeout=timeout or 0)
-
-    def _guarded_popen(cmd: list[str], *args: object, **kwargs: object) -> object:
-        current = subprocess.Popen
-        if current is not real_popen:  # test sam zamockował Popen — oddajemy mu wywołanie
-            return current(cmd, *args, **kwargs)
-        spawned.append(list(cmd))
-        return _FakeTerminal()
-
-    class _SubprocessShim(types.ModuleType):
-        """Przekazuje dynamicznie wszystkie atrybuty `subprocess` (także mocki testów), poza Popen."""
-
-        def __getattr__(self, name: str) -> object:
-            return _guarded_popen if name == "Popen" else getattr(subprocess, name)
-
-    monkeypatch.setattr(launcher_mod, "subprocess", _SubprocessShim("subprocess_guard"))
-    return spawned
-
-
 @pytest.fixture
 def test_server(tmp_path: Path):
     """Fixture uruchamiający instancję serwera HTTP na dynamicznym wolnym porcie w tle."""

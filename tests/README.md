@@ -17,3 +17,15 @@ spinają kilka komponentów albo wymagają środowiska:
 
 Zasady pisania testów: `.claude/rules/tests.md` (jeden plik na moduł, wyrocznia niezależna, zero pominięć bez
 ticketu, kontrola mutacyjna, determinizm, dowód testu zewnętrznego).
+
+## Strażnik terminala (`tests/conftest.py`, AGP-033)
+
+- **Co blokuje:** fixture `autouse` `_no_real_terminal_spawn` działa w każdym teście. Podmienia `subprocess.Popen`
+  widziane przez `src.launcher` i `src.terminal_bridge` i przechwytuje uruchomienia `wt`, `agy`, `claude`, `herdr`, `hc`
+  oraz powłoki (`powershell`, `pwsh`, `cmd`, `bash`, `sh`, `$SHELL`), której polecenie uruchamia `agy`/`claude`.
+  Zamiast procesu test dostaje atrapę, a polecenie trafia do listy zwracanej przez fixture.
+- **Co przepuszcza:** git, `subprocess.run`, zwykłe sesje PTY powłoki i każde inne polecenie.
+  Jeśli test sam zamockował `subprocess.Popen`, to jego mock dostaje wywołanie.
+- **Jak wyłączyć:** `AGENTPULSE_ALLOW_REAL_TERMINAL=1 pytest ...`, tylko do świadomych testów ręcznych na stanowisku.
+- **Dlaczego:** launcher przy `dry_run=False` naprawdę otwiera Windows Terminal z agentem. Bez strażnika pełny
+  `pytest tests/` otwierał okna w `%TEMP%\pytest-of-<user>\...`.
