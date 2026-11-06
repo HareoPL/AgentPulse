@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "updated": "2026-11-06",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -413,8 +413,8 @@
         "error_schema_ref": "#/$defs/launch_agent_error_response",
         "error_responses": {
           "409": {
-            "description": "Zadanie nie może wystartować; gałąź i worktree nie są tworzone",
-            "reasons": ["agent_limit", "dependency_blocked", "dependency_cycle"],
+            "description": "Zadanie nie może wystartować; gałąź i worktree nie są tworzone (ai_switch_pending: trwa zmiana AI, czekamy na zakończenie kart workerów w Herdr — AGP-035)",
+            "reasons": ["agent_limit", "dependency_blocked", "dependency_cycle", "ai_switch_pending"],
             "example": {
               "status": "error",
               "is_blocked": true,
@@ -490,7 +490,7 @@
     {
       "path": "/api/config",
       "method": "POST",
-      "description": "Zapis i aktualizacja parametrów globalnej konfiguracji w pliku agentpulse.json",
+      "description": "Zapis i aktualizacja parametrów globalnej konfiguracji w pliku agentpulse.json; zmiana default_ai_tool lub default_model względem active uruchamia globalne przełączenie AI, a odpowiedź niesie jego stan w polu ai_switch (AGP-035)",
       "request": {
         "content_type": "application/json",
         "optional_fields": [
@@ -507,6 +507,36 @@
       "response": {
         "status_code": 200,
         "content_type": "application/json"
+      }
+    },
+    {
+      "path": "/api/ai-switch",
+      "method": "GET",
+      "description": "Stan globalnego przełączenia AI (AGP-035): active (działa), requested (z ustawień), state idle|pending|switching|failed, requested_at, waiting_for (karty workerów w Herdr), last_error, message (komunikat blokady lub null)",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/ai_switch_status_response",
+        "example": {
+          "status": "ok",
+          "active": { "tool": "agy", "model": "gemini-3.8-flash-high" },
+          "requested": { "tool": "claude", "model": "opus" },
+          "state": "pending",
+          "requested_at": "2026-11-06T12:00:00Z",
+          "waiting_for": ["AGP-034"],
+          "last_error": null,
+          "message": "Trwa zmiana AI na claude/opus — czekam na zakończenie: AGP-034."
+        }
+      }
+    },
+    {
+      "path": "/api/ai-switch/retry",
+      "method": "POST",
+      "description": "Ponowienie nieudanego przełączenia AI (state failed ⇒ pending i natychmiastowa próba); w innych stanach zwraca bieżący stan (AGP-035)",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/ai_switch_status_response"
       }
     },
     {

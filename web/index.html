@@ -14,6 +14,7 @@
         <h1>AgentPulse</h1>
         <span class="badge version-badge" id="app-version">v0.1.0</span>
         <span class="badge daemon-badge" id="daemon-status-badge" onclick="openSettingsModal('daemon')" title="Status Demona Nadzorującego DAG (kliknij, aby otworzyć panel)" data-tooltip="Stan Demona DAG (Auto/Manual/Paused) oraz liczba aktywnych agentów">⏸️ DEMON: MANUAL</span>
+        <span class="badge ai-switch-badge ai-switch-idle" id="ai-switch-badge" onclick="openSettingsModal('general')" title="AI, na którym działa cały system" data-tooltip="Narzędzie i model AI, na którym działa cały system; podczas zmiany pokazuje, na zakończenie których kart workerów czeka">AI: —</span>
         <button id="btn-header-planner" class="btn btn-planner-header" onclick="launchPlannerFromHeader()" title="Skrzynka Pomysłów Second Brain (Quick Capture)" data-tooltip="Szybkie rejestrowanie nowych pomysłów i szkiców w Second Brain">💡 Nowy Pomysł</button>
         <a id="btn-header-terminal" href="/terminal" target="_blank" class="btn btn-terminal-header" title="Wbudowany Web Terminal Agenta Zarządcy (xterm.js + PTY)" data-tooltip="Otwiera pełnoekranowy Web Terminal sesji Agenta Zarządcy (Herder TUI) w kontenerze Linuksowym">💬 Terminal Zarządcy</a>
         <button id="btn-header-settings" class="btn btn-settings-header" onclick="openSettingsModal()" title="Ustawienia Globalne" data-tooltip="Globalny konfigurator parametrów agentów, modeli i interwałów skanowania">⚙️ Ustawienia</button>
@@ -478,6 +479,15 @@
                 </div>
                 <select id="global-model-select" class="form-control" data-tooltip="Wybierz model domyślny dla aplikacji AgentPulse"></select>
                 <div id="models-fetch-status" class="models-status-text"></div>
+              </div>
+
+              <div class="form-group">
+                <label>
+                  Stan przełączenia AI
+                  <span class="tooltip-icon" data-tooltip="Zmiana narzędzia lub modelu przełącza cały system (Zarządca, Realizuj zadanie, Demon, Planer, Konsultant). Gdy w Herdr pracują karty workerów, zmiana czeka, aż skończą; w tym czasie nowe starty agentów są wstrzymane. Historia rozmowy Zarządcy po zmianie przepada.">ℹ️</span>
+                </label>
+                <div id="settings-ai-switch-status" class="ai-switch-status ai-switch-idle">AI: —</div>
+                <button type="button" id="btn-ai-switch-retry" class="btn btn-sm btn-action-launch hidden" onclick="retryAiSwitch()" data-tooltip="Ponów nieudane przełączenie AI (restart Agenta Zarządcy na nowym CLI)">🔁 Ponów zmianę AI</button>
               </div>
             </div>
 

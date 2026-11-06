@@ -73,6 +73,75 @@ function updateDaemonBadge(state) {
   }
 }
 
+// AGP-035: globalne przełączenie AI (active / requested, oczekiwanie na zakończenie workerów w Herdr).
+let aiSwitchState = null;
+const AI_SWITCH_POLL_MS = 5000;
+
+function aiSelectionLabel(sel) {
+  if (!sel || !sel.tool) return '—';
+  return sel.model ? `${sel.tool} · ${sel.model}` : sel.tool;
+}
+
+async function fetchAiSwitchStatus() {
+  try {
+    const res = await fetch('/api/ai-switch');
+    if (res.ok) {
+      const data = await res.json();
+      if (data.status === 'ok') {
+        renderAiSwitch(data);
+        return data;
+      }
+    }
+  } catch (e) {
+    console.warn('Nie udało się pobrać stanu przełączenia AI:', e);
+  }
+  return null;
+}
+
+function renderAiSwitch(data) {
+  aiSwitchState = data;
+  const state = data.state || 'idle';
+  const target = aiSelectionLabel(data.requested);
+  let text = `AI: ${aiSelectionLabel(data.active)}`;
+  let title = 'AI, na którym działa cały system (Zarządca, „Realizuj zadanie”, Demon, Planer, Konsultant).';
+  if (state === 'pending' || state === 'switching') {
+    const waiting = (data.waiting_for || []).join(', ') || 'restart Zarządcy';
+    text = `⏳ Zmiana AI na ${data.requested ? data.requested.tool : '?'} — czekam na: ${waiting}`;
+    title = `Zmiana na ${target} nastąpi po zakończeniu kart workerów w Herdr. Do tego czasu nowe starty agentów są wstrzymane.`;
+  } else if (state === 'failed') {
+    text = `❌ Zmiana AI nieudana: ${data.last_error || 'nieznany błąd'}`;
+    title = `Nie udało się przełączyć na ${target}. Nowe starty agentów są wstrzymane do ponowienia.`;
+  }
+
+  const badge = document.getElementById('ai-switch-badge');
+  if (badge) {
+    badge.className = `badge ai-switch-badge ai-switch-${state}`;
+    badge.textContent = text;
+    badge.title = title;
+  }
+  const box = document.getElementById('settings-ai-switch-status');
+  if (box) {
+    box.className = `ai-switch-status ai-switch-${state}`;
+    box.textContent = state === 'idle' ? `${text} (działa)` : `${text}. ${title}`;
+  }
+  const retryBtn = document.getElementById('btn-ai-switch-retry');
+  if (retryBtn) retryBtn.classList.toggle('hidden', state !== 'failed');
+}
+
+async function retryAiSwitch() {
+  const retryBtn = document.getElementById('btn-ai-switch-retry');
+  if (retryBtn) retryBtn.disabled = true;
+  try {
+    const res = await fetch('/api/ai-switch/retry', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const data = await res.json();
+    if (data.status === 'ok') renderAiSwitch(data);
+  } catch (e) {
+    console.warn('Ponowienie przełączenia AI nie powiodło się:', e);
+  } finally {
+    if (retryBtn) retryBtn.disabled = false;
+  }
+}
+
 async function fetchPulse() {
   const statusBadge = document.getElementById('system-status');
   const refreshBtn = document.getElementById('refresh-btn');
@@ -841,6 +910,7 @@ async function loadGlobalConfig() {
 }
 
 function openSettingsModal(initialTab = 'daemon') {
+  fetchAiSwitchStatus();
   const modal = document.getElementById('settings-modal');
   if (!modal) return;
 
@@ -1185,14 +1255,20 @@ async function saveGlobalSettings(event) {
 
     globalConfig = { ...globalConfig, ...data.config };
     localStorage.setItem('agentpulse_ai_tool', globalConfig.default_ai_tool);
+    if (data.ai_switch) renderAiSwitch(data.ai_switch);
+    const switchState = data.ai_switch ? data.ai_switch.state : 'idle';
 
     if (feedback) {
-      feedback.className = 'feedback-msg alert-success';
-      feedback.textContent = '✅ Konfiguracja została pomyślnie zapisana!';
+      feedback.className = `feedback-msg ${switchState === 'failed' ? 'error' : 'alert-success'}`;
+      feedback.textContent = switchState === 'idle'
+        ? '✅ Konfiguracja została pomyślnie zapisana!'
+        : `✅ Konfiguracja zapisana. ${data.ai_switch.message || ''}`;
       feedback.classList.remove('hidden');
-      setTimeout(() => {
-        closeSettingsModal();
-      }, 1200);
+      if (switchState === 'idle') {
+        setTimeout(() => {
+          closeSettingsModal();
+        }, 1200);
+      }
     }
   } catch (err) {
     console.error('Błąd zapisu konfiguracji:', err);
@@ -1666,7 +1742,7 @@ async function launchAgentForTask(repoName, ticket) {
     const data = await res.json();
     if (!res.ok || data.status !== 'ok') {
       // AGP-034: 409 (agent_limit / zależności) i 503 (terminal_unavailable) — terminal NIE powstał.
-      const reasonLabels = { agent_limit: 'limit agentów', terminal_unavailable: 'terminal niedostępny', dependency_blocked: 'zależności', dependency_cycle: 'cykl zależności' };
+      const reasonLabels = { agent_limit: 'limit agentów', terminal_unavailable: 'terminal niedostępny', dependency_blocked: 'zależności', dependency_cycle: 'cykl zależności', ai_switch_pending: 'zmiana AI' };
       const reason = reasonLabels[data.reason] ? ` [${reasonLabels[data.reason]}]` : '';
       showLaunchAgentFeedback(ticket, `❌ Agent nie został uruchomiony${reason} (HTTP ${res.status}): ${data.message || 'nieznany błąd'}`, true);
       fetchPulse();
@@ -1860,6 +1936,8 @@ document.addEventListener('DOMContentLoaded', () => {
   fetchPulse();
   loadGlobalConfig();
   fetchDaemonStatus();
+  fetchAiSwitchStatus();
+  setInterval(fetchAiSwitchStatus, AI_SWITCH_POLL_MS);
 
   const plannerDesc = document.getElementById('planner-feature-desc');
   if (plannerDesc) {

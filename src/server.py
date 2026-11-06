@@ -43,6 +43,7 @@ if sys.stderr and hasattr(sys.stderr, "reconfigure"):
         pass
 
 from src.__version__ import __version__
+from src.ai_switch import ACTIVE_OVERLAY_STATES, PENDING_REASON, AiSwitchService
 from src.daemon import (
     TaskDaemon,
     get_daemon_status,
@@ -270,6 +271,8 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             return
         if self._handle_daemon("GET", parsed_path):
             return
+        if self._handle_ai_switch("GET", parsed_path):
+            return
         if self._handle_config("GET", parsed_path):
             return
         if self._handle_models("GET", parsed_path):
@@ -286,6 +289,8 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         if self._handle_terminal("POST", parsed_path):
             return
         if self._handle_daemon("POST", parsed_path):
+            return
+        if self._handle_ai_switch("POST", parsed_path):
             return
         if self._handle_config("POST", parsed_path):
             return
@@ -361,6 +366,27 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 self._handle_save_config()
                 return True
         return False
+
+    def _ai_switch_service(self) -> AiSwitchService:
+        """Przełącznik AI serwera (AGP-035); bez wstrzykniętego — usługa dla `.apcfg` w repo_root."""
+        service = getattr(self.server, "ai_switch", None)
+        return service if service is not None else AiSwitchService(self.repo_root)
+
+    def _handle_ai_switch(self, method: str, parsed_path: str) -> bool:
+        """`GET /api/ai-switch` (stan przełączenia) i `POST /api/ai-switch/retry` (ponowienie po `failed`)."""
+        path = parsed_path.rstrip("/")
+        if path not in ("/api/ai-switch", "/api/ai-switch/retry"):
+            return False
+        if (method, path) not in (("GET", "/api/ai-switch"), ("POST", "/api/ai-switch/retry")):
+            self._send_json(405, {"status": "error", "message": f"Metoda {method} nie jest obsługiwana dla {path}."})
+            return True
+        try:
+            service = self._ai_switch_service()
+            self._send_json(200, service.status() if method == "GET" else service.retry())
+        except Exception as e:
+            logger.exception("Błąd przełącznika AI (%s %s): %s", method, path, e)
+            self._send_json(500, {"status": "error", "message": str(e)})
+        return True
 
     def _handle_models(self, method: str, parsed_path: str) -> bool:
         """Dedykowany handler domenowy dla modeli AI (/api/models/...)."""
@@ -813,6 +839,10 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         cfg = get_merged_config(resolve_apcfg_path(self.repo_root, "agentpulse.json"))
         ai_tool = resolve_cli_tool(body.get("ai_tool", ""), cfg)
         model = body.get("model") or cfg.get("default_model", "")
+        switch = self._ai_switch_service().status()
+        if switch["state"] in ACTIVE_OVERLAY_STATES:
+            # AGP-035: dopóki zmiana AI czeka na workerów, Planer pracuje na AI, które naprawdę działa.
+            ai_tool, model = switch["active"]["tool"], switch["active"]["model"]
         mode = body.get("mode") or body.get("agent_mode") or cfg.get("agent_mode", "")
         effort = body.get("effort") or cfg.get("effort", "")
         interactive = bool(body.get("interactive", cfg.get("interactive", True)))
@@ -872,6 +902,12 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         interactive = bool(body.get("interactive", cfg.get("interactive", True)))
         sandbox = bool(body.get("sandbox", cfg.get("sandbox", False)))
         skip_permissions = bool(body.get("skip_permissions", cfg.get("skip_permissions", False)))
+
+        block = self._ai_switch_service().launch_block_message()
+        if block:
+            logger.warning("launch-agent %s w %s -> 409 (%s): %s", ticket, repo_id, PENDING_REASON, block)
+            self._send_json(409, {"status": "error", "message": block, "is_blocked": True, "reason": PENDING_REASON, "ticket": ticket})
+            return
 
         try:
             result = launch_agent_cli(
@@ -1071,8 +1107,14 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         body = self._read_json_body()
         config_file = resolve_apcfg_path(self.repo_root, "agentpulse.json")
         try:
+            previous = get_merged_config(config_file)
             saved = save_config(body, config_path=config_file)
-            self._send_json(200, {"status": "ok", "config": saved, "message": "Konfiguracja została pomyślnie zapisana."})
+            # AGP-035: zmiana narzędzia/modelu ⇒ przełączenie całego systemu (od razu albo po zakończeniu workerów).
+            switch = self._ai_switch_service().on_config_saved(previous, saved)
+            message = "Konfiguracja została pomyślnie zapisana."
+            if switch.get("message"):
+                message += f" {switch['message']}"
+            self._send_json(200, {"status": "ok", "config": saved, "ai_switch": switch, "message": message})
         except Exception as e:
             logger.exception("Błąd zapisu konfiguracji: %s", e)
             self._send_json(500, {"status": "error", "message": str(e)})
@@ -1108,6 +1150,7 @@ def create_server(
     web_dir: str | Path | None = None,
     repo_root: Path | None = None,
     daemon: Any = None,
+    ai_switch: AiSwitchService | None = None,
 ) -> HTTPServer:
     """Tworzy instancję serwera HTTP AgentPulse."""
 
@@ -1123,6 +1166,7 @@ def create_server(
 
     server = ThreadingHTTPServer((host, port), handler_factory)
     server.daemon = daemon
+    server.ai_switch = ai_switch
     return server
 
 
@@ -1174,10 +1218,12 @@ def run_server(
 
     daemon_thread: TaskDaemon | None = None
     daemon_control_path = resolve_apcfg_path(repo_root, "daemon_control.json")
+    ai_switch = AiSwitchService(repo_root)
     daemon_thread = TaskDaemon(
         target_repos=target_repos,
         control_file=daemon_control_path,
         config_file=config_path or resolve_apcfg_path(repo_root, "agentpulse.json"),
+        ai_switch=ai_switch,
     )
     daemon_thread.start()
 
@@ -1190,6 +1236,7 @@ def run_server(
         web_dir=web_dir,
         repo_root=repo_root,
         daemon=daemon_thread,
+        ai_switch=ai_switch,
     )
     bound_port = server.server_address[1]
     logger.info(

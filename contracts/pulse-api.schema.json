@@ -322,7 +322,7 @@
       "required": ["status", "reason", "message"],
       "properties": {
         "status": { "type": "string", "const": "error" },
-        "reason": { "type": "string", "enum": ["agent_limit", "dependency_blocked", "dependency_cycle", "terminal_unavailable"] },
+        "reason": { "type": "string", "enum": ["agent_limit", "dependency_blocked", "dependency_cycle", "terminal_unavailable", "ai_switch_pending"] },
         "message": { "type": "string" },
         "is_blocked": { "type": "boolean" },
         "ticket": { "type": "string" },
@@ -334,6 +334,31 @@
           },
           "additionalProperties": false
         }
+      },
+      "additionalProperties": false
+    },
+    "ai_selection": {
+      "type": "object",
+      "required": ["tool", "model"],
+      "properties": {
+        "tool": { "type": "string", "enum": ["agy", "claude"] },
+        "model": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "ai_switch_status_response": {
+      "type": "object",
+      "description": "AGP-035: stan globalnego przełączenia AI (.apcfg/ai_runtime.json)",
+      "required": ["status", "active", "requested", "state", "requested_at", "waiting_for", "last_error", "message"],
+      "properties": {
+        "status": { "type": "string", "const": "ok" },
+        "active": { "$ref": "#/$defs/ai_selection" },
+        "requested": { "$ref": "#/$defs/ai_selection" },
+        "state": { "type": "string", "enum": ["idle", "pending", "switching", "failed"] },
+        "requested_at": { "type": ["string", "null"] },
+        "waiting_for": { "type": "array", "items": { "type": "string" } },
+        "last_error": { "type": ["string", "null"] },
+        "message": { "type": ["string", "null"] }
       },
       "additionalProperties": false
     },

@@ -4,6 +4,34 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-06 (AGP-035)
+
+### Naprawiono
+- Zmiana „Głównego narzędzia CLI” lub „Domyślnego Modelu AI” w Ustawieniach przełącza teraz cały system:
+  Agenta Zarządcę, „Realizuj zadanie”, Demona, Planera i Konsultanta. Wcześniej karta `supervisor` dalej działała
+  na `agy`, bo polecenie startowe trafiało tylko do pustej powłoki i tylko raz na proces serwera (`AGP-035`).
+- Gdy Herdr po restarcie sam wznowi poprzedniego agenta (np. `agy --conversation <id>`), a ustawienie wskazuje inne
+  narzędzie, karta `supervisor` jest zastępowana nową na właściwym CLI — ustawienie wygrywa ze wznowieniem sesji (`AGP-035`).
+
+### Dodano
+- Stan przełączenia AI w `.apcfg/ai_runtime.json` (`src/ai_switch.py`): `active` (co działa), `requested`
+  (z ustawień), `state` (`idle` / `pending` / `switching` / `failed`), lista kart workerów, na które czekamy,
+  i ostatni błąd. Zmiana samego `effort` / `agent_mode` nie wymusza przełączenia (`AGP-035`).
+- Gdy w Herdr pracują karty workerów, zmiana AI czeka, aż się zamkną (sprawdzane w każdym cyklu Demona, także w trybie
+  manual). W tym czasie „Realizuj zadanie” i Demon nie startują nowych agentów — HTTP 409 `reason: ai_switch_pending`
+  z komunikatem „Trwa zmiana AI na <narzędzie>/<model> — czekam na zakończenie: <karty>”. Planer i Konsultant
+  pracują do końca oczekiwania na dotychczasowym AI. Powrót do starej wartości przed przełączeniem anuluje zmianę (`AGP-035`).
+- Przełączenie restartuje kartę `supervisor`: nowa karta powstaje przed zamknięciem starego panelu, polecenie startowe
+  ma narzędzie, model, effort i tryb z ustawień. Historia rozmowy Zarządcy świadomie przepada. Porażka ⇒ stan `failed`,
+  blokada startów zostaje do ponowienia (`AGP-035`).
+- `GET /api/ai-switch` i `POST /api/ai-switch/retry`; plakietka „AI: claude · opus” / „⏳ Zmiana AI na … — czekam na: …” /
+  „❌ Zmiana AI nieudana: …” w nagłówku i w Panelu Ustawień z przyciskiem „Ponów zmianę AI” (`AGP-035`).
+
+### Zmieniono
+- Kontrakt `pulse-api` 1.5.0: `$defs/ai_switch_status_response` i `$defs/ai_selection`, endpointy `/api/ai-switch`,
+  nowa wartość `reason: ai_switch_pending` w `launch_agent_error_response`; odpowiedź `POST /api/config` niesie pole
+  `ai_switch` (`AGP-035`).
+
 ## Niewydane — 2026-11-06 (AGP-034)
 
 ### Naprawiono

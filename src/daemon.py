@@ -6,6 +6,7 @@ Zgodny ze Standardem Architektury Second Brain (Python_Architecture_Standards.md
 - Atomowy zapis i odczyt konfiguracji daemon_control.json z hot-reloadem (src/io_utils.py)
 - Tryb sekwencyjny (max_concurrent_agents: 1) z weryfikacją czystości drzewa (is_repo_clean)
 - Tryb równoległy worktree (max_concurrent_agents > 1) z izolacją ścieżek
+- Krok przełącznika AI w każdym cyklu, niezależnie od trybu manual/auto (AGP-035)
 - Brak print(), logowanie wyłącznie przez moduł logging
 """
 from __future__ import annotations
@@ -14,14 +15,23 @@ import logging
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Protocol
 
+from src.ai_switch import PENDING_REASON
 from src.git_ops import create_worktree_for_task, is_repo_clean
 from src.io_utils import atomic_read_json, atomic_write_json
-from src.launcher import launch_agent_cli
+from src.launcher import TaskBlockedError, launch_agent_cli
 from src.scanner import paths_overlap, scan_tasks
 
 logger = logging.getLogger("agentpulse.daemon")
+
+
+class AiSwitchControl(Protocol):
+    """Port przełącznika AI widziany przez Demona (implementacja: `src.ai_switch.AiSwitchService`)."""
+
+    def try_switch(self) -> dict[str, Any]: ...
+
+    def launch_block_message(self) -> str | None: ...
 
 DEFAULT_DAEMON_CONFIG: dict[str, Any] = {
     "mode": "manual",
@@ -97,6 +107,7 @@ class TaskDaemon(threading.Thread):
         launcher_func: Callable[..., dict[str, Any]] | None = None,
         git_clean_checker: Callable[[Path], bool] | None = None,
         dry_run: bool = False,
+        ai_switch: AiSwitchControl | None = None,
     ) -> None:
         super().__init__(daemon=True, name="TaskDaemon")
         self.target_repos = [Path(r).resolve() for r in target_repos] if target_repos else [Path.cwd().resolve()]
@@ -105,6 +116,7 @@ class TaskDaemon(threading.Thread):
         self.launcher_func = launcher_func or launch_agent_cli
         self.git_clean_checker = git_clean_checker or is_repo_clean
         self.dry_run = dry_run
+        self.ai_switch = ai_switch
         self.stop_event = threading.Event()
         self.lock = threading.Lock()
         self.last_tick: str | None = None
@@ -149,6 +161,9 @@ class TaskDaemon(threading.Thread):
     ) -> dict[str, Any]:
         """Wyprowadza drzewo robocze i uruchamia agenta CLI dla wybranego zadania."""
         ticket = task["ticket"]
+        block = self.ai_switch.launch_block_message() if self.ai_switch is not None else None
+        if block:
+            raise TaskBlockedError(block, reason=PENDING_REASON)
         role = task.get("role", "")
         title = task.get("title", ticket)
         logger.info(
@@ -192,8 +207,27 @@ class TaskDaemon(threading.Thread):
             self.dispatched_history.append(entry)
         return entry
 
+    def _try_dispatch(self, repo_path: Path, task: dict[str, Any], use_worktree: bool) -> dict[str, Any] | None:
+        """Dysponuje zadanie; None, gdy start jest zablokowany (np. `ai_switch_pending`, limit agentów)."""
+        try:
+            return self._dispatch_task(repo_path, task, use_worktree=use_worktree)
+        except TaskBlockedError as e:
+            logger.info("Demon [%s]: start %s wstrzymany (%s): %s", repo_path.name, task.get("ticket"), e.reason, e)
+            return None
+
+    def _step_ai_switch(self) -> dict[str, Any] | None:
+        """AGP-035: jeden krok przełącznika AI w każdym cyklu (manual i auto)."""
+        if self.ai_switch is None:
+            return None
+        try:
+            return self.ai_switch.try_switch()
+        except Exception as e:
+            logger.error("Demon: błąd kroku przełącznika AI: %s", e, exc_info=True)
+            return None
+
     def tick(self) -> dict[str, Any]:
         """Wykonuje jeden deterministyczny cykl sprawdzania stanu zadań i dysponowania agentów."""
+        ai_switch_status = self._step_ai_switch()
         cfg = self.reload_config()
         mode = cfg.get("mode", "manual")
         global_pause = bool(cfg.get("global_pause", False))
@@ -245,8 +279,9 @@ class TaskDaemon(threading.Thread):
 
                 for t in tasks:
                     if t.get("status") == "FENCED" and not t.get("is_blocked") and not t.get("has_dependency_cycle"):
-                        disp = self._dispatch_task(repo_path, t, use_worktree=(exec_mode == "worktree"))
-                        dispatched_in_tick.append(disp)
+                        disp = self._try_dispatch(repo_path, t, use_worktree=(exec_mode == "worktree"))
+                        if disp is not None:
+                            dispatched_in_tick.append(disp)
                         break
 
             # TRYB RÓWNOLEGŁY WORKTREE (max_concurrent_agents > 1)
@@ -270,7 +305,9 @@ class TaskDaemon(threading.Thread):
                     if has_overlap:
                         continue
 
-                    disp = self._dispatch_task(repo_path, t, use_worktree=True)
+                    disp = self._try_dispatch(repo_path, t, use_worktree=True)
+                    if disp is None:
+                        break
                     dispatched_in_tick.append(disp)
                     busy_paths.append(cand_paths)
                     slots -= 1
@@ -287,6 +324,7 @@ class TaskDaemon(threading.Thread):
             "repositories": repo_statuses,
             "last_tick": now_str,
             "dispatched_tasks": list(self.dispatched_history[-20:]),
+            "ai_switch": ai_switch_status,
         }
         with self.lock:
             self.last_status = status_payload

@@ -1,7 +1,8 @@
-"""Jedno źródło wyboru narzędzia CLI agenta (agy / claude) i reguł jego flag (AGP-032).
+"""Jedno źródło wyboru narzędzia CLI agenta (agy / claude) i reguł jego flag (AGP-032, AGP-035).
 
 Moduł nie importuje `src.server` ani `src.launcher` — korzystają z niego launcher,
-terminal_bridge, planner_consultant i server bez ryzyka cyklu importów.
+terminal_bridge, planner_consultant i server bez ryzyka cyklu importów. `src.ai_switch`
+jest importowany leniwie (czyta `load_raw_ai_config`).
 Wyrocznia flag `claude`: specyfikacja `claude --help` (Claude Code CLI).
 """
 from __future__ import annotations
@@ -30,6 +31,18 @@ CLAUDE_EFFORT_LEVELS: frozenset[str] = frozenset({"low", "medium", "high", "xhig
 
 
 def load_ai_config(root: Path | None = None) -> dict[str, Any]:
+    """Konfiguracja AI widziana przez Zarządcę, Planera i Konsultanta (AGP-035).
+
+    Gdy zmiana AI czeka na zakończenie workerów (`pending`) albo się nie udała (`failed`),
+    `default_ai_tool` / `default_model` pochodzą z `active` w `.apcfg/ai_runtime.json`,
+    a nie z ustawień — przełączenie następuje dopiero po zamknięciu kart workerów.
+    """
+    from src.ai_switch import apply_effective_config  # import leniwy: ai_switch czyta load_raw_ai_config
+
+    return apply_effective_config(load_raw_ai_config(root), root)
+
+
+def load_raw_ai_config(root: Path | None = None) -> dict[str, Any]:
     """Czyta `agentpulse.json` tą samą regułą co serwer (`.apcfg/` lub katalog główny); {} przy braku/błędzie."""
     cfg_file = resolve_apcfg_path(root, CONFIG_FILENAME)
     if not cfg_file.is_file():

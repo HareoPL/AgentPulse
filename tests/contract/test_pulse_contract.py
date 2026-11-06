@@ -478,3 +478,43 @@ def test_launch_agent_error_responses_contract_parity(contract, schema):
     app_source = CONSUMER_PATH.read_text(encoding="utf-8")
     assert "data.reason" in app_source, "web/app.js musi obsługiwać pole reason"
     assert "agent_limit" in app_source and "terminal_unavailable" in app_source
+
+def test_ai_switch_contract_parity(contract, schema, tmp_path):
+    """AGP-035: GET /api/ai-switch i POST /api/ai-switch/retry, reason ai_switch_pending — kontrakt, schemat, serwer i UI."""
+    import sys
+
+    sys.path.insert(0, str(ROOT))
+    from src.ai_switch import PENDING_REASON, AiSwitchService
+
+    endpoints = {(e["path"], e["method"]): e for e in contract.get("additional_endpoints", [])}
+    status_ep = endpoints.get(("/api/ai-switch", "GET"))
+    retry_ep = endpoints.get(("/api/ai-switch/retry", "POST"))
+    assert status_ep is not None and retry_ep is not None, "Brak endpointów /api/ai-switch w additional_endpoints"
+    for ep in (status_ep, retry_ep):
+        assert ep["response"]["schema_ref"] == "#/$defs/ai_switch_status_response"
+
+    validator = _defs_validator(schema, "ai_switch_status_response")
+    jsonschema.validate(instance=status_ep["response"]["example"], schema=validator)
+
+    class _Port:
+        def list_workers(self):
+            return ["AGP-901"]
+
+        def restart_supervisor(self):
+            return True, ""
+
+    service = AiSwitchService(tmp_path, port=_Port())
+    jsonschema.validate(instance=service.status(), schema=validator)
+    pending = service.on_config_saved({"default_ai_tool": "agy", "default_model": "x"}, {"default_ai_tool": "claude", "default_model": "opus"})
+    jsonschema.validate(instance=pending, schema=validator)
+    assert pending["state"] == "pending" and pending["waiting_for"] == ["AGP-901"]
+
+    agent_ep = endpoints[("/api/tasks/{repo_id}/{ticket}/launch-agent", "POST")]
+    assert PENDING_REASON in agent_ep["response"]["error_responses"]["409"]["reasons"]
+    assert PENDING_REASON in schema["$defs"]["launch_agent_error_response"]["properties"]["reason"]["enum"]
+
+    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    assert "/api/ai-switch" in server_source and "/api/ai-switch/retry" in server_source
+    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    assert "/api/ai-switch" in app_source and "/api/ai-switch/retry" in app_source
+    assert PENDING_REASON in app_source, "web/app.js musi opisywać powód ai_switch_pending"

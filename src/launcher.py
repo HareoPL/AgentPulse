@@ -20,6 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from src.ai_switch import PENDING_REASON, launch_block_message
 from src.cli_tool import build_tool_flags, prompt_args, resolve_cli_tool
 from src.fence_parser import parse_task_file
 from src.git_ops import detect_base_branch, prepare_branch, prepare_worktree, rollback_task_workspace, snapshot_task_workspace
@@ -28,6 +29,7 @@ from src.second_brain_sync import resolve_second_brain_dir
 from src.terminal_bridge import (
     count_active_herdr_workers,
     get_max_concurrent_agents_limit,
+    get_workspace_root,
     herdr_open_worker,
     is_herdr_available,
     is_tmux_available,
@@ -74,11 +76,18 @@ ROLE_ALIASES: dict[str, str] = {
 
 
 class TaskBlockedError(RuntimeError):
-    """Zadanie nie może wystartować (HTTP 409): zależności DAG, cykl lub limit równoległych agentów."""
+    """Zadanie nie może wystartować (HTTP 409): zależności DAG, cykl, limit agentów lub trwająca zmiana AI."""
 
     def __init__(self, message: str, reason: str = "dependency_blocked") -> None:
         super().__init__(message)
         self.reason = reason
+
+
+def ensure_ai_switch_allows_launch(ai_runtime_root: Path | str | None = None) -> None:
+    """AGP-035: w trakcie zmiany AI (pending / switching / failed) nowe starty agentów ⇒ HTTP 409."""
+    message = launch_block_message(ai_runtime_root or get_workspace_root())
+    if message:
+        raise TaskBlockedError(message, reason=PENDING_REASON)
 
 
 class TerminalUnavailableError(RuntimeError):
@@ -434,8 +443,12 @@ def launch_agent_cli(
     dry_run: bool = False,
     use_worktree: bool = True,
     use_tmux: bool | None = None,
+    ai_runtime_root: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Weryfikuje stan zadania, izoluje w git worktree lub gałęzi roboczej i uruchamia terminal agenta."""
+    """Weryfikuje stan zadania, izoluje w git worktree lub gałęzi roboczej i uruchamia terminal agenta.
+
+    `ai_runtime_root` — katalog z `.apcfg/ai_runtime.json` (domyślnie przestrzeń robocza, AGP-035).
+    """
     repo = Path(repo_path).resolve()
     if not repo.is_dir():
         raise FileNotFoundError(f"Katalog repozytorium nie istnieje: {repo}")
@@ -457,6 +470,7 @@ def launch_agent_cli(
     if task_data.get("is_blocked"):
         blocked_by = task_data.get("blocked_by", [])
         raise TaskBlockedError(f"Zadanie {ticket} jest zablokowane przez niezamknięte zadania: {', '.join(blocked_by) or 'poprzednicy'}.")
+    ensure_ai_switch_allows_launch(ai_runtime_root)
 
     conflicts = task_data.get("path_conflicts_with", [])
     if conflicts:
