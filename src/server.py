@@ -50,7 +50,8 @@ from src.daemon import (
     save_daemon_control,
 )
 from src.db import build_pulse_payload, init_schema, open_db
-from src.io_utils import atomic_write_json
+from src.cli_tool import resolve_cli_tool
+from src.io_utils import atomic_write_json, resolve_apcfg_path  # noqa: F401  re-eksport zgodności wstecznej (AGP-032)
 from src.launcher import discover_available_models
 from src.scanner import (
     discover_repositories,
@@ -117,40 +118,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "host": DEFAULT_HOST,
     "port": DEFAULT_PORT,
 }
-
-
-def resolve_apcfg_path(repo_root: Path | None, filename: str) -> Path:
-    """Rozwiązuje ścieżkę pliku konfiguracyjnego/stanu w ukrytym katalogu .apcfg (lub repo_root w testach)."""
-    root = (repo_root or Path.cwd()).resolve()
-    apcfg_dir = root / ".apcfg"
-    use_apcfg = (
-        apcfg_dir.is_dir()
-        or str(root).replace("\\", "/") == "/workspace"
-        or ("PYTEST_CURRENT_TEST" not in os.environ and not (root / "src" / "server.py").is_file())
-    )
-    if use_apcfg:
-        try:
-            apcfg_dir.mkdir(parents=True, exist_ok=True)
-            legacy_file = root / filename
-            target_file = apcfg_dir / filename
-            if legacy_file.is_file() and not target_file.is_file():
-                legacy_file.replace(target_file)
-            elif legacy_file.is_file() and target_file.is_file():
-                legacy_file.unlink(missing_ok=True)
-            for suffix in ("-wal", "-shm"):
-                leg_s = root / f"{filename}{suffix}"
-                tgt_s = apcfg_dir / f"{filename}{suffix}"
-                if leg_s.is_file() and not tgt_s.is_file():
-                    leg_s.replace(tgt_s)
-                elif leg_s.is_file():
-                    leg_s.unlink(missing_ok=True)
-            stray_tmux = root / "tmux"
-            if stray_tmux.is_file():
-                stray_tmux.unlink(missing_ok=True)
-        except Exception as e:
-            logger.debug("Błąd migracji do .apcfg (%s): %s", filename, e)
-        return apcfg_dir / filename
-    return root / filename
 
 
 def load_config(config_path: str | Path | None = None) -> dict[str, Any]:
@@ -843,8 +810,8 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         body = self._read_json_body()
         ticket = body.get("ticket", "")
         feature_description = body.get("feature_description", "")
-        cfg = get_merged_config(self.repo_root / "agentpulse.json")
-        ai_tool = body.get("ai_tool") or cfg.get("default_ai_tool", "agy")
+        cfg = get_merged_config(resolve_apcfg_path(self.repo_root, "agentpulse.json"))
+        ai_tool = resolve_cli_tool(body.get("ai_tool", ""), cfg)
         model = body.get("model") or cfg.get("default_model", "")
         mode = body.get("mode") or body.get("agent_mode") or cfg.get("agent_mode", "")
         effort = body.get("effort") or cfg.get("effort", "")
@@ -896,8 +863,8 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
 
         body = self._read_json_body()
         role = body.get("role", "")
-        cfg = get_merged_config(self.repo_root / "agentpulse.json")
-        ai_tool = body.get("ai_tool") or cfg.get("default_ai_tool", "agy")
+        cfg = get_merged_config(resolve_apcfg_path(self.repo_root, "agentpulse.json"))
+        ai_tool = resolve_cli_tool(body.get("ai_tool", ""), cfg)
         use_worktree = bool(body.get("use_worktree", True))
         model = body.get("model") or cfg.get("default_model", "")
         mode = body.get("mode") or body.get("agent_mode") or cfg.get("agent_mode", "")

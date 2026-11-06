@@ -20,6 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from src.cli_tool import build_tool_flags, prompt_args, resolve_cli_tool
 from src.fence_parser import parse_task_file
 from src.git_ops import detect_base_branch, prepare_branch, prepare_worktree
 from src.scanner import extract_task_role
@@ -113,32 +114,29 @@ class AgentCommandBuilder:
         self.work_dir = Path(work_dir).resolve() if work_dir else None; return self
 
     def build_flags(self) -> list[str]:
-        flags: list[str] = []
-        if self.model: flags.extend(["--model", self.model])
-        if self.mode: flags.extend(["--mode", self.mode])
-        if self.effort: flags.extend(["--effort", self.effort])
-        if self.sandbox: flags.append("--sandbox")
-        if self.skip_permissions: flags.append("--dangerously-skip-permissions")
-        return flags
+        """Flagi zgodne ze składnią narzędzia (AGP-032): agy `--mode/--sandbox`, claude `--permission-mode`."""
+        return build_tool_flags(self.tool, self.model, self.effort, self.mode, self.sandbox, self.skip_permissions)
+
+    def _shell_line(self, quote: Any) -> str:
+        """Linia polecenia CLI dla powłoki; cytowany jest wyłącznie prompt (ostatni argument)."""
+        p_args = prompt_args(self.tool, self.interactive, self.prompt)
+        if p_args:
+            p_args = p_args[:-1] + [quote(p_args[-1])]
+        return " ".join([self.tool] + self.build_flags() + p_args)
 
     def build_terminal_command(self) -> list[str]:
-        extra_flags = self.build_flags()
         target_dir = self.work_dir or Path.cwd()
         wt_path = shutil.which("wt.exe") or shutil.which("wt")
 
         if wt_path:
-            cmd = [wt_path, "-d", str(target_dir), self.tool] + extra_flags
-            cmd.extend(["-i" if self.interactive else "-p", self.prompt] if self.tool == "agy" else [self.prompt])
-            return cmd
+            return [wt_path, "-d", str(target_dir), self.tool] + self.build_flags() + prompt_args(self.tool, self.interactive, self.prompt)
 
         if sys.platform != "win32":
             return self.build_posix_shell_command(target_dir)
 
         ps_path = shutil.which("powershell.exe") or "powershell"
-        escaped = self.prompt.replace("'", "''")
-        flags_str = (" " + " ".join(extra_flags)) if extra_flags else ""
-        arg_part = f"{'-i' if self.interactive else '-p'} '{escaped}'" if self.tool == "agy" else f"'{escaped}'"
-        return [ps_path, "-NoExit", "-Command", f"cd '{target_dir}'; {self.tool}{flags_str} {arg_part}"]
+        line = self._shell_line(lambda text: "'" + text.replace("'", "''") + "'")
+        return [ps_path, "-NoExit", "-Command", f"cd '{target_dir}'; {line}"]
 
     def build_posix_shell_command(self, target_dir: Path) -> list[str]:
         """Polecenie terminala na Linux/POSIX (kontener Docker Appliance): `$SHELL -c` zamiast powershell.exe."""
@@ -146,12 +144,8 @@ class AgentCommandBuilder:
         return [shell, "-c", f"cd {shlex.quote(target_dir.as_posix())} && {self.build_worker_cli_command()}"]
 
     def build_worker_cli_command(self) -> str:
-        """Buduje polecenie CLI agenta (agy / claude) do uruchomienia w kafelku tmux."""
-        extra_flags = self.build_flags()
-        flags_str = (" " + " ".join(extra_flags)) if extra_flags else ""
-        escaped_prompt = self.prompt.replace("'", "'\\''")
-        arg_part = f"-i '{escaped_prompt}'" if self.tool == "agy" else f"'{escaped_prompt}'"
-        return f"{self.tool}{flags_str} {arg_part}"
+        """Buduje polecenie CLI agenta (agy / claude) dla kafelka tmux / Herdr; bez promptu — samo CLI z flagami."""
+        return self._shell_line(lambda text: "'" + text.replace("'", "'\\''") + "'")
 
 
 def merge_models(base: list[dict[str, str]], extra: list[Any] | None) -> list[dict[str, str]]:
@@ -298,7 +292,7 @@ def launch_planner_cli(
     sb_str = sb_dir.as_posix()
 
     req_tool = (ai_tool or "").strip().lower()
-    cli_tool = req_tool if req_tool in ("agy", "claude") else ("agy" if shutil.which("agy") else ("claude" if shutil.which("claude") else "agy"))
+    cli_tool = resolve_cli_tool(req_tool)
     canon_file = "GEMINI.md" if cli_tool == "agy" else "CLAUDE.md"
 
     if not dry_run:
@@ -469,7 +463,7 @@ def launch_agent_cli(
         target_branch = prepare_branch(repo, ticket, title, base_branch, dry_run=dry_run)
 
     req_tool = (ai_tool or "").strip().lower()
-    cli_tool = req_tool if req_tool in ("agy", "claude") else ("agy" if shutil.which("agy") else ("claude" if shutil.which("claude") else "agy"))
+    cli_tool = resolve_cli_tool(req_tool)
     canon = "GEMINI.md" if (cli_tool == "agy" and (target_dir / "GEMINI.md").is_file()) else ("CLAUDE.md" if (target_dir / "CLAUDE.md").is_file() else "GEMINI.md")
 
     prompt_text = build_agent_prompt(ticket, target_branch, effective_role, agent_file, canon, allowed_paths)

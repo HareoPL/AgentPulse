@@ -14,6 +14,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from src.cli_tool import load_ai_config, resolve_cli_tool
 from src.herdr_client import HerdrClient
 from src.question_buffer import (
     STATE_PENDING_PLANNER,
@@ -83,17 +84,23 @@ def consult_planner_headless(
     second_brain_dir: Path | str | None = None,
     context: dict[str, Any] | None = None,
     timeout: float = 30.0,
+    ai_config: dict[str, Any] | None = None,
 ) -> tuple[bool, str]:
-    """Wywołuje model Planisty CLI w trybie bezgłowym (headless) w katalogu Second Brain."""
+    """Wywołuje model Planisty CLI w trybie bezgłowym (`<cli> -p <prompt>`) w katalogu Second Brain.
+
+    Narzędzie i model pochodzą z Ustawień Globalnych (`default_ai_tool`, `default_model`) — AGP-032.
+    """
     sb_dir = resolve_second_brain_path(second_brain_dir)
     prompt = build_planner_consultation_prompt(ticket, question, context)
 
-    # Sprawdzenie dostępnych narzędzi CLI (agy lub claude)
+    cfg = ai_config if ai_config is not None else load_ai_config()
+    cli_tool = resolve_cli_tool(cfg=cfg)
     cli_cmd: list[str] | None = None
-    if shutil.which("agy"):
-        cli_cmd = ["agy", "-p", prompt]
-    elif shutil.which("claude"):
-        cli_cmd = ["claude", "-p", prompt]
+    if shutil.which(cli_tool):
+        cli_cmd = [cli_tool, "-p", prompt]
+        model = str(cfg.get("default_model") or "").strip()
+        if model:
+            cli_cmd.extend(["--model", model])
 
     if not cli_cmd or not sb_dir.is_dir():
         # Środowisko testowe / brak zainstalowanego CLI w danym procesie

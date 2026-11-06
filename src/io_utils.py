@@ -240,3 +240,37 @@ def merge_changelog_contents(base_text: str, task_text: str) -> str:
         merged_versions.append({"header": header, "version_key": k, "intro": merged_intro, "categories": merged_categories})
 
     return render_changelog(preamble, merged_versions)
+
+
+def resolve_apcfg_path(repo_root: Path | None, filename: str) -> Path:
+    """Rozwiązuje ścieżkę pliku konfiguracyjnego/stanu w ukrytym katalogu .apcfg (lub repo_root w testach)."""
+    root = (repo_root or Path.cwd()).resolve()
+    apcfg_dir = root / ".apcfg"
+    use_apcfg = (
+        apcfg_dir.is_dir()
+        or str(root).replace("\\", "/") == "/workspace"
+        or ("PYTEST_CURRENT_TEST" not in os.environ and not (root / "src" / "server.py").is_file())
+    )
+    if use_apcfg:
+        try:
+            apcfg_dir.mkdir(parents=True, exist_ok=True)
+            legacy_file = root / filename
+            target_file = apcfg_dir / filename
+            if legacy_file.is_file() and not target_file.is_file():
+                legacy_file.replace(target_file)
+            elif legacy_file.is_file() and target_file.is_file():
+                legacy_file.unlink(missing_ok=True)
+            for suffix in ("-wal", "-shm"):
+                leg_s = root / f"{filename}{suffix}"
+                tgt_s = apcfg_dir / f"{filename}{suffix}"
+                if leg_s.is_file() and not tgt_s.is_file():
+                    leg_s.replace(tgt_s)
+                elif leg_s.is_file():
+                    leg_s.unlink(missing_ok=True)
+            stray_tmux = root / "tmux"
+            if stray_tmux.is_file():
+                stray_tmux.unlink(missing_ok=True)
+        except Exception as e:
+            logger.debug("Błąd migracji do .apcfg (%s): %s", filename, e)
+        return apcfg_dir / filename
+    return root / filename

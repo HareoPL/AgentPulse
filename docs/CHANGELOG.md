@@ -4,6 +4,29 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-06
+
+### Naprawiono
+- „Realizuj zadanie”, Demon i Planer z narzędziem `claude` nie kończą się już błędem nieznanej opcji.
+  `claude` dostaje `--permission-mode` (tryby GUI: `accept-edits` → `acceptEdits`, `plan` → `plan`,
+  `auto` → `auto`) zamiast `--mode`, a `--sandbox` jest pomijane z ostrzeżeniem w logu, bo `claude`
+  takiej flagi nie ma. `--effort` trafia do `claude` tylko dla `low|medium|high|xhigh|max`.
+  Polecenia dla `agy` są bez zmian (`AGP-032`).
+- `claude` uruchamiany nieinteraktywnie dostaje `-p <prompt>`; interaktywnie prompt zostaje pozycyjny (`AGP-032`).
+- Agent Zarządca w terminalu startuje narzędzie z ustawienia **Główne narzędzie CLI** (`default_ai_tool`
+  w `.apcfg/agentpulse.json`) z modelem, effortem i trybem z ustawień. Wcześniej czytał nieistniejące klucze
+  `default_tool` / `preferred_agent` i startował `agy`, gdy był w PATH. Zmienna `AGENTPULSE_SUPERVISOR_AGENT`
+  nadal ma pierwszeństwo; gdy wybranego CLI nie ma w PATH, startuje Herder TUI zamiast drugiego narzędzia (`AGP-032`).
+- Konsultant Planisty używa narzędzia i modelu (`--model`) z ustawień zamiast sztywnej kolejności `agy` → `claude` (`AGP-032`).
+- Endpointy `launch-agent` i `launch-planner` czytają konfigurację z `.apcfg/agentpulse.json`, jak reszta serwera.
+  Wcześniej w kontenerze brały plik z katalogu głównego i wracały do domyślnego `agy` (`AGP-032`).
+
+### Zmieniono
+- Jedno źródło wyboru narzędzia: `src/cli_tool.py` (`resolve_cli_tool`, `load_ai_config`, reguły flag).
+  Priorytet: jawny wybór → `AGENTPULSE_SUPERVISOR_AGENT` (tylko Zarządca) → `default_ai_tool` → pierwsze CLI w PATH → `agy`.
+  Wybrane narzędzie spoza PATH daje ostrzeżenie w logu, bez cichej podmiany (`AGP-032`).
+- `resolve_apcfg_path` przeniesiona do `src/io_utils.py`; `src/server.py` re-eksportuje dotychczasową nazwę (`AGP-032`).
+
 ## AgentPulse Core 0.2.8 — 2026-11-06
 
 ### Dodano

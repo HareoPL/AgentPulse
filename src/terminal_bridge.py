@@ -254,27 +254,33 @@ _SUPERVISOR_BOOTSTRAPPED_PANES: set[str] = set()
 
 
 def _resolve_supervisor_agent_cmd(ws: Path) -> str:
-    """Zwraca komendę startową Agenta Zarządcy (agy / claude) na podstawie konfiguracji i dostępnych CLI."""
-    preferred = os.environ.get("AGENTPULSE_SUPERVISOR_AGENT", "").strip().lower()
-    if not preferred:
-        cfg_file = ws / "agentpulse.json"
-        if cfg_file.is_file():
-            try:
-                cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
-                preferred = str(cfg.get("default_tool") or cfg.get("preferred_agent") or "").strip().lower()
-            except Exception:
-                pass
-    candidates = [preferred] if preferred in ("agy", "claude") else []
-    candidates.extend(c for c in ("agy", "claude") if c not in candidates)
-    chosen = next((c for c in candidates if shutil.which(c)), "")
+    """Zwraca komendę startową Agenta Zarządcy (agy / claude) wg Ustawień Globalnych (AGP-032).
+
+    Narzędzie: AGENTPULSE_SUPERVISOR_AGENT > `default_ai_tool` z `.apcfg/agentpulse.json` > PATH.
+    Polecenie (model, effort, tryb) składa AgentCommandBuilder — bez promptu. Gdy wybranego CLI
+    nie ma w PATH, startuje Herder TUI (bez cichej podmiany na drugie narzędzie).
+    """
+    from src.cli_tool import load_ai_config, resolve_cli_tool
+    from src.launcher import AgentCommandBuilder  # import leniwy: launcher importuje terminal_bridge
+
+    cfg = load_ai_config(ws)
+    chosen = resolve_cli_tool(cfg=cfg, use_supervisor_env=True)
+    if not shutil.which(chosen):
+        logger.warning("Agent Zarządca: narzędzie '%s' niedostępne w PATH — start Herder TUI.", chosen)
+        return f'"{sys.executable}" -m src.terminal_bridge --herder'
+    agent_cmd = (
+        AgentCommandBuilder(chosen)
+        .with_model(str(cfg.get("default_model") or ""))
+        .with_effort(str(cfg.get("effort") or ""))
+        .with_mode(str(cfg.get("agent_mode") or ""))
+        .build_worker_cli_command()
+    )
     sb_dir = ws / "secound-brain"
     cd_part = f'cd "{sb_dir}" 2>/dev/null || cd "{ws}"; ' if sb_dir.is_dir() else ""
-    if chosen:
-        return (
-            f'{cd_part}clear && printf "\\033[1;36m👑 AGENT ZARZĄDCA (SUPERVISOR) — Czat Orkiestracji ({chosen})\\033[0m\\n'
-            f'\\033[90mPrzestrzeń: {ws} | Przełącz silnik: agy / claude / herder\\033[0m\\n\\n" && {chosen}'
-        )
-    return f'"{sys.executable}" -m src.terminal_bridge --herder'
+    return (
+        f'{cd_part}clear && printf "\\033[1;36m👑 AGENT ZARZĄDCA (SUPERVISOR) — Czat Orkiestracji ({chosen})\\033[0m\\n'
+        f'\\033[90mPrzestrzeń: {ws} | Przełącz silnik: agy / claude / herder\\033[0m\\n\\n" && {agent_cmd}'
+    )
 
 
 def get_max_concurrent_agents_limit(repo_path: Path | str | None = None) -> int:
