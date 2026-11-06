@@ -270,15 +270,40 @@
         "sandbox": { "type": "boolean" },
         "skip_permissions": { "type": "boolean" },
         "host": { "type": "string" },
-        "port": { "type": "integer" }
+        "port": { "type": "integer" },
+        "extra_models": {
+          "type": "object",
+          "description": "AGP-031: dodatkowe modele per narzędzie CLI, scalane na końcu listy /api/models/available",
+          "properties": {
+            "agy": { "$ref": "#/$defs/model_list" },
+            "claude": { "$ref": "#/$defs/model_list" }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "model_list": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string" }
+        }
       }
     },
     "available_models_response": {
       "type": "object",
-      "required": ["status", "cli_tool", "models"],
+      "required": ["status", "cli_tool", "models", "source"],
       "properties": {
         "status": { "type": "string", "const": "ok" },
         "cli_tool": { "type": "string", "enum": ["agy", "claude"] },
+        "source": {
+          "type": "string",
+          "description": "AGP-031: pochodzenie listy (cli = agy models, api = Anthropic Models API, static = lista wbudowana; +config = dopisane extra_models)",
+          "enum": ["cli", "api", "static", "cli+config", "api+config", "static+config"]
+        },
         "models": {
           "type": "array",
           "items": {

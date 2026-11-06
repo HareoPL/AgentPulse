@@ -486,7 +486,7 @@
     {
       "path": "/api/models/available",
       "method": "GET",
-      "description": "Dynamiczna inspekcja dostępnych modeli AI dla wybranego narzędzia CLI (agy models / claude)",
+      "description": "Dynamiczna inspekcja dostępnych modeli AI dla wybranego narzędzia CLI (agy models / claude: aliasy + rodzina 5.x + opcjonalnie Anthropic Models API przy ANTHROPIC_API_KEY + extra_models z konfiguracji); pole source wskazuje pochodzenie listy (AGP-031)",
       "response": {
         "status_code": 200,
         "content_type": "application/json"

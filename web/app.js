@@ -1082,8 +1082,8 @@ async function fetchAvailableModels(tool, updateStatus = true) {
       availableModelsList = data.models;
       populateModelDropdowns();
       if (statusEl && updateStatus) {
-        statusEl.textContent = `✓ Pobrano ${data.models.length} modeli dla narzędzia ${data.cli_tool || selectedTool}`;
-        statusEl.style.color = 'var(--accent-green)';
+        statusEl.textContent = describeModelsSource(data.source, data.models.length, data.cli_tool || selectedTool);
+        statusEl.style.color = String(data.source || '').startsWith('static') ? 'var(--text-muted)' : 'var(--accent-green)';
       }
     }
   } catch (err) {
@@ -1097,30 +1097,50 @@ async function fetchAvailableModels(tool, updateStatus = true) {
   }
 }
 
+// AGP-031: uczciwy opis pochodzenia listy modeli (pole `source` z /api/models/available).
+function describeModelsSource(source, count, tool) {
+  const base = String(source || 'static').split('+')[0];
+  const withConfig = String(source || '').includes('+config') ? ' + extra_models z konfiguracji' : '';
+  if (base === 'api') return `✓ Pobrano ${count} modeli z Anthropic API${withConfig}`;
+  if (base === 'cli') return `✓ Pobrano ${count} modeli z \`${tool} models\`${withConfig}`;
+  if (tool === 'claude') return `Lista wbudowana (aliasy + rodzina 5.x)${withConfig} — ${count} modeli`;
+  return `Lista wbudowana dla ${tool}${withConfig} — ${count} modeli`;
+}
+
 function populateModelDropdowns() {
   const globalSelect = document.getElementById('global-model-select');
   const plannerSelect = document.getElementById('planner-model-select');
 
+  // Lista awaryjna (przed odpowiedzią API): aliasy Claude Code nie starzeją się, Gemini dla agy.
   const models = (availableModelsList && availableModelsList.length > 0)
     ? availableModelsList
     : [
+        { id: 'sonnet', name: 'Sonnet — najnowszy dostępny w subskrypcji (alias)' },
+        { id: 'opus', name: 'Opus — najnowszy dostępny w subskrypcji (alias)' },
         { id: 'gemini-3.8-flash-high', name: 'Gemini 3.8 Flash (High)' },
         { id: 'gemini-4-argon-medium', name: 'Gemini 4 Argon (Medium)' },
-        { id: 'claude-3-7-sonnet', name: 'Claude 3.7 Sonnet' },
       ];
 
-  const updateSelect = (selectEl, selectedVal) => {
+  const appendOption = (selectEl, id, label) => {
+    const opt = document.createElement('option');
+    opt.value = id;
+    opt.textContent = label;
+    selectEl.appendChild(opt);
+  };
+
+  const updateSelect = (selectEl, savedVal) => {
     if (!selectEl) return;
-    const currentVal = selectEl.value || selectedVal;
+    const currentVal = selectEl.value || savedVal;
     selectEl.innerHTML = '';
-    models.forEach(m => {
-      const opt = document.createElement('option');
-      opt.value = m.id;
-      opt.textContent = m.name ? `${m.name} (${m.id})` : m.id;
-      selectEl.appendChild(opt);
-    });
+    models.forEach(m => appendOption(selectEl, m.id, m.name ? `${m.name} (${m.id})` : m.id));
     if (models.some(m => m.id === currentVal)) {
       selectEl.value = currentVal;
+    } else if (savedVal && !models.some(m => m.id === savedVal)) {
+      // Zapisany model spoza listy: pokazujemy go jawnie zamiast cichej podmiany na pierwszy element.
+      appendOption(selectEl, savedVal, `${savedVal} (zapisany, niezweryfikowany)`);
+      selectEl.value = savedVal;
+    } else if (models.some(m => m.id === savedVal)) {
+      selectEl.value = savedVal;
     } else if (models.length > 0) {
       selectEl.value = models[0].id;
     }

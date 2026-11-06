@@ -417,3 +417,37 @@ def test_terminal_status_contract_parity(contract, schema):
     assert "/ws/terminal" in terminal_html, "web/terminal.html nie łączy się z /ws/terminal"
     assert "vendor/xterm/xterm.js" in terminal_html, "web/terminal.html nie używa lokalnego xterm.js"
     assert "vendor/xterm/xterm-addon-fit.js" in terminal_html, "web/terminal.html nie używa lokalnego xterm-addon-fit.js"
+
+
+def _defs_validator(schema: dict, def_name: str) -> dict:
+    """Buduje schemat wskazujący na $defs/<def_name> z zachowaniem rozwiązywania lokalnych $ref."""
+    return {"$ref": f"#/$defs/{def_name}", "$defs": schema["$defs"]}
+
+
+def test_available_models_response_source_contract_parity(schema, monkeypatch):
+    """AGP-031: odpowiedź /api/models/available zawiera pole source zgodne ze schematem, a GUI je czyta."""
+    import sys
+
+    sys.path.insert(0, str(ROOT))
+    from src.launcher import discover_available_models
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    extra = {"claude": [{"id": "claude-custom-x", "name": "Własny"}]}
+    for tool, extra_models, expected_source in (("claude", None, "static"), ("claude", extra, "static+config")):
+        models, source = discover_available_models(tool, extra_models)
+        payload = {"status": "ok", "cli_tool": tool, "models": models, "source": source}
+        jsonschema.validate(instance=payload, schema=_defs_validator(schema, "available_models_response"))
+        assert source == expected_source
+
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(
+            instance={"status": "ok", "cli_tool": "claude", "models": []},
+            schema=_defs_validator(schema, "available_models_response"),
+        )
+
+    example_cfg = json.loads((ROOT / "agentpulse.example.json").read_text(encoding="utf-8"))
+    assert "extra_models" in example_cfg, "agentpulse.example.json nie dokumentuje klucza extra_models"
+    jsonschema.validate(instance=example_cfg, schema=_defs_validator(schema, "config_object"))
+
+    assert '"source": source' in PRODUCER_PATH.read_text(encoding="utf-8"), "src/server.py nie zwraca pola source"
+    assert "data.source" in CONSUMER_PATH.read_text(encoding="utf-8"), "web/app.js nie czyta pola source"

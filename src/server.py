@@ -51,6 +51,7 @@ from src.daemon import (
 )
 from src.db import build_pulse_payload, init_schema, open_db
 from src.io_utils import atomic_write_json
+from src.launcher import discover_available_models
 from src.scanner import (
     discover_repositories,
     extract_task_role,
@@ -65,7 +66,6 @@ from src.task_manager import (
     TaskBlockedError,
     cleanup_worktree,
     delete_idea,
-    fetch_available_models,
     launch_agent_cli,
     launch_planner_cli,
     list_ideas,
@@ -1118,13 +1118,13 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         if not tool and self.command == "POST":
             body = self._read_json_body()
             tool = body.get("tool") or body.get("ai_tool") or ""
+        cfg = get_merged_config(resolve_apcfg_path(self.repo_root, "agentpulse.json"))
         if not tool:
-            cfg = get_merged_config(resolve_apcfg_path(self.repo_root, "agentpulse.json"))
             tool = cfg.get("default_ai_tool", "agy")
 
         try:
-            models = fetch_available_models(tool)
-            self._send_json(200, {"status": "ok", "cli_tool": tool, "models": models})
+            models, source = discover_available_models(tool, cfg.get("extra_models"))
+            self._send_json(200, {"status": "ok", "cli_tool": tool, "models": models, "source": source})
         except Exception as e:
             logger.exception("Błąd pobierania modeli dla %s: %s", tool, e)
             self._send_json(500, {"status": "error", "message": str(e)})

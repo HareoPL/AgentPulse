@@ -4,6 +4,33 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.2.8 — 2026-11-06
+
+### Dodano
+- Lista modeli dla `claude` w Globalnym Panelu Ustawień zaczyna się od aliasów Claude Code (`default`, `opus`,
+  `sonnet`, `haiku`, `opusplan`, `sonnet[1m]`, `opus[1m]`). CLI zamienia je na najnowszy model dostępny
+  w subskrypcji, więc lista się nie starzeje (`AGP-031`).
+- Opcjonalne wykrywanie modeli przez Anthropic Models API (`GET /v1/models`, tylko biblioteka standardowa,
+  timeout 5 s), gdy w środowisku jest `ANTHROPIC_API_KEY`. Wynik jest scalany z listą wbudowaną bez duplikatów.
+  Przy braku klucza, błędzie sieci albo HTTP ≠ 200 zostaje lista wbudowana, a w logu pojawia się ostrzeżenie
+  bez treści klucza (`AGP-031`).
+- Klucz `extra_models` (`{"claude": [...], "agy": [...]}`) w `agentpulse.json`: Właściciel może dopisać model
+  bez zmiany kodu. Pozycje trafiają na koniec listy (`AGP-031`).
+- Pole `source` w odpowiedzi `GET/POST /api/models/available` (`cli` / `api` / `static`, z sufiksem `+config`)
+  i rozszerzenie kontraktu `available_models_response` oraz `config_object` (`AGP-031`).
+
+### Zmieniono
+- Wbudowana lista modeli Claude: rodzina 5.x (`claude-fable-5-1`, `claude-opus-5-5`, `claude-sonnet-5-5`,
+  `claude-haiku-5-5`) zamiast wycofanych `claude-3-*` (`AGP-031`).
+- Status w GUI mówi uczciwie, skąd pochodzi lista modeli, np. „✓ Pobrano N modeli z Anthropic API” albo
+  „Lista wbudowana (aliasy + rodzina 5.x) — N modeli”. Wcześniej zawsze wyglądało to na pobranie dynamiczne (`AGP-031`).
+- Zapisany `default_model`, którego nie ma na liście, jest pokazywany jako „(zapisany, niezweryfikowany)”.
+  Wcześniej był po cichu podmieniany na pierwszy element listy (`AGP-031`).
+
+### Naprawiono
+- Testy serwera i task managera nie otwierają już prawdziwych okien terminala (`wt.exe` / `agy`) w katalogach
+  `pytest-of-*`. Strażnik `autouse` podmienia `Popen` w `src.launcher`, a mocki testów nadal działają (`AGP-031`).
+
 ## AgentPulse Core 0.2.7 — 2026-11-06
 
 ### Dodano

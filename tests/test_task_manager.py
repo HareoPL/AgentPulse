@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.test_server import _no_real_terminal_spawn  # noqa: F401  autouse: blokada realnych okien terminala
 from src.task_manager import (
     TaskBlockedError,
     commit_task_signoff,
@@ -2022,12 +2023,14 @@ def test_fetch_available_models_agy_and_claude(monkeypatch):
     import subprocess
     from src.task_manager import fetch_available_models
 
-    # 1. Claude tool
+    # 1. Claude tool (AGP-031: aliasy + rodzina 5.x, bez wycofanych 3.x; bez klucza API — bez sieci)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     models_claude = fetch_available_models("claude")
     assert len(models_claude) >= 2
     ids_c = [m["id"] for m in models_claude]
-    assert "claude-3-7-sonnet" in ids_c
-    assert "claude-3-5-sonnet" in ids_c
+    assert "sonnet" in ids_c
+    assert "claude-opus-5-5" in ids_c
+    assert "claude-3-7-sonnet" not in ids_c
 
     # 2. agy tool z mockiem subprocess
     fake_output = (

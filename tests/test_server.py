@@ -29,6 +29,47 @@ from src.server import (
 from tests.contract.test_pulse_contract import validate_pulse_response
 
 
+@pytest.fixture(autouse=True)
+def _no_real_terminal_spawn(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Blokuje otwieranie prawdziwych okien terminala (wt.exe / agy / claude) przez launcher w testach serwera.
+
+    Podmieniany jest wyłącznie `subprocess` widziany przez `src.launcher`; git i pozostałe moduły
+    korzystają dalej z prawdziwego `subprocess`.
+    """
+    import types
+
+    import src.launcher as launcher_mod
+
+    real_popen = subprocess.Popen
+    spawned: list[list[str]] = []
+
+    class _FakeTerminal:
+        pid = 0
+        returncode = None
+
+        def poll(self) -> None:
+            return None
+
+        def wait(self, timeout: float | None = None) -> int:
+            raise subprocess.TimeoutExpired(cmd="fake-terminal", timeout=timeout or 0)
+
+    def _guarded_popen(cmd: list[str], *args: object, **kwargs: object) -> object:
+        current = subprocess.Popen
+        if current is not real_popen:  # test sam zamockował Popen — oddajemy mu wywołanie
+            return current(cmd, *args, **kwargs)
+        spawned.append(list(cmd))
+        return _FakeTerminal()
+
+    class _SubprocessShim(types.ModuleType):
+        """Przekazuje dynamicznie wszystkie atrybuty `subprocess` (także mocki testów), poza Popen."""
+
+        def __getattr__(self, name: str) -> object:
+            return _guarded_popen if name == "Popen" else getattr(subprocess, name)
+
+    monkeypatch.setattr(launcher_mod, "subprocess", _SubprocessShim("subprocess_guard"))
+    return spawned
+
+
 @pytest.fixture
 def test_server(tmp_path: Path):
     """Fixture uruchamiający instancję serwera HTTP na dynamicznym wolnym porcie w tle."""
@@ -506,7 +547,7 @@ def test_server_launch_agent_endpoint(test_server, monkeypatch):
     assert "BEZWZGLĘDNE ZAKAZY DLA AGENTA WYKONAWCZEGO" in result["prompt"]
 
 
-def test_server_launch_agent_dirty_tree(test_server):
+def test_server_launch_agent_dirty_tree(test_server, _no_real_terminal_spawn):
     """Weryfikuje AGP-023: endpoint POST launch-agent izoluje w worktree lub blokuje przy use_worktree=False."""
     dirty_file = test_server["repo_path"] / "dirty_uncommitted.txt"
     dirty_file.write_text("niezacommitowane zmiany", encoding="utf-8")
@@ -525,6 +566,7 @@ def test_server_launch_agent_dirty_tree(test_server):
         body_default = json.loads(res_default.read().decode("utf-8"))
         assert body_default["status"] == "ok"
         assert body_default["worktree_path"] is not None
+        assert _no_real_terminal_spawn, "launcher musi trafić w atrapę Popen zamiast otworzyć prawdziwe okno"
 
         # 2. Przy jawnym use_worktree=False następuje twarda blokada (HTTP 400)
         req_explicit_false = urllib.request.Request(
@@ -1047,7 +1089,7 @@ def test_server_config_get_and_post(test_server):
     # 2. POST /api/config zapisuje zaktualizowane parametry
     update_payload = {
         "default_ai_tool": "claude",
-        "default_model": "claude-3-7-sonnet",
+        "default_model": "claude-opus-5-5",
         "agent_mode": "auto",
         "effort": "max",
         "interactive": False,
@@ -1067,7 +1109,7 @@ def test_server_config_get_and_post(test_server):
         assert data["status"] == "ok"
         saved = data["config"]
         assert saved["default_ai_tool"] == "claude"
-        assert saved["default_model"] == "claude-3-7-sonnet"
+        assert saved["default_model"] == "claude-opus-5-5"
         assert saved["agent_mode"] == "auto"
         assert saved["effort"] == "max"
         assert saved["interactive"] is False
@@ -1081,12 +1123,13 @@ def test_server_config_get_and_post(test_server):
         data = json.loads(resp.read().decode("utf-8"))
         cfg = data["config"]
         assert cfg["default_ai_tool"] == "claude"
-        assert cfg["default_model"] == "claude-3-7-sonnet"
+        assert cfg["default_model"] == "claude-opus-5-5"
         assert cfg["agent_mode"] == "auto"
 
 
-def test_server_models_available_endpoint(test_server):
-    """Weryfikuje AGP-018: dynamiczne pobieranie modeli przez GET i POST /api/models/available."""
+def test_server_models_available_endpoint(test_server, monkeypatch):
+    """Weryfikuje AGP-018/AGP-031: pobieranie modeli przez GET i POST /api/models/available wraz z polem source."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     # 1. Narzędzie claude
     url_claude = f"{test_server['url']}/api/models/available?tool=claude"
     with urllib.request.urlopen(url_claude) as resp:
@@ -1096,7 +1139,10 @@ def test_server_models_available_endpoint(test_server):
         assert data["cli_tool"] == "claude"
         assert len(data["models"]) >= 2
         model_ids = [m["id"] for m in data["models"]]
-        assert "claude-3-7-sonnet" in model_ids
+        assert "claude-opus-5-5" in model_ids
+        assert "sonnet" in model_ids
+        assert "claude-3-7-sonnet" not in model_ids
+        assert data["source"] == "static"
 
     # 2. Narzędzie agy (GET)
     url_agy = f"{test_server['url']}/api/models/available?tool=agy"
@@ -1163,7 +1209,7 @@ def test_server_launch_agent_and_planner_with_model_params(test_server, monkeypa
     url_planner = f"{test_server['url']}/api/tasks/AgentPulse/launch-planner"
     payload_planner = {
         "ticket": "AGP-018",
-        "model": "claude-3-7-sonnet",
+        "model": "claude-opus-5-5",
         "mode": "plan",
         "effort": "max",
     }
@@ -1178,7 +1224,7 @@ def test_server_launch_agent_and_planner_with_model_params(test_server, monkeypa
 
     assert mock_launch_planner.called
     _, kwargs_p = mock_launch_planner.call_args
-    assert kwargs_p["model"] == "claude-3-7-sonnet"
+    assert kwargs_p["model"] == "claude-opus-5-5"
     assert kwargs_p["mode"] == "plan"
     assert kwargs_p["effort"] == "max"
 
