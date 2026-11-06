@@ -71,6 +71,7 @@ from src.launcher import (
 from src.scanner import scan_worktrees
 from src.second_brain_sync import (
     DEFAULT_SECOND_BRAIN_DIR,
+    resolve_second_brain_dir,
     commit_second_brain_sync,
     update_second_brain,
 )
@@ -309,7 +310,7 @@ def signoff_task(
                 subprocess.run(["git", "-C", str(main_repo), "branch", "-D", task_branch], capture_output=True)
 
         # 7. Aktualizacja Second Brain
-        sb_base = Path(second_brain_dir or DEFAULT_SECOND_BRAIN_DIR).resolve()
+        sb_base = resolve_second_brain_dir(second_brain_dir)
         sb_project_readme = sb_base / "01_Projects" / main_repo.name / "README.md"
         sb_updated = update_second_brain(sb_project_readme, ticket, commit_sha, date_str=date_str)
         sb_committed = False
@@ -418,7 +419,7 @@ def signoff_task(
 
     merge_info = merge_to_main_if_needed(repo, branch_to_merge=task_branch or current_branch)
 
-    sb_base = Path(second_brain_dir or DEFAULT_SECOND_BRAIN_DIR).resolve()
+    sb_base = resolve_second_brain_dir(second_brain_dir)
     sb_project_readme = sb_base / "01_Projects" / repo.name / "README.md"
     sb_updated = update_second_brain(sb_project_readme, ticket, commit_sha, date_str=date_str)
     sb_committed = False

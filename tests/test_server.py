@@ -725,8 +725,10 @@ def test_server_ideas_crud_lifecycle(test_server, monkeypatch, tmp_path: Path):
     """Weryfikuje AGP-021: pełny cykl życia pomysłów przez REST API (GET, POST create, POST update, DELETE)."""
     # Używamy izolowanego katalogu second-brain dla testów
     fake_sb = tmp_path / "mock-second-brain"
-    import src.task_manager as tm
-    monkeypatch.setattr(tm, "DEFAULT_SECOND_BRAIN_DIR", fake_sb)
+    fake_sb.mkdir()
+    # AGP-030: izolacja przez centralny resolver; podmiana stałej w task_manager nie działała
+    # (ideas.py jej nie używał) i test zapisywał do prawdziwego Second Brain.
+    monkeypatch.setenv("SECOND_BRAIN_DIR", str(fake_sb))
 
     expected_repo_name = test_server["repo_path"].name
 

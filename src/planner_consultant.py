@@ -8,7 +8,6 @@ zwraca token [BRAK_WIEDZY_W_SECOND_BRAIN] i eskaluje pytanie do Człowieka.
 from __future__ import annotations
 
 import logging
-import os
 import re
 import shutil
 import subprocess
@@ -21,31 +20,16 @@ from src.question_buffer import (
     QuestionBuffer,
     get_question_buffer,
 )
+from src.second_brain_sync import resolve_second_brain_dir
 
 logger = logging.getLogger("agentpulse.planner_consultant")
 
 TOKEN_NO_KNOWLEDGE = "[BRAK_WIEDZY_W_SECOND_BRAIN]"
-DEFAULT_SECOND_BRAIN_DIR = Path("C:/.Code/0_AI_Workspace/secound-brain")
 
 
 def resolve_second_brain_path(path_override: Path | str | None = None) -> Path:
-    """Zwraca zweryfikowaną ścieżkę do katalogu Second Brain."""
-    if path_override:
-        p = Path(path_override).resolve()
-        if p.is_dir():
-            return p
-    env_dir = os.environ.get("SECOND_BRAIN_DIR")
-    if env_dir:
-        p = Path(env_dir).resolve()
-        if p.is_dir():
-            return p
-    if DEFAULT_SECOND_BRAIN_DIR.is_dir():
-        return DEFAULT_SECOND_BRAIN_DIR.resolve()
-    # Próba relatywna
-    rel_p = Path(__file__).resolve().parent.parent.parent / "secound-brain"
-    if rel_p.is_dir():
-        return rel_p.resolve()
-    return DEFAULT_SECOND_BRAIN_DIR
+    """Zwraca ścieżkę do katalogu Second Brain przez centralny resolver (AGP-030)."""
+    return resolve_second_brain_dir(path_override)
 
 
 def build_planner_consultation_prompt(ticket: str, question: str, context: dict[str, Any] | None = None) -> str:

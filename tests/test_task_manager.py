@@ -2439,3 +2439,22 @@ def test_signoff_task_recovery_mode_agp026(tmp_path: Path):
     finally:
         if wt_dir.exists():
             subprocess.run(["git", "worktree", "remove", "--force", str(wt_dir)], cwd=str(tmp_path), capture_output=True)
+
+
+def test_agent_command_builder_posix_uses_shell_instead_of_powershell(monkeypatch, tmp_path: Path):
+    """AGP-030: w kontenerze Linux (brak wt.exe) terminal startuje przez `$SHELL -c`, nie powershell.exe."""
+    import shutil
+    import sys
+
+    from src.task_manager import AgentCommandBuilder
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(shutil, "which", lambda cmd: None)
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    work_dir = tmp_path / "repo z spacja"
+
+    cmd = AgentCommandBuilder("claude").with_model("sonnet").with_prompt("Zrób zadanie").with_work_dir(work_dir).build_terminal_command()
+
+    assert cmd[:2] == ["/bin/bash", "-c"]
+    assert not any("powershell" in part.lower() for part in cmd)
+    assert cmd[2].startswith(f"cd '{work_dir.resolve().as_posix()}' && claude --model sonnet ")

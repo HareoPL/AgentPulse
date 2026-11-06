@@ -15,7 +15,7 @@ from typing import Any
 
 from src.git_ops import slugify
 from src.io_utils import atomic_write_text
-from src.second_brain_sync import DEFAULT_SECOND_BRAIN_DIR
+from src.second_brain_sync import resolve_second_brain_dir
 
 logger = logging.getLogger("agentpulse.ideas")
 
@@ -35,7 +35,7 @@ class IdeaItem:
 
 def get_ideas_dir(repo_name: str, second_brain_dir: Path | str | None = None) -> Path:
     """Zwraca ścieżkę do katalogu inbox w Second Brain (work/<repo_name>/inbox)."""
-    sb_dir = Path(second_brain_dir or DEFAULT_SECOND_BRAIN_DIR).resolve()
+    sb_dir = resolve_second_brain_dir(second_brain_dir)
     inbox_dir = sb_dir / "work" / repo_name / "inbox"
     inbox_dir.mkdir(parents=True, exist_ok=True)
     return inbox_dir

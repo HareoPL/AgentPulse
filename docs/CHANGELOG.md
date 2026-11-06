@@ -4,6 +4,27 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.2.7 — 2026-11-06
+
+### Dodano
+- Centralny resolver ścieżki Second Brain `resolve_second_brain_dir()` w `src/second_brain_sync.py` (`AGP-030`):
+  priorytety jawny argument → `SECOND_BRAIN_DIR` → `${AGENTPULSE_WORKSPACE_ROOT}/secound-brain` →
+  `/workspace/secound-brain` → katalogi względne → fallback zależny od platformy (`/workspace/secound-brain`
+  na Linuksie, `C:\.Code\0_AI_Workspace\secound-brain` wyłącznie na Windows). Na Linuksie ścieżki w składni
+  DOS/Windows (`C:\...`, `C:/...`, ukośniki wsteczne) są odrzucane z ostrzeżeniem w logu na każdym szczeblu.
+- Zmienna `SECOND_BRAIN_DIR=/workspace/secound-brain` w `docker/docker-compose.yml` (`AGP-030`).
+
+### Naprawiono
+- Skrzynka Pomysłów (Quick Capture) w kontenerze Docker Appliance nie tworzy już katalogu o nazwie
+  `C:\.Code\...` w katalogu roboczym — zapis trafia do `/workspace/secound-brain/work/<repo>/inbox/` (`AGP-030`).
+- Odbiór techniczny (sign-off) w kontenerze odhacza zadanie w `01_Projects/<repo>/README.md` właściwego
+  Second Brain i commituje tam synchronizację (`AGP-030`).
+- Launcher agenta i Planera wyszukuje profile `.claude/agents/*.md` w Second Brain wyznaczonym przez resolver,
+  a na Linuksie (bez `wt.exe`) uruchamia terminal przez `$SHELL -c` zamiast nieistniejącego `powershell.exe` (`AGP-030`).
+- Konsultant Planisty (`planner_consultant`) korzysta z tego samego resolvera zamiast własnej, zaszytej ścieżki Windows (`AGP-030`).
+- Test `test_server_ideas_crud_lifecycle` nie zapisuje już pomysłów do prawdziwego Second Brain Właściciela —
+  izolacja przez `SECOND_BRAIN_DIR` (`AGP-030`).
+
 ## AgentPulse Core 0.2.6 — 2026-11-05
 
 ### Dodano

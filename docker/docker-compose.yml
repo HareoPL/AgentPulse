@@ -14,6 +14,7 @@ services:
       - "8765:8765"
     environment:
       - AGENTPULSE_WORKSPACE_ROOT=/workspace
+      - SECOND_BRAIN_DIR=/workspace/secound-brain
       - PYTHONUNBUFFERED=1
       - SHELL=/bin/bash
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}

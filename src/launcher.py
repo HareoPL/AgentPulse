@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import logging
 import os
+import shlex
 import shutil
 import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -18,7 +20,7 @@ from typing import Any
 from src.fence_parser import parse_task_file
 from src.git_ops import detect_base_branch, prepare_branch, prepare_worktree
 from src.scanner import extract_task_role
-from src.second_brain_sync import DEFAULT_SECOND_BRAIN_DIR
+from src.second_brain_sync import resolve_second_brain_dir
 from src.terminal_bridge import (
     count_active_herdr_workers,
     get_max_concurrent_agents_limit,
@@ -110,11 +112,19 @@ class AgentCommandBuilder:
             cmd.extend(["-i" if self.interactive else "-p", self.prompt] if self.tool == "agy" else [self.prompt])
             return cmd
 
+        if sys.platform != "win32":
+            return self.build_posix_shell_command(target_dir)
+
         ps_path = shutil.which("powershell.exe") or "powershell"
         escaped = self.prompt.replace("'", "''")
         flags_str = (" " + " ".join(extra_flags)) if extra_flags else ""
         arg_part = f"{'-i' if self.interactive else '-p'} '{escaped}'" if self.tool == "agy" else f"'{escaped}'"
         return [ps_path, "-NoExit", "-Command", f"cd '{target_dir}'; {self.tool}{flags_str} {arg_part}"]
+
+    def build_posix_shell_command(self, target_dir: Path) -> list[str]:
+        """Polecenie terminala na Linux/POSIX (kontener Docker Appliance): `$SHELL -c` zamiast powershell.exe."""
+        shell = os.environ.get("SHELL") or shutil.which("bash") or "/bin/sh"
+        return [shell, "-c", f"cd {shlex.quote(target_dir.as_posix())} && {self.build_worker_cli_command()}"]
 
     def build_worker_cli_command(self) -> str:
         """Buduje polecenie CLI agenta (agy / claude) do uruchomienia w kafelku tmux."""
@@ -150,13 +160,13 @@ def fetch_available_models(cli_tool: str = "agy") -> list[dict[str, str]]:
     return list(DEFAULT_AGY_MODELS)
 
 
-def resolve_agent_file(repo: Path, role: str, second_brain_dir: Path | str = DEFAULT_SECOND_BRAIN_DIR) -> tuple[str, str]:
+def resolve_agent_file(repo: Path, role: str, second_brain_dir: Path | str | None = None) -> tuple[str, str]:
     """Rozwiązuje nazwę roli do efektywnej roli oraz czytelnej ścieżki do profilu agenta."""
     clean_role = role.strip().strip("`* ") or "ui-developer"
     alias_role = ROLE_ALIASES.get(clean_role.lower(), clean_role)
 
     repo_dir = repo / ".claude" / "agents"
-    sb_dir = Path(second_brain_dir).resolve() / ".claude" / "agents"
+    sb_dir = resolve_second_brain_dir(second_brain_dir) / ".claude" / "agents"
     candidates = [(clean_role, repo_dir / f"{clean_role}.md"), (alias_role, repo_dir / f"{alias_role}.md"), (clean_role, sb_dir / f"{clean_role}.md"), (alias_role, sb_dir / f"{alias_role}.md")]
     if clean_role == "studio-ui-developer":
         candidates.extend([("ui-developer", repo_dir / "ui-developer.md"), ("ui-developer", sb_dir / "ui-developer.md")])
@@ -205,12 +215,12 @@ def launch_planner_cli(
     skip_permissions: bool = False,
     repo_name: str = "",
     repo_key: str = "",
-    second_brain_dir: Path | str = DEFAULT_SECOND_BRAIN_DIR,
+    second_brain_dir: Path | str | None = None,
     target_repo_path: Path | str | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Uruchamia terminal Planera Second Brain (CLI) w oparciu o wzorzec AgentCommandBuilder."""
-    sb_dir = Path(second_brain_dir).resolve()
+    sb_dir = resolve_second_brain_dir(second_brain_dir)
     target_path = Path(target_repo_path).resolve() if target_repo_path else None
     t_str = target_path.as_posix() if target_path else ""
     sb_str = sb_dir.as_posix()
@@ -340,7 +350,7 @@ def launch_agent_cli(
     interactive: bool = True,
     sandbox: bool = False,
     skip_permissions: bool = False,
-    second_brain_dir: Path | str = DEFAULT_SECOND_BRAIN_DIR,
+    second_brain_dir: Path | str | None = None,
     dry_run: bool = False,
     use_worktree: bool = True,
     use_tmux: bool | None = None,

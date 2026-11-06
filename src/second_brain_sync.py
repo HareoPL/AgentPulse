@@ -7,8 +7,11 @@ automatyczny Git commit w repozytorium Second Brain.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import subprocess
+import sys
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
@@ -16,7 +19,83 @@ from src.io_utils import atomic_write_text
 
 logger = logging.getLogger("agentpulse.second_brain_sync")
 
-DEFAULT_SECOND_BRAIN_DIR = Path(r"C:\.Code\0_AI_Workspace\secound-brain")
+SECOND_BRAIN_DIRNAME = "secound-brain"
+WINDOWS_SECOND_BRAIN_DIR = r"C:\.Code\0_AI_Workspace\secound-brain"
+CONTAINER_SECOND_BRAIN_DIR = "/workspace/secound-brain"
+_DOS_DRIVE_RE = re.compile(r"^[A-Za-z]:([\\/]|$)")
+
+
+def is_foreign_windows_path(raw: str, platform: str | None = None) -> bool:
+    r"""Czy ścieżka w składni DOS/Windows trafiła na platformę POSIX (np. `C:\...` w kontenerze Linux).
+
+    Na POSIX `Path("C:\x")` jest ścieżką względną o nazwie z dwukropkiem i ukośnikami —
+    `mkdir(parents=True)` utworzyłby wtedy śmieciowy katalog w bieżącym katalogu roboczym.
+    """
+    plat = platform or sys.platform
+    if plat == "win32":
+        return False
+    return bool(_DOS_DRIVE_RE.match(raw)) or "\\" in raw
+
+
+def default_second_brain_dir(platform: str | None = None) -> Path:
+    """Ostateczny fallback: punkt montowania kontenera na POSIX, ścieżka Właściciela wyłącznie na Windows."""
+    plat = platform or sys.platform
+    return Path(WINDOWS_SECOND_BRAIN_DIR if plat == "win32" else CONTAINER_SECOND_BRAIN_DIR)
+
+
+def _sanitize(raw: Path | str | None, platform: str) -> Path | None:
+    """Zwraca ścieżkę z wartości wejściowej albo None, gdy pusta lub w obcej składni DOS."""
+    if raw is None or not str(raw).strip():
+        return None
+    text = str(raw).strip()
+    if is_foreign_windows_path(text, platform):
+        logger.warning("Odrzucono ścieżkę Second Brain w składni Windows na platformie %s: %s", platform, text)
+        return None
+    return Path(text)
+
+
+def resolve_second_brain_dir(
+    custom_path: Path | str | None = None,
+    *,
+    platform: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> Path:
+    """Wyznacza katalog Second Brain (AGP-030).
+
+    Priorytety: jawny `custom_path` (rozstrzygający także, gdy katalog jeszcze nie istnieje —
+    wywołujący wskazał go świadomie, np. izolowany katalog testowy; inaczej zapis cicho trafiłby
+    do prawdziwego Second Brain) → `SECOND_BRAIN_DIR` → `${AGENTPULSE_WORKSPACE_ROOT}/secound-brain`
+    → `/workspace/secound-brain` (tylko POSIX) → katalogi względne (`cwd`, rodzeństwo repozytorium)
+    → fallback platformowy. Kandydaci od drugiego szczebla muszą istnieć. Ścieżki DOS na POSIX
+    są odrzucane na każdym szczeblu.
+    """
+    plat = platform or sys.platform
+    environ = os.environ if env is None else env
+
+    explicit = _sanitize(custom_path, plat)
+    if explicit is not None:
+        return explicit.resolve()
+
+    candidates: list[Path] = []
+    env_dir = _sanitize(environ.get("SECOND_BRAIN_DIR"), plat)
+    if env_dir is not None:
+        candidates.append(env_dir)
+    ws_root = _sanitize(environ.get("AGENTPULSE_WORKSPACE_ROOT"), plat)
+    if ws_root is not None:
+        candidates.append(ws_root / SECOND_BRAIN_DIRNAME)
+    if plat != "win32":
+        candidates.append(Path(CONTAINER_SECOND_BRAIN_DIR))
+    candidates.append(Path.cwd() / SECOND_BRAIN_DIRNAME)
+    candidates.append(Path(__file__).resolve().parents[2] / SECOND_BRAIN_DIRNAME)
+
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate.resolve()
+    return default_second_brain_dir(plat)
+
+
+# Zgodność wsteczna importów; wartość zależna od platformy, nigdy ścieżka DOS na POSIX.
+DEFAULT_SECOND_BRAIN_DIR = default_second_brain_dir()
 
 
 def update_second_brain(
