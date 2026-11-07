@@ -1,0 +1,7 @@
+● Gotowe: testy zielone, commit na gałęzi feat/AGP-039.
+
+  Jump to bottom (ctrl+End) ↓
+──────────────────────────────────────────────────────────────────────────────
+❯ wypchnij gałąź i otwórz PR
+──────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · install gh for PR status

@@ -1,7 +1,10 @@
 """Testy jednostkowe asynchronicznego bufora pytań (src/question_buffer.py)."""
 from __future__ import annotations
 
+import threading
+
 from src.question_buffer import (
+    STATE_CONSULTING,
     STATE_PENDING_HUMAN,
     STATE_PENDING_PLANNER,
     STATE_RESOLVED_BY_HUMAN,
@@ -85,3 +88,79 @@ def test_question_buffer_grouped_summary_multiticket() -> None:
 
     assert summary["total_pending_human_count"] == 3
     assert summary["total_resolved_count"] == 1
+
+
+THREAD_JOIN_TIMEOUT_S = 5.0
+CLAIM_THREADS = 10
+
+
+def test_j_claim_for_consultation_is_exclusive_across_threads() -> None:
+    """(j) `claim_for_consultation` z 10 wątków naraz ⇒ dokładnie jedno `True`, stan `CONSULTING` (AGP-058)."""
+    buf = QuestionBuffer()
+    item = buf.add_or_update(ticket="AGP-058", worker_name="AGP-058", question="Czy wypchnąć gałąź?")
+    barrier = threading.Barrier(CLAIM_THREADS)
+    results: list[bool] = []
+    results_lock = threading.Lock()
+
+    def claim() -> None:
+        barrier.wait(THREAD_JOIN_TIMEOUT_S)
+        won = buf.claim_for_consultation(item.id)
+        with results_lock:
+            results.append(won)
+
+    threads = [threading.Thread(target=claim) for _ in range(CLAIM_THREADS)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(THREAD_JOIN_TIMEOUT_S)
+
+    assert sorted(results) == [False] * (CLAIM_THREADS - 1) + [True]
+    assert buf.get_item(item.id).state == STATE_CONSULTING  # type: ignore[union-attr]
+    assert buf.claim_for_consultation(item.id) is False
+    assert buf.claim_for_consultation("q-nieistniejace") is False
+
+
+def test_j_consulting_hidden_from_grouped_summary() -> None:
+    """(j) Pytanie w stanie `CONSULTING` nie trafia do `pending_human` ani `resolved_by_planner`."""
+    buf = QuestionBuffer()
+    item = buf.add_or_update(ticket="AGP-058", worker_name="AGP-058", question="Jaki port?")
+    assert buf.claim_for_consultation(item.id) is True
+
+    summary = buf.get_grouped_summary()
+    assert summary["pending_human"] == {}
+    assert summary["resolved_by_planner"] == []
+    assert summary["total_pending_human_count"] == 0
+
+    # Równoległe zgłoszenie tego samego tekstu w trakcie konsultacji zwraca ten sam rekord
+    assert buf.add_or_update(ticket="AGP-058", worker_name="AGP-058", question="Jaki port?").id == item.id
+
+
+def test_same_card_same_text_not_reregistered_until_card_released() -> None:
+    """Odcisk ostatniego pytania karty: powtórka po rozwiązaniu ⇒ ten sam rekord, po zwolnieniu karty ⇒ nowy."""
+    buf = QuestionBuffer()
+    first = buf.add_or_update(ticket="AGP-058", worker_name="AGP-058", question="Czy kontynuować? [y/n]")
+    buf.mark_resolved_by_human(first.id, answer="y")
+
+    repeat = buf.add_or_update(ticket="AGP-058", worker_name="AGP-058", question="Czy kontynuować? [y/n]")
+    assert repeat.id == first.id
+    assert repeat.state == STATE_RESOLVED_BY_HUMAN
+
+    buf.release_workers_except({"AGP-058"})
+    assert buf.add_or_update(ticket="AGP-058", worker_name="AGP-058", question="Czy kontynuować? [y/n]").id == first.id
+
+    buf.release_workers_except(set())
+    fresh = buf.add_or_update(ticket="AGP-058", worker_name="AGP-058", question="Czy kontynuować? [y/n]")
+    assert fresh.id != first.id
+    assert fresh.state == STATE_PENDING_PLANNER
+
+
+def test_other_question_on_card_resets_fingerprint() -> None:
+    """Inne pytanie tej samej karty zastępuje odcisk — powrót do poprzedniego tekstu rejestruje nowe pytanie."""
+    buf = QuestionBuffer()
+    q1 = buf.add_or_update(ticket="AGP-058", worker_name="AGP-058", question="Pytanie A?")
+    buf.mark_resolved_by_human(q1.id, answer="tak")
+    q2 = buf.add_or_update(ticket="AGP-058", worker_name="AGP-058", question="Pytanie B?")
+    buf.mark_resolved_by_human(q2.id, answer="nie")
+
+    q3 = buf.add_or_update(ticket="AGP-058", worker_name="AGP-058", question="Pytanie A?")
+    assert q3.id not in (q1.id, q2.id)

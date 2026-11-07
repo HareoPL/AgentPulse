@@ -1,0 +1,25 @@
+      1 +● Zmiany zapisane w src/question_detector.py.
+      2 +
+      3 +──────────────────────────────────────────────────────────────────────────────
+      4 +❯ czy możesz jeszcze uruchomić testy?
+      5 +──────────────────────────────────────────────────────────────────────────────
+      6 +  ? for shortcuts
+  ⎿  … 3 more files changed
+  ⎿  Allowed by auto mode
+
+● Running python - <<'EOF' import pathlib from src.herdr_clie…
+  ⎿  $ python - <<'EOF'
+     import pathlib
+     from src.herdr_client import HerdrClient
+     d=pathlib.Path("tests/fixtures/question_screens")
+     t=HerdrClient().read_terminal_output("AGP-058", lines=25)
+     (d/"claude_working_esc_to_interrupt.txt").write_text(t.rstrip("\n")+"\n",encoding="utf-8")
+     (d/"yes_no_prompt.txt").w…
+
+✽ Germinating… (6m 30s · ↓ 22.3k tokens)
+  ⎿  Tip: Use /btw to ask a quick side question without interrupting Claude's current work
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · install gh for PR status · esc to interrupt

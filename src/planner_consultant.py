@@ -7,21 +7,26 @@ zwraca token [BRAK_WIEDZY_W_SECOND_BRAIN] i eskaluje pytanie do Człowieka.
 """
 from __future__ import annotations
 
+import itertools
 import logging
 import re
 import shutil
 import subprocess
+import threading
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from src.cli_tool import load_ai_config, resolve_cli_tool
 from src.herdr_client import HerdrClient
 from src.question_buffer import (
     STATE_PENDING_PLANNER,
     QuestionBuffer,
+    QuestionItem,
     get_question_buffer,
 )
 from src.second_brain_sync import resolve_second_brain_dir
+from src.terminal_bridge import WORKER_LABEL_RE
 
 logger = logging.getLogger("agentpulse.planner_consultant")
 
@@ -126,51 +131,99 @@ def consult_planner_headless(
         return False, f"Błąd komunikacji z modelem Planisty: {e}"
 
 
+ConsultFn = Callable[..., tuple[bool, str]]
+SpawnFn = Callable[[Callable[[], None]], None]
+
+_consultation_counter = itertools.count(1)
+_counter_lock = threading.Lock()
+
+
+def _next_consultation_number() -> int:
+    with _counter_lock:
+        return next(_consultation_counter)
+
+
+def spawn_daemon_thread(job: Callable[[], None]) -> None:
+    """Uruchamia konsultację w wątku tła, aby `GET /api/herdr/questions` nie czekał na `claude -p`."""
+    threading.Thread(target=job, name="planner-consultation", daemon=True).start()
+
+
+def _run_consultation(
+    herdr_client: HerdrClient,
+    buf: QuestionBuffer,
+    item: QuestionItem,
+    cwd: str,
+    consult: ConsultFn,
+    second_brain_dir: Path | str | None,
+) -> None:
+    """Konsultuje przejęte pytanie i kończy je stanem `RESOLVED_BY_PLANNER` albo `PENDING_HUMAN`."""
+    number = _next_consultation_number()
+    started = time.monotonic()
+    try:
+        is_resolved, answer_or_reason = consult(
+            ticket=item.ticket,
+            question=item.question,
+            second_brain_dir=second_brain_dir,
+            context={"worker_cwd": cwd},
+        )
+    except Exception as e:  # noqa: BLE001 — wątek tła nie może zostawić pytania w CONSULTING
+        logger.warning("Wyjątek konsultacji pytania %s: %s", item.id, e)
+        is_resolved, answer_or_reason = False, f"Błąd konsultacji Planisty: {e}"
+    logger.info(
+        "Konsultacja Planisty #%d: pytanie %s (%s), %.2f s, wynik: %s",
+        number, item.id, item.ticket, time.monotonic() - started,
+        "rozwiązane" if is_resolved else "eskalacja",
+    )
+    if is_resolved:
+        buf.mark_resolved_by_planner(item.id, answer_or_reason)
+        herdr_client.send_terminal_input(item.worker_name, answer_or_reason)
+    else:
+        buf.mark_escalated_to_human(item.id, reason=answer_or_reason)
+
+
 def process_pending_questions_cycle(
     herdr_client: HerdrClient,
     buffer: QuestionBuffer | None = None,
     second_brain_dir: Path | str | None = None,
+    consult: ConsultFn | None = None,
+    spawn: SpawnFn | None = None,
 ) -> int:
-    """Pojedynczy cykl nadzoru Zarządcy: skanuje zablokowane terminale, konsultuje Planistę i odblokowuje/buforuje."""
+    """Cykl nadzoru: karty workerów `blocked` ⇒ nowe pytania przejęte do konsultacji w tle (AGP-058).
+
+    Zwraca liczbę pytań przekazanych do konsultacji w tym cyklu; nie czeka na jej wynik.
+    """
     buf = buffer or get_question_buffer()
+    consult_fn = consult or consult_planner_headless
+    spawn_fn = spawn or spawn_daemon_thread
     blocked_terminals = herdr_client.get_blocked_terminals()
-    processed_count = 0
+    blocked_names = {str(t.get("name", "")) for t in blocked_terminals}
+    buf.release_workers_except(blocked_names)
+    started_count = 0
 
     for term in blocked_terminals:
         name = str(term.get("name", ""))
-        if not name or name == "supervisor":
+        if not WORKER_LABEL_RE.match(name):
+            logger.debug("Karta %r pominięta: nie jest kartą workera", name)
             continue
 
-        ticket = name  # Nazwa terminala workera odpowiada ticketowi
         raw_out = herdr_client.read_terminal_output(name, lines=25)
         question_text = herdr_client.extract_question_prompt(raw_out)
         if not question_text:
             continue
 
         item = buf.add_or_update(
-            ticket=ticket,
+            ticket=name,
             worker_name=name,
             question=question_text,
             raw_output=raw_out,
             initial_state=STATE_PENDING_PLANNER,
         )
-
-        if item.state != STATE_PENDING_PLANNER:
+        if not buf.claim_for_consultation(item.id):
+            logger.debug("Pytanie %s (%s) pominięte: już przejęte lub rozpatrzone", item.id, name)
             continue
 
-        is_resolved, answer_or_reason = consult_planner_headless(
-            ticket=ticket,
-            question=question_text,
-            second_brain_dir=second_brain_dir,
-            context={"worker_cwd": term.get("cwd", "")},
-        )
+        cwd = str(term.get("cwd", ""))
+        spawn_fn(lambda it=item, wd=cwd: _run_consultation(herdr_client, buf, it, wd, consult_fn, second_brain_dir))
+        started_count += 1
 
-        if is_resolved:
-            buf.mark_resolved_by_planner(item.id, answer_or_reason)
-            herdr_client.send_terminal_input(name, answer_or_reason)
-        else:
-            buf.mark_escalated_to_human(item.id, reason=answer_or_reason)
-
-        processed_count += 1
-
-    return processed_count
+    return started_count

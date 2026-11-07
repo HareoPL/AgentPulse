@@ -1,0 +1,91 @@
+[
+  {
+    "plik": "claude_idle_supervisor.txt",
+    "cli_tool": "claude",
+    "oczekiwane": null,
+    "źródło": "zrzut 2026-11-07 read_terminal_output('supervisor', lines=25), Herdr w kontenerze, stan idle",
+    "usunięte": [
+      "auto mode on",
+      "Try \"edit"
+    ]
+  },
+  {
+    "plik": "claude_working_esc_to_interrupt.txt",
+    "cli_tool": "claude",
+    "oczekiwane": null,
+    "źródło": "zrzut 2026-11-07 read_terminal_output('AGP-058', lines=25), Herdr w kontenerze, stan working",
+    "usunięte": [
+      "esc to interrupt",
+      "install gh for PR status",
+      "Germinating…",
+      "Tip:"
+    ]
+  },
+  {
+    "plik": "claude_idle_auto_mode_agp039.txt",
+    "cli_tool": "claude",
+    "oczekiwane": null,
+    "źródło": "zrekonstruowany z cytatu zrzutu 2026-11-07 karty AGP-039 w docs/tasks/AGP-058.md (nakładka Herdr wstawiona według opisu)",
+    "usunięte": [
+      "auto mode on",
+      "wypchnij gałąź",
+      "Jump to bottom"
+    ]
+  },
+  {
+    "plik": "claude_input_line_question.txt",
+    "cli_tool": "claude",
+    "oczekiwane": null,
+    "źródło": "zrekonstruowany (linia wejścia ❯ z tekstem zakończonym „?”)",
+    "usunięte": [
+      "czy możesz jeszcze",
+      "for shortcuts"
+    ]
+  },
+  {
+    "plik": "agy_idle_model_footer.txt",
+    "cli_tool": "agy",
+    "oczekiwane": null,
+    "źródło": "zrekonstruowany ze stopki „Gemini 4 Argon · medium” z logu serwera 2026-11-07 (q-AGP-039-1848a3)",
+    "usunięte": [
+      "Gemini 4 Argon · medium",
+      "Type your message",
+      "(feat/AGP-039"
+    ]
+  },
+  {
+    "plik": "claude_permission_dialog.txt",
+    "cli_tool": "claude",
+    "oczekiwane": "Do you want to proceed?\n1. Yes\n2. Yes, and don't ask again",
+    "źródło": "zrekonstruowany (dialog uprawnień claude z kursorem ❯)",
+    "usunięte": [
+      "Esc to cancel"
+    ]
+  },
+  {
+    "plik": "yes_no_prompt.txt",
+    "cli_tool": null,
+    "oczekiwane": "Do you want to continue? [Y/n]",
+    "źródło": "zrekonstruowany (monit apt)"
+  },
+  {
+    "plik": "claude_text_question.txt",
+    "cli_tool": "claude",
+    "oczekiwane": "Czy mam pominąć zmianę nagłówka",
+    "źródło": "zrekonstruowany (pytanie agenta tekstem nad polem wejścia)",
+    "usunięte": [
+      "auto mode on"
+    ]
+  },
+  {
+    "plik": "agy_question.txt",
+    "cli_tool": "agy",
+    "oczekiwane": "Którą przestrzeń Herdr przypisać",
+    "źródło": "zrekonstruowany (pytanie agy nad stopką modelu)",
+    "usunięte": [
+      "Gemini 4 Argon · medium",
+      "Type your message",
+      "(feat/AGP-06"
+    ]
+  }
+]

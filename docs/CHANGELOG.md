@@ -4,6 +4,34 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-07 (AGP-058)
+
+### Dodano
+- Detektor pytań workera (`src/question_detector.py`, `detect_question(screen, cli_tool=None)`): przed szukaniem
+  pytania usuwa z ekranu karty kody ANSI, nakładkę Herdr „Jump to bottom (ctrl+End) ↓”, ramki pola wejścia, linię
+  wejścia `❯ <tekst>`, stopki i linie statusu `claude` (`⏵⏵ auto mode on`, `shift+tab to cycle`, `esc to interrupt`,
+  `install gh for PR status`, `? for shortcuts`, wskaźnik pracy, podpowiedzi `Tip:`) oraz `agy` (stopka modelu
+  `Gemini 4 Argon · medium`, pole `Type your message`, linia ścieżki z gałęzią). Pytaniem jest tylko dół pozostałej
+  treści: linia zakończona „?”, monit `[y/n]`-podobny albo lista ≥ 2 opcji numerowanych (także z kursorem `❯`)
+  wraz z nagłówkiem (`AGP-058`).
+- Licznik konsultacji Planisty w logu: każda konsultacja zapisuje wpis `INFO` „Konsultacja Planisty #N” z id
+  pytania, ticketem, czasem trwania i wynikiem; odrzucone karty i ekrany logowane są na poziomie `DEBUG` (`AGP-058`).
+
+### Zmieniono
+- Do bufora pytań trafiają wyłącznie pytania z kart workerów (etykieta ticketu wg `WORKER_LABEL_RE` z AGP-039)
+  w stanie Herdr `blocked`; karty `supervisor`, `planner`, `git-NNNN` i inne są pomijane (`AGP-058`).
+- Każde pytanie konsultowane jest z Planistą (`claude -p`) najwyżej raz: pytanie jest atomowo przejmowane
+  (`QuestionBuffer.claim_for_consultation`, wewnętrzny stan `CONSULTING`, niewidoczny w `GET /api/herdr/questions`),
+  a konsultacja biegnie w wątku tła, więc odpytywanie GUI nie czeka do 30 s na odpowiedź modelu. Odpowiedź
+  endpointu bez zmian (`AGP-058`).
+- Ten sam tekst pytania z tej samej karty nie rejestruje się ponownie po odpowiedzi, dopóki karta nie wyjdzie ze
+  stanu `blocked` albo nie pokaże innego pytania (`AGP-058`).
+
+### Naprawiono
+- `HerdrClient.extract_question_prompt` nie zwraca już ostatniej linii ekranu, gdy nie znalazł pytania. Wcześniej
+  bezczynna karta `claude` zgłaszała jako pytanie stopkę `⏵⏵ auto mode on …`, a karta `agy` stopkę modelu,
+  a odpowiedź „y” od Właściciela trafiała do wejścia workera. Metoda deleguje teraz do `detect_question` (`AGP-058`).
+
 ## Niewydane — 2026-11-07 (AGP-057)
 
 ### Dodano

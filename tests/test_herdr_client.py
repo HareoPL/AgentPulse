@@ -29,11 +29,13 @@ def test_extract_question_prompt_detection() -> None:
     assert p1 is not None
     assert "Czy zainstalować" in p1
 
-    # Pytanie z prefiksem promptu
-    out2 = "Scanning files...\n? Wybierz model bazowy: (1) sonnet (2) opus"
+    # Lista opcji z nagłówkiem (AGP-058: ≥ 2 linie numerowane, także z kursorem ❯)
+    out2 = "Scanning files...\nWybierz model bazowy:\n❯ 1. sonnet\n  2. opus"
     p2 = client.extract_question_prompt(out2)
-    assert p2 is not None
-    assert "Wybierz model" in p2
+    assert p2 == "Wybierz model bazowy:\n1. sonnet\n2. opus"
+
+    # Brak pytania ⇒ None, a nie ostatnia linia ekranu (AGP-058)
+    assert client.extract_question_prompt("Scanning files...\n  ⏵⏵ auto mode on (shift+tab to cycle)") is None
 
     # Kody ANSI w wyjściu
     ansi_out = "\x1b[32mOK\x1b[0m\n\x1b[1mDo you want to proceed?\x1b[0m"

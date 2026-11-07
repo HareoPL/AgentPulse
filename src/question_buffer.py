@@ -3,6 +3,10 @@
 Zapewnia nieblokującą obsługę pytań wielu równoległych agentów w runtime Herdr:
 - Pytania rozwiązane przez Planistę (Second Brain) trafiają do historii z cytatem.
 - Pytania oczekujące na Właściciela są buforowane i grupowane per ticket/worker.
+- Każde pytanie konsultowane jest z Planistą najwyżej raz: przejęcie `claim_for_consultation` jest atomowe,
+  a stan `CONSULTING` jest wewnętrzny (nie trafia do zestawienia GUI) (AGP-058).
+- Odcisk ostatniego pytania per karta: ten sam, wciąż widoczny tekst nie rejestruje się ponownie, dopóki karta
+  nie wyjdzie ze stanu `blocked` (`release_workers_except`) albo nie pokaże innego pytania (AGP-058).
 """
 from __future__ import annotations
 
@@ -16,9 +20,11 @@ from typing import Any
 logger = logging.getLogger("agentpulse.question_buffer")
 
 STATE_PENDING_PLANNER = "PENDING_PLANNER"
+STATE_CONSULTING = "CONSULTING"
 STATE_RESOLVED_BY_PLANNER = "RESOLVED_BY_PLANNER"
 STATE_PENDING_HUMAN = "PENDING_HUMAN"
 STATE_RESOLVED_BY_HUMAN = "RESOLVED_BY_HUMAN"
+_ACTIVE_STATES = (STATE_PENDING_PLANNER, STATE_CONSULTING, STATE_PENDING_HUMAN)
 
 
 @dataclass
@@ -45,6 +51,7 @@ class QuestionBuffer:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._items: dict[str, QuestionItem] = {}
+        self._last_question_by_worker: dict[str, str] = {}
 
     def add_or_update(
         self,
@@ -54,19 +61,20 @@ class QuestionBuffer:
         raw_output: str = "",
         initial_state: str = STATE_PENDING_PLANNER,
     ) -> QuestionItem:
-        """Dodaje nowe pytanie lub aktualizuje istniejące (jeśli treść pytania jest tożsama)."""
+        """Dodaje nowe pytanie albo zwraca istniejące o tej samej treści.
+
+        Istniejące = aktywne pytanie tego ticketu albo ostatnie pytanie tej karty (dowolny stan), gdy karta od
+        tamtej pory nie wyszła ze stanu `blocked`. Wywołujący rozpoznaje powtórkę po stanie innym niż
+        `PENDING_PLANNER`.
+        """
+        text = question.strip()
         with self._lock:
-            # Sprawdzenie czy istnieje już aktywne, nierozwiązane pytanie dla tego samego ticketa o tej samej treści
-            for item in self._items.values():
-                if (
-                    item.ticket == ticket
-                    and item.state in (STATE_PENDING_PLANNER, STATE_PENDING_HUMAN)
-                    and item.question.strip() == question.strip()
-                ):
-                    item.updated_at = time.time()
-                    if raw_output:
-                        item.raw_output = raw_output
-                    return item
+            existing = self._find_existing(ticket, worker_name, text)
+            if existing is not None:
+                existing.updated_at = time.time()
+                if raw_output:
+                    existing.raw_output = raw_output
+                return existing
 
             q_id = f"q-{ticket}-{uuid.uuid4().hex[:6]}"
             now = time.time()
@@ -74,15 +82,45 @@ class QuestionBuffer:
                 id=q_id,
                 ticket=ticket,
                 worker_name=worker_name,
-                question=question.strip(),
+                question=text,
                 raw_output=raw_output,
                 state=initial_state,
                 created_at=now,
                 updated_at=now,
             )
             self._items[q_id] = item
+            self._last_question_by_worker[worker_name] = text
             logger.info("Zarejestrowano nowe pytanie %s od workera %s (%s): %s", q_id, worker_name, ticket, question[:80])
             return item
+
+    def _find_existing(self, ticket: str, worker_name: str, text: str) -> QuestionItem | None:
+        is_repeat_on_card = self._last_question_by_worker.get(worker_name) == text
+        newest: QuestionItem | None = None
+        for item in self._items.values():
+            if item.question != text:
+                continue
+            if item.ticket == ticket and item.state in _ACTIVE_STATES:
+                return item
+            if is_repeat_on_card and item.worker_name == worker_name:
+                if newest is None or item.created_at >= newest.created_at:
+                    newest = item
+        return newest
+
+    def claim_for_consultation(self, question_id: str) -> bool:
+        """Atomowo przejmuje pytanie `PENDING_PLANNER` do konsultacji; `True` wyłącznie dla jednego wywołującego."""
+        with self._lock:
+            item = self._items.get(question_id)
+            if item is None or item.state != STATE_PENDING_PLANNER:
+                return False
+            item.state = STATE_CONSULTING
+            item.updated_at = time.time()
+            return True
+
+    def release_workers_except(self, blocked_workers: set[str]) -> None:
+        """Zapomina odcisk pytania kart, które nie są już w stanie `blocked` — kolejne pytanie znów się rejestruje."""
+        with self._lock:
+            for worker in [w for w in self._last_question_by_worker if w not in blocked_workers]:
+                del self._last_question_by_worker[worker]
 
     def get_item(self, question_id: str) -> QuestionItem | None:
         with self._lock:
@@ -153,7 +191,7 @@ class QuestionBuffer:
         """Czyści zawartość bufora (przydatne w testach jednostkowych)."""
         with self._lock:
             self._items.clear()
-
+            self._last_question_by_worker.clear()
 
 _GLOBAL_BUFFER: QuestionBuffer | None = None
 _BUFFER_INIT_LOCK = threading.Lock()

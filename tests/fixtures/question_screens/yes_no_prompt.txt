@@ -1,0 +1,5 @@
+Reading package lists... Done
+The following NEW packages will be installed:
+  jq libjq1 libonig5
+Need to get 357 kB of archives.
+Do you want to continue? [Y/n] 

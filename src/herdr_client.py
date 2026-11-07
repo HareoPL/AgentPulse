@@ -9,13 +9,14 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import shutil
 import socket
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from src.question_detector import detect_question
 
 logger = logging.getLogger("agentpulse.herdr_client")
 
@@ -352,32 +353,6 @@ class HerdrClient:
             logger.warning("Błąd wstrzykiwania wejścia do terminala %s: %s", name, e)
             return False
 
-    def extract_question_prompt(self, output: str) -> str | None:
-        """Ekstrahuje ze strumienia wyjścia ostatnie zapytanie lub prompt agenta CLI."""
-        if not output or not output.strip():
-            return None
-
-        clean_lines = [re.sub(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])", "", l).strip() for l in output.splitlines()]
-        clean_lines = [l for l in clean_lines if l]
-        if not clean_lines:
-            return None
-
-        prompt_patterns = [
-            r"^(?:\?|\>|\#|\$)\s+(.+)",
-            r".+\?\s*$",
-            r".*\[(?:y\/n|tak\/nie|t\/n|y\/N|Y\/n)\].*",
-            r".*(?:choose|wybierz|select|option|decyzja|pytanie).*:",
-        ]
-
-        window = clean_lines[-10:]
-        matched_lines: list[str] = []
-        for line in reversed(window):
-            if any(re.search(pat, line, re.IGNORECASE) for pat in prompt_patterns):
-                matched_lines.insert(0, line)
-                if len(matched_lines) >= 3:
-                    break
-
-        if matched_lines:
-            return " ".join(matched_lines)
-
-        return clean_lines[-1]
+    def extract_question_prompt(self, output: str, cli_tool: str | None = None) -> str | None:
+        """Pytanie workera z ekranu terminala albo `None` — delegacja do `detect_question` (AGP-058)."""
+        return detect_question(output, cli_tool)
