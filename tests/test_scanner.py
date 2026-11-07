@@ -752,3 +752,32 @@ def test_scan_tasks_lifecycle_distinction_agp026(tmp_path: Path):
         subprocess.run(["git", "worktree", "remove", "--force", str(wt_dir)], cwd=str(tmp_path), capture_output=True)
 
 
+def test_scan_commit_ticket_map_and_step_debug_logs(tmp_path: Path, caplog):
+    """AGP-057: jedno przejście `scan_commit_ticket_map` rozróżnia Refs: z implementacją i bez niej oraz loguje kroki."""
+    import logging
+    from src.scan_cache import invalidate
+    from src.scanner import scan_commit_ticket_map
+
+    subprocess.run(["git", "init", "-b", "main"], cwd=str(tmp_path), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(tmp_path), check=True)
+    (tmp_path / "docs" / "tasks").mkdir(parents=True)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "docs" / "tasks" / "AGP-701.md").write_text("# AGP-701 — A\n\n## Dozwolone ścieżki\n- `src/`\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "docs: plot AGP-701\n\nRefs: AGP-701"], cwd=str(tmp_path), check=True)
+
+    (tmp_path / "src" / "x.py").write_text("X = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "feat: kod\n\nRefs: AGP-702, AGP-703"], cwd=str(tmp_path), check=True)
+
+    cmap = scan_commit_ticket_map(tmp_path)
+    assert cmap["AGP-701"] == {"has_refs": True, "has_impl": False}
+    assert cmap["AGP-702"] == {"has_refs": True, "has_impl": True}
+    assert cmap["AGP-703"] == {"has_refs": True, "has_impl": True}
+
+    invalidate(tmp_path)
+    with caplog.at_level(logging.DEBUG):
+        scan_tasks(tmp_path)
+    for step_tag in ("[odcisk]", "[worktree]", "[git log]", "[parsowanie płotów]", "[DAG]"):
+        assert step_tag in caplog.text

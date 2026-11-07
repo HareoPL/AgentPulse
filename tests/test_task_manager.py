@@ -2577,3 +2577,26 @@ def test_cleanup_task_worktree_closes_terminal_only_for_merged_branch(tmp_path: 
     assert result["status"] == "ok" and result["terminal_closed"] is False
     assert terminal.calls == []
     assert not wt.exists()
+
+
+def test_signoff_uses_warm_cache_logs_steps_and_invalidates_cache(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """AGP-057: signoff_task korzysta z ciepłej pamięci main_repo, loguje kroki DEBUG i unieważnia pamięć po scaleniu."""
+    import logging
+    from src.scan_cache import peek_cached_tasks
+    from src.scanner import scan_tasks
+
+    repo, wt = _worktree_task_repo(tmp_path, "AGP-205")
+    scan_tasks(repo)
+    assert peek_cached_tasks(repo) is not None
+
+    terminal = _RecordingTerminal([])
+    with caplog.at_level(logging.DEBUG, logger="agentpulse.task_manager"):
+        result = _signoff(repo, "AGP-205", tmp_path / "sb", terminal)
+
+    assert result["status"] == "ok"
+    assert not wt.exists()
+    assert peek_cached_tasks(repo) is None, "Po odbiorze pamięć skanu main_repo musi zostać unieważniona"
+    for step_tag in ("[rebase]", "[merge]", "[zamknięcie karty]", "[worktree remove]", "[Second Brain]"):
+        assert step_tag in caplog.text

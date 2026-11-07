@@ -460,6 +460,8 @@
         "max_concurrent_agents": { "type": "integer" },
         "repositories": { "type": "object" },
         "last_tick": { "type": ["string", "null"] },
+        "last_cycle_started_at": { "type": ["string", "null"] },
+        "last_cycle_duration_ms": { "type": ["integer", "null"], "minimum": 0 },
         "dispatched_tasks": { "type": "array" }
       }
     },

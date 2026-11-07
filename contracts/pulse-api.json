@@ -2,8 +2,8 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.7.0",
-  "updated": "2026-11-06",
+  "version": "1.8.0",
+  "updated": "2026-11-07",
   "endpoint": "/api/pulse",
   "method": "GET",
   "producer": "src/server.py",
@@ -584,10 +584,15 @@
     {
       "path": "/api/daemon/status",
       "method": "GET",
-      "description": "Odczyt bieżącego stanu demona nadzorującego DAG (TaskDaemon), trybu pracy i limitów współbieżności",
+      "description": "Odczyt bieżącego stanu demona nadzorującego DAG (TaskDaemon), trybu pracy, limitów współbieżności oraz czasu ostatniego cyklu (last_cycle_started_at, last_cycle_duration_ms; null przed pierwszym cyklem — AGP-057)",
       "response": {
         "status_code": 200,
-        "content_type": "application/json"
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/daemon_status_response",
+        "fields": {
+          "last_cycle_started_at": "string | null — znacznik czasu ISO 8601 UTC startu ostatniego cyklu (null przed pierwszym cyklem)",
+          "last_cycle_duration_ms": "integer | null — czas trwania ostatniego cyklu w milisekundach (null przed pierwszym cyklem)"
+        }
       }
     },
     {

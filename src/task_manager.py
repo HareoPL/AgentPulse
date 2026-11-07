@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -75,6 +76,7 @@ from src.launcher import (
     launch_planner_cli,
     resolve_agent_file,
 )
+from src.scan_cache import invalidate as invalidate_scan_cache
 from src.scanner import scan_worktrees  # noqa: F401  re-eksport zgodności wstecznej
 from src.second_brain_sync import (
     DEFAULT_SECOND_BRAIN_DIR,
@@ -123,6 +125,8 @@ def cleanup_task_worktree(repo_path: Path | str, ticket: str, terminal: Terminal
     terminal_closed = _close_terminal(terminal, ticket, wt_path) if merged else False
     result = cleanup_worktree(repo, ticket)
     _release_worktree_trust(wt_path)
+    invalidate_scan_cache(repo)
+    invalidate_scan_cache(wt_path)
     return {**result, "terminal_closed": terminal_closed}
 
 
@@ -142,6 +146,8 @@ def signoff_task(
     AGP-039: karta zadania (`terminal`) jest zamykana dopiero po udanym `merge --ff-only`, przed `git worktree remove`;
     wpis zaufania `claude` usuwany na końcu. Błąd scalenia ⇒ karta i zaufanie zostają.
     """
+    t_signoff0 = time.perf_counter()
+    rebase_ms = merge_ms = term_ms = wt_rm_ms = sb_ms = 0.0
     repo = Path(repo_path).resolve()
     if not repo.is_dir():
         raise FileNotFoundError(f"Katalog repozytorium nie istnieje: {repo}")
@@ -203,7 +209,7 @@ def signoff_task(
             else:
                 raise FileNotFoundError(f"Nie znaleziono pliku zadania dla ticketu {ticket} w worktree {tasks_dir}")
 
-        task_data = parse_task_file(task_file, repo_path=task_worktree_path)
+        task_data = parse_task_file(task_file, repo_path=main_repo)
         base_branch = detect_base_branch(main_repo)
 
         is_already_closed = task_data.get("status") == "CLOSED"
@@ -216,7 +222,12 @@ def signoff_task(
                 # i następuje jedynie bezpieczne doprzątnięcie zablokowanego katalogu worktree
                 cleanup_pending = False
                 cleanup_msg = ""
+                t_step = time.perf_counter()
                 terminal_closed = _close_terminal(terminal, ticket, task_worktree_path)
+                term_ms = (time.perf_counter() - t_step) * 1000.0
+                logger.debug("Odbiór krok [zamknięcie karty] %s: %.1f ms", ticket, term_ms)
+
+                t_step = time.perf_counter()
                 res_wt_rm = subprocess.run(["git", "-C", str(main_repo), "worktree", "remove", str(task_worktree_path)], capture_output=True, text=True, check=False)
                 if res_wt_rm.returncode != 0 and "not a working tree" not in (res_wt_rm.stderr or "").lower():
                     res_wt_rm = subprocess.run(["git", "-C", str(main_repo), "worktree", "remove", "--force", str(task_worktree_path)], capture_output=True, text=True, check=False)
@@ -242,10 +253,20 @@ def signoff_task(
                         res_del = subprocess.run(["git", "-C", str(main_repo), "branch", "-d", task_branch], capture_output=True, check=False)
                         if res_del.returncode != 0:
                             subprocess.run(["git", "-C", str(main_repo), "branch", "-D", task_branch], capture_output=True)
+                wt_rm_ms = (time.perf_counter() - t_step) * 1000.0
+                logger.debug("Odbiór krok [worktree remove] %s: %.1f ms", ticket, wt_rm_ms)
 
                 res_head = subprocess.run(["git", "-C", str(main_repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
                 commit_sha = (res_head.stdout or "").strip()[:7]
                 _release_worktree_trust(task_worktree_path)
+                invalidate_scan_cache(main_repo)
+                invalidate_scan_cache(task_worktree_path)
+                total_s = time.perf_counter() - t_signoff0
+                if total_s > 1.0:
+                    logger.info(
+                        "Odbiór zadania [%s/%s] trwał %.2f s (zamkniecie_karty=%.0f ms, worktree_remove=%.0f ms)",
+                        main_repo.name, ticket, total_s, term_ms, wt_rm_ms,
+                    )
 
                 return {
                     "status": "ok",
@@ -271,6 +292,7 @@ def signoff_task(
 
         if not recovery_mode:
             # 1. Synchronizacja gałęzi zadania z bazą (rebase) w worktree przed odbiorem (AGP-017)
+            t_step = time.perf_counter()
             if task_branch and task_branch != base_branch:
                 rebase_onto_base(
                     repo_path=task_worktree_path,
@@ -278,6 +300,8 @@ def signoff_task(
                     task_branch=task_branch,
                     ticket=ticket,
                 )
+            rebase_ms = (time.perf_counter() - t_step) * 1000.0
+            logger.debug("Odbiór krok [rebase] %s: %.1f ms", ticket, rebase_ms)
 
             # 2. Zapis sekcji ## Odbiór w pliku zadania
             write_task_signoff(
@@ -307,6 +331,7 @@ def signoff_task(
         else:
             # Tryb Recovery Mode: pomijamy ponowny zapis odbioru do pliku i commit,
             # wykonujemy automatyczną synchronizację bazy (rebase_onto_base)
+            t_step = time.perf_counter()
             if task_branch and task_branch != base_branch:
                 rebase_onto_base(
                     repo_path=task_worktree_path,
@@ -314,12 +339,15 @@ def signoff_task(
                     task_branch=task_branch,
                     ticket=ticket,
                 )
+            rebase_ms = (time.perf_counter() - t_step) * 1000.0
+            logger.debug("Odbiór krok [rebase] %s: %.1f ms", ticket, rebase_ms)
 
             res_sha = subprocess.run(["git", "-C", str(task_worktree_path), "rev-parse", "HEAD"], capture_output=True, text=True, check=True)
             commit_sha = (res_sha.stdout or "").strip()[:7]
             backlog_updated = True
 
         # 5. Bezpieczne scalenie do gałęzi bazowej w głównym repozytorium
+        t_step = time.perf_counter()
         if not is_tree_clean(main_repo):
             raise SignoffError(f"Główne drzewo robocze repozytorium '{main_repo.name}' posiada niezatwierdzone zmiany (uncommitted changes).", reason="dirty_main_tree")
 
@@ -335,11 +363,17 @@ def signoff_task(
         if res_merge.returncode != 0:
             err_mg = (res_merge.stderr or res_merge.stdout or "").strip()
             raise SignoffError(f"Błąd 'git merge --ff-only {task_branch}': {err_mg}", reason="merge_failed")
+        merge_ms = (time.perf_counter() - t_step) * 1000.0
+        logger.debug("Odbiór krok [merge] %s: %.1f ms", ticket, merge_ms)
 
         # 6. Zamknięcie karty zadania (kończy proces agenta, zwalnia katalog) — dopiero po udanym scaleniu (AGP-039)
+        t_step = time.perf_counter()
         terminal_closed = _close_terminal(terminal, ticket, task_worktree_path)
+        term_ms = (time.perf_counter() - t_step) * 1000.0
+        logger.debug("Odbiór krok [zamknięcie karty] %s: %.1f ms", ticket, term_ms)
 
         # 7. Usunięcie drzewa roboczego worktree po udanym scaleniu do main
+        t_step = time.perf_counter()
         cleanup_pending = False
         cleanup_msg = ""
         res_wt_rm = subprocess.run(["git", "-C", str(main_repo), "worktree", "remove", str(task_worktree_path)], capture_output=True, text=True, check=False)
@@ -366,8 +400,11 @@ def signoff_task(
             res_del = subprocess.run(["git", "-C", str(main_repo), "branch", "-d", task_branch], capture_output=True, check=False)
             if res_del.returncode != 0:
                 subprocess.run(["git", "-C", str(main_repo), "branch", "-D", task_branch], capture_output=True)
+        wt_rm_ms = (time.perf_counter() - t_step) * 1000.0
+        logger.debug("Odbiór krok [worktree remove] %s: %.1f ms", ticket, wt_rm_ms)
 
         # 8. Aktualizacja Second Brain
+        t_step = time.perf_counter()
         sb_base = resolve_second_brain_dir(second_brain_dir)
         sb_project_readme = sb_base / "01_Projects" / main_repo.name / "README.md"
         sb_updated = update_second_brain(sb_project_readme, ticket, commit_sha, date_str=date_str)
@@ -383,7 +420,17 @@ def signoff_task(
                 )
             except Exception as e:
                 logger.warning("Nie udało się scommitować zmian w Second Brain: %s", e)
+        sb_ms = (time.perf_counter() - t_step) * 1000.0
+        logger.debug("Odbiór krok [Second Brain] %s: %.1f ms", ticket, sb_ms)
         _release_worktree_trust(task_worktree_path)
+        invalidate_scan_cache(main_repo)
+        invalidate_scan_cache(task_worktree_path)
+        total_s = time.perf_counter() - t_signoff0
+        if total_s > 1.0:
+            logger.info(
+                "Odbiór zadania [%s/%s] trwał %.2f s (rebase=%.0f ms, merge=%.0f ms, karta=%.0f ms, wt_rm=%.0f ms, sb=%.0f ms)",
+                main_repo.name, ticket, total_s, rebase_ms, merge_ms, term_ms, wt_rm_ms, sb_ms,
+            )
 
         return {
             "status": "ok",
@@ -430,6 +477,7 @@ def signoff_task(
         current_branch = task_branch
 
     base_branch = detect_base_branch(repo)
+    t_step = time.perf_counter()
     if task_branch and task_branch != base_branch:
         rebase_onto_base(
             repo_path=repo,
@@ -437,6 +485,8 @@ def signoff_task(
             task_branch=task_branch,
             ticket=ticket,
         )
+    rebase_ms = (time.perf_counter() - t_step) * 1000.0
+    logger.debug("Odbiór krok [rebase] %s: %.1f ms", ticket, rebase_ms)
 
     tasks_dir = repo / "docs" / "tasks"
     task_file = tasks_dir / f"{ticket}.md"
@@ -487,9 +537,18 @@ def signoff_task(
         commit_sha = (res_sha.stdout or "").strip()[:7]
         backlog_updated = True
 
+    t_step = time.perf_counter()
     merge_info = merge_to_main_if_needed(repo, branch_to_merge=task_branch or current_branch)
-    terminal_closed = _close_terminal(terminal, ticket, None)
+    merge_ms = (time.perf_counter() - t_step) * 1000.0
+    logger.debug("Odbiór krok [merge] %s: %.1f ms", ticket, merge_ms)
 
+    t_step = time.perf_counter()
+    terminal_closed = _close_terminal(terminal, ticket, None)
+    term_ms = (time.perf_counter() - t_step) * 1000.0
+    logger.debug("Odbiór krok [zamknięcie karty] %s: %.1f ms", ticket, term_ms)
+    logger.debug("Odbiór krok [worktree remove] %s: 0.0 ms (brak worktree)", ticket)
+
+    t_step = time.perf_counter()
     sb_base = resolve_second_brain_dir(second_brain_dir)
     sb_project_readme = sb_base / "01_Projects" / repo.name / "README.md"
     sb_updated = update_second_brain(sb_project_readme, ticket, commit_sha, date_str=date_str)
@@ -505,6 +564,15 @@ def signoff_task(
             )
         except Exception as e:
             logger.warning("Nie udało się scommitować zmian w Second Brain: %s", e)
+    sb_ms = (time.perf_counter() - t_step) * 1000.0
+    logger.debug("Odbiór krok [Second Brain] %s: %.1f ms", ticket, sb_ms)
+    invalidate_scan_cache(repo)
+    total_s = time.perf_counter() - t_signoff0
+    if total_s > 1.0:
+        logger.info(
+            "Odbiór zadania [%s/%s] trwał %.2f s (rebase=%.0f ms, merge=%.0f ms, karta=%.0f ms, sb=%.0f ms)",
+            repo.name, ticket, total_s, rebase_ms, merge_ms, term_ms, sb_ms,
+        )
 
     return {
         "status": "ok",

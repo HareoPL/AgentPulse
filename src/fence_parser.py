@@ -114,19 +114,10 @@ def parse_task_file(task_path: Path, repo_path: Path | None = None) -> dict[str,
     )
 
     target_repo = repo_path
-    if not target_repo and len(task_path.parents) >= 3:
-        candidate = task_path.parents[2]
-        if (candidate / ".git").is_dir() or (candidate / "docs" / "plans" / "backlog.md").is_file():
-            target_repo = candidate
-
-    # Sprawdzenie zamknięcia w docs/plans/backlog.md
-    is_closed_in_backlog = False
-    if target_repo:
-        backlog_path = target_repo / "docs" / "plans" / "backlog.md"
-        if backlog_path.is_file():
-            backlog_text = backlog_path.read_text(encoding="utf-8")
-            if re.search(rf"\|\s*`?{re.escape(ticket)}`?\s*\|[^\n]*\*\*ZAMKNIĘT", backlog_text, re.IGNORECASE):
-                is_closed_in_backlog = True
+    task_tree_root = task_path.parents[2] if len(task_path.parents) >= 3 else None
+    if not target_repo and task_tree_root is not None:
+        if (task_tree_root / ".git").exists() or (task_tree_root / "docs" / "plans" / "backlog.md").is_file():
+            target_repo = task_tree_root
 
     role = extract_task_role(text, allowed_paths)
     depends_on = extract_task_dependencies(text)
@@ -143,12 +134,27 @@ def parse_task_file(task_path: Path, repo_path: Path | None = None) -> dict[str,
             found = next((t for t in repo_tasks if t["ticket"] == ticket), None)
             if found:
                 is_blocked = bool(found.get("is_blocked", False))
-                blocked_by = found.get("blocked_by", [])
+                blocked_by = list(found.get("blocked_by", []))
                 has_cycle = bool(found.get("has_dependency_cycle", False))
-                path_conflicts = found.get("path_conflicts_with", [])
+                path_conflicts = list(found.get("path_conflicts_with", []))
                 worktree_path = found.get("worktree_path")
         except Exception:
             pass
+
+    # Sprawdzenie zamknięcia w docs/plans/backlog.md (z wyniku pamięci lub fallbacku plikowego)
+    is_closed_in_backlog = bool(found and found.get("status") == "CLOSED")
+    backlog_roots: list[Path] = []
+    if task_tree_root is not None and (not target_repo or task_tree_root.resolve() != target_repo.resolve()):
+        backlog_roots.append(task_tree_root)
+    if found is None and target_repo is not None:
+        backlog_roots.append(target_repo)
+    for b_root in backlog_roots:
+        backlog_path = b_root / "docs" / "plans" / "backlog.md"
+        if backlog_path.is_file():
+            backlog_text = backlog_path.read_text(encoding="utf-8")
+            if re.search(rf"\|\s*`?{re.escape(ticket)}`?\s*\|[^\n]*\*\*ZAMKNIĘT", backlog_text, re.IGNORECASE):
+                is_closed_in_backlog = True
+                break
 
     is_closed = is_closed_in_backlog or is_closed_by_receipt
 

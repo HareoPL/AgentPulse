@@ -1519,3 +1519,206 @@ def test_h_save_config_persists_only_explicit_keys(test_server):
 
     post({"host": "0.0.0.0"})
     assert json.loads(config_file.read_text(encoding="utf-8"))["host"] == "0.0.0.0"
+
+
+# (h) AGP-057: przy wstępnym skanie zablokowanym na threading.Event GET /api/pulse zwraca 200
+def test_h_run_server_serves_pulse_while_initial_scan_blocked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import src.server as srv
+    from src.db import save_repository_scan
+
+    repo = tmp_path / "AgentPulse"
+    (repo / ".git").mkdir(parents=True)
+    db_file = tmp_path / "startup.db"
+    conn = open_db(db_file)
+    init_schema(conn)
+    save_repository_scan(
+        conn,
+        {
+            "name": "AgentPulse",
+            "path": repo.as_posix(),
+            "branch": "main",
+            "clean": True,
+            "last_sync": "2026-11-07T10:00:00Z",
+            "trailers_summary": {"oracle_count": 1, "mutation_count": 1, "bench_count": 0, "missing_trailers": 0},
+            "tasks": [],
+            "contracts": [],
+        },
+    )
+    conn.close()
+
+    config_file = tmp_path / "agentpulse.json"
+    config_file.write_text(
+        json.dumps({"repositories": [str(repo)], "discover_directories": []}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    scan_entered = threading.Event()
+    allow_scan_finish = threading.Event()
+    scan_finished = threading.Event()
+    server_created = threading.Event()
+    captured: dict[str, Any] = {}
+
+    def blocked_initial_scan(repo_paths: Any, scan_conn: Any) -> list[dict[str, Any]]:
+        scan_entered.set()
+        allow_scan_finish.wait(timeout=5.0)
+        scan_finished.set()
+        return []
+
+    orig_create_server = srv.create_server
+
+    def spy_create_server(host: str, port: int, **kwargs: Any) -> Any:
+        inst = orig_create_server(host, port, **kwargs)
+        captured["server"] = inst
+        server_created.set()
+        return inst
+
+    monkeypatch.setattr(srv, "scan_multiple_repositories", blocked_initial_scan)
+    monkeypatch.setattr(srv, "create_server", spy_create_server)
+    monkeypatch.setattr(srv.TaskDaemon, "start", lambda self: None)
+
+    t = threading.Thread(
+        target=srv.run_server,
+        kwargs={"host": "127.0.0.1", "port": 0, "db_path": db_file, "config_path": config_file, "scan_interval": 0},
+        daemon=True,
+    )
+    t.start()
+    try:
+        assert server_created.wait(timeout=2.0), "Serwer musi otworzyć gniazdo przed zakończeniem wstępnego skanu"
+        assert scan_entered.wait(timeout=2.0), "Wstępny skan powinien wystartować w wątku tła"
+        bound_port = captured["server"].server_address[1]
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{bound_port}/api/pulse", timeout=2.0) as resp:
+            assert resp.status == 200
+            data = json.loads(resp.read().decode("utf-8"))
+        assert not scan_finished.is_set(), "Odpowiedź /api/pulse musi nadejść przed zakończeniem wstępnego skanu"
+        assert any(r["name"] == "AgentPulse" for r in data["repositories"])
+    finally:
+        allow_scan_finish.set()
+        if "server" in captured:
+            captured["server"].shutdown()
+        t.join(timeout=3.0)
+
+
+# (i) AGP-057: POST .../signoff zwraca 200 przed końcem zablokowanego skanu w tle, a po zwolnieniu zapisuje SQLite
+def test_i_signoff_returns_before_background_scan_and_persists_closed_after_release(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import src.server as srv
+
+    fake_sb = tmp_path / "sb"
+    fake_sb.mkdir()
+    monkeypatch.setenv("SECOND_BRAIN_DIR", str(fake_sb))
+
+    repo = tmp_path / "SignoffRepo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-b", "main"], cwd=str(repo), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=str(repo), check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(repo), check=True)
+    (repo / "docs" / "tasks").mkdir(parents=True)
+    (repo / "docs" / "plans").mkdir(parents=True)
+    (repo / "docs" / "tasks" / "AGP-001.md").write_text(
+        "# AGP-001 — Zadanie do odbioru\n\n> **Rola:** python-backend-developer\n\n"
+        "## Dozwolone ścieżki\n- `docs/`\n",
+        encoding="utf-8",
+    )
+    (repo / "docs" / "plans" / "backlog.md").write_text(
+        "# Backlog\n| Ticket | Temat | Zakres | Kryterium |\n|---|---|---|---|\n"
+        "| `AGP-001` | Zadanie | docs/ | Kryterium |\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=str(repo), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: init"], cwd=str(repo), check=True)
+
+    db_file = tmp_path / "signoff_bg.db"
+    conn = open_db(db_file)
+    init_schema(conn)
+    srv.scan_and_save(repo, conn)
+    conn.close()
+
+    bg_started = threading.Event()
+    release_bg = threading.Event()
+    bg_finished = threading.Event()
+    orig_scan_and_save = srv.scan_and_save
+
+    def gated_scan_and_save(r_path: Any, r_conn: Any) -> dict[str, Any]:
+        bg_started.set()
+        release_bg.wait(timeout=5.0)
+        res = orig_scan_and_save(r_path, r_conn)
+        bg_finished.set()
+        return res
+
+    monkeypatch.setattr(srv, "scan_and_save", gated_scan_and_save)
+
+    server = create_server(host="127.0.0.1", port=0, db_path=db_file, repo_root=repo)
+    srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    srv_thread.start()
+    base_url = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        req = urllib.request.Request(
+            f"{base_url}/api/tasks/{repo.name}/AGP-001/signoff",
+            data=json.dumps(
+                {
+                    "zmieniono": "Zrealizowano zmianę",
+                    "zmierzono": "Testy zielone",
+                    "nie_uruchomiono": "Brak HIL",
+                    "co_by_to_obaliło": "Czerwony test",
+                }
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=3.0) as resp:
+            assert resp.status == 200
+            body = json.loads(resp.read().decode("utf-8"))
+        assert body["status"] == "ok"
+        assert not bg_finished.is_set(), "POST /signoff musi odpowiedzieć przed zakończeniem skanu w tle"
+        assert bg_started.wait(timeout=2.0), "Skan w tle powinien wystartować po odbiorze"
+
+        release_bg.set()
+        assert bg_finished.wait(timeout=3.0), "Skan w tle powinien zapisać stan po zwolnieniu blokady"
+
+        with urllib.request.urlopen(f"{base_url}/api/pulse", timeout=2.0) as pulse_resp:
+            pulse = json.loads(pulse_resp.read().decode("utf-8"))
+        tasks = pulse["repositories"][0]["tasks"]
+        assert next(t for t in tasks if t["ticket"] == "AGP-001")["status"] == "CLOSED"
+    finally:
+        release_bg.set()
+        server.shutdown()
+        server.server_close()
+
+
+# (j) AGP-057: /api/pulse przy ciepłej pamięci nie czyta plików docs/tasks/*.md
+def test_j_pulse_with_warm_cache_does_not_read_fence_files(
+    test_server: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.scan_cache import invalidate
+    from src.scanner import scan_tasks
+
+    repo = test_server["repo_path"]
+    scan_tasks(repo)
+
+    orig_read_text = Path.read_text
+    fence_reads: list[str] = []
+
+    def spy_read_text(self: Path, *args: Any, **kwargs: Any) -> str:
+        posix = self.as_posix()
+        if "/docs/tasks/" in posix and posix.endswith(".md"):
+            fence_reads.append(posix)
+        return orig_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", spy_read_text)
+    with urllib.request.urlopen(f"{test_server['url']}/api/pulse", timeout=2.0) as resp:
+        assert resp.status == 200
+        warm_payload = json.loads(resp.read().decode("utf-8"))
+
+    assert fence_reads == [], f"Przy ciepłej pamięci /api/pulse nie może czytać płotów, odczytano: {fence_reads}"
+    warm_role = warm_payload["repositories"][0]["tasks"][0]["role"]
+    assert warm_role
+
+    # Fallback: przy zimnej pamięci rola nadal jest odtwarzana z pliku płotu
+    invalidate(repo)
+    with urllib.request.urlopen(f"{test_server['url']}/api/pulse", timeout=2.0) as resp:
+        cold_payload = json.loads(resp.read().decode("utf-8"))
+    assert len(fence_reads) >= 1
+    assert cold_payload["repositories"][0]["tasks"][0]["role"] == warm_role

@@ -603,3 +603,52 @@ def test_task_terminal_lifecycle_contract_parity(contract, schema):
     app_source = CONSUMER_PATH.read_text(encoding="utf-8")
     assert "data.terminal_closed === false" in app_source and "Karta terminala nie została zamknięta" in app_source
     assert "data.already_running" in app_source and "launch_in_progress" in app_source
+
+
+def test_daemon_cycle_timing_contract_parity(contract, schema, tmp_path):
+    """AGP-057: parzystość `last_cycle_started_at` i `last_cycle_duration_ms` w `daemon_status_response`."""
+    from src.daemon import TaskDaemon, save_daemon_control
+
+    assert contract["version"] == "1.8.0"
+    daemon_ep = next(
+        (e for e in contract.get("additional_endpoints", []) if e["path"] == "/api/daemon/status"),
+        None,
+    )
+    assert daemon_ep is not None
+    assert daemon_ep["response"]["schema_ref"] == "#/$defs/daemon_status_response"
+    assert "last_cycle_started_at" in daemon_ep["response"]["fields"]
+    assert "last_cycle_duration_ms" in daemon_ep["response"]["fields"]
+
+    props = schema["$defs"]["daemon_status_response"]["properties"]
+    assert props["last_cycle_started_at"] == {"type": ["string", "null"]}
+    assert props["last_cycle_duration_ms"] == {"type": ["integer", "null"], "minimum": 0}
+
+    repo = tmp_path / "ContractRepo"
+    (repo / ".git").mkdir(parents=True)
+    ctrl = tmp_path / "daemon_control.json"
+    save_daemon_control({"mode": "manual", "global_pause": False, "poll_interval_sec": 5}, ctrl)
+    now = [50.0]
+
+    def fake_clean(_p):
+        now[0] += 1.25
+        return True
+
+    daemon = TaskDaemon(
+        target_repos=[repo],
+        control_file=ctrl,
+        git_clean_checker=fake_clean,
+        dry_run=True,
+        clock=lambda: now[0],
+    )
+    validator = _defs_validator(schema, "daemon_status_response")
+
+    before = daemon.get_status()
+    jsonschema.validate(instance=before, schema=validator)
+    assert before["last_tick"] is None
+    assert before["last_cycle_started_at"] is None
+    assert before["last_cycle_duration_ms"] is None
+
+    after = daemon.tick()
+    jsonschema.validate(instance=after, schema=validator)
+    assert isinstance(after["last_cycle_started_at"], str)
+    assert after["last_cycle_duration_ms"] == 1250

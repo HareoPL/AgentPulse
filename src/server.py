@@ -54,6 +54,7 @@ from src.db import build_pulse_payload, init_schema, open_db
 from src.cli_tool import SUPPORTED_TOOLS, resolve_cli_tool, tool_capabilities, validate_tool_settings
 from src.io_utils import atomic_write_json, resolve_apcfg_path  # noqa: F401  re-eksport zgodności wstecznej (AGP-032)
 from src.launcher import TerminalUnavailableError, discover_available_models
+from src.scan_cache import invalidate as invalidate_scan_cache, peek_cached_tasks
 from src.scanner import (
     discover_repositories,
     extract_task_role,
@@ -61,6 +62,7 @@ from src.scanner import (
     scan_and_save,
     scan_multiple_repositories,
     scan_task_branches,
+    scan_tasks,
     scan_worktrees,
 )
 from src.task_manager import (
@@ -724,16 +726,8 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                             parts = [p.strip() for p in line.split("|") if p.strip()]
                             title = parts[1].strip("`* ") if len(parts) > 1 else ticket
                             is_closed = bool(re.search(r"\*\*ZAMKNIĘT", line, re.IGNORECASE))
-                            has_impl_commits = False
-                            is_in_progress = False
-                            if not is_closed:
-                                has_impl_commits = has_implementation_commits(repo_path, ticket)
-                                if not has_impl_commits:
-                                    try:
-                                        is_in_progress = (ticket in scan_worktrees(repo_path)) or (ticket in scan_task_branches(repo_path))
-                                    except Exception:
-                                        pass
-                            status = "CLOSED" if is_closed else ("READY_FOR_REVIEW" if has_impl_commits else ("IN_PROGRESS" if is_in_progress else "NEED_FENCE"))
+                            cached_entry = next((t for t in scan_tasks(repo_path) if t["ticket"] == ticket), None)
+                            status = "CLOSED" if is_closed else (cached_entry["status"] if cached_entry else "NEED_FENCE")
                             self._send_json(200, {
                                 "ticket": ticket,
                                 "title": title,
@@ -765,6 +759,31 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             self._send_json(200, task_data)
         except Exception as e:
             self._send_json(500, {"status": "error", "message": str(e)})
+
+    def _schedule_repo_rescan(self, repo_path: Path) -> None:
+        """Unieważnia pamięć skanu i zleca w wątku tła odświeżenie stanu repozytorium w SQLite."""
+        invalidate_scan_cache(repo_path)
+        db_path = self.db_path
+        db_conn = self.db_conn
+
+        def _worker() -> None:
+            conn = None
+            should_close = False
+            try:
+                if db_path:
+                    conn = open_db(db_path)
+                    should_close = True
+                elif db_conn:
+                    conn = db_conn
+                if conn:
+                    scan_and_save(repo_path, conn)
+            except Exception as e_db:
+                logger.warning("Błąd odświeżania bazy SQLite w tle dla %s: %s", repo_path.name, e_db)
+            finally:
+                if should_close and conn is not None:
+                    conn.close()
+
+        threading.Thread(target=_worker, daemon=True, name=f"RepoRescan-{repo_path.name}").start()
 
     def _handle_task_signoff(self, repo_id: str, ticket: str) -> None:
         """Obsługuje POST /api/tasks/{repo_id}/{ticket}/signoff (deterministyczny sign-off bez AI)."""
@@ -799,24 +818,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 co_by_to_obaliło=co_by_to_obaliło,
                 terminal=HerdrTaskTerminalPort(),
             )
-
-            # Natychmiastowe odświeżenie stanu w SQLite dla tego repozytorium
-            conn = None
-            should_close = False
-            try:
-                if self.db_path:
-                    conn = open_db(self.db_path)
-                    should_close = True
-                elif self.db_conn:
-                    conn = self.db_conn
-                if conn:
-                    scan_and_save(repo_path, conn)
-            except Exception as e_db:
-                logger.warning("Błąd odświeżania bazy SQLite po sign-offie: %s", e_db)
-            finally:
-                if should_close and conn is not None:
-                    conn.close()
-
+            self._schedule_repo_rescan(repo_path)
             self._send_json(200, result)
         except RebaseConflictError as e:
             logger.warning("Konflikt merge/rebase podczas odbioru dla zadania %s w %s: %s", ticket, repo_id, e)
@@ -934,6 +936,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 skip_permissions=skip_permissions,
                 use_worktree=use_worktree,
             )
+            invalidate_scan_cache(repo_path)
             self._send_json(200, result)
         except TaskBlockedError as e:
             logger.warning("launch-agent %s w %s -> 409 (%s): %s", ticket, repo_id, e.reason, e)
@@ -964,6 +967,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
 
         try:
             result = cleanup_task_worktree(repo_path, ticket, terminal=HerdrTaskTerminalPort())
+            self._schedule_repo_rescan(repo_path)
             self._send_json(200, result)
         except RuntimeError as e:
             logger.warning("Błąd czyszczenia worktree dla %s w %s: %s", ticket, repo_id, e)
@@ -1049,18 +1053,23 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             # Generowanie danych odpowiedzi: status, timestamp, version, summary, repositories
             payload = build_pulse_payload(conn, version=__version__)
 
-            # Wzbogacenie zadań o rolę agenta oraz aktualizacja 4-etapowych metryk cyklu życia
+            # Wzbogacenie zadań o rolę agenta z pamięci skanu (odczyt pliku tylko przy zimnej pamięci)
             for r in payload.get("repositories", []):
                 repo_dir = Path(r.get("path", ""))
+                cached_tasks = peek_cached_tasks(repo_dir) if r.get("path") else None
+                roles_by_ticket = {ct["ticket"]: ct["role"] for ct in cached_tasks if "role" in ct} if cached_tasks else {}
                 for t in r.get("tasks", []):
                     if "role" not in t:
-                        task_file = repo_dir / "docs" / "tasks" / f"{t['ticket']}.md"
-                        if task_file.is_file():
-                            t["role"] = extract_task_role(
-                                task_file.read_text(encoding="utf-8"), t.get("allowed_paths", [])
-                            )
+                        if t["ticket"] in roles_by_ticket:
+                            t["role"] = roles_by_ticket[t["ticket"]]
                         else:
-                            t["role"] = "architect-planner"
+                            task_file = repo_dir / "docs" / "tasks" / f"{t['ticket']}.md"
+                            if task_file.is_file():
+                                t["role"] = extract_task_role(
+                                    task_file.read_text(encoding="utf-8"), t.get("allowed_paths", [])
+                                )
+                            else:
+                                t["role"] = "architect-planner"
 
             all_tasks = [t for r in payload.get("repositories", []) for t in r.get("tasks", [])]
             if "summary" in payload:
@@ -1229,27 +1238,15 @@ def run_server(
     actual_db_path = db_path or resolve_apcfg_path(repo_root, "agentpulse.db")
     conn = open_db(actual_db_path)
     init_schema(conn)
-
-    # 2. Inicjalny skan wszystkich zarejestrowanych repozytoriów
-    logger.info("Rozpoczynanie wstępnego skanu %d repozytoriów...", len(target_repos))
-    scan_multiple_repositories(target_repos, conn)
     conn.close()
 
-    # 3. Ustalenie interwału cyklicznego skanowania w tle
-    interval = scan_interval
-    if interval is None:
-        interval = float(config.get("scan_interval_seconds", DEFAULT_INTERVAL_SECONDS))
-
-    scanner_thread: BackgroundScanner | None = None
-    if interval > 0:
-        scanner_thread = BackgroundScanner(
-            db_path=actual_db_path,
-            target_repos=target_repos,
-            interval_seconds=interval,
-        )
-        scanner_thread.start()
-
-    daemon_thread: TaskDaemon | None = None
+    # 2. Konfiguracja wątków tła i natychmiastowe otwarcie gniazda nasłuchu HTTP przed wstępnym skanem
+    interval = scan_interval if scan_interval is not None else float(config.get("scan_interval_seconds", DEFAULT_INTERVAL_SECONDS))
+    scanner_thread = (
+        BackgroundScanner(db_path=actual_db_path, target_repos=target_repos, interval_seconds=interval)
+        if interval > 0
+        else None
+    )
     daemon_control_path = resolve_apcfg_path(repo_root, "daemon_control.json")
     ai_switch = AiSwitchService(repo_root)
     daemon_thread = TaskDaemon(
@@ -1258,7 +1255,6 @@ def run_server(
         config_file=config_path or resolve_apcfg_path(repo_root, "agentpulse.json"),
         ai_switch=ai_switch,
     )
-    daemon_thread.start()
 
     actual_host, actual_port_cfg, address_source = resolve_listen_address(host, port, config)
     server = create_server(
@@ -1279,6 +1275,24 @@ def run_server(
         len(target_repos),
     )
 
+    def _run_initial_scan() -> None:
+        logger.info("Rozpoczynanie wstępnego skanu %d repozytoriów w tle...", len(target_repos))
+        scan_conn = None
+        try:
+            scan_conn = open_db(actual_db_path)
+            scan_multiple_repositories(target_repos, scan_conn)
+        except Exception as exc:
+            logger.warning("Błąd podczas wstępnego skanu repozytoriów: %s", exc)
+        finally:
+            if scan_conn is not None:
+                scan_conn.close()
+
+    initial_scan_thread = threading.Thread(target=_run_initial_scan, daemon=True, name="InitialRepoScan")
+    initial_scan_thread.start()
+    if scanner_thread:
+        scanner_thread.start()
+    daemon_thread.start()
+
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -1286,10 +1300,14 @@ def run_server(
     finally:
         if scanner_thread:
             scanner_thread.stop()
-            scanner_thread.join(timeout=2.0)
+            if scanner_thread.is_alive():
+                scanner_thread.join(timeout=2.0)
         if daemon_thread:
             daemon_thread.stop()
-            daemon_thread.join(timeout=2.0)
+            if daemon_thread.is_alive():
+                daemon_thread.join(timeout=2.0)
+        if initial_scan_thread.is_alive():
+            initial_scan_thread.join(timeout=0.5)
         server.server_close()
 
 

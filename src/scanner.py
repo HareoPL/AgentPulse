@@ -6,9 +6,11 @@ oraz endpointu GET /api/pulse.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -19,6 +21,10 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from src.db import save_repository_scan
+from src.scan_cache import get_cached_tasks
+
+logger = logging.getLogger("agentpulse.scanner")
+DEFAULT_HISTORY_MAX_COMMITS = 2000
 
 
 def scan_git_status(repo_path: Path) -> tuple[str, bool]:
@@ -334,50 +340,46 @@ def detect_task_cycles(adj: dict[str, list[str]]) -> set[str]:
     return nodes_with_cycles
 
 
-def scan_implementation_tickets(repo_path: Path, max_commits: int = 200) -> set[str]:
-    """Ekstrahuje identyfikatory ticketów ze stopek Refs:, które posiadają commity ze zmianami poza płotami/backlogiem."""
-    tickets: set[str] = set()
+def scan_commit_ticket_map(
+    repo_path: Path, max_commits: int = DEFAULT_HISTORY_MAX_COMMITS
+) -> dict[str, dict[str, bool]]:
+    """Buduje w jednym przejściu `git log --all --name-only` mapę ticket -> {has_refs, has_impl}."""
+    ticket_map: dict[str, dict[str, bool]] = {}
+    cmd = [
+        "git", "-C", str(repo_path), "log", "--all", f"-n{max_commits}",
+        "--name-only", "--pretty=format:%x1e%H%x00%B%x00",
+    ]
     try:
-        res = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(repo_path),
-                "log",
-                "--all",
-                f"-n{max_commits}",
-                "--name-only",
-                "--pretty=format:%x1e%H%x00%B%x00",
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
+        res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
         if res.returncode == 0 and res.stdout:
-            entries = res.stdout.split("\x1e")
-            for entry in entries:
-                entry = entry.strip()
-                if not entry:
-                    continue
-                parts = entry.split("\x00")
+            for entry in res.stdout.split("\x1e"):
+                parts = entry.strip().split("\x00") if entry.strip() else []
                 if len(parts) < 3:
                     continue
                 _sha, body, files_raw = parts[0], parts[1], parts[2]
-                commit_tickets = [
-                    m.group(1).strip()
-                    for m in re.finditer(r"Refs:\s*([A-Za-z0-9_-]+)", body, re.IGNORECASE)
-                ]
+                commit_tickets: list[str] = []
+                for ref_match in re.finditer(r"Refs:\s*([^\r\n]+)", body, re.IGNORECASE):
+                    tail = ref_match.group(1)
+                    if first := re.match(r"([A-Za-z0-9_-]+)", tail):
+                        commit_tickets.append(first.group(1).strip().upper())
+                    commit_tickets.extend(
+                        m.group(1).strip().upper() for m in re.finditer(r",\s*([A-Za-z][A-Za-z0-9]*-\d+)", tail)
+                    )
                 if not commit_tickets:
                     continue
-                changed_files = [f.strip() for f in files_raw.splitlines() if f.strip()]
-                # Sprawdzenie czy commit zawiera pliki produkcyjne/testowe poza płotem i backlogiem
-                if any(not is_fence_or_backlog_path(f) for f in changed_files):
-                    tickets.update(commit_tickets)
-    except Exception:
-        pass
-    return tickets
+                is_impl = any(not is_fence_or_backlog_path(f.strip()) for f in files_raw.splitlines() if f.strip())
+                for t_id in commit_tickets:
+                    slot = ticket_map.setdefault(t_id, {"has_refs": False, "has_impl": False})
+                    slot["has_refs"] = True
+                    slot["has_impl"] = slot["has_impl"] or is_impl
+    except Exception as exc:
+        logger.debug("Błąd skanowania historii commitów w %s: %s", repo_path, exc)
+    return ticket_map
+
+
+def scan_implementation_tickets(repo_path: Path, max_commits: int = 200) -> set[str]:
+    """Ekstrahuje identyfikatory ticketów ze stopek Refs:, które posiadają commity ze zmianami poza płotami/backlogiem."""
+    return {t for t, flags in scan_commit_ticket_map(repo_path, max_commits=max_commits).items() if flags["has_impl"]}
 
 
 def has_implementation_commits(repo_path: Path, ticket: str, max_commits: int = 200) -> bool:
@@ -504,19 +506,28 @@ def parse_backlog_tasks(backlog_text: str) -> dict[str, dict[str, Any]]:
     return backlog_tasks
 
 
-def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
-    """Ekstrahuje płoty zadań z docs/tasks/*.md oraz wiersze z docs/plans/backlog.md,
-    automatycznie wykrywając status (OPEN, IN_PROGRESS, CLOSED)."""
+def _scan_tasks_uncached(repo_path: Path) -> list[dict[str, Any]]:
+    """Wykonuje pełny skan płotów zadań, backlogu, historii Git (jedno przejście) i grafu DAG."""
+    t_start = time.perf_counter()
     tasks: list[dict[str, Any]] = []
     seen_tickets: set[str] = set()
+    has_git = (repo_path / ".git").exists()
 
+    t_wt0 = time.perf_counter()
+    worktrees = scan_worktrees(repo_path) if has_git else {}
+    wt_ms = (time.perf_counter() - t_wt0) * 1000.0
+    logger.debug("Skan krok [worktree] %s: %.1f ms (worktrees=%d)", repo_path.name, wt_ms, len(worktrees))
+
+    t_git0 = time.perf_counter()
+    commit_tickets = scan_commit_ticket_map(repo_path) if has_git else {}
+    task_branches = scan_task_branches(repo_path) if has_git else set()
+    git_ms = (time.perf_counter() - t_git0) * 1000.0
+    logger.debug("Skan krok [git log] %s: %.1f ms (ticketów=%d)", repo_path.name, git_ms, len(commit_tickets))
+
+    t_fences0 = time.perf_counter()
     backlog_path = repo_path / "docs" / "plans" / "backlog.md"
     backlog_text = backlog_path.read_text(encoding="utf-8") if backlog_path.is_file() else ""
     backlog_tasks = parse_backlog_tasks(backlog_text) if backlog_text else {}
-
-    worktrees = scan_worktrees(repo_path)
-    implementation_tickets = scan_implementation_tickets(repo_path, max_commits=200)
-    task_branches = scan_task_branches(repo_path)
 
     tasks_dir = repo_path / "docs" / "tasks"
     tasks_files = sorted(tasks_dir.glob("*.md")) if tasks_dir.is_dir() else []
@@ -534,14 +545,12 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
         m_ticket = re.search(r"(AGP-\d+|[A-Z][A-Z0-9]+-\d+)", header)
         ticket = m_ticket.group(1) if m_ticket else task_file.stem
 
-        # Wyciągnięcie tytułu
         title = header
         if "—" in header:
             title = header.split("—", 1)[1].strip()
         elif "-" in header:
             title = header.split("-", 1)[1].strip()
 
-        # Ekstrakcja dozwolonych ścieżek
         allowed_paths: list[str] = []
         in_fence = False
         for line in lines:
@@ -556,8 +565,6 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
                 if p:
                     allowed_paths.append(p)
 
-        # 1. Sprawdzenie statusu CLOSED:
-        # a) w backlog.md w wierszu danego ticketu występuje fraza "**ZAMKNIĘT" (case-insensitive)
         is_closed = False
         if ticket in backlog_tasks and backlog_tasks[ticket]["is_closed"]:
             is_closed = True
@@ -566,18 +573,15 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
         ):
             is_closed = True
         else:
-            # b) w sekcji "## Odbiór" pliku płotu są wypełnione niepuste podpunkty
-            # (zarówno "- zmieniono: <tekst>" jak i "- zmierzono: <tekst>", gdzie treść po dwukropku ma >= 5 znaków)
             odbiór_match = re.search(
                 r"## Odbiór\s*(?:\([^)]+\))?\s*\r?\n((?:[ \t]*- [^\r\n]+\r?\n?)+)",
                 text,
                 re.MULTILINE,
             )
             if odbiór_match:
-                odbiór_content = odbiór_match.group(1)
                 zmieniono_val = ""
                 zmierzono_val = ""
-                for l in odbiór_content.splitlines():
+                for l in odbiór_match.group(1).splitlines():
                     l_strip = l.strip()
                     if m := re.match(r"^-\s*zmieniono:\s*(.*)$", l_strip, re.IGNORECASE):
                         zmieniono_val = m.group(1).strip()
@@ -586,18 +590,9 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
                 if len(zmieniono_val) >= 5 and len(zmierzono_val) >= 5:
                     is_closed = True
 
-        # 2. Ustalenie statusu (CLOSED, READY_FOR_REVIEW, IN_PROGRESS, FENCED) oraz roli agenta
         role = extract_task_role(text, allowed_paths)
         depends_on = extract_task_dependencies(text)
-
-        has_impl = ticket in implementation_tickets or has_implementation_commits(repo_path, ticket)
-        if not has_impl and ticket in worktrees:
-            try:
-                wt_p = Path(worktrees[ticket])
-                if wt_p.is_dir() and has_implementation_commits(wt_p, ticket):
-                    has_impl = True
-            except Exception:
-                pass
+        has_impl = bool(commit_tickets.get(ticket.upper(), {}).get("has_impl"))
 
         if is_closed:
             status = "CLOSED"
@@ -621,20 +616,11 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
             }
         )
 
-    # 3. Zadania wymienione w tabeli backlog.md, które nie mają jeszcze pliku płotu w docs/tasks/
     for b_ticket, b_info in backlog_tasks.items():
         if b_ticket in seen_tickets:
             continue
         seen_tickets.add(b_ticket)
-
-        has_impl = b_ticket in implementation_tickets or has_implementation_commits(repo_path, b_ticket)
-        if not has_impl and b_ticket in worktrees:
-            try:
-                wt_p = Path(worktrees[b_ticket])
-                if wt_p.is_dir() and has_implementation_commits(wt_p, b_ticket):
-                    has_impl = True
-            except Exception:
-                pass
+        has_impl = bool(commit_tickets.get(b_ticket.upper(), {}).get("has_impl"))
 
         if b_info["is_closed"]:
             status = "CLOSED"
@@ -656,42 +642,52 @@ def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
                 "worktree_path": worktrees.get(b_ticket, None),
             }
         )
+    fences_ms = (time.perf_counter() - t_fences0) * 1000.0
+    logger.debug("Skan krok [parsowanie płotów] %s: %.1f ms (zadań=%d)", repo_path.name, fences_ms, len(tasks))
 
-    # 4. Obliczenie DAG zależności, detekcja cykli (DFS) oraz kolizji ścieżek
+    t_dag0 = time.perf_counter()
     status_by_ticket = {t["ticket"]: t["status"] for t in tasks}
     adj = {t["ticket"]: t.get("depends_on", []) for t in tasks}
     cycle_tickets = detect_task_cycles(adj)
     in_progress_tasks = [t for t in tasks if t.get("status") in ("IN_PROGRESS", "READY_FOR_REVIEW")]
 
     for t in tasks:
-        blocked_by = [
-            dep for dep in t.get("depends_on", [])
-            if status_by_ticket.get(dep) != "CLOSED"
-        ]
+        blocked_by = [dep for dep in t.get("depends_on", []) if status_by_ticket.get(dep) != "CLOSED"]
         has_cycle = t["ticket"] in cycle_tickets
         t["blocked_by"] = blocked_by
         t["has_dependency_cycle"] = has_cycle
         t["is_blocked"] = bool(blocked_by) or has_cycle
 
-        # Kolizje dozwolonych ścieżek względem zadań aktywnych (IN_PROGRESS i READY_FOR_REVIEW)
-        # Zadania o statusie CLOSED są bezwzględnie wykluczone z badania i raportowania kolizji (AGP-025)
+        # Zadania o statusie CLOSED są bezwzględnie wykluczone z badania kolizji (AGP-025)
         if t.get("status") == "CLOSED":
             t["path_conflicts_with"] = []
         else:
-            conflicts: list[str] = []
-            for other in in_progress_tasks:
-                if other["ticket"] != t["ticket"] and paths_overlap(
-                    t.get("allowed_paths", []), other.get("allowed_paths", [])
-                ):
-                    conflicts.append(other["ticket"])
+            conflicts = [
+                other["ticket"]
+                for other in in_progress_tasks
+                if other["ticket"] != t["ticket"]
+                and paths_overlap(t.get("allowed_paths", []), other.get("allowed_paths", []))
+            ]
             t["path_conflicts_with"] = sorted(conflicts)
 
-    # Sortowanie wg kolejności w backlog.md (o ile istnieje backlog.md)
     if backlog_tasks:
         backlog_order = {ticket: idx for idx, ticket in enumerate(backlog_tasks.keys())}
         tasks.sort(key=lambda t: backlog_order.get(t["ticket"], 9999))
 
+    dag_ms = (time.perf_counter() - t_dag0) * 1000.0
+    total_s = time.perf_counter() - t_start
+    logger.debug("Skan krok [DAG] %s: %.1f ms", repo_path.name, dag_ms)
+    if total_s > 1.0:
+        logger.info(
+            "Skan zadań [%s] trwał %.2f s (worktree=%.0f ms, git_log=%.0f ms, ploty=%.0f ms, dag=%.0f ms, zadan=%d)",
+            repo_path.name, total_s, wt_ms, git_ms, fences_ms, dag_ms, len(tasks),
+        )
     return tasks
+
+
+def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
+    """Ekstrahuje płoty zadań z docs/tasks/*.md oraz wiersze z docs/plans/backlog.md z wykorzystaniem pamięci skanu."""
+    return get_cached_tasks(Path(repo_path), _scan_tasks_uncached)
 
 
 def scan_contracts(repo_path: Path) -> list[dict[str, Any]]:

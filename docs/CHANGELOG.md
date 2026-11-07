@@ -4,6 +4,42 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-07 (AGP-057)
+
+### Dodano
+- Wątkowo-bezpieczna pamięć wyników skanu zadań (`src/scan_cache.py`): wynik `scan_tasks` jest zapamiętywany pod lekkim
+  odciskiem stanu repozytorium (`git for-each-ref`, `HEAD`, `git worktree list --porcelain` oraz nazwa, `mtime_ns`
+  i rozmiar każdego `docs/tasks/*.md` i `docs/plans/backlog.md`). Przy niezmienionym odcisku powtórne skanowanie nie
+  uruchamia `git log`, a równoczesne żądania na zimnej pamięci czekają na pojedynczy skan pod blokadą per repozytorium;
+  odbiór zadania, start agenta i `cleanup-worktree` jawnie unieważniają wpis repozytorium (`AGP-057`).
+- Status Demona (`GET /api/daemon/status`, kontrakt `pulse-api` `1.8.0`): dodano opcjonalne pola
+  `last_cycle_started_at` (znacznik ISO 8601 UTC startu cyklu) oraz `last_cycle_duration_ms` (czas trwania cyklu w ms;
+  oba `null` przed pierwszym cyklem) (`AGP-057`).
+- Diagnostyka czasów kroków w logach: wpisy `DEBUG` dla każdego etapu skanu (`[odcisk]`, `[worktree]`, `[git log]`,
+  `[parsowanie płotów]`, `[DAG]`) i odbioru zadania (`[rebase]`, `[merge]`, `[zamknięcie karty]`, `[worktree remove]`,
+  `[Second Brain]`) oraz podsumowanie `INFO`, gdy pełny skan lub odbiór przekracza 1 s (`AGP-057`).
+
+### Zmieniono
+- Jedno przejście historii Git na repozytorium (`scan_commit_ticket_map` w `src/scanner.py`): pojedyncze wywołanie
+  `git log --all --name-only` wyznacza mapę ticketów ze stopką `Refs:` i commitem implementacyjnym, eliminując osobne
+  wywołania `has_implementation_commits` per ticket i w drzewach worktree przy zachowaniu identycznych statusów zadań
+  (`AGP-057`).
+- Otwieranie okna zadania i odbioru (`parse_task_file` w `src/fence_parser.py` oraz `GET /api/tasks/<repo>/<ticket>`):
+  pola blokad DAG, cykli, kolizji ścieżek i `worktree_path` są pobierane z pamięci skanu (jeden skan przy zimnej pamięci,
+  zero `git log` przy ciepłej) (`AGP-057`).
+- Rytm pracy Demona (`TaskDaemon` w `src/daemon.py`): interwał odpytywania liczony jest od startu do startu cyklu
+  (`wait(max(0, interval - czas_cyklu))`); przekroczenie interwału loguje ostrzeżenie z czasem cyklu i natychmiast
+  rozpoczyna kolejny obieg. `get_status()` przed pierwszym cyklem zwraca lekki stan bez uruchamiania `tick()` i bez
+  skanowania repozytoriów w wątku HTTP (`AGP-057`).
+- Natychmiastowy nasłuch serwera HTTP (`run_server` w `src/server.py`): gniazdo HTTP jest otwierane przed wstępnym
+  skanem repozytoriów (realizowanym w wątku tła), a do jego zakończenia `GET /api/pulse` zwraca ostatni utrwalony stan
+  z bazy SQLite (`.apcfg/agentpulse.db`) (`AGP-057`).
+- Szybki odbiór i sprzątanie worktree (`src/task_manager.py`, `src/server.py`) oraz lekki `/api/pulse`: `signoff_task`
+  sprawdza status zamknięcia przez pamięć skanu repozytorium głównego (z zachowaniem kolejności kroków z AGP-039),
+  endpointy `signoff` i `cleanup-worktree` odpowiadają od razu po operacjach Git i Second Brain zlecając ponowny zapis
+  do SQLite w tle, a `GET /api/pulse` pobiera role zadań z pamięci skanu zamiast czytać pliki `docs/tasks/*.md` z dysku
+  (`AGP-057`).
+
 ## Niewydane — 2026-11-07 (AGP-059)
 
 ### Naprawiono

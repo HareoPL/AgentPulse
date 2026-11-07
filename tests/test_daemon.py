@@ -501,3 +501,87 @@ def test_daemon_orphan_sweep_every_n_ticks_and_at_most_once_per_minute(dummy_rep
     now[0] += SWEEP_MIN_INTERVAL_S
     daemon.tick()
     assert len(sweeps) == 2
+
+
+def test_f_daemon_start_to_start_interval_and_overrun_warning(
+    dummy_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """AGP-057 (f): cykl 2 s przy interwale 5 s ⇒ wait(3 s); cykl 7 s ⇒ wait(0 s) i WARNING; last_cycle_duration_ms."""
+    import logging
+
+    control_file = tmp_path / "daemon_control.json"
+    save_daemon_control({"mode": "manual", "global_pause": False, "poll_interval_sec": 5}, control_file)
+
+    now = [1000.0]
+    cycle_durations = [2.0, 7.0]
+    cycle_idx = [0]
+    waits: list[float] = []
+    observed_durations_ms: list[int | None] = []
+
+    def fake_clean_checker(_repo: Path) -> bool:
+        idx = cycle_idx[0]
+        cycle_idx[0] += 1
+        now[0] += cycle_durations[idx]
+        return True
+
+    daemon = TaskDaemon(
+        target_repos=[dummy_repo],
+        control_file=control_file,
+        launcher_func=lambda **kw: {"status": "ok"},
+        git_clean_checker=fake_clean_checker,
+        dry_run=True,
+        clock=lambda: now[0],
+    )
+
+    def spy_wait(timeout: float | None = None) -> bool:
+        waits.append(0.0 if timeout is None else float(timeout))
+        observed_durations_ms.append(daemon.get_status().get("last_cycle_duration_ms"))
+        if len(waits) >= 2:
+            daemon.stop()
+        return daemon.stop_event.is_set()
+
+    monkeypatch.setattr(daemon.stop_event, "wait", spy_wait)
+
+    with caplog.at_level(logging.WARNING, logger="agentpulse.daemon"):
+        daemon.run()
+
+    assert len(waits) == 2
+    assert waits[0] == pytest.approx(3.0)
+    assert waits[1] == pytest.approx(0.0)
+    assert observed_durations_ms == [2000, 7000]
+
+    final_status = daemon.get_status()
+    assert final_status["last_cycle_duration_ms"] == 7000
+    assert isinstance(final_status["last_cycle_started_at"], str)
+    assert final_status["last_cycle_started_at"].endswith("Z")
+    assert any("7.00 s" in rec.message and rec.levelname == "WARNING" for rec in caplog.records)
+
+
+def test_g_daemon_get_status_before_first_cycle_does_not_scan(
+    dummy_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AGP-057 (g): get_status() przed pierwszym cyklem nie woła skanu (szpieg) i zwraca last_tick: None."""
+    import src.daemon as daemon_mod
+
+    control_file = tmp_path / "daemon_control.json"
+    save_daemon_control({"mode": "manual", "global_pause": True, "poll_interval_sec": 5}, control_file)
+
+    scan_calls: list[Path] = []
+    clean_calls: list[Path] = []
+    monkeypatch.setattr(daemon_mod, "scan_tasks", lambda p: scan_calls.append(p) or [])
+
+    daemon = TaskDaemon(
+        target_repos=[dummy_repo],
+        control_file=control_file,
+        git_clean_checker=lambda p: clean_calls.append(p) or True,
+        dry_run=True,
+    )
+
+    status = daemon.get_status()
+    assert scan_calls == [], "get_status() przed pierwszym cyklem nie może wywoływać scan_tasks"
+    assert clean_calls == [], "get_status() przed pierwszym cyklem nie może wywoływać git_clean_checker"
+    assert status["last_tick"] is None
+    assert status["last_cycle_started_at"] is None
+    assert status["last_cycle_duration_ms"] is None
+    assert status["global_pause"] is True
+    assert dummy_repo.name in status["repositories"]

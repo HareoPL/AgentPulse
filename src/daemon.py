@@ -23,6 +23,7 @@ from src.claude_trust import DEFAULT_SESSIONS_RETENTION_DAYS, purge_agent_sessio
 from src.git_ops import create_worktree_for_task, is_repo_clean
 from src.io_utils import atomic_read_json, atomic_write_json
 from src.launcher import TaskBlockedError, launch_agent_cli
+from src.scan_cache import invalidate as invalidate_scan_cache
 from src.scanner import paths_overlap, scan_tasks
 from src.terminal_bridge import sweep_orphan_worker_tabs
 
@@ -144,6 +145,8 @@ class TaskDaemon(threading.Thread):
         self.stop_event = threading.Event()
         self.lock = threading.Lock()
         self.last_tick: str | None = None
+        self.last_cycle_started_at: str | None = None
+        self.last_cycle_duration_ms: int | None = None
         self.dispatched_history: list[dict[str, Any]] = []
         self.last_status: dict[str, Any] = {}
         self.orphan_sweep = orphan_sweep or sweep_orphans
@@ -223,6 +226,7 @@ class TaskDaemon(threading.Thread):
             dry_run=self.dry_run,
             use_worktree=use_worktree,
         )
+        invalidate_scan_cache(repo_path)
 
         entry = {
             "ticket": ticket,
@@ -277,14 +281,13 @@ class TaskDaemon(threading.Thread):
 
     def tick(self) -> dict[str, Any]:
         """Wykonuje jeden deterministyczny cykl sprawdzania stanu zadań i dysponowania agentów."""
+        cycle_t0 = self.clock()
+        started_at_str = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         ai_switch_status = self._step_ai_switch()
         cfg = self.reload_config()
         mode = cfg.get("mode", "manual")
         global_pause = bool(cfg.get("global_pause", False))
         poll_interval = int(cfg.get("poll_interval_sec", 5))
-
-        now_str = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        self.last_tick = now_str
 
         repo_statuses: dict[str, Any] = {}
         dispatched_in_tick: list[dict[str, Any]] = []
@@ -365,6 +368,11 @@ class TaskDaemon(threading.Thread):
                     slots -= 1
 
         self._maybe_sweep_orphans(closed_tickets)
+        now_str = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        duration_ms = int(round(max(0.0, self.clock() - cycle_t0) * 1000))
+        self.last_tick = now_str
+        self.last_cycle_started_at = started_at_str
+        self.last_cycle_duration_ms = duration_ms
         is_running = self.is_alive() if hasattr(self, "is_alive") else True
         status_payload = {
             "status": "ok",
@@ -376,6 +384,8 @@ class TaskDaemon(threading.Thread):
             "max_concurrent_agents": total_max_concurrent,
             "repositories": repo_statuses,
             "last_tick": now_str,
+            "last_cycle_started_at": started_at_str,
+            "last_cycle_duration_ms": duration_ms,
             "dispatched_tasks": list(self.dispatched_history[-20:]),
             "ai_switch": ai_switch_status,
         }
@@ -384,24 +394,78 @@ class TaskDaemon(threading.Thread):
         return status_payload
 
     def get_status(self) -> dict[str, Any]:
-        """Zwraca aktualny stan demona bez wymuszania natychmiastowego dysponowania."""
+        """Zwraca aktualny stan demona bez wykonywania skanu i bez wywoływania tick() w wątku HTTP."""
+        cfg = self.reload_config()
+        mode = cfg.get("mode", "manual")
+        global_pause = bool(cfg.get("global_pause", False))
+        poll_interval = int(cfg.get("poll_interval_sec", 5))
+        is_running = self.is_alive() if hasattr(self, "is_alive") else False
+
         with self.lock:
             if self.last_status:
-                return dict(self.last_status)
-        return self.tick()
+                snapshot = dict(self.last_status)
+                snapshot["mode"] = mode
+                snapshot["global_pause"] = global_pause
+                snapshot["poll_interval_sec"] = poll_interval
+                snapshot["running"] = is_running
+                return snapshot
+            dispatched = list(self.dispatched_history[-20:])
+
+        repo_statuses: dict[str, Any] = {}
+        total_max_concurrent = 0
+        for repo_path in self.target_repos:
+            repo_name = repo_path.name
+            repo_cfg = self._get_repo_config(cfg, repo_name)
+            max_concurrent = max(1, int(repo_cfg.get("max_concurrent_agents", 1)))
+            total_max_concurrent += max_concurrent
+            repo_statuses[repo_name] = {
+                "enabled": bool(repo_cfg.get("enabled", True)),
+                "execution_mode": repo_cfg.get("execution_mode", "sequential"),
+                "max_concurrent_agents": max_concurrent,
+                "active_tasks_count": 0,
+                "active_tasks": [],
+                "is_clean": True,
+            }
+
+        return {
+            "status": "ok",
+            "mode": mode,
+            "global_pause": global_pause,
+            "poll_interval_sec": poll_interval,
+            "running": is_running,
+            "active_agents_count": 0,
+            "max_concurrent_agents": total_max_concurrent,
+            "repositories": repo_statuses,
+            "last_tick": None,
+            "last_cycle_started_at": None,
+            "last_cycle_duration_ms": None,
+            "dispatched_tasks": dispatched,
+            "ai_switch": None,
+        }
 
     def run(self) -> None:
-        """Główna pętla wątku demona nadzorującego."""
+        """Główna pętla wątku demona nadzorującego z interwałem liczonym od startu do startu cyklu."""
         logger.info("Uruchomiono pętlę TaskDaemon (kontrola: %s)", self.control_file)
         while not self.stop_event.is_set():
+            cycle_start = self.clock()
             try:
                 self.tick()
             except Exception as e:
                 logger.error("Błąd w pętli TaskDaemon: %s", e, exc_info=True)
 
+            elapsed = max(0.0, self.clock() - cycle_start)
             cfg = load_daemon_control(self.control_file)
             interval = max(1, int(cfg.get("poll_interval_sec", 5)))
-            self.stop_event.wait(interval)
+            if elapsed > float(interval):
+                logger.warning(
+                    "Cykl TaskDaemon trwał %.2f s i przekroczył interwał %d s — kolejny cykl bez zwłoki.",
+                    elapsed,
+                    interval,
+                )
+                wait_sec = 0.0
+            else:
+                wait_sec = max(0.0, float(interval) - elapsed)
+            self.stop_event.wait(wait_sec)
         logger.info("Pętla TaskDaemon zakończyła działanie.")
 
 
