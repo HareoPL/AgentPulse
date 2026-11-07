@@ -2094,8 +2094,94 @@
         window.closeTab(agentId, e);
       };
 
+      // AGP-060: odpytywanie wyłącznie przy widocznej karcie, bez nakładania się żądań.
+      function startVisiblePoll(fn, intervalMs) {
+        let timerId = null;
+        let isInFlight = false;
+        const tick = () => {
+          if (document.hidden || isInFlight) return;
+          isInFlight = true;
+          Promise.resolve()
+            .then(fn)
+            .catch(err => console.warn('Cykliczne odpytywanie nie powiodło się:', err))
+            .finally(() => { isInFlight = false; });
+        };
+        const resume = () => {
+          if (timerId === null) timerId = setInterval(tick, intervalMs);
+        };
+        const pause = () => {
+          if (timerId !== null) {
+            clearInterval(timerId);
+            timerId = null;
+          }
+        };
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'hidden') {
+            pause();
+            return;
+          }
+          tick();
+          resume();
+        });
+        tick();
+        if (document.visibilityState !== 'hidden') resume();
+      }
+
+      // AGP-060: przebudowa DOM tylko przy zmianie sygnatury danych; zachowanie przewinięcia i fokusu.
+      const renderedSignatures = new WeakMap();
+
+      function scrollableAncestors(el) {
+        const nodes = [];
+        for (let node = el; node && node !== document.body; node = node.parentElement) {
+          if (node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth) nodes.push(node);
+        }
+        return nodes;
+      }
+
+      function focusedChildPath(el) {
+        const path = [];
+        let node = document.activeElement;
+        if (!node || node === el || !el.contains(node)) return null;
+        while (node && node !== el) {
+          path.unshift(Array.prototype.indexOf.call(node.parentElement.children, node));
+          node = node.parentElement;
+        }
+        return path;
+      }
+
+      function restoreFocusedChild(el, path) {
+        if (!path) return;
+        let node = el;
+        for (const index of path) {
+          node = node && node.children[index];
+        }
+        if (node && typeof node.focus === 'function') node.focus({ preventScroll: true });
+      }
+
+      function renderIfChanged(el, signature, buildHtml) {
+        if (!el) return false;
+        if (renderedSignatures.get(el) === signature) return false;
+        const focusPath = focusedChildPath(el);
+        const scrolls = scrollableAncestors(el).map(node => [node, node.scrollTop, node.scrollLeft]);
+        el.innerHTML = buildHtml();
+        renderedSignatures.set(el, signature);
+        scrolls.forEach(([node, top, left]) => {
+          node.scrollTop = top;
+          node.scrollLeft = left;
+        });
+        restoreFocusedChild(el, focusPath);
+        return true;
+      }
+
+      function agentsSignature(agents, extra) {
+        return JSON.stringify({
+          extra: extra,
+          agents: agents.map(ag => [ag.id, ag.name, ag.title, ag.role, ag.status, ag.active, ag.pending_questions_count]),
+        });
+      }
+
       function loadActiveAgents() {
-        fetch('/api/terminal/agents')
+        return fetch('/api/terminal/agents')
           .then(res => res.json())
           .then(data => {
             if (data.status !== 'ok' || !Array.isArray(data.agents)) return;
@@ -2113,7 +2199,7 @@
               drawerAgentsCount.textContent = `${agents.length}`;
             }
 
-            if (agentTabsList) {
+            renderIfChanged(agentTabsList, agentsSignature(agents, currentActiveAgentId), () => {
               let tabsHtml = '';
               agents.forEach(ag => {
                 const isSelected = Boolean(ag.active) || ag.id === currentActiveAgentId;
@@ -2133,10 +2219,10 @@
                   </button>
                 `;
               });
-              agentTabsList.innerHTML = tabsHtml;
-            }
+              return tabsHtml;
+            });
 
-            if (drawerAgentsList) {
+            renderIfChanged(drawerAgentsList, agentsSignature(agents, null), () => {
               let drawerHtml = '';
               agents.forEach(ag => {
                 const dotClass = ag.status === 'blocked' ? 'dot-blocked' : (ag.status === 'working' ? 'dot-working' : 'dot-idle');
@@ -2160,10 +2246,10 @@
                   </div>
                 `;
               });
-              drawerAgentsList.innerHTML = drawerHtml;
-            }
+              return drawerHtml;
+            });
           })
-          .catch(() => {});
+          .catch(err => console.warn('Nie udało się pobrać listy agentów:', err));
       }
 
       // Funkcja wysyłania akcji kafelków i Herdr
@@ -2402,8 +2488,8 @@
       }
 
       function refreshSupervisorPreview() {
-        if (!decisionModal || !decisionModal.classList.contains('open')) return;
-        fetch('/api/terminal/pane/action', {
+        if (!decisionModal || !decisionModal.classList.contains('open')) return Promise.resolve();
+        return fetch('/api/terminal/pane/action', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'supervisor_output', target: currentModalChatTarget || 'supervisor' })
@@ -2631,7 +2717,7 @@
       }
 
       function loadHerdrQuestions() {
-        fetch('/api/herdr/questions')
+        return fetch('/api/herdr/questions')
           .then(res => res.json())
           .then(data => {
             if (data.status !== 'ok') return;
@@ -2662,10 +2748,14 @@
             if (badgePlannerCount) badgePlannerCount.textContent = `${totalPlanner}`;
             if (modalBadgePlannerCount) modalBadgePlannerCount.textContent = `${totalPlanner}`;
 
-            if (containerPendingHuman) {
+            const pendingSignature = JSON.stringify({
+              selected: activeSelectedQuestion ? activeSelectedQuestion.id : null,
+              pending: pending,
+            });
+            renderIfChanged(containerPendingHuman, pendingSignature, () => {
               const tickets = Object.keys(pending);
               if (tickets.length === 0) {
-                containerPendingHuman.innerHTML = '<div style="font-size: 12px; color: #94a3b8; font-style: italic; padding: 6px 0;">Brak pytań wymagających interwencji. Kliknij dowolne szybkie pytanie poniżej lub pisz bezpośrednio w czacie po prawej.</div>';
+                return '<div style="font-size: 12px; color: #94a3b8; font-style: italic; padding: 6px 0;">Brak pytań wymagających interwencji. Kliknij dowolne szybkie pytanie poniżej lub pisz bezpośrednio w czacie po prawej.</div>';
               } else {
                 let html = '';
                 tickets.forEach(ticket => {
@@ -2693,13 +2783,13 @@
                     `;
                   });
                 });
-                containerPendingHuman.innerHTML = html;
+                return html;
               }
-            }
+            });
 
-            if (containerResolvedPlanner) {
+            renderIfChanged(containerResolvedPlanner, JSON.stringify(resolved.slice(-10)), () => {
               if (resolved.length === 0) {
-                containerResolvedPlanner.innerHTML = '<div style="font-size: 11px; color: #64748b; font-style: italic;">Brak zarejestrowanych odpowiedzi w bieżącej sesji.</div>';
+                return '<div style="font-size: 11px; color: #64748b; font-style: italic;">Brak zarejestrowanych odpowiedzi w bieżącej sesji.</div>';
               } else {
                 let html = '';
                 resolved.slice(-10).reverse().forEach(q => {
@@ -2716,11 +2806,11 @@
                     </div>
                   `;
                 });
-                containerResolvedPlanner.innerHTML = html;
+                return html;
               }
-            }
+            });
           })
-          .catch(() => {});
+          .catch(err => console.warn('Nie udało się pobrać pytań Herdr:', err));
       }
 
       window.sendQuestionReply = function (ticket, questionId, overrideAnswer) {
@@ -2767,14 +2857,15 @@
         });
       }
 
-      setInterval(() => {
-        loadHerdrQuestions();
-        refreshSupervisorPreview();
-      }, 3000);
-      loadHerdrQuestions();
+      const DECISION_HUB_POLL_MS = 3000;
+      const AGENTS_POLL_MS = 2000;
 
-      setInterval(loadActiveAgents, 2000);
-      loadActiveAgents();
+      function pollDecisionHub() {
+        return Promise.all([loadHerdrQuestions(), refreshSupervisorPreview()]);
+      }
+
+      startVisiblePoll(pollDecisionHub, DECISION_HUB_POLL_MS);
+      startVisiblePoll(loadActiveAgents, AGENTS_POLL_MS);
 
       connectWebSocket();
     })();

@@ -4,68 +4,49 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
-## Niewydane — 2026-11-07 (AGP-061)
-
-### Pomiar API (krok 0, przed pierwszym diffem kodu)
-- Herdr 0.9.5, protocol 22: `herdr api schema --json` oraz izolowany `herdr server` (osobny `HOME`, sesja
-  Właściciela nietknięta), 2026-11-07 (`AGP-061`):
-  (i) `tab.create` przyjmuje `workspace_id` (ta sama nazwa co w `pane.move` → `new_tab`); nieznany identyfikator ⇒
-  błąd `workspace_not_found`; (ii) zmiana nazwy przestrzeni istnieje: `workspace.rename` (`workspace_id`, `label`)
-  ⇒ `workspace_info`; (iii) `session.snapshot` podaje `tabs[].workspace_id`, `panes[].workspace_id` i
-  `workspaces[].label`.
-- Dodatkowo zmierzone: `workspace.create` tworzy przestrzeń razem z kartą główną o etykiecie „1” (wynik
-  `workspace_created`: `workspace`, `tab`, `root_pane`) i **nie** deduplikuje etykiet (dwa wywołania ⇒ dwie przestrzenie
-  „Supervisor”); `pane.move` z `destination: {"type": "new_workspace", "label", "tab_label"}` tworzy przestrzeń
-  z przeniesionym kaflem, który dostaje nowy `pane_id` (`w4:p1` → `w5:p1`); zamknięcie ostatniej karty zamyka
-  przestrzeń (`AGP-061`).
-- Przestrzeń domyślna (pomiar przed odbiorem, izolowany `herdr server`): świeży serwer **nie ma** żadnej przestrzeni
-  (`workspaces: []`); pierwsze podłączenie klienta TUI (`herdr`) tworzy przestrzeń `~` z jedną kartą „1” w katalogu
-  klienta i ta przestrzeń zostaje po odłączeniu. Tak powstała przestrzeń `w3` „~” w sesji appliance (`AGP-061`).
-
-### Dodano
-- `src/herdr_spaces.py` — jedno źródło mapowania karta ↔ przestrzeń ↔ repozytorium: `SUPERVISOR_SPACE = "Supervisor"`,
-  `space_label_for_repo` (nazwa katalogu repozytorium bazowego), `ensure_space` (istniejąca przestrzeń albo
-  `workspace.create`, bez duplikatów), `ensure_supervisor_space` (migracja sesji), `open_tab_in_space`,
-  `space_of_tab`, `repo_for_space`, `panes_in_space`. Karta główna nowej przestrzeni przejmuje etykietę karty
-  (bez pustej karty „1” obok) (`AGP-061`).
-- Testy: `tests/test_herdr_spaces.py` (atrapa gniazda odtwarzająca zmierzone odpowiedzi Herdr 0.9.5, scenariusze a–h
-  z płotu) oraz w `tests/test_agent_limits.py` repozytorium po przestrzeni (i) i łatka na modułach docelowych (j)
-  (`AGP-061`).
+## Niewydane — 2026-11-07 (AGP-060)
 
 ### Zmieniono
-- Każda karta Herdr powstaje w przestrzeni: karta zadania (`_herdr_open_worker_locked`), karty istniejących worktree
-  (`sync_active_worktrees_to_herdr`) i Terminal Gita (`create_terminal_tab`) — w przestrzeni repozytorium bazowego
-  (`AgentPulse`, `monthly_report`, …); nowa karta Zarządcy po zmianie AI (`_replace_supervisor_pane`) i start
-  Zarządcy na pustej sesji — w przestrzeni `Supervisor`. Koniec `workspace.create` z etykietą „AgentPulse” (`AGP-061`).
-- Migracja istniejącej sesji przy `ensure_herdr_supervisor`: przestrzeń z kartą `supervisor`, w której poza kartami
-  systemowymi (`supervisor`, `planner`) nic nie ma, jest przemianowywana na `Supervisor`; w przeciwnym razie (albo gdy
-  zmiana nazwy się nie uda) kafel Zarządcy jest przenoszony `pane.move` do nowej przestrzeni `Supervisor` (`AGP-061`).
-- Zarządca rozpoznawany po etykiecie `supervisor` (najpierw w przestrzeni `Supervisor`): koniec fallbacku
-  `tabs[0]` / `w1:t1` / `w1:p1` w `ensure_herdr_supervisor`; reguła pozycyjna w `HerdrClient.resolve_tab_id` i „indeks
-  0 ⇒ supervisor” w `HerdrClient.list_terminals` zostają wyłącznie dla sesji z jedną przestrzenią. `list_terminals`
-  zwraca `workspace_id` karty; `worker_tabs_from_snapshot` — `workspace_id` i `space` (`AGP-061`).
-- Układy (`gather-all`, `main-vertical`, `tiled`, `disperse-tabs` i pozostałe) działają wyłącznie na kaflach przestrzeni
-  z fokusem; kaflem głównym jest Zarządca w przestrzeni `Supervisor`, a w przestrzeni repozytorium — pierwszy kafel
-  tej przestrzeni. `repair_herdr_tab_labels` nadaje etykietę `supervisor` tylko karcie przestrzeni `Supervisor` (gdy
-  ta istnieje) (`AGP-061`).
-- `src/agent_limits.py`: `worker_repo` ustala repozytorium najpierw po przestrzeni karty, potem — jak dotąd — po
-  ścieżce worktree i po płocie; kafel w `.worktrees/` innego repozytorium wygrywa z przestrzenią (karty z płaskiej
-  sesji sprzed zmiany, `WARNING`). Importy z modułów docelowych (`herdr_ops`, `herdr_layout`, `herdr_workers`,
-  `herdr_spaces`) zamiast leniwych importów z fasady `terminal_bridge`; poprawiony docstring. Fasada i migawka
-  `tests/snapshots/facade_names.json` bez zmian (`SYSTEM_TABS` mieszka w `herdr_spaces`, `herdr_layout` go
-  reeksportuje) (`AGP-061`).
-- Poprawki przed odbiorem: `ensure_herdr_supervisor` bierze katalog Zarządcy zawsze z
-  `herdr_ops.get_workspace_root()`, a nie z argumentu `workspace` (launcher podawał ścieżkę worktree ⇒ przestrzeń
-  `Supervisor` z `cwd` w `.worktrees/`, a `repair_herdr_tab_labels` przemianowywał kartę Zarządcy na ticket).
-  Sprawdzenie i utworzenie przestrzeni (`ensure_space`, `open_tab_in_space`, `ensure_supervisor_space`) to jedna sekcja
-  krytyczna `threading.Lock`: dwa równoległe starty dają jedno `workspace.create`. Pusta przestrzeń domyślna (jedna
-  karta „1”, nazwa spoza monitorowanych repozytoriów, np. `~` z TUI) jest przemianowywana na `Supervisor`,
-  a jej karta na `supervisor`, zamiast tworzenia drugiej przestrzeni obok (`AGP-061`).
-- Degradacja: błąd `workspace.create` albo `tab.create` z `workspace_id` ⇒ `WARNING` (`agentpulse.herdr_spaces`) i karta
-  w przestrzeni z fokusem; sesja, której karty nie mają `workspace_id` (Herdr sprzed przestrzeni), dostaje karty jak
-  dotąd, bez `workspace.create`. 409 `agent_limit` i 503 `terminal_unavailable` bez zmian (`AGP-061`).
+- Pulpit i Web Terminal odpytują serwer tylko przy widocznej karcie: wspólny pomocnik `startVisiblePoll`
+  (w `web/app.js` i `web/terminal.html`) pomija wywołanie, gdy `document.hidden`, zatrzymuje rytm po ukryciu karty,
+  po powrocie odświeża raz od razu i wznawia rytm; kolejne żądanie nie startuje, dopóki poprzednie trwa (flaga
+  „w toku”). Przez pomocnik idą: lista agentów (`GET /api/terminal/agents`, 2 s), pytania Herdr z podglądem
+  Zarządcy (`GET /api/herdr/questions`, 3 s), stan zmiany AI (`GET /api/ai-switch`, 5 s) i status demona
+  (`GET /api/daemon/status`, 5 s — wcześniej tylko przy starcie i po „Odśwież”). Interwały i endpointy bez zmian;
+  `/api/pulse` dalej odświeżany ręcznie (`AGP-060`).
+- Odświeżenie bez zmiany danych nie przebudowuje DOM: karty agentów, panel agentów, lista pytań i odpowiedzi
+  Planisty oraz tabele pulpitu (repozytoria, akordeon zadań, tabela zadań i kontraktów) porównują sygnaturę danych
+  (`JSON.stringify` istotnych pól i stanu widoku: filtr, rozwinięte repozytoria, starty w toku, wybrane pytanie)
+  przed `innerHTML` (`renderIfChanged`). Przy rzeczywistej zmianie zachowane są przewinięcie kontenerów i fokus
+  klawiatury (`AGP-060`).
+- Tańsze efekty CSS: poświata „W realizacji” (`pulse-soft`) to stały cień na `::after`, animowana jest wyłącznie
+  `opacity`; `.modal-backdrop` bez `backdrop-filter` (tło `rgba(10, 14, 20, 0.85)` zamiast rozmycia);
+  `prefers-reduced-motion: reduce` wyłącza animacje (`AGP-060`).
+
+### Dodano
+- Podpowiedź odznaki demona pokazuje czas ostatniego cyklu i interwał z `GET /api/daemon/status`
+  (`last_cycle_duration_ms`, `poll_interval_sec`, AGP-057), np. „Ostatni cykl: 1,2 s (interwał 5 s)”; przed pierwszym
+  cyklem „brak cyklu”; cykl dłuższy niż interwał ⇒ klasa `daemon-badge-slow`, znak ⚠️ i tekst „cykl dłuższy niż
+  interwał” (`AGP-060`).
+- `tests/test_web_static.py`: testy statyczne (a)–(e) z płotu AGP-060 (`setInterval` tylko w pomocniku, strażnik
+  `document.hidden` / flaga „w toku”, sygnatura przed `innerHTML`, `@keyframes` bez `box-shadow`/`filter`,
+  `.modal-backdrop`, `prefers-reduced-motion`, czas cyklu demona) (`AGP-060`).
+
+### Pomiar
+- Przed: brak pomiaru DevTools wykonanego przez asystenta (płot podaje ~50 żądań w 60 s dla `terminal.html` w tle).
+- Po: pomiar w przeglądarce (Network w tle 60 s, liczba węzłów DOM 30 s, nagranie Performance przy przewijaniu,
+  zgodność odznaki z `GET /api/daemon/status`) **nie wykonany** — brak przeglądarki w środowisku asystenta; do
+  wykonania przy odbiorze. Wykonano: symulację pomocnika w Node 18 na atrapie `document` (bez nakładania żądań,
+  0 wywołań w tle, 1 wywołanie od razu po powrocie, wznowiony rytm) i formatowanie czasu cyklu
+  (1234 ms ⇒ „1,2 s”, 7200 ms przy 5 s ⇒ ostrzeżenie, `null` ⇒ „brak cyklu”) (`AGP-060`).
 
 ## Niewydane — 2026-11-07 (AGP-040)
+
+### Dodano
+- Testy: `tests/test_facade_imports.py` (migawka nazw fasad `tests/snapshots/facade_names.json`, ten sam obiekt
+  w module docelowym, import każdego `src/*.py` w świeżym procesie, brak importu fasad i cykli w nowych modułach),
+  `tests/test_prompts.py` (migawki `tests/snapshots/prompts/*.txt` zapisane na kodzie sprzed zmiany) i test statyczny
+  strażnika w `tests/test_terminal_guard.py`; `GUARDED_MODULES` obejmuje każdy nowy moduł z `subprocess` (`AGP-040`).
 
 ### Zmieniono
 - `src/terminal_bridge.py` (2120 → 121 l.) i `src/launcher.py` (651 → 321 l.) to fasady: kod żyje w modułach
@@ -89,12 +70,6 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   workera i `herdr_list_terminals` w `herdr_layout` (naprawa etykiet z nich korzysta), `HerdrSupervisorPort`,
   karty Terminala Gita i `get_active_agents_list` w `herdr_workers`, Szybkie Akcje i `herdr_pane_extra_action`
   w `herder_tui`, `is_pty_available` / `PTY_AVAILABLE` w `pty_ws` (`AGP-040`).
-
-### Dodano
-- Testy: `tests/test_facade_imports.py` (migawka nazw fasad `tests/snapshots/facade_names.json`, ten sam obiekt
-  w module docelowym, import każdego `src/*.py` w świeżym procesie, brak importu fasad i cykli w nowych modułach),
-  `tests/test_prompts.py` (migawki `tests/snapshots/prompts/*.txt` zapisane na kodzie sprzed zmiany) i test statyczny
-  strażnika w `tests/test_terminal_guard.py`; `GUARDED_MODULES` obejmuje każdy nowy moduł z `subprocess` (`AGP-040`).
 
 ## Niewydane — 2026-11-07 (AGP-058)
 
@@ -711,3 +686,64 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   `/api/pulse` liczą także `IN_VERIFICATION` i `QA_FAILED`) (`AGP-028`).
 - Parser roli przeniesiony ze `src/scanner.py` do `src/fence_parser.py`; `src.scanner.extract_task_role` pozostaje
   jako re-eksport, a dla formatu wielorolowego zwraca rolę wykonawcy zamiast zgadywać ją ze ścieżek (`AGP-028`).
+
+## Niewydane — 2026-11-07 (AGP-061)
+
+### Pomiar API (krok 0, przed pierwszym diffem kodu)
+- Herdr 0.9.5, protocol 22: `herdr api schema --json` oraz izolowany `herdr server` (osobny `HOME`, sesja
+  Właściciela nietknięta), 2026-11-07 (`AGP-061`):
+  (i) `tab.create` przyjmuje `workspace_id` (ta sama nazwa co w `pane.move` → `new_tab`); nieznany identyfikator ⇒
+  błąd `workspace_not_found`; (ii) zmiana nazwy przestrzeni istnieje: `workspace.rename` (`workspace_id`, `label`)
+  ⇒ `workspace_info`; (iii) `session.snapshot` podaje `tabs[].workspace_id`, `panes[].workspace_id` i
+  `workspaces[].label`.
+- Dodatkowo zmierzone: `workspace.create` tworzy przestrzeń razem z kartą główną o etykiecie „1” (wynik
+  `workspace_created`: `workspace`, `tab`, `root_pane`) i **nie** deduplikuje etykiet (dwa wywołania ⇒ dwie przestrzenie
+  „Supervisor”); `pane.move` z `destination: {"type": "new_workspace", "label", "tab_label"}` tworzy przestrzeń
+  z przeniesionym kaflem, który dostaje nowy `pane_id` (`w4:p1` → `w5:p1`); zamknięcie ostatniej karty zamyka
+  przestrzeń (`AGP-061`).
+- Przestrzeń domyślna (pomiar przed odbiorem, izolowany `herdr server`): świeży serwer **nie ma** żadnej przestrzeni
+  (`workspaces: []`); pierwsze podłączenie klienta TUI (`herdr`) tworzy przestrzeń `~` z jedną kartą „1” w katalogu
+  klienta i ta przestrzeń zostaje po odłączeniu. Tak powstała przestrzeń `w3` „~” w sesji appliance (`AGP-061`).
+
+### Dodano
+- `src/herdr_spaces.py` — jedno źródło mapowania karta ↔ przestrzeń ↔ repozytorium: `SUPERVISOR_SPACE = "Supervisor"`,
+  `space_label_for_repo` (nazwa katalogu repozytorium bazowego), `ensure_space` (istniejąca przestrzeń albo
+  `workspace.create`, bez duplikatów), `ensure_supervisor_space` (migracja sesji), `open_tab_in_space`,
+  `space_of_tab`, `repo_for_space`, `panes_in_space`. Karta główna nowej przestrzeni przejmuje etykietę karty
+  (bez pustej karty „1” obok) (`AGP-061`).
+- Testy: `tests/test_herdr_spaces.py` (atrapa gniazda odtwarzająca zmierzone odpowiedzi Herdr 0.9.5, scenariusze a–h
+  z płotu) oraz w `tests/test_agent_limits.py` repozytorium po przestrzeni (i) i łatka na modułach docelowych (j)
+  (`AGP-061`).
+
+### Zmieniono
+- Każda karta Herdr powstaje w przestrzeni: karta zadania (`_herdr_open_worker_locked`), karty istniejących worktree
+  (`sync_active_worktrees_to_herdr`) i Terminal Gita (`create_terminal_tab`) — w przestrzeni repozytorium bazowego
+  (`AgentPulse`, `monthly_report`, …); nowa karta Zarządcy po zmianie AI (`_replace_supervisor_pane`) i start
+  Zarządcy na pustej sesji — w przestrzeni `Supervisor`. Koniec `workspace.create` z etykietą „AgentPulse” (`AGP-061`).
+- Migracja istniejącej sesji przy `ensure_herdr_supervisor`: przestrzeń z kartą `supervisor`, w której poza kartami
+  systemowymi (`supervisor`, `planner`) nic nie ma, jest przemianowywana na `Supervisor`; w przeciwnym razie (albo gdy
+  zmiana nazwy się nie uda) kafel Zarządcy jest przenoszony `pane.move` do nowej przestrzeni `Supervisor` (`AGP-061`).
+- Zarządca rozpoznawany po etykiecie `supervisor` (najpierw w przestrzeni `Supervisor`): koniec fallbacku
+  `tabs[0]` / `w1:t1` / `w1:p1` w `ensure_herdr_supervisor`; reguła pozycyjna w `HerdrClient.resolve_tab_id` i „indeks
+  0 ⇒ supervisor” w `HerdrClient.list_terminals` zostają wyłącznie dla sesji z jedną przestrzenią. `list_terminals`
+  zwraca `workspace_id` karty; `worker_tabs_from_snapshot` — `workspace_id` i `space` (`AGP-061`).
+- Układy (`gather-all`, `main-vertical`, `tiled`, `disperse-tabs` i pozostałe) działają wyłącznie na kaflach przestrzeni
+  z fokusem; kaflem głównym jest Zarządca w przestrzeni `Supervisor`, a w przestrzeni repozytorium — pierwszy kafel
+  tej przestrzeni. `repair_herdr_tab_labels` nadaje etykietę `supervisor` tylko karcie przestrzeni `Supervisor` (gdy
+  ta istnieje) (`AGP-061`).
+- `src/agent_limits.py`: `worker_repo` ustala repozytorium najpierw po przestrzeni karty, potem — jak dotąd — po
+  ścieżce worktree i po płocie; kafel w `.worktrees/` innego repozytorium wygrywa z przestrzenią (karty z płaskiej
+  sesji sprzed zmiany, `WARNING`). Importy z modułów docelowych (`herdr_ops`, `herdr_layout`, `herdr_workers`,
+  `herdr_spaces`) zamiast leniwych importów z fasady `terminal_bridge`; poprawiony docstring. Fasada i migawka
+  `tests/snapshots/facade_names.json` bez zmian (`SYSTEM_TABS` mieszka w `herdr_spaces`, `herdr_layout` go
+  reeksportuje) (`AGP-061`).
+- Poprawki przed odbiorem: `ensure_herdr_supervisor` bierze katalog Zarządcy zawsze z
+  `herdr_ops.get_workspace_root()`, a nie z argumentu `workspace` (launcher podawał ścieżkę worktree ⇒ przestrzeń
+  `Supervisor` z `cwd` w `.worktrees/`, a `repair_herdr_tab_labels` przemianowywał kartę Zarządcy na ticket).
+  Sprawdzenie i utworzenie przestrzeni (`ensure_space`, `open_tab_in_space`, `ensure_supervisor_space`) to jedna sekcja
+  krytyczna `threading.Lock`: dwa równoległe starty dają jedno `workspace.create`. Pusta przestrzeń domyślna (jedna
+  karta „1”, nazwa spoza monitorowanych repozytoriów, np. `~` z TUI) jest przemianowywana na `Supervisor`,
+  a jej karta na `supervisor`, zamiast tworzenia drugiej przestrzeni obok (`AGP-061`).
+- Degradacja: błąd `workspace.create` albo `tab.create` z `workspace_id` ⇒ `WARNING` (`agentpulse.herdr_spaces`) i karta
+  w przestrzeni z fokusem; sesja, której karty nie mają `workspace_id` (Herdr sprzed przestrzeni), dostaje karty jak
+  dotąd, bez `workspace.create`. 409 `agent_limit` i 503 `terminal_unavailable` bez zmian (`AGP-061`).

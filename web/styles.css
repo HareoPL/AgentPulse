@@ -334,15 +334,28 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
+  position: relative;
+}
+
+/* AGP-060: poświata stała na pseudo-elemencie, animowana tylko opacity (kompozytor, bez Paint co klatkę). */
+.pill-in-progress::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  box-shadow: 0 0 8px rgba(59, 130, 246, 0.4);
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
   animation: pulse-soft 2s infinite ease-in-out;
 }
 
 @keyframes pulse-soft {
   0%, 100% {
-    box-shadow: 0 0 0 rgba(59, 130, 246, 0);
+    opacity: 0;
   }
   50% {
-    box-shadow: 0 0 8px rgba(59, 130, 246, 0.4);
+    opacity: 1;
   }
 }
 
@@ -587,8 +600,8 @@ body {
   left: 0;
   width: 100vw;
   height: 100vh;
-  background-color: rgba(10, 14, 20, 0.75);
-  backdrop-filter: blur(4px);
+  /* AGP-060: ciemniejsze tło zamiast rozmycia (blur pełnego ekranu kosztuje każdą klatkę). */
+  background-color: rgba(10, 14, 20, 0.85);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1643,6 +1656,12 @@ select:disabled {
   color: #fca5a5;
   box-shadow: 0 0 8px rgba(239, 68, 68, 0.3);
 }
+/* AGP-060: ostatni cykl demona dłuższy niż poll_interval_sec. */
+.daemon-badge-slow {
+  border-color: #f59e0b;
+  outline: 1px dashed #f59e0b;
+  outline-offset: 1px;
+}
 
 /* Settings Modal Tabs (AGP-016) */
 .settings-tabs-header {
@@ -1983,4 +2002,13 @@ select:disabled {
 .btn-action-launch[aria-busy="true"] {
   cursor: progress;
   opacity: 0.75;
+}
+
+/* AGP-060: użytkownik prosi o ograniczenie ruchu — wyłączamy animacje (w tym nieskończone). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+  }
 }

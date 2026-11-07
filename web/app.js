@@ -48,6 +48,85 @@ const EFFORT_LABELS = {
   max: 'max (Maksymalny wysiłek — pełny budżet myślenia)',
 };
 
+// AGP-060: odpytywanie wyłącznie przy widocznej karcie, bez nakładania się żądań.
+function startVisiblePoll(fn, intervalMs) {
+  let timerId = null;
+  let isInFlight = false;
+  const tick = () => {
+    if (document.hidden || isInFlight) return;
+    isInFlight = true;
+    Promise.resolve()
+      .then(fn)
+      .catch(err => console.warn('Cykliczne odpytywanie nie powiodło się:', err))
+      .finally(() => { isInFlight = false; });
+  };
+  const resume = () => {
+    if (timerId === null) timerId = setInterval(tick, intervalMs);
+  };
+  const pause = () => {
+    if (timerId !== null) {
+      clearInterval(timerId);
+      timerId = null;
+    }
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      pause();
+      return;
+    }
+    tick();
+    resume();
+  });
+  tick();
+  if (document.visibilityState !== 'hidden') resume();
+}
+
+// AGP-060: przebudowa DOM tylko przy zmianie sygnatury danych; zachowanie przewinięcia i fokusu.
+const renderedSignatures = new WeakMap();
+
+function scrollableAncestors(el) {
+  const nodes = [];
+  for (let node = el; node && node !== document.body; node = node.parentElement) {
+    if (node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth) nodes.push(node);
+  }
+  return nodes;
+}
+
+function focusedChildPath(el) {
+  const path = [];
+  let node = document.activeElement;
+  if (!node || node === el || !el.contains(node)) return null;
+  while (node && node !== el) {
+    path.unshift(Array.prototype.indexOf.call(node.parentElement.children, node));
+    node = node.parentElement;
+  }
+  return path;
+}
+
+function restoreFocusedChild(el, path) {
+  if (!path) return;
+  let node = el;
+  for (const index of path) {
+    node = node && node.children[index];
+  }
+  if (node && typeof node.focus === 'function') node.focus({ preventScroll: true });
+}
+
+function renderIfChanged(el, signature, buildHtml) {
+  if (!el) return false;
+  if (renderedSignatures.get(el) === signature) return false;
+  const focusPath = focusedChildPath(el);
+  const scrolls = scrollableAncestors(el).map(node => [node, node.scrollTop, node.scrollLeft]);
+  el.innerHTML = buildHtml();
+  renderedSignatures.set(el, signature);
+  scrolls.forEach(([node, top, left]) => {
+    node.scrollTop = top;
+    node.scrollLeft = left;
+  });
+  restoreFocusedChild(el, focusPath);
+  return true;
+}
+
 let daemonState = {
   mode: 'manual',
   global_pause: false,
@@ -55,7 +134,28 @@ let daemonState = {
   active_agents_count: 0,
   max_concurrent_agents: 1,
   repositories: {},
+  last_cycle_started_at: null,
+  last_cycle_duration_ms: null,
 };
+const DAEMON_STATUS_POLL_MS = 5000;
+const MS_PER_SECOND = 1000;
+
+function formatSecondsPl(seconds) {
+  return `${seconds.toLocaleString('pl-PL', { maximumFractionDigits: 1 })} s`;
+}
+
+// AGP-057/AGP-060: czas ostatniego cyklu demona względem interwału z GET /api/daemon/status.
+function describeDaemonCycle(state) {
+  const intervalSec = Number(state.poll_interval_sec) || 0;
+  const durationMs = state.last_cycle_duration_ms;
+  const intervalText = `interwał ${formatSecondsPl(intervalSec)}`;
+  if (durationMs === null || durationMs === undefined) {
+    return { isSlow: false, text: `Ostatni cykl: brak cyklu (${intervalText})` };
+  }
+  const isSlow = intervalSec > 0 && durationMs > intervalSec * MS_PER_SECOND;
+  const text = `Ostatni cykl: ${formatSecondsPl(durationMs / MS_PER_SECOND)} (${intervalText})`;
+  return { isSlow, text: isSlow ? `${text} — cykl dłuższy niż interwał` : text };
+}
 
 async function fetchDaemonStatus() {
   try {
@@ -78,22 +178,26 @@ function updateDaemonBadge(state) {
   const badge = document.getElementById('daemon-status-badge');
   if (!badge) return;
   const s = state || daemonState;
+  let modeClass = 'daemon-badge-manual';
+  let text = '⏸️ DEMON: MANUAL';
+  let title = 'Demon w trybie ręcznym (MANUAL).';
 
   if (s.global_pause) {
-    badge.className = 'badge daemon-badge daemon-badge-paused';
-    badge.textContent = '⏸️ DEMON: PAUSED';
-    badge.title = 'Demon wstrzymany (global_pause: true). Kliknij, aby skonfigurować.';
+    modeClass = 'daemon-badge-paused';
+    text = '⏸️ DEMON: PAUSED';
+    title = 'Demon wstrzymany (global_pause: true).';
   } else if (s.mode === 'auto') {
     const active = s.active_agents_count || 0;
     const maxA = s.max_concurrent_agents || 1;
-    badge.className = 'badge daemon-badge daemon-badge-auto';
-    badge.textContent = `🟢 DEMON: AUTO (${active}/${maxA})`;
-    badge.title = `Demon aktywny w trybie AUTO (agenci: ${active}/${maxA}). Kliknij, aby skonfigurować.`;
-  } else {
-    badge.className = 'badge daemon-badge daemon-badge-manual';
-    badge.textContent = '⏸️ DEMON: MANUAL';
-    badge.title = 'Demon w trybie ręcznym (MANUAL). Kliknij, aby skonfigurować.';
+    modeClass = 'daemon-badge-auto';
+    text = `🟢 DEMON: AUTO (${active}/${maxA})`;
+    title = `Demon aktywny w trybie AUTO (agenci: ${active}/${maxA}).`;
   }
+
+  const cycle = describeDaemonCycle(s);
+  badge.className = `badge daemon-badge ${modeClass}${cycle.isSlow ? ' daemon-badge-slow' : ''}`;
+  badge.textContent = cycle.isSlow ? `${text} ⚠️` : text;
+  badge.title = `${title} ${cycle.text}. Kliknij, aby skonfigurować.`;
 }
 
 // AGP-036: przyczyny `signoff_error_response` (contracts/pulse-api.schema.json).
@@ -248,12 +352,18 @@ function renderRepositories(repositories) {
   const tbody = document.getElementById('repos-tbody');
   if (!tbody) return;
 
+  const signature = JSON.stringify(repositories.map(repo => [
+    repo.name, repo.path, repo.branch, repo.clean, repo.trailers_summary, repo.last_sync,
+  ]));
+  renderIfChanged(tbody, signature, () => buildRepositoriesHtml(repositories));
+}
+
+function buildRepositoriesHtml(repositories) {
   if (repositories.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="5" class="empty-state">Brak monitorowanych repozytoriów.</td></tr>';
-    return;
+    return '<tr><td colspan="5" class="empty-state">Brak monitorowanych repozytoriów.</td></tr>';
   }
 
-  tbody.innerHTML = repositories.map(repo => {
+  return repositories.map(repo => {
     const cleanBadge = repo.clean
       ? '<span class="pill pill-clean">✓ Czyste</span>'
       : '<span class="pill pill-dirty">✗ Zmiany robocze</span>';
@@ -426,12 +536,22 @@ function renderTasksAccordion(repositories) {
   const container = document.getElementById('tasks-accordion-container');
   if (!container) return;
 
-  if (!repositories || repositories.length === 0) {
-    container.innerHTML = '<div class="empty-state">Brak monitorowanych repozytoriów.</div>';
-    return;
+  const repos = repositories || [];
+  const signature = JSON.stringify({
+    filter: currentTaskStatusFilter,
+    expanded: [...expandedRepos].sort(),
+    launching: [...launchingTickets].sort(),
+    repos: repos.map(repo => [repo.name, repo.branch, repo.tasks || []]),
+  });
+  renderIfChanged(container, signature, () => buildTasksAccordionHtml(repos));
+}
+
+function buildTasksAccordionHtml(repositories) {
+  if (repositories.length === 0) {
+    return '<div class="empty-state">Brak monitorowanych repozytoriów.</div>';
   }
 
-  const reposHtml = repositories.map(repo => {
+  return repositories.map(repo => {
     const repoTasks = repo.tasks || [];
     const totalCount = repoTasks.length;
     const activeCount = repoTasks.filter(t => t.status !== 'CLOSED').length;
@@ -484,8 +604,6 @@ function renderTasksAccordion(repositories) {
       </div>
     `;
   }).join('');
-
-  container.innerHTML = reposHtml;
 }
 
 async function openTaskPreviewModal(repoName, ticket) {
@@ -564,37 +682,35 @@ function renderTasksAndContracts(repositories) {
   renderTasksAccordion(repositories);
 
   // Tabela zadań (fallback dla DOM)
-  if (tasksTbody) {
-    if (allTasks.length === 0) {
-      tasksTbody.innerHTML = '<tr><td colspan="6" class="empty-state">Brak zadań w backlogu.</td></tr>';
-    } else {
-      tasksTbody.innerHTML = allTasks.map(task => renderTaskRowHtml(task)).join('');
-    }
-  }
+  const tasksSignature = JSON.stringify({ launching: [...launchingTickets].sort(), tasks: allTasks });
+  renderIfChanged(tasksTbody, tasksSignature, () => (allTasks.length === 0
+    ? '<tr><td colspan="6" class="empty-state">Brak zadań w backlogu.</td></tr>'
+    : allTasks.map(task => renderTaskRowHtml(task)).join('')));
 
   // Tabela kontraktów
-  if (contractsTbody) {
-    if (allContracts.length === 0) {
-      contractsTbody.innerHTML = '<tr><td colspan="5" class="empty-state">Brak zarejestrowanych kontraktów maszynowych.</td></tr>';
-    } else {
-      contractsTbody.innerHTML = allContracts.map(c => {
-        const isClean = c.status === 'CLEAN';
-        const statusBadge = isClean
-          ? '<span class="pill pill-clean">✓ Czysty</span>'
-          : '<span class="pill pill-dirty">⚠ Odstępstwa</span>';
+  renderIfChanged(contractsTbody, JSON.stringify(allContracts), () => buildContractsHtml(allContracts));
+}
 
-        return `
-          <tr>
-            <td><strong>${escapeHtml(c.name)}</strong></td>
-            <td><code>${escapeHtml(c.path)}</code></td>
-            <td><span class="badge version-badge">v${escapeHtml(c.version)}</span></td>
-            <td>${statusBadge}</td>
-            <td>${c.deviations_count > 0 ? `<strong style="color: var(--accent-yellow)">${c.deviations_count}</strong>` : '0'}</td>
-          </tr>
-        `;
-      }).join('');
-    }
+function buildContractsHtml(allContracts) {
+  if (allContracts.length === 0) {
+    return '<tr><td colspan="5" class="empty-state">Brak zarejestrowanych kontraktów maszynowych.</td></tr>';
   }
+  return allContracts.map(c => {
+    const isClean = c.status === 'CLEAN';
+    const statusBadge = isClean
+      ? '<span class="pill pill-clean">✓ Czysty</span>'
+      : '<span class="pill pill-dirty">⚠ Odstępstwa</span>';
+  
+    return `
+      <tr>
+        <td><strong>${escapeHtml(c.name)}</strong></td>
+        <td><code>${escapeHtml(c.path)}</code></td>
+        <td><span class="badge version-badge">v${escapeHtml(c.version)}</span></td>
+        <td>${statusBadge}</td>
+        <td>${c.deviations_count > 0 ? `<strong style="color: var(--accent-yellow)">${c.deviations_count}</strong>` : '0'}</td>
+      </tr>
+    `;
+    }).join('');
 }
 
 async function openTaskModal(repoName, ticket) {
@@ -2185,9 +2301,8 @@ async function fetchTerminalStatus() {
 document.addEventListener('DOMContentLoaded', () => {
   fetchPulse();
   loadGlobalConfig();
-  fetchDaemonStatus();
-  fetchAiSwitchStatus();
-  setInterval(fetchAiSwitchStatus, AI_SWITCH_POLL_MS);
+  startVisiblePoll(fetchDaemonStatus, DAEMON_STATUS_POLL_MS);
+  startVisiblePoll(fetchAiSwitchStatus, AI_SWITCH_POLL_MS);
 
   const plannerDesc = document.getElementById('planner-feature-desc');
   if (plannerDesc) {
