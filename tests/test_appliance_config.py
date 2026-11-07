@@ -53,18 +53,56 @@ def _environment() -> dict[str, str]:
     return dict(entry.split("=", 1) for entry in entries)
 
 
-def _run_entrypoint(apcfg: Path, home: Path, *extra_env: tuple[str, str]) -> subprocess.CompletedProcess[str]:
+FAKE_AGENT_UID = "1000"
+# Atrapy platformy dla entrypoint.sh: `id -u` zwraca FAKE_UID (faza root bez prawdziwego roota), `chown`
+# tylko zapisuje argumenty, `setpriv` zapisuje argumenty i uruchamia polecenie po `--` jako „agent” (FAKE_UID=1000).
+FAKE_BIN_SCRIPTS = {
+    "id": '#!/bin/sh\nif [ "$1" = "-u" ]; then echo "${FAKE_UID}"; exit 0; fi\nexec /usr/bin/env -i PATH=/usr/bin:/bin id "$@"\n',
+    "chown": '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "${FAKE_LOG_DIR}/chown.log"\n',
+    "setpriv": (
+        '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "${FAKE_LOG_DIR}/setpriv.log"\n'
+        'while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\n'
+        'FAKE_UID=' + FAKE_AGENT_UID + '; export FAKE_UID\nexec "$@"\n'
+    ),
+}
+
+
+def _fake_bin(workspace: Path) -> Path:
+    fake_dir = workspace / "_fakebin"
+    if not fake_dir.is_dir():
+        fake_dir.mkdir(parents=True)
+        for name, body in FAKE_BIN_SCRIPTS.items():
+            script = fake_dir / name
+            script.write_text(body, encoding="utf-8")
+            script.chmod(0o755)
+    return fake_dir
+
+
+def _fake_log(workspace: Path, name: str) -> list[str]:
+    log = _fake_bin(workspace) / f"{name}.log"
+    return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+
+def _run_entrypoint(
+    apcfg: Path, home: Path, *extra_env: tuple[str, str], uid: str = FAKE_AGENT_UID, args: tuple[str, ...] = ()
+) -> subprocess.CompletedProcess[str]:
+    workspace = apcfg.parent
+    fake_dir = _fake_bin(workspace)
     env = {
-        "PATH": os.environ.get("PATH", ""),
+        "PATH": f"{fake_dir}{os.pathsep}{os.environ.get('PATH', '')}",
         "HOME": str(home),
+        "AGENTPULSE_WORKSPACE_ROOT": str(workspace),
         "APCFG_DIR": str(apcfg),
         "APCFG_DEFAULTS_DIR": str(DEFAULTS_DIR),
         "APCFG_SKIP_HERDR_INTEGRATIONS": "1",
+        "APCFG_OWNERSHIP_FROM_UID": str(os.getuid()) if hasattr(os, "getuid") else "0",
         "GIT_CONFIG_NOSYSTEM": "1",
+        "FAKE_UID": uid,
+        "FAKE_LOG_DIR": str(fake_dir),
     }
     env.update(dict(extra_env))
     return subprocess.run(
-        [BASH, str(ENTRYPOINT)], env=env, capture_output=True, text=True, check=False, timeout=30
+        [BASH, str(ENTRYPOINT), *args], env=env, capture_output=True, text=True, check=False, timeout=30
     )
 
 
@@ -106,15 +144,72 @@ def test_b_compose_home_cache_and_herdr_socket() -> None:
     assert env["HERDR_SOCKET_PATH"].startswith((APCFG_HOME + "/", "/tmp/", "/run/"))
 
 
-def test_c_dockerfile_runs_as_agent_with_entrypoint() -> None:
+def test_c_dockerfile_starts_as_root_with_entrypoint_and_agent_user() -> None:
     text = DOCKERFILE.read_text(encoding="utf-8")
-    assert re.search(r"^USER agent$", text, re.MULTILINE)
+    users = re.findall(r"^USER (\S+)$", text, re.MULTILINE)
+    assert users[-1:] in ([], ["root"]), f"obraz ma startować jako root (migracja praw w entrypoint), jest: {users}"
     assert re.search(r"useradd[^\n]*--uid 1000", text) and re.search(r"groupadd[^\n]*--gid 1000", text)
+    assert "command -v setpriv" in text, "setpriv (util-linux) sprawdzany w czasie budowy"
     assert re.search(r"^ENTRYPOINT \[\"/app/docker/entrypoint\.sh\"\]$", text, re.MULTILINE)
     assert "COPY docker/entrypoint.sh /app/docker/entrypoint.sh" in text
     assert "COPY docker/defaults/apcfg/ /app/defaults/apcfg/" in text
     assert "/root/.config/herdr" not in text, "konfiguracja Herdr w obrazie byłaby przykryta / nieużywana"
     assert f"HOME={APCFG_HOME}" in text
+
+
+def test_c_entrypoint_drops_to_uid_1000_without_reset_env() -> None:
+    text = ENTRYPOINT.read_text(encoding="utf-8")
+    assert re.search(r"^AGENT_UID=1000$", text, re.MULTILINE) and re.search(r"^AGENT_GID=1000$", text, re.MULTILINE)
+    drop = re.search(r"^\s*exec setpriv (.*)$", text, re.MULTILINE)
+    assert drop, "brak exec setpriv w entrypoint.sh"
+    assert '--reuid "${AGENT_UID}"' in drop.group(1) and '--regid "${AGENT_GID}"' in drop.group(1)
+    assert "--init-groups" in drop.group(1)
+    assert "--reset-env" not in drop.group(1), "--reset-env gubi HOME, HERDR_SOCKET_PATH i resztę ENV"
+
+
+@needs_bash
+def test_c_root_start_runs_final_command_through_setpriv_as_agent(tmp_path: Path) -> None:
+    apcfg = tmp_path / ".apcfg"
+    probe = tmp_path / "probe.txt"
+    result = _run_entrypoint(
+        apcfg, apcfg / "home", uid="0", args=("/bin/sh", "-c", f'echo "$FAKE_UID $HOME" > "{probe}"')
+    )
+    assert result.returncode == 0, result.stderr
+    assert _fake_log(tmp_path, "setpriv") == [
+        f"--reuid 1000 --regid 1000 --init-groups -- {BASH} {ENTRYPOINT} /bin/sh -c "
+        f'echo "$FAKE_UID $HOME" > "{probe}"'
+    ]
+    assert probe.read_text(encoding="utf-8").split() == [FAKE_AGENT_UID, str(apcfg / "home")]
+    assert (apcfg / "secrets.env").is_file(), "bootstrap po zejściu na agenta"
+
+
+@needs_bash
+def test_c_start_as_uid_1000_skips_ownership_migration(tmp_path: Path) -> None:
+    apcfg = tmp_path / ".apcfg"
+    assert _run_entrypoint(apcfg, apcfg / "home").returncode == 0
+    assert _fake_log(tmp_path, "chown") == [] and _fake_log(tmp_path, "setpriv") == []
+    assert not (apcfg / ".ownership_migrated").exists()
+
+
+@needs_bash
+def test_ownership_migration_runs_only_without_marker(tmp_path: Path) -> None:
+    apcfg = tmp_path / ".apcfg"
+    repo_file = tmp_path / "Repo" / ".git" / "config"
+    repo_file.parent.mkdir(parents=True)
+    repo_file.write_text("[core]\n", encoding="utf-8")
+
+    first = _run_entrypoint(apcfg, apcfg / "home", uid="0")
+    assert first.returncode == 0, first.stderr
+    chowned = _fake_log(tmp_path, "chown")
+    assert any(line.startswith("-h 1000:1000 ") and str(repo_file) in line for line in chowned), chowned
+    assert f"{apcfg / '.ownership_migrated'}" in " ".join(chowned), "znacznik należy do agenta"
+    assert (apcfg / ".ownership_migrated").is_file()
+    assert "migracja właściciela zakończona" in first.stderr
+
+    second = _run_entrypoint(apcfg, apcfg / "home", uid="0")
+    assert second.returncode == 0, second.stderr
+    assert _fake_log(tmp_path, "chown") == chowned, "migracja powtórzona mimo znacznika"
+    assert len(_fake_log(tmp_path, "setpriv")) == 2, "zejście na agenta przy każdym starcie jako root"
 
 
 @needs_bash

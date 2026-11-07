@@ -34,11 +34,31 @@ Cały stan aplikacji i agentów leży w `<WORKSPACE_ROOT>/.apcfg/`:
   `docker/env.example` (`cp docker/env.example docker/.env`). Brak zmiennej ⇒ `docker compose config` kończy się
   błędem `Ustaw WORKSPACE_ROOT w docker/.env`.
 
+## Jednorazowa migracja praw plików (uid 0 → `agent`)
+
+Dawny kontener działał jako root, więc pliki, które zapisał w workspace, mają w metadanych Linuksa właściciela
+`root:root` (Docker Desktop na Windows: bind mount drvfs/9p z opcją `metadata`). Użytkownik `agent` nie może ich
+zmieniać (objaw: pętla restartu z komunikatem „katalog /workspace/.apcfg nie jest zapisywalny dla uid 1000”).
+
+Dlatego obraz startuje jako root, a `entrypoint.sh`:
+1. jeśli nie ma znacznika `.apcfg/.ownership_migrated` — wykonuje `find /workspace -xdev -uid 0 -exec chown -h 1000:1000 {} +`
+   (tylko workspace, bez innych montowań; dowiązania symboliczne zmieniane same, nigdy ich cel), loguje liczbę plików
+   i zapisuje znacznik;
+2. przechodzi na `agent` przez `setpriv --reuid 1000 --regid 1000 --init-groups` (bez `--reset-env` — `HOME`,
+   `HERDR_SOCKET_PATH` i reszta ENV zostają) i dopiero wtedy wykonuje bootstrap `.apcfg` i polecenie kontenera.
+
+Zmieniane są **wyłącznie metadane Linuksa** widoczne w kontenerze — pliki i uprawnienia po stronie Windows zostają
+bez zmian. Kontener uruchomiony od razu jako uid 1000 (`--user 1000:1000`) pomija migrację.
+Ponowna migracja (np. po ręcznej pracy jako root w kontenerze): usuń `.apcfg/.ownership_migrated` i zrestartuj kontener.
+Polecenia w kontenerze uruchamiaj jako `agent`: `docker compose -f docker/docker-compose.yml exec -u agent agentpulse bash`
+(domyślny `exec` działa jako root i tworzyłby pliki `root:root`).
+
 ## Przekazanie AgentPulse innej osobie
 
 1. Sklonuj repozytorium AgentPulse do katalogu workspace (obok innych repozytoriów).
 2. `cp docker/env.example docker/.env` i wpisz `WORKSPACE_ROOT` (katalog workspace na hoście).
-   Linux: katalog workspace musi być zapisywalny dla uid 1000 (kontener działa jako `agent`), np. `chown -R 1000:1000`.
+   Linux: pliki workspace należące do root kontener przejmuje sam (migracja powyżej); pliki innego użytkownika
+   hosta niż uid 1000 wymagają jednorazowo `chown -R 1000:1000 <WORKSPACE_ROOT>`.
 3. `docker compose -f docker/docker-compose.yml up -d --build` — pierwszy start tworzy `.apcfg/` z wartości domyślnych.
 4. Imię i e-mail autora commitów: klucze `git_user_name` i `git_user_email` w `.apcfg/agentpulse.json`
    (pole w GUI Ustawień — osobny ticket), potem `docker compose -f docker/docker-compose.yml restart`.

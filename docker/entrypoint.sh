@@ -6,11 +6,19 @@
 # (kontener jednorazowy: `down`, przebudowa ani usunięcie kontenera niczego nie gubią). Potem idempotentna
 # instalacja integracji Herdr i tożsamość gita z `agentpulse.json`; na końcu `exec` polecenia kontenera.
 #
+# Prawa (Docker Desktop / Windows, bind mount drvfs z `metadata`): obraz startuje jako root. Faza root robi
+# wyłącznie jednorazową migrację właściciela — pliki workspace z uid 0 (zapisane przez dawny kontener root)
+# dostają `agent` (uid/gid 1000), potem znacznik `.apcfg/.ownership_migrated`. Następnie skrypt uruchamia
+# się ponownie przez `setpriv` jako `agent` (bez --reset-env: HOME, HERDR_SOCKET_PATH itd. zostają) i dopiero
+# wtedy robi bootstrap — pliki `.apcfg` od początku należą do uid 1000. Kontener uruchomiony od razu jako
+# uid 1000 (`--user`) pomija fazę root. Zmieniane są tylko metadane Linuksa; pliki po stronie Windows bez zmian.
+#
 # Zmienne (domyślne = kontener; nadpisywane w testach tests/test_appliance_config.py):
 #   APCFG_DEFAULTS_DIR             katalog wartości domyślnych w obrazie
 #   APCFG_DIR                      katalog stanu (`<WORKSPACE_ROOT>/.apcfg`)
 #   HOME                           katalog domowy użytkownika `agent` (`.apcfg/home`)
 #   APCFG_SKIP_HERDR_INTEGRATIONS  1 = pomiń `herdr integration install` (testy bez Herdr)
+#   APCFG_OWNERSHIP_FROM_UID       uid plików przejmowanych w migracji (domyślnie 0 = root)
 set -eu
 
 WORKSPACE_ROOT_DIR="${AGENTPULSE_WORKSPACE_ROOT:-/workspace}"
@@ -25,6 +33,10 @@ SECRETS_TEMPLATE="secrets-env.template"
 SECRETS_TARGET="secrets.env"
 HERDR_INTEGRATIONS="claude antigravity-cli"
 INTEGRATION_MARKER_DIR="${HOME}/.config/herdr"
+AGENT_UID=1000
+AGENT_GID=1000
+OWNERSHIP_FROM_UID="${APCFG_OWNERSHIP_FROM_UID:-0}"
+OWNERSHIP_MARKER="${APCFG_DIR}/.ownership_migrated"
 
 log() { printf '[agentpulse-entrypoint] %s\n' "$*" >&2; }
 
@@ -114,6 +126,27 @@ apply_git_identity() {
   set_git_identity_key user.name "$(read_config_value "${config_file}" git_user_name)"
   set_git_identity_key user.email "$(read_config_value "${config_file}" git_user_email)"
 }
+
+migrate_ownership_once() {
+  # Jednorazowo (znacznik): pliki workspace z uid OWNERSHIP_FROM_UID -> agent. -xdev: bez innych montowań,
+  # chown -h: dowiązanie symboliczne zmienia się samo, nigdy jego cel (który może leżeć poza workspace).
+  if [ -e "${OWNERSHIP_MARKER}" ]; then
+    return 0
+  fi
+  mkdir -p "${APCFG_DIR}" || fail "nie można utworzyć katalogu ${APCFG_DIR} jako root."
+  log "migracja właściciela plików ${WORKSPACE_ROOT_DIR} (uid ${OWNERSHIP_FROM_UID} -> ${AGENT_UID}:${AGENT_GID})…"
+  count="$(find "${WORKSPACE_ROOT_DIR}" -xdev -uid "${OWNERSHIP_FROM_UID}" \
+    -exec chown -h "${AGENT_UID}:${AGENT_GID}" {} + -print | wc -l | tr -d ' ')"
+  : > "${OWNERSHIP_MARKER}"
+  chown "${AGENT_UID}:${AGENT_GID}" "${OWNERSHIP_MARKER}"
+  log "migracja właściciela zakończona: ${count} plików/katalogów; znacznik ${OWNERSHIP_MARKER}"
+}
+
+if [ "$(id -u)" = 0 ]; then
+  migrate_ownership_once
+  command -v setpriv >/dev/null 2>&1 || fail "brak setpriv (util-linux) — nie można przejść na użytkownika agent."
+  exec setpriv --reuid "${AGENT_UID}" --regid "${AGENT_GID}" --init-groups -- "${BASH:-/bin/bash}" "$0" "$@"
+fi
 
 ensure_writable_dir "${APCFG_DIR}"
 ensure_writable_dir "${HOME}"

@@ -106,12 +106,16 @@ RUN chmod 0755 /app/docker/entrypoint.sh
 
 # Użytkownik non-root `agent` (uid/gid 1000): `claude` odmawia --dangerously-skip-permissions pod root.
 # HOME w `.apcfg/home` na zamontowanym workspace — cały stan agentów przeżywa usunięcie kontenera (D-10).
-RUN groupadd --gid 1000 agent \
+# Obraz startuje jako root: entrypoint.sh jednorazowo przejmuje pliki workspace po dawnym kontenerze root
+# (bind mount drvfs/9p z `metadata` na Docker Desktop), a potem przez `setpriv` (util-linux) uruchamia
+# wszystko jako `agent`. Nie dodawać `USER agent` — faza migracji praw nie miałaby uprawnień.
+RUN command -v setpriv >/dev/null \
+    && groupadd --gid 1000 agent \
     && useradd --uid 1000 --gid 1000 --no-create-home --home-dir /workspace/.apcfg/home --shell /bin/bash agent \
     && mkdir -p /workspace /tmp/cache /tmp/npm \
     && chown agent:agent /workspace /tmp/cache /tmp/npm
 
-USER agent
+USER root
 
 WORKDIR /workspace
 

@@ -12,7 +12,10 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   Jedyne montowanie danych to `${WORKSPACE_ROOT}:/workspace`; profil użytkownika hosta (`~/.claude.json`, `~/.claude`,
   `~/.gemini`, `~/.config`, `~/.gitconfig`) nie jest już montowany, nie ma nazwanych wolumenów (`AGP-038`, D-10).
 - Kontener działa jako użytkownik `agent` (uid/gid 1000) z `HOME=/workspace/.apcfg/home` — `claude` może działać
-  z `--dangerously-skip-permissions`. Cache w `/tmp` (`XDG_CACHE_HOME`, `npm_config_cache`), gniazdo Herdr
+  z `--dangerously-skip-permissions`. Obraz startuje jako root wyłącznie po to, by jednorazowo (znacznik
+  `.apcfg/.ownership_migrated`) przejąć dla `agent` pliki workspace zapisane przez dawny kontener root — bez tego
+  na Docker Desktop / Windows kontener wpadał w pętlę restartu „/workspace/.apcfg nie jest zapisywalny dla uid 1000”;
+  potem `setpriv` przechodzi na `agent` z zachowaniem środowiska. Zmieniane są tylko metadane Linuksa (`AGP-038`). Cache w `/tmp` (`XDG_CACHE_HOME`, `npm_config_cache`), gniazdo Herdr
   w `.apcfg/home/.config/herdr/herdr.sock`, tmux z `/etc/tmux.conf`, automatyczna aktualizacja `claude` wyłączona (`AGP-038`).
 - Pierwszy start (`docker/entrypoint.sh`) tworzy w `.apcfg/` tylko brakujące pliki z wartości domyślnych obrazu
   (konfiguracja Herdr, szablon `secrets.env`, `mcp/`), jednorazowo instaluje integracje Herdr `claude` / `antigravity-cli`
