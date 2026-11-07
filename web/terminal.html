@@ -2487,6 +2487,9 @@
           .catch(() => {});
       }
 
+      // AGP-060: podgląd „przyklejony” do dołu tylko, gdy użytkownik był przy dole przed zmianą tekstu.
+      const PREVIEW_STICK_TO_BOTTOM_PX = 24;
+
       function refreshSupervisorPreview() {
         if (!decisionModal || !decisionModal.classList.contains('open')) return Promise.resolve();
         return fetch('/api/terminal/pane/action', {
@@ -2496,12 +2499,15 @@
         })
           .then(res => res.json())
           .then(data => {
-            if (supervisorLiveOutput && typeof data.output === 'string') {
-              supervisorLiveOutput.textContent = data.output.trim() || `(Terminal [${currentModalChatTarget}] jest gotowy. Kliknij pytanie po lewej stronie lub napisz wiadomość w polu poniżej.)`;
-              supervisorLiveOutput.scrollTop = supervisorLiveOutput.scrollHeight;
-            }
+            if (!supervisorLiveOutput || typeof data.output !== 'string') return;
+            const nextText = data.output.trim() || `(Terminal [${currentModalChatTarget}] jest gotowy. Kliknij pytanie po lewej stronie lub napisz wiadomość w polu poniżej.)`;
+            if (supervisorLiveOutput.textContent === nextText) return;
+            const distanceFromBottom = supervisorLiveOutput.scrollHeight - supervisorLiveOutput.scrollTop - supervisorLiveOutput.clientHeight;
+            const isAtBottom = distanceFromBottom < PREVIEW_STICK_TO_BOTTOM_PX;
+            supervisorLiveOutput.textContent = nextText;
+            if (isAtBottom) supervisorLiveOutput.scrollTop = supervisorLiveOutput.scrollHeight;
           })
-          .catch(() => {});
+          .catch(err => console.warn('Nie udało się pobrać podglądu Zarządcy:', err));
       }
 
       function pasteQuestionIntoChatWithNewline(prefixLabel, questionText) {

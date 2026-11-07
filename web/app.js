@@ -700,7 +700,7 @@ function buildContractsHtml(allContracts) {
     const statusBadge = isClean
       ? '<span class="pill pill-clean">✓ Czysty</span>'
       : '<span class="pill pill-dirty">⚠ Odstępstwa</span>';
-  
+
     return `
       <tr>
         <td><strong>${escapeHtml(c.name)}</strong></td>
@@ -710,7 +710,7 @@ function buildContractsHtml(allContracts) {
         <td>${c.deviations_count > 0 ? `<strong style="color: var(--accent-yellow)">${c.deviations_count}</strong>` : '0'}</td>
       </tr>
     `;
-    }).join('');
+  }).join('');
 }
 
 async function openTaskModal(repoName, ticket) {

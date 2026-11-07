@@ -23,12 +23,21 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   `opacity`; `.modal-backdrop` bez `backdrop-filter` (tło `rgba(10, 14, 20, 0.85)` zamiast rozmycia);
   `prefers-reduced-motion: reduce` wyłącza animacje (`AGP-060`).
 
+### Naprawiono
+- Podgląd Zarządcy w oknie decyzji nie ściąga już użytkownika na dół co 3 s: odpowiedź taka sama jak bieżący
+  tekst nie zmienia ani tekstu, ani przewinięcia; nowy tekst przewija na dół tylko, gdy użytkownik był przy dole
+  (mniej niż 24 px). Osłona zamkniętego okna, interwał, endpoint i dopisywanie wiadomości z czatu bez zmian;
+  błąd żądania jest logowany zamiast połykany (`AGP-060`).
+- Higiena białych znaków po b5c124f: usunięte spacje z pustej linii i wyrównane wcięcie w `buildContractsHtml`
+  (`web/app.js`); test (g) pilnuje braku białych znaków na końcach wierszy w `web/*` (`AGP-060`).
+
 ### Dodano
 - Podpowiedź odznaki demona pokazuje czas ostatniego cyklu i interwał z `GET /api/daemon/status`
   (`last_cycle_duration_ms`, `poll_interval_sec`, AGP-057), np. „Ostatni cykl: 1,2 s (interwał 5 s)”; przed pierwszym
   cyklem „brak cyklu”; cykl dłuższy niż interwał ⇒ klasa `daemon-badge-slow`, znak ⚠️ i tekst „cykl dłuższy niż
   interwał” (`AGP-060`).
-- `tests/test_web_static.py`: testy statyczne (a)–(e) z płotu AGP-060 (`setInterval` tylko w pomocniku, strażnik
+- `tests/test_web_static.py`: testy statyczne (a)–(e) z płotu AGP-060 oraz (f) podgląd Zarządcy bez nadpisywania
+  niezmienionego tekstu i bez bezwarunkowego przewinięcia, (g) brak białych znaków na końcach wierszy (`setInterval` tylko w pomocniku, strażnik
   `document.hidden` / flaga „w toku”, sygnatura przed `innerHTML`, `@keyframes` bez `box-shadow`/`filter`,
   `.modal-backdrop`, `prefers-reduced-motion`, czas cyklu demona) (`AGP-060`).
 

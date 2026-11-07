@@ -7,7 +7,9 @@ b) pomocnik pomija wywołanie przy `document.hidden`, rejestruje `visibilitychan
 c) funkcje renderujące porównują sygnaturę danych przed przypisaniem `innerHTML`;
 d) `web/styles.css`: `@keyframes` bez `box-shadow` / `filter`, `.modal-backdrop` bez `backdrop-filter`,
    blok `prefers-reduced-motion: reduce`;
-e) odznaka demona korzysta z `last_cycle_duration_ms` i `poll_interval_sec` (AGP-057).
+e) odznaka demona korzysta z `last_cycle_duration_ms` i `poll_interval_sec` (AGP-057);
+f) podgląd Zarządcy nie nadpisuje tekstu bez zmiany i nie przewija bezwarunkowo na dół;
+g) pliki `web/*` bez białych znaków na końcach wierszy (CLAUDE.md, reguła 10).
 """
 
 from __future__ import annotations
@@ -217,3 +219,30 @@ def test_e_daemon_badge_shows_cycle_duration(app_js: str) -> None:
 
 def test_e_daemon_slow_badge_style_exists(styles_css: str) -> None:
     assert ".daemon-badge-slow" in styles_css
+
+
+# f) podgląd Zarządcy bez skoku przewinięcia co 3 s
+def test_f_supervisor_preview_skips_unchanged_text_and_keeps_scroll(terminal_html: str) -> None:
+    body = _function_body(terminal_html, "refreshSupervisorPreview")
+    compare = re.search(r"if\s*\(\s*supervisorLiveOutput\.textContent\s*===\s*nextText\s*\)\s*return\s*;", body)
+    assign = body.find("supervisorLiveOutput.textContent = nextText")
+    assert compare and assign != -1, "brak porównania nowego tekstu z bieżącym"
+    assert compare.start() < assign, "porównanie tekstu musi poprzedzać przypisanie textContent"
+    scroll = "supervisorLiveOutput.scrollTop = supervisorLiveOutput.scrollHeight"
+    for line in body.splitlines():
+        if scroll in line:
+            assert re.match(r"\s*if\s*\(\s*isAtBottom\s*\)", line), f"przewinięcie bezwarunkowe: {line.strip()}"
+    assert "PREVIEW_STICK_TO_BOTTOM_PX" in body
+
+
+def test_f_supervisor_preview_keeps_closed_modal_guard(terminal_html: str) -> None:
+    body = _function_body(terminal_html, "refreshSupervisorPreview")
+    assert re.search(r"classList\.contains\('open'\)\)\s*return\s+Promise\.resolve\(\)\s*;", body)
+
+
+# g) higiena białych znaków
+@pytest.mark.parametrize("file_name", ["app.js", "terminal.html", "styles.css"])
+def test_g_no_trailing_whitespace(file_name: str) -> None:
+    lines = _read(file_name).split("\n")
+    bad = [number for number, line in enumerate(lines, start=1) if line != line.rstrip()]
+    assert bad == [], f"{file_name}: białe znaki na końcu wierszy {bad[:10]}"
