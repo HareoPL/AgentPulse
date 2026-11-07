@@ -1,0 +1,184 @@
+"""Wszystkie buildery promptów AgentPulse w jednym miejscu (AGP-040).
+
+Agent wykonawczy (`build_agent_prompt`), Planer Second Brain (`build_planner_*`, wydzielone z `launch_planner_cli`),
+skrzynka pomysłów (`build_idea_prompt`) i konsultacja Planisty (`build_planner_consultation_prompt`). Treść promptów
+jest bajt w bajt ta sama co przed przeniesieniem — pilnują tego migawki `tests/snapshots/prompts/`.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+TOKEN_NO_KNOWLEDGE = "[BRAK_WIEDZY_W_SECOND_BRAIN]"
+
+
+def build_agent_prompt(ticket: str, target_branch: str, effective_role: str, agent_file_path: str, canon_file: str, allowed_paths: list[str] | None = None) -> str:
+    """Buduje ustrukturyzowany prompt dla agenta wykonawczego zgodny ze Standardem 1.8.5."""
+    paths_str = ", ".join(f"`{p}`" for p in allowed_paths) if allowed_paths else f"zadeklarowanych w docs/tasks/{ticket}.md"
+    return (
+        f"Zrealizuj zadanie zdefiniowane w płocie docs/tasks/{ticket}.md zgodnie ze Standardem 1.8.5.\n\n"
+        f"INSTRUKCJE ROLI I ZASADY:\n"
+        f"1. Twoja rola to '{effective_role}'. Bezwzględnie załaduj i stosuj instrukcje z pliku profilu agenta: {agent_file_path} oraz nadrzędne zasady z pliku kanonu: {canon_file}.\n"
+        f"2. Płot zadania: Realizuj wyłącznie zadanie techniczne w ramach dozwolonych ścieżek: {paths_str}. Zmiany poza płotem zostaną odrzucone przez bramkę git!\n"
+        f"3. Wyrocznia i testy: Upewnij się, że wszystkie testy jednostkowe/kontraktowe są w 100% zielone ('Wyrocznia').\n"
+        f"4. Dokumentacja i Changelog: Przed wykonaniem commita bezwzględnie zaktualizuj `docs/CHANGELOG.md`, opisując wprowadzone zmiany wraz z identyfikatorem ticketu ({ticket}).\n"
+        f"5. Commit: Wykonaj commit zmian na gałęzi {target_branch} ze sprawdzalnymi stopkami:\n"
+        f"   - Refs: {ticket}\n   - Wyrocznia: <kontrakt | pomiar | norma | specyfikacja>\n"
+        f"   - Mutacja: <opis próby zepsucia kodu i zachowania testu> (jeśli dodano lub zmodyfikowano testy)\n\n"
+        f"BEZWZGLĘDNE ZAKAZY DLA AGENTA WYKONAWCZEGO (STANDARD 1.8.5, REGUŁA 8):\n"
+        f"- ZAKAZ wypełniania sekcji '## Odbiór (po zmianie, pisze człowiek)' w docs/tasks/{ticket}.md — tę sekcję wypełnia WYŁĄCZNIE CZŁOWIEK w panelu GUI AgentPulse!\n"
+        f"- ZAKAZ oznaczania zadania jako ZAMKNIĘTY w docs/plans/backlog.md — zamknięcia dokonuje wyłącznie Właściciel podczas odbioru technicznego w AgentPulse!\n"
+        f"- ZAKAZ wykonywania commita ze stopką 'Wyrocznia: odbiór właściciela' — to prawo przysługuje wyłącznie człowiekowi.\n"
+        f"- ZAKAZ wychodzenia poza dozwolone ścieżki płotu zadania."
+    )
+
+
+@dataclass(frozen=True)
+class PlannerPromptContext:
+    """Ścieżki i nazwy wspólne dla promptów Planera (wzorzec Hub-and-Spoke)."""
+
+    canon_file: str
+    target_repo: str
+    key_info: str
+    repo_key: str
+    sb_str: str
+    t_str: str
+    sb_note: str
+    task_target: str
+    backlog_target: str
+    contracts_target: str
+    decisions_target: str
+    spoke_section: str
+
+
+def planner_prompt_context(sb_dir: Path, target_path: Path | None, canon_file: str, repo_name: str = "", repo_key: str = "") -> PlannerPromptContext:
+    """Wyznacza kontekst promptu Planera; `target_path` = repozytorium docelowe (Spoke) albo None (sam Hub)."""
+    t_str = target_path.as_posix() if target_path else ""
+    sb_str = sb_dir.as_posix()
+    target_repo = repo_name or "projektu"
+    key_info = f" (klucz: {repo_key})" if repo_key else ""
+    sb_note = f"{sb_str}/01_Projects/{target_repo}/README.md"
+    task_target = f"{t_str}/docs/tasks/{repo_key or 'KLUCZ'}-NNN.md" if target_path else f"docs/tasks/{repo_key or 'KLUCZ'}-NNN.md"
+    backlog_target = f"{t_str}/docs/plans/backlog.md" if target_path else "docs/plans/backlog.md"
+    contracts_target = f"{t_str}/contracts/*.json" if target_path else "contracts/*.json"
+    decisions_target = f"{t_str}/docs/decisions.md" if target_path else "docs/decisions.md"
+
+    if target_path:
+        spoke_section = (
+            f"WZORZEC HUB-AND-SPOKE (ŚCIEŻKI BEZWZGLĘDNE):\n"
+            f"- HUB (Centrala Second Brain): '{sb_str}'\n"
+            f"- NOTATKA ARCHITEKTONICZNA PROJEKTU: '{sb_note}'\n"
+            f"- REPOZYTORIUM DOCELOWE (SPOKE): '{t_str}'\n"
+            f"- DOCELOWY PŁOT ZADANIA: '{task_target}'\n"
+            f"- DOCELOWY BACKLOG: '{backlog_target}'\n"
+            f"- DOCELOWE KONTRAKTY: '{contracts_target}'\n"
+            f"- DOCELOWY REJESTR DECYZJI: '{decisions_target}'\n\n"
+        )
+    else:
+        spoke_section = f"KONTEKST PROJEKTU:\n- Centrala Second Brain: '{sb_str}'\n- Profil projektu: '{sb_note}'\n\n"
+    return PlannerPromptContext(
+        canon_file=canon_file, target_repo=target_repo, key_info=key_info, repo_key=repo_key, sb_str=sb_str, t_str=t_str,
+        sb_note=sb_note, task_target=task_target, backlog_target=backlog_target, contracts_target=contracts_target,
+        decisions_target=decisions_target, spoke_section=spoke_section,
+    )
+
+
+def build_planner_feature_prompt(ctx: PlannerPromptContext, feature_description: str) -> str:
+    """Prompt Planera dla nowego pomysłu Właściciela: wywiad 3 Warstw i obustronny commit planistyczny."""
+    return (
+        f"Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. "
+        f"Przeczytaj najpierw {ctx.canon_file} w repozytorium Second Brain oraz profil projektu 01_Projects/{ctx.target_repo}/README.md.\n\n"
+        f"{ctx.spoke_section}Właściciel zgłasza nowy pomysł / feature dla projektu '{ctx.target_repo}'{ctx.key_info}:\n\n"
+        f"POMYSŁ WŁAŚCICIELA:\n{feature_description.strip()}\n\n"
+        f"Twoim zadaniem jest przeprowadzenie z Właścicielem ustrukturyzowanego wywiadu metodą 3 Warstw (DLACZEGO -> CO -> JAK):\n"
+        f"1. WARSTWA 1 (DLACZEGO): Ustal cel biznesowy i kryteria sukcesu. Wpis D-NN w {ctx.decisions_target} zaproponuj WYŁĄCZNIE, jeśli feature wymaga nietrywialnego wyboru technologicznego (alternatywy o wysokim koszcie zmiany), nowego kontraktu lub zmiany procesu Git. Zwykłe zadania i ulepszenia NIE wymagają wpisu D-NN.\n"
+        f"2. WARSTWA 2 (CO): Zaprojektuj lub zaktualizuj kontrakty maszynowe w {ctx.contracts_target} i ich schematy JSON Schema wraz z testami parzystości.\n"
+        f"3. WARSTWA 3 (JAK): Dokonaj dekompozycji na zadania w {ctx.backlog_target} i przygotuj Płot Zadania {ctx.task_target} z przypisaniem roli agenta wykonawczego (> **Rola:** <rola>), zależności (> **Wymaga:** <!-- WYPEŁNIJ: TICKET lub brak -->), bezwzględnym wpisaniem do sekcji '## Dozwolone ścieżki' ścieżek `docs/CHANGELOG\\.md` oraz `docs/plans/backlog\\.md` (ponieważ procedura odbioru w AgentPulse aktualizuje status w backlogu pod stopką Refs: <TICKET>) oraz pustą sekcją odbioru.\n\n"
+        f"KONTRAKT WYWIADU ARCHITEKTONICZNEGO:\n"
+        f"- Zadając pytania doprecyzowujące, KAŻDE pytanie techniczne i UX sformatuj jako pole wyboru (opcje A, B, C...). Przy najbardziej optymalnej technicznie opcji ZAWSZE dodaj adnotację `(Zalecane)` wraz z 1-zdaniowym uzasadnieniem dlaczego.\n"
+        f"- Pytania otwarte umieszczaj na samym końcu i tylko jeśli są absolutnie niezbędne.\n\n"
+        f"KROK ZATWIERDZENIA I OBUSTRONNY COMMIT PLANISTY (ZASADA REFS: <KLUCZ>-001):\n"
+        f"1. Czekaj na człowieka: W trakcie wywiadu NIE commituj samowolnie. Zaproponuj architekturę i czekaj, aż Właściciel napisze 'Zatwierdzam' (lub wskaże wybrane opcje).\n"
+        f"2. Zapis dyskowy: Po uzyskaniu zatwierdzenia FIZYCZNIE zapisz pliki na dysku przy użyciu narzędzi zapisu (nie tylko wyświetl markdown w czacie!):\n"
+        f"   * Płot zadania: {ctx.task_target}\n"
+        f"   * Backlog projektu: {ctx.backlog_target}\n"
+        f"   * Rejestr w Second Brain: {ctx.sb_note} (sekcja Warstwa 3)\n"
+        f"   * Rejestr decyzji: {ctx.decisions_target} (jeśli dotyczy).\n"
+        f"3. Obustronny commit planistyczny (Hub & Spoke):\n"
+        f"   a) W docelowym repozytorium (Spoke) wykonaj commit planowania na gałęzi main ze stopką bazową projektu:\n"
+        f"      git -C '{ctx.t_str or '.'}' add docs/tasks/ docs/plans/backlog.md {('docs/decisions.md' if ctx.t_str else '')}\n"
+        f"      git -C '{ctx.t_str or '.'}' commit -m 'docs(tasks): definicja zadan dla nowego feature oraz aktualizacja backlogu' --trailer 'Refs: {ctx.repo_key or 'KLUCZ'}-001' --trailer 'Wyrocznia: standard-prowadzenia-projektu-1.8.5'\n"
+        f"      (PAMIĘTAJ: Commit planowania ZAWSZE ma stopkę Refs: {ctx.repo_key or 'KLUCZ'}-001, niezależnie od tego ile zadań powołał naraz).\n"
+        f"   b) W repozytorium Second Brain (Hub) wykonaj commit aktualizacji notatki projektu:\n"
+        f"      git -C '{ctx.sb_str}' add '01_Projects/{ctx.target_repo}/README.md'\n"
+        f"      git -C '{ctx.sb_str}' commit -m 'docs(projects): synchronizacja zadan {ctx.target_repo} w Second Brain'\n"
+        f"   (Dzięki temu oba repozytoria pozostają czyste i zsynchronizowane, bez niescommitowanych zmian!).\n\n"
+        f"Zadaj Właścicielowi pierwsze ustrukturyzowane pytania precyzujące i rozpocznij wywiad architektoniczny."
+    )
+
+
+def build_planner_ticket_prompt(ctx: PlannerPromptContext, ticket: str) -> str:
+    """Prompt Planera po zamknięciu zadania `ticket`: kolejny krok w backlogu."""
+    repo_ctx = f" dla projektu '{ctx.target_repo}'" if ctx.target_repo else ""
+    return (
+        f"Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. "
+        f"Przeczytaj najpierw {ctx.canon_file} w repozytorium Second Brain oraz profil projektu 01_Projects/{ctx.target_repo}/README.md.\n\n"
+        f"{ctx.spoke_section}Zadanie {ticket} zostało zamknięte{repo_ctx}. Zaplanujmy kolejny krok i następne zadanie w backlogu metodą 3 Warstw."
+    )
+
+
+def build_planner_next_step_prompt(ctx: PlannerPromptContext) -> str:
+    """Prompt Planera bez zadania i pomysłu: kolejny krok architektoniczny projektu."""
+    return (
+        f"Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. "
+        f"Przeczytaj najpierw {ctx.canon_file} w repozytorium Second Brain oraz profil projektu 01_Projects/{ctx.target_repo}/README.md.\n\n"
+        f"{ctx.spoke_section}Zaplanujmy kolejny krok i zadanie architektoniczne dla projektu '{ctx.target_repo}'{ctx.key_info} metodą 3 Warstw (DLACZEGO -> CO -> JAK)."
+    )
+
+
+def build_planner_prompt(ctx: PlannerPromptContext, ticket: str = "", feature_description: str = "") -> str:
+    """Wybór promptu Planera jak w `launch_planner_cli`: pomysł > zamknięte zadanie > kolejny krok."""
+    if feature_description.strip():
+        return build_planner_feature_prompt(ctx, feature_description)
+    if ticket:
+        return build_planner_ticket_prompt(ctx, ticket)
+    return build_planner_next_step_prompt(ctx)
+
+
+def build_idea_prompt(repo_name: str, title: str, filename: str) -> str:
+    """Buduje ustandaryzowany prompt dla Architekta w Second Brain."""
+    return (
+        f"Działasz jako Główny Architekt w Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. "
+        f"Przeanalizuj pomysł '{title}' z pliku 'work/{repo_name}/inbox/{filename}' dla projektu '{repo_name}' "
+        f"i przeprowadź ze mną ustrukturyzowany wywiad metodą 3 Warstw (DLACZEGO -> CO -> JAK)."
+    )
+
+
+def build_planner_consultation_prompt(ticket: str, question: str, context: dict[str, Any] | None = None) -> str:
+    """Buduje pancerny prompt wykluczający konfabulację i wymuszający fact-grounding w Second Brain."""
+    ctx_str = ""
+    if context:
+        ctx_parts = [f"- {k}: {v}" for k, v in context.items() if v]
+        if ctx_parts:
+            ctx_str = "KONTEKST ZADANIA:\n" + "\n".join(ctx_parts) + "\n\n"
+
+    return f"""Jesteś Ekspertem Architektury i Weryfikatorem Wiedzy Second Brain w Standardzie 1.8.5.
+Pracujesz jako automatyczny doradca techniczny dla pracującego agenta wykonawczego dla zadania {ticket}.
+
+{ctx_str}ZADANE PYTANIE OD AGENTA:
+"{question}"
+
+TWOJE JEDYNE ŹRÓDŁO WIEDZY (FACT GROUNDING):
+Wyrocznią faktów jest repozytorium Second Brain (pliki: 01_Projects/, 02_Areas/, docs/decisions.md, contracts/, standard-prowadzenia-projektu-1.8.5/).
+
+ŻELAZNE ZASADY KONSULTACJI:
+1. BEZWZGLĘDNY ZAKAZ ZGADYWANIA I KONFABULACJI: Nie domyślaj się intencji Właściciela, nie twórz nowych zasad architektonicznych i nie wybieraj arbitralnie rozwiązań, które nie są wprost zapisane w Second Brain.
+2. ZAKAZ AUTONOMICZNYCH DECYZJI BIZNESOWYCH I ARBITRALNYCH: Jeśli pytanie dotyczy wyboru nowej biblioteki, zmiany zakresu, nowego kontraktu lub kwestii, o której Second Brain milczy — NIE PODEJMUJ TEJ DECYZJI.
+3. KRYTERIUM WYJŚCIOWE:
+   - Jeśli informacja ZNAJDUJE SIĘ w Second Brain: Odpowiedz krótko, precyzyjnie i technicznie, cytując konkretny plik źródłowy (np. "Wg 02_Areas/Python_Web/... sekcja 3...").
+   - Jeśli informacji NIE MA w Second Brain: Zwróć DOKŁADNIE:
+     {TOKEN_NO_KNOWLEDGE}
+     Powód: <jedno zdanie dlaczego dokumentacja nie pozwala na rozstrzygnięcie>
+     Pytanie do Właściciela: <sformatowane pytanie z opcjami wyboru dla człowieka>
+"""

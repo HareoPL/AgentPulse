@@ -159,11 +159,11 @@ def test_pty_session_mocked_linux_lifecycle():
     mock_pty = MagicMock()
     mock_pty.openpty.return_value = (fake_master_fd, fake_slave_fd)
 
-    with patch("src.terminal_bridge.is_pty_available", return_value=True), \
-         patch("src.terminal_bridge.PTY_AVAILABLE", True), \
-         patch("src.terminal_bridge.pty", mock_pty), \
-         patch("src.terminal_bridge.fcntl", mock_fcntl), \
-         patch("src.terminal_bridge.termios", mock_termios), \
+    with patch("src.pty_ws.is_pty_available", return_value=True), \
+         patch("src.pty_ws.PTY_AVAILABLE", True), \
+         patch("src.pty_ws.pty", mock_pty), \
+         patch("src.pty_ws.fcntl", mock_fcntl), \
+         patch("src.pty_ws.termios", mock_termios), \
          patch("subprocess.Popen", return_value=mock_proc), \
          patch("os.close") as mock_os_close, \
          patch("os.write") as mock_os_write:
@@ -197,7 +197,7 @@ def test_pty_session_ansi_codes_preserved():
     ansi_test_output = b"\x1b[32mAgent Zarz\xc4\x85dca OK\x1b[0m\r\n"
 
     mock_proc = MagicMock()
-    with patch("src.terminal_bridge.is_pty_available", return_value=False), \
+    with patch("src.pty_ws.is_pty_available", return_value=False), \
          patch("subprocess.Popen", return_value=mock_proc):
         session = TerminalSession()
         session.proc = mock_proc
@@ -313,7 +313,7 @@ def test_herder_dashboard_render_with_mocked_api():
             return mock_pulse
         return {}
 
-    with patch("src.terminal_bridge._herder_api_call", side_effect=fake_api_call):
+    with patch("src.herder_tui._herder_api_call", side_effect=fake_api_call):
         output = render_herder_dashboard()
         assert "AGENTPULSE HERDER — AGENT ZARZĄDCA" in output
         assert "Tryb: \x1b[1;33mAUTO\x1b[0m" in output
@@ -326,7 +326,7 @@ def test_herder_dashboard_render_with_mocked_api():
 
 def test_herder_dashboard_menu_has_grid_option():
     """Weryfikuje AGP-029: obecność opcji [5/grid] Siatka w menu pulpitu Herdera."""
-    with patch("src.terminal_bridge._herder_api_call", return_value={}):
+    with patch("src.herder_tui._herder_api_call", return_value={}):
         output = render_herder_dashboard()
         assert "[5/grid]" in output
         assert "Siatka" in output
@@ -383,15 +383,15 @@ def test_tmux_has_session_mocked():
     mock_fail = MagicMock()
     mock_fail.returncode = 1
 
-    with patch("src.terminal_bridge.is_tmux_available", return_value=True), \
+    with patch("src.tmux_ops.is_tmux_available", return_value=True), \
          patch("subprocess.run", return_value=mock_ok):
         assert tmux_has_session("herder-grid") is True
 
-    with patch("src.terminal_bridge.is_tmux_available", return_value=True), \
+    with patch("src.tmux_ops.is_tmux_available", return_value=True), \
          patch("subprocess.run", return_value=mock_fail):
         assert tmux_has_session("herder-grid") is False
 
-    with patch("src.terminal_bridge.is_tmux_available", return_value=False):
+    with patch("src.tmux_ops.is_tmux_available", return_value=False):
         assert tmux_has_session("herder-grid") is False
 
 
@@ -406,8 +406,8 @@ def test_tmux_split_window_and_select_layout():
         m.stdout = ""
         return m
 
-    with patch("src.terminal_bridge.is_tmux_available", return_value=True), \
-         patch("src.terminal_bridge.tmux_has_session", return_value=True), \
+    with patch("src.tmux_ops.is_tmux_available", return_value=True), \
+         patch("src.tmux_ops.tmux_has_session", return_value=True), \
          patch("subprocess.run", side_effect=fake_run):
 
         ok = tmux_open_worker_pane("AGP-029", "/workspace/test-wt", "agy -i 'test'")
@@ -431,8 +431,8 @@ def test_tmux_select_layout_options():
         m.returncode = 0
         return m
 
-    with patch("src.terminal_bridge.is_tmux_available", return_value=True), \
-         patch("src.terminal_bridge.tmux_has_session", return_value=True), \
+    with patch("src.tmux_ops.is_tmux_available", return_value=True), \
+         patch("src.tmux_ops.tmux_has_session", return_value=True), \
          patch("subprocess.run", side_effect=fake_run):
 
         # 1. Tiled
@@ -464,8 +464,8 @@ def test_tmux_close_worker_pane():
             m.stdout = "%1:supervisor\n%2:AGP-029\n%3:AGP-030\n"
         return m
 
-    with patch("src.terminal_bridge.is_tmux_available", return_value=True), \
-         patch("src.terminal_bridge.tmux_has_session", return_value=True), \
+    with patch("src.tmux_ops.is_tmux_available", return_value=True), \
+         patch("src.tmux_ops.tmux_has_session", return_value=True), \
          patch("subprocess.run", side_effect=fake_run):
 
         ok = tmux_close_worker_pane("AGP-029")
@@ -484,8 +484,8 @@ def test_tmux_list_panes_parsing():
     mock_res.returncode = 0
     mock_res.stdout = sample_stdout
 
-    with patch("src.terminal_bridge.is_tmux_available", return_value=True), \
-         patch("src.terminal_bridge.tmux_has_session", return_value=True), \
+    with patch("src.tmux_ops.is_tmux_available", return_value=True), \
+         patch("src.tmux_ops.tmux_has_session", return_value=True), \
          patch("subprocess.run", return_value=mock_res):
 
         panes = tmux_list_panes("herder-grid")
@@ -565,8 +565,8 @@ def test_tmux_pane_actions_helpers():
         m.returncode = 0
         return m
 
-    with patch("src.terminal_bridge.is_tmux_available", return_value=True), \
-         patch("src.terminal_bridge.tmux_has_session", return_value=True), \
+    with patch("src.tmux_ops.is_tmux_available", return_value=True), \
+         patch("src.tmux_ops.tmux_has_session", return_value=True), \
          patch("subprocess.run", side_effect=fake_run):
 
         # 1. Split horizontal (side by side)
@@ -621,8 +621,8 @@ def test_herdr_helpers_lifecycle(tmp_path: Path):
             m.stdout = ""
         return m
 
-    with patch("src.terminal_bridge.is_herdr_available", return_value=True), \
-         patch("src.terminal_bridge.get_herdr_bin", return_value="hc"), \
+    with patch("src.herdr_ops.is_herdr_available", return_value=True), \
+         patch("src.herdr_ops.get_herdr_bin", return_value="hc"), \
          patch("subprocess.run", side_effect=fake_run):
 
         # 1. Sprawdzenie obecności terminala
@@ -968,8 +968,8 @@ def test_herdr_arrange_layout_and_extra_actions(tmp_path: Path):
     # AGP-059: limit z <przestrzeń>/.apcfg/daemon_control.json dla repozytorium bazowego worktree (AgentPulse)
     (tmp_path / "AgentPulse" / ".git").mkdir(parents=True)
     (tmp_path / ".apcfg").mkdir()
-    with patch("src.terminal_bridge.is_herdr_available", return_value=True), \
-         patch("src.terminal_bridge.get_herdr_bin", return_value="herdr"), \
+    with patch("src.herdr_ops.is_herdr_available", return_value=True), \
+         patch("src.herdr_ops.get_herdr_bin", return_value="herdr"), \
          patch("src.herdr_client.HerdrClient", return_value=fake_client), \
          patch.dict(os.environ, {"AGENTPULSE_WORKSPACE_ROOT": str(tmp_path)}):
         # Domyślnie max_concurrent_agents = 1, a w fake_client działają już 2 workerzy (AGP-029, AGP-030) -> blokada
@@ -1096,9 +1096,9 @@ def test_herdr_pytest_guard_and_max_concurrent_agents_limit(tmp_path: Path):
     )
 
     with patch.dict(os.environ, {"AGENTPULSE_WORKSPACE_ROOT": str(tmp_path)}), \
-         patch("src.terminal_bridge.is_herdr_available", return_value=True), \
-         patch("src.terminal_bridge.get_herdr_bin", return_value="herdr"), \
-         patch("src.terminal_bridge.ensure_herdr_supervisor", return_value=True), \
+         patch("src.herdr_ops.is_herdr_available", return_value=True), \
+         patch("src.herdr_ops.get_herdr_bin", return_value="herdr"), \
+         patch("src.herdr_supervisor.ensure_herdr_supervisor", return_value=True), \
          patch("src.herdr_client.HerdrClient", return_value=fake_c):
         # Próba uruchomienia drugiego workera (AGP-030) powyżej limitu 1 -> False
         assert herdr_open_worker("AGP-030", tmp_path, "agy") is False
@@ -1113,8 +1113,8 @@ def test_herdr_pytest_guard_and_max_concurrent_agents_limit(tmp_path: Path):
 
     with patch.dict(os.environ, {"AGENTPULSE_WORKSPACE_ROOT": str(tmp_path)}), \
          patch("src.launcher.is_herdr_available", return_value=True), \
-         patch("src.terminal_bridge.is_herdr_available", return_value=True), \
-         patch("src.terminal_bridge.get_herdr_bin", return_value="herdr"), \
+         patch("src.herdr_ops.is_herdr_available", return_value=True), \
+         patch("src.herdr_ops.get_herdr_bin", return_value="herdr"), \
          patch("src.herdr_client.HerdrClient", return_value=fake_c), \
          patch("src.launcher.prepare_worktree", return_value=(tmp_path, "feat/AGP-030-test")):
         with pytest.raises(TaskBlockedError, match="limit równoległych agentów"):

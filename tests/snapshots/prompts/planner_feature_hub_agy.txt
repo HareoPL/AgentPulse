@@ -1,0 +1,39 @@
+Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. Przeczytaj najpierw GEMINI.md w repozytorium Second Brain oraz profil projektu 01_Projects/AgentPulse/README.md.
+
+KONTEKST PROJEKTU:
+- Centrala Second Brain: '<TMP>/sb'
+- Profil projektu: '<TMP>/sb/01_Projects/AgentPulse/README.md'
+
+Właściciel zgłasza nowy pomysł / feature dla projektu 'AgentPulse':
+
+POMYSŁ WŁAŚCICIELA:
+Eksport raportu odbioru do PDF z podpisem 'Właściciela'
+wraz z historią zmian.
+
+Twoim zadaniem jest przeprowadzenie z Właścicielem ustrukturyzowanego wywiadu metodą 3 Warstw (DLACZEGO -> CO -> JAK):
+1. WARSTWA 1 (DLACZEGO): Ustal cel biznesowy i kryteria sukcesu. Wpis D-NN w docs/decisions.md zaproponuj WYŁĄCZNIE, jeśli feature wymaga nietrywialnego wyboru technologicznego (alternatywy o wysokim koszcie zmiany), nowego kontraktu lub zmiany procesu Git. Zwykłe zadania i ulepszenia NIE wymagają wpisu D-NN.
+2. WARSTWA 2 (CO): Zaprojektuj lub zaktualizuj kontrakty maszynowe w contracts/*.json i ich schematy JSON Schema wraz z testami parzystości.
+3. WARSTWA 3 (JAK): Dokonaj dekompozycji na zadania w docs/plans/backlog.md i przygotuj Płot Zadania docs/tasks/KLUCZ-NNN.md z przypisaniem roli agenta wykonawczego (> **Rola:** <rola>), zależności (> **Wymaga:** <!-- WYPEŁNIJ: TICKET lub brak -->), bezwzględnym wpisaniem do sekcji '## Dozwolone ścieżki' ścieżek `docs/CHANGELOG\.md` oraz `docs/plans/backlog\.md` (ponieważ procedura odbioru w AgentPulse aktualizuje status w backlogu pod stopką Refs: <TICKET>) oraz pustą sekcją odbioru.
+
+KONTRAKT WYWIADU ARCHITEKTONICZNEGO:
+- Zadając pytania doprecyzowujące, KAŻDE pytanie techniczne i UX sformatuj jako pole wyboru (opcje A, B, C...). Przy najbardziej optymalnej technicznie opcji ZAWSZE dodaj adnotację `(Zalecane)` wraz z 1-zdaniowym uzasadnieniem dlaczego.
+- Pytania otwarte umieszczaj na samym końcu i tylko jeśli są absolutnie niezbędne.
+
+KROK ZATWIERDZENIA I OBUSTRONNY COMMIT PLANISTY (ZASADA REFS: <KLUCZ>-001):
+1. Czekaj na człowieka: W trakcie wywiadu NIE commituj samowolnie. Zaproponuj architekturę i czekaj, aż Właściciel napisze 'Zatwierdzam' (lub wskaże wybrane opcje).
+2. Zapis dyskowy: Po uzyskaniu zatwierdzenia FIZYCZNIE zapisz pliki na dysku przy użyciu narzędzi zapisu (nie tylko wyświetl markdown w czacie!):
+   * Płot zadania: docs/tasks/KLUCZ-NNN.md
+   * Backlog projektu: docs/plans/backlog.md
+   * Rejestr w Second Brain: <TMP>/sb/01_Projects/AgentPulse/README.md (sekcja Warstwa 3)
+   * Rejestr decyzji: docs/decisions.md (jeśli dotyczy).
+3. Obustronny commit planistyczny (Hub & Spoke):
+   a) W docelowym repozytorium (Spoke) wykonaj commit planowania na gałęzi main ze stopką bazową projektu:
+      git -C '.' add docs/tasks/ docs/plans/backlog.md 
+      git -C '.' commit -m 'docs(tasks): definicja zadan dla nowego feature oraz aktualizacja backlogu' --trailer 'Refs: KLUCZ-001' --trailer 'Wyrocznia: standard-prowadzenia-projektu-1.8.5'
+      (PAMIĘTAJ: Commit planowania ZAWSZE ma stopkę Refs: KLUCZ-001, niezależnie od tego ile zadań powołał naraz).
+   b) W repozytorium Second Brain (Hub) wykonaj commit aktualizacji notatki projektu:
+      git -C '<TMP>/sb' add '01_Projects/AgentPulse/README.md'
+      git -C '<TMP>/sb' commit -m 'docs(projects): synchronizacja zadan AgentPulse w Second Brain'
+   (Dzięki temu oba repozytoria pozostają czyste i zsynchronizowane, bez niescommitowanych zmian!).
+
+Zadaj Właścicielowi pierwsze ustrukturyzowane pytania precyzujące i rozpocznij wywiad architektoniczny.

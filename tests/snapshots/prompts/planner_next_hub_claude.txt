@@ -1,0 +1,7 @@
+Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. Przeczytaj najpierw CLAUDE.md w repozytorium Second Brain oraz profil projektu 01_Projects/AgentPulse/README.md.
+
+KONTEKST PROJEKTU:
+- Centrala Second Brain: '<TMP>/sb'
+- Profil projektu: '<TMP>/sb/01_Projects/AgentPulse/README.md'
+
+Zaplanujmy kolejny krok i zadanie architektoniczne dla projektu 'AgentPulse' metodą 3 Warstw (DLACZEGO -> CO -> JAK).

@@ -4,39 +4,36 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
-## Niewydane — 2026-11-07 (AGP-028)
-
-### Dodano
-- Płoty wielorolowe: linia `> **Rola:** <wykonawca> ➔ <recenzent>` (także `->` i `→`) oraz para
-  `> **Rola implementacji:** <a>` + `> **Rola weryfikacji:** <b>` są rozpoznawane; zadanie zwraca `primary_role`,
-  `verifier_role` (`null` dla płotu jednorolowego), `verifier_kind` (`writer`, gdy profil `.claude/agents/<b>.md`
-  ma w `tools:` `Write` lub `Edit`; inaczej i przy braku profilu `readonly`) oraz `verification_round` (`AGP-028`).
-- Stany `IN_VERIFICATION` i `QA_FAILED` dla płotów z recenzentem (D-09), wyznaczane ze stopek commitów z `Refs:`:
-  `Etap: implementacja-gotowa` ⇒ `IN_VERIFICATION`, `Weryfikacja: PASS` + `Recenzent: <rola>` ⇒ `READY_FOR_REVIEW`,
-  `Weryfikacja: FAIL` ⇒ `QA_FAILED`, kolejny `Etap:` ⇒ nowa runda `IN_VERIFICATION`. Werdykt może być pustym
-  commitem (`--allow-empty`); `PASS` bez `Recenzent:` i werdykt poza trwającą rundą są pomijane. Stopki są czytane
-  w tym samym, jedynym przejściu `git log` skanu (`AGP-028`).
-- Kontrakt `pulse-api` 1.9.0: enum statusu rozszerzony o `IN_VERIFICATION` i `QA_FAILED`, nowe opcjonalne pola
-  zadania `primary_role`, `verifier_role`, `verifier_kind`, `verification_round` (`AGP-028`).
-- `docs/tasks/TEMPLATE.md`: komentarz linii roli opisuje format wielorolowy z przykładem
-  `> **Rola:** python-backend-developer ➔ contract-fence-reviewer` (`AGP-028`).
+## Niewydane — 2026-11-07 (AGP-040)
 
 ### Zmieniono
-- Status zadania liczy jedna funkcja `compute_task_status` (`src/fence_parser.py`), używana przez skaner (płoty
-  i wiersze backlogu), `parse_task_file` (także ścieżka zapasowa bez wpisu w pamięci skanu) i `GET /api/tasks`
-  dla ticketu tylko z backlogu; płoty jednorolowe zachowują dotychczasowe przejścia
-  `FENCED` → `IN_PROGRESS` → `READY_FOR_REVIEW` → `CLOSED` (`AGP-028`).
-- Zadanie z recenzentem nie trafia do odbioru po pierwszym commicie implementacji — bez stopki `Etap:` pozostaje
-  `IN_PROGRESS` niezależnie od liczby commitów; commit z `Refs:` zmieniający tylko płot, backlog lub CHANGELOG
-  zostawia je w `FENCED`, jak płot jednorolowy (`AGP-028`).
-- `GET /api/pulse` dokłada do zadań z pamięci skanu pola `primary_role`, `verifier_role`, `verifier_kind`,
-  `verification_round`; kontrakt rejestruje odstępstwo konsumenta (`web/app.js` nie zna jeszcze nowych stanów
-  i pól — AGP-052) (`AGP-028`).
-- Stała `ACTIVE_STATUSES` (`IN_PROGRESS`, `IN_VERIFICATION`, `QA_FAILED`, `READY_FOR_REVIEW`) wspólna dla demona
-  (liczba aktywnych zadań), skanera (kolizje ścieżek) i serwera (liczniki `active_fences` / `open_tasks` w
-  `/api/pulse` liczą także `IN_VERIFICATION` i `QA_FAILED`) (`AGP-028`).
-- Parser roli przeniesiony ze `src/scanner.py` do `src/fence_parser.py`; `src.scanner.extract_task_role` pozostaje
-  jako re-eksport, a dla formatu wielorolowego zwraca rolę wykonawcy zamiast zgadywać ją ze ścieżek (`AGP-028`).
+- `src/terminal_bridge.py` (2120 → 121 l.) i `src/launcher.py` (651 → 321 l.) to fasady: kod żyje w modułach
+  o jednej odpowiedzialności, każdy ≤ 400 l. — `src/herdr_ops.py` (dostępność i konfiguracja Herdr, profil Terminala
+  Gita, `get_workspace_root`, `build_herdr_start_command`), `src/herdr_layout.py` (kryterium karty workera z AGP-039,
+  etykiety kart, `herdr_arrange_layout`, `herdr_list_terminals`), `src/tmux_ops.py` (siatka tmux),
+  `src/herdr_supervisor.py` (Agent Zarządca, `sync_active_worktrees_to_herdr`, `ensure_herdr_supervisor`),
+  `src/herdr_workers.py` (karty workerów, `HerdrTaskTerminalPort`, `HerdrSupervisorPort`, karty Terminala Gita,
+  `get_active_agents_list`), `src/herder_tui.py` (pulpit Herder i Szybkie Akcje), `src/pty_ws.py` (WebSocket PTY),
+  `src/agent_command.py` (`AgentCommandBuilder`), `src/model_catalog.py` (katalog modeli), `src/planner_launch.py`
+  (`launch_planner_cli`). W `launcher.py` zostaje start agenta wykonawczego (`AGP-040`).
+- Wszystkie buildery promptów są w `src/prompts.py`: `build_agent_prompt`, `build_idea_prompt`,
+  `build_planner_consultation_prompt` oraz nowe `planner_prompt_context` i `build_planner_*_prompt` wydzielone
+  z trzech wariantów promptu w `launch_planner_cli`. Treść promptów bajt w bajt ta sama (`AGP-040`).
+- Koniec cyklu importów `launcher` ↔ `terminal_bridge`: `herdr_supervisor` importuje `AgentCommandBuilder` z
+  `src.agent_command`, nowe moduły nie importują fasad i tworzą graf bez cykli (`AGP-040`).
+- Zachowanie, prompty, komunikaty, logi (te same nazwy loggerów `agentpulse.terminal_bridge` / `agentpulse.launcher`)
+  i polecenie `python -m src.terminal_bridge --herder` bez zmian; dotychczasowe importy z `src.terminal_bridge`,
+  `src.launcher`, `src.ideas` i `src.planner_consultant` działają (`AGP-040`).
+- Odstępstwa od orientacyjnej mapy modułów z płotu (wymuszone grafem bez cykli przy limicie 400 l.): kryterium karty
+  workera i `herdr_list_terminals` w `herdr_layout` (naprawa etykiet z nich korzysta), `HerdrSupervisorPort`,
+  karty Terminala Gita i `get_active_agents_list` w `herdr_workers`, Szybkie Akcje i `herdr_pane_extra_action`
+  w `herder_tui`, `is_pty_available` / `PTY_AVAILABLE` w `pty_ws` (`AGP-040`).
+
+### Dodano
+- Testy: `tests/test_facade_imports.py` (migawka nazw fasad `tests/snapshots/facade_names.json`, ten sam obiekt
+  w module docelowym, import każdego `src/*.py` w świeżym procesie, brak importu fasad i cykli w nowych modułach),
+  `tests/test_prompts.py` (migawki `tests/snapshots/prompts/*.txt` zapisane na kodzie sprzed zmiany) i test statyczny
+  strażnika w `tests/test_terminal_guard.py`; `GUARDED_MODULES` obejmuje każdy nowy moduł z `subprocess` (`AGP-040`).
 
 ## Niewydane — 2026-11-07 (AGP-058)
 
@@ -104,6 +101,12 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
 ## Niewydane — 2026-11-07 (AGP-059)
 
+### Zmieniono
+- Komunikat 409 `agent_limit` wymienia karty, które zajmują miejsca: „Osiągnięto limit równoległych agentów (n/limit)
+  dla <repo>: <etykiety> — zamknij kartę agenta tego repozytorium w Herdr albo zwiększ „Max agentów” (tryb worktree)
+  w ustawieniach Demona.” Struktura odpowiedzi i kontrakt `pulse-api` bez zmian. Globalny licznik kart dla zmiany AI
+  (AGP-035) bez zmian (`AGP-059`).
+
 ### Naprawiono
 - Limit „Max agentów” liczony per repozytorium: „Realizuj zadanie” w repozytorium X porównuje limit X wyłącznie
   z kartami workerów Herdr tego samego repozytorium — otwarta karta AgentPulse nie blokuje już startu zadania
@@ -117,12 +120,6 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   GUI i czyta Demon — regułą Demona (wpis repozytorium → `default` → tryb `sequential`, limit 1). Stary
   `<repo>/daemon_control.json` jest ignorowany, a brak wpisu repozytorium nie bierze już ustawień AgentPulse ani
   pierwszego wpisu z brzegu; zmiana „Max agentów” w GUI działa od następnego startu bez restartu serwera (`AGP-059`).
-
-### Zmieniono
-- Komunikat 409 `agent_limit` wymienia karty, które zajmują miejsca: „Osiągnięto limit równoległych agentów (n/limit)
-  dla <repo>: <etykiety> — zamknij kartę agenta tego repozytorium w Herdr albo zwiększ „Max agentów” (tryb worktree)
-  w ustawieniach Demona.” Struktura odpowiedzi i kontrakt `pulse-api` bez zmian. Globalny licznik kart dla zmiany AI
-  (AGP-035) bez zmian (`AGP-059`).
 
 ## Niewydane — 2026-11-07 (AGP-039)
 
@@ -163,6 +160,13 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
 ## Niewydane — 2026-11-07 (AGP-038)
 
+### Dodano
+- `scripts/migrate_host_profile.py`: jednorazowa migracja (na hoście, domyślnie podgląd, `--apply` zapisuje) zaufanych
+  folderów `claude` repozytoriów workspace do `.apcfg/home/.claude.json` z przemapowaniem `C:/…` → `/workspace/…`,
+  bez tokenów, konta, sesji i historii; profil hosta bez zmian (`AGP-038`).
+- `docker/README.md`: zasada `.apcfg`, instrukcja przekazania AgentPulse innej osobie, logowanie `claude` / `agy`
+  w karcie Herdr i lista plików, których nigdy nie przekazywać (`AGP-038`).
+
 ### Zmieniono
 - Docker Appliance: cały stan aplikacji **i agentów** (`claude`, `agy`, Herdr, git) leży w `<WORKSPACE_ROOT>/.apcfg/`,
   a kontener jest jednorazowy — `docker compose down`, przebudowa obrazu albo usunięcie kontenera niczego nie gubią.
@@ -185,26 +189,11 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   (100755): w checkoutcie na Linuksie (worktree w kontenerze) bramki działają bez ręcznego `chmod` — wcześniej git
   po cichu je pomijał. Treść hooków bez zmian (`AGP-038`).
 
-### Dodano
-- `scripts/migrate_host_profile.py`: jednorazowa migracja (na hoście, domyślnie podgląd, `--apply` zapisuje) zaufanych
-  folderów `claude` repozytoriów workspace do `.apcfg/home/.claude.json` z przemapowaniem `C:/…` → `/workspace/…`,
-  bez tokenów, konta, sesji i historii; profil hosta bez zmian (`AGP-038`).
-- `docker/README.md`: zasada `.apcfg`, instrukcja przekazania AgentPulse innej osobie, logowanie `claude` / `agy`
-  w karcie Herdr i lista plików, których nigdy nie przekazywać (`AGP-038`).
-
 ### Usunięto
 - Zapis konfiguracji Herdr do `/root/.config/herdr` i `herdr integration install` w czasie budowy obrazu — były
   w runtime przykryte montowaniem z hosta (`AGP-038`).
 
 ## Niewydane — 2026-11-06 (AGP-037)
-
-### Naprawiono
-- `agy` z modelem, który ma poziom w nazwie (`gemini-3.8-flash-low`, `claude-opus-5-5-high`…), nie dostaje już
-  sprzecznego `--effort`: obowiązuje poziom z modelu. W Ustawieniach i w Planerze pole „Poziom wysiłku” jest wtedy
-  nieaktywne z opisem „Poziom zawarty w modelu: <poziom>”. Model bez sufiksu i `claude` — `--effort` jak dotąd (`AGP-037`).
-- Zmiana „Głównego narzędzia CLI” od razu czyści i blokuje listę modeli („Wczytywanie modeli dla <narzędzie>…”), a przycisk
-  zapisu czeka na wczytanie. Na liście `agy` nie pojawia się już model `claude` jako „(zapisany, niezweryfikowany)” i odwrotnie;
-  odpowiedź starszego zapytania przy szybkim przełączaniu jest ignorowana (`AGP-037`).
 
 ### Zmieniono
 - Tryby w Ustawieniach i Planerze zależą od narzędzia: `claude` — acceptEdits, auto, plan, manual, dontAsk,
@@ -218,7 +207,20 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 - Kontrakt `pulse-api` 1.7.0: `$defs/tool_capabilities`, wymagane pole `capabilities` w `available_models_response`,
   rozszerzony enum `config_object.agent_mode`, odpowiedź 400 w `POST /api/config` (`AGP-037`).
 
+### Naprawiono
+- `agy` z modelem, który ma poziom w nazwie (`gemini-3.8-flash-low`, `claude-opus-5-5-high`…), nie dostaje już
+  sprzecznego `--effort`: obowiązuje poziom z modelu. W Ustawieniach i w Planerze pole „Poziom wysiłku” jest wtedy
+  nieaktywne z opisem „Poziom zawarty w modelu: <poziom>”. Model bez sufiksu i `claude` — `--effort` jak dotąd (`AGP-037`).
+- Zmiana „Głównego narzędzia CLI” od razu czyści i blokuje listę modeli („Wczytywanie modeli dla <narzędzie>…”), a przycisk
+  zapisu czeka na wczytanie. Na liście `agy` nie pojawia się już model `claude` jako „(zapisany, niezweryfikowany)” i odwrotnie;
+  odpowiedź starszego zapytania przy szybkim przełączaniu jest ignorowana (`AGP-037`).
+
 ## Niewydane — 2026-11-06 (AGP-036)
+
+### Zmieniono
+- Kontrakt `pulse-api` 1.6.0: `$defs/signoff_error_response` (`is_conflict: false`, enum `reason`: `worktree_path_mismatch`,
+  `dirty_main_tree`, `already_closed`, `branch_checkout_failed`, `merge_failed`, `signoff_failed`) i opis odpowiedzi
+  błędu w endpointcie `signoff` (`AGP-036`).
 
 ### Naprawiono
 - Odbiór zadania, którego worktree założono na Windows, działa w kontenerze Docker Appliance (i odwrotnie). Wcześniej
@@ -240,19 +242,7 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 - `repair_worktree_gitdir_paths` używa `git worktree repair` zamiast ścieżek względnych, których git < 2.48 nie rozumie
   (worktree zostawał `prunable`) (`AGP-036`).
 
-### Zmieniono
-- Kontrakt `pulse-api` 1.6.0: `$defs/signoff_error_response` (`is_conflict: false`, enum `reason`: `worktree_path_mismatch`,
-  `dirty_main_tree`, `already_closed`, `branch_checkout_failed`, `merge_failed`, `signoff_failed`) i opis odpowiedzi
-  błędu w endpointcie `signoff` (`AGP-036`).
-
 ## Niewydane — 2026-11-06 (AGP-035)
-
-### Naprawiono
-- Zmiana „Głównego narzędzia CLI” lub „Domyślnego Modelu AI” w Ustawieniach przełącza teraz cały system:
-  Agenta Zarządcę, „Realizuj zadanie”, Demona, Planera i Konsultanta. Wcześniej karta `supervisor` dalej działała
-  na `agy`, bo polecenie startowe trafiało tylko do pustej powłoki i tylko raz na proces serwera (`AGP-035`).
-- Gdy Herdr po restarcie sam wznowi poprzedniego agenta (np. `agy --conversation <id>`), a ustawienie wskazuje inne
-  narzędzie, karta `supervisor` jest zastępowana nową na właściwym CLI — ustawienie wygrywa ze wznowieniem sesji (`AGP-035`).
 
 ### Dodano
 - Stan przełączenia AI w `.apcfg/ai_runtime.json` (`src/ai_switch.py`): `active` (co działa), `requested`
@@ -273,7 +263,19 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   nowa wartość `reason: ai_switch_pending` w `launch_agent_error_response`; odpowiedź `POST /api/config` niesie pole
   `ai_switch` (`AGP-035`).
 
+### Naprawiono
+- Zmiana „Głównego narzędzia CLI” lub „Domyślnego Modelu AI” w Ustawieniach przełącza teraz cały system:
+  Agenta Zarządcę, „Realizuj zadanie”, Demona, Planera i Konsultanta. Wcześniej karta `supervisor` dalej działała
+  na `agy`, bo polecenie startowe trafiało tylko do pustej powłoki i tylko raz na proces serwera (`AGP-035`).
+- Gdy Herdr po restarcie sam wznowi poprzedniego agenta (np. `agy --conversation <id>`), a ustawienie wskazuje inne
+  narzędzie, karta `supervisor` jest zastępowana nową na właściwym CLI — ustawienie wygrywa ze wznowieniem sesji (`AGP-035`).
+
 ## Niewydane — 2026-11-06 (AGP-034)
+
+### Zmieniono
+- Kontrakt `pulse-api` 1.4.0: `launch-agent` dokumentuje odpowiedzi 409/503, a w schemacie jest
+  `$defs/launch_agent_error_response` z enum `reason` (`agent_limit`, `dependency_blocked`, `dependency_cycle`,
+  `terminal_unavailable`). Wartość `reason` dostaje też dotychczasowa odpowiedź 409 dla zależności DAG (`AGP-034`).
 
 ### Naprawiono
 - „Realizuj zadanie” zgłasza sukces tylko wtedy, gdy terminal agenta naprawdę powstał (karta Herdr, kafelek tmux
@@ -288,34 +290,6 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   (`.worktrees/<repo>-<TICKET>`). Wcześniej `herdr_open_worker` trafiał na pusty `/workspace/.apcfg/daemon_control.json`
   i liczył limit 1 zamiast 3 (`AGP-034`).
 - GUI pokazuje błąd uruchomienia na czerwono w modalu zadania (z przyczyną), zamiast okna „zlecone” (`AGP-034`).
-
-### Zmieniono
-- Kontrakt `pulse-api` 1.4.0: `launch-agent` dokumentuje odpowiedzi 409/503, a w schemacie jest
-  `$defs/launch_agent_error_response` z enum `reason` (`agent_limit`, `dependency_blocked`, `dependency_cycle`,
-  `terminal_unavailable`). Wartość `reason` dostaje też dotychczasowa odpowiedź 409 dla zależności DAG (`AGP-034`).
-
-## Niewydane — 2026-11-06
-
-### Naprawiono
-- „Realizuj zadanie”, Demon i Planer z narzędziem `claude` nie kończą się już błędem nieznanej opcji.
-  `claude` dostaje `--permission-mode` (tryby GUI: `accept-edits` → `acceptEdits`, `plan` → `plan`,
-  `auto` → `auto`) zamiast `--mode`, a `--sandbox` jest pomijane z ostrzeżeniem w logu, bo `claude`
-  takiej flagi nie ma. `--effort` trafia do `claude` tylko dla `low|medium|high|xhigh|max`.
-  Polecenia dla `agy` są bez zmian (`AGP-032`).
-- `claude` uruchamiany nieinteraktywnie dostaje `-p <prompt>`; interaktywnie prompt zostaje pozycyjny (`AGP-032`).
-- Agent Zarządca w terminalu startuje narzędzie z ustawienia **Główne narzędzie CLI** (`default_ai_tool`
-  w `.apcfg/agentpulse.json`) z modelem, effortem i trybem z ustawień. Wcześniej czytał nieistniejące klucze
-  `default_tool` / `preferred_agent` i startował `agy`, gdy był w PATH. Zmienna `AGENTPULSE_SUPERVISOR_AGENT`
-  nadal ma pierwszeństwo; gdy wybranego CLI nie ma w PATH, startuje Herder TUI zamiast drugiego narzędzia (`AGP-032`).
-- Konsultant Planisty używa narzędzia i modelu (`--model`) z ustawień zamiast sztywnej kolejności `agy` → `claude` (`AGP-032`).
-- Endpointy `launch-agent` i `launch-planner` czytają konfigurację z `.apcfg/agentpulse.json`, jak reszta serwera.
-  Wcześniej w kontenerze brały plik z katalogu głównego i wracały do domyślnego `agy` (`AGP-032`).
-
-### Zmieniono
-- Jedno źródło wyboru narzędzia: `src/cli_tool.py` (`resolve_cli_tool`, `load_ai_config`, reguły flag).
-  Priorytet: jawny wybór → `AGENTPULSE_SUPERVISOR_AGENT` (tylko Zarządca) → `default_ai_tool` → pierwsze CLI w PATH → `agy`.
-  Wybrane narzędzie spoza PATH daje ostrzeżenie w logu, bez cichej podmiany (`AGP-032`).
-- `resolve_apcfg_path` przeniesiona do `src/io_utils.py`; `src/server.py` re-eksportuje dotychczasową nazwę (`AGP-032`).
 
 ## Niewydane — 2026-11-06
 
@@ -642,3 +616,37 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 - Zamknięto zarejestrowane odstępstwa konsumenta w `contracts/pulse-api.json`, osiągając docelowy zerowy stan odchyleń (`"deviations": []`). (`AGP-005`)
 - Zamknięto odstępstwo producenta w `contracts/pulse-api.json` po implementacji endpointu `GET /api/pulse`. (`AGP-004`)
 - Wyrównano skalę pola 84 (0.1) w przykładowym konsumencie i usunięto startowe odstępstwo w `contracts/example-fields.json`. (`AGP-001`)
+
+## Niewydane — 2026-11-07 (AGP-028)
+
+### Dodano
+- Płoty wielorolowe: linia `> **Rola:** <wykonawca> ➔ <recenzent>` (także `->` i `→`) oraz para
+  `> **Rola implementacji:** <a>` + `> **Rola weryfikacji:** <b>` są rozpoznawane; zadanie zwraca `primary_role`,
+  `verifier_role` (`null` dla płotu jednorolowego), `verifier_kind` (`writer`, gdy profil `.claude/agents/<b>.md`
+  ma w `tools:` `Write` lub `Edit`; inaczej i przy braku profilu `readonly`) oraz `verification_round` (`AGP-028`).
+- Stany `IN_VERIFICATION` i `QA_FAILED` dla płotów z recenzentem (D-09), wyznaczane ze stopek commitów z `Refs:`:
+  `Etap: implementacja-gotowa` ⇒ `IN_VERIFICATION`, `Weryfikacja: PASS` + `Recenzent: <rola>` ⇒ `READY_FOR_REVIEW`,
+  `Weryfikacja: FAIL` ⇒ `QA_FAILED`, kolejny `Etap:` ⇒ nowa runda `IN_VERIFICATION`. Werdykt może być pustym
+  commitem (`--allow-empty`); `PASS` bez `Recenzent:` i werdykt poza trwającą rundą są pomijane. Stopki są czytane
+  w tym samym, jedynym przejściu `git log` skanu (`AGP-028`).
+- Kontrakt `pulse-api` 1.9.0: enum statusu rozszerzony o `IN_VERIFICATION` i `QA_FAILED`, nowe opcjonalne pola
+  zadania `primary_role`, `verifier_role`, `verifier_kind`, `verification_round` (`AGP-028`).
+- `docs/tasks/TEMPLATE.md`: komentarz linii roli opisuje format wielorolowy z przykładem
+  `> **Rola:** python-backend-developer ➔ contract-fence-reviewer` (`AGP-028`).
+
+### Zmieniono
+- Status zadania liczy jedna funkcja `compute_task_status` (`src/fence_parser.py`), używana przez skaner (płoty
+  i wiersze backlogu), `parse_task_file` (także ścieżka zapasowa bez wpisu w pamięci skanu) i `GET /api/tasks`
+  dla ticketu tylko z backlogu; płoty jednorolowe zachowują dotychczasowe przejścia
+  `FENCED` → `IN_PROGRESS` → `READY_FOR_REVIEW` → `CLOSED` (`AGP-028`).
+- Zadanie z recenzentem nie trafia do odbioru po pierwszym commicie implementacji — bez stopki `Etap:` pozostaje
+  `IN_PROGRESS` niezależnie od liczby commitów; commit z `Refs:` zmieniający tylko płot, backlog lub CHANGELOG
+  zostawia je w `FENCED`, jak płot jednorolowy (`AGP-028`).
+- `GET /api/pulse` dokłada do zadań z pamięci skanu pola `primary_role`, `verifier_role`, `verifier_kind`,
+  `verification_round`; kontrakt rejestruje odstępstwo konsumenta (`web/app.js` nie zna jeszcze nowych stanów
+  i pól — AGP-052) (`AGP-028`).
+- Stała `ACTIVE_STATUSES` (`IN_PROGRESS`, `IN_VERIFICATION`, `QA_FAILED`, `READY_FOR_REVIEW`) wspólna dla demona
+  (liczba aktywnych zadań), skanera (kolizje ścieżek) i serwera (liczniki `active_fences` / `open_tasks` w
+  `/api/pulse` liczą także `IN_VERIFICATION` i `QA_FAILED`) (`AGP-028`).
+- Parser roli przeniesiony ze `src/scanner.py` do `src/fence_parser.py`; `src.scanner.extract_task_role` pozostaje
+  jako re-eksport, a dla formatu wielorolowego zwraca rolę wykonawcy zamiast zgadywać ją ze ścieżek (`AGP-028`).

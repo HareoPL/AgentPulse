@@ -15,6 +15,7 @@ from typing import Any
 
 from src.git_ops import slugify
 from src.io_utils import atomic_write_text
+from src.prompts import build_idea_prompt  # builder żyje w src.prompts (AGP-040)
 from src.second_brain_sync import resolve_second_brain_dir
 
 logger = logging.getLogger("agentpulse.ideas")
@@ -39,15 +40,6 @@ def get_ideas_dir(repo_name: str, second_brain_dir: Path | str | None = None) ->
     inbox_dir = sb_dir / "work" / repo_name / "inbox"
     inbox_dir.mkdir(parents=True, exist_ok=True)
     return inbox_dir
-
-
-def build_idea_prompt(repo_name: str, title: str, filename: str) -> str:
-    """Buduje ustandaryzowany prompt dla Architekta w Second Brain."""
-    return (
-        f"Działasz jako Główny Architekt w Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. "
-        f"Przeanalizuj pomysł '{title}' z pliku 'work/{repo_name}/inbox/{filename}' dla projektu '{repo_name}' "
-        f"i przeprowadź ze mną ustrukturyzowany wywiad metodą 3 Warstw (DLACZEGO -> CO -> JAK)."
-    )
 
 
 def list_ideas(repo_name: str, second_brain_dir: Path | str | None = None) -> list[dict[str, Any]]:

@@ -17,6 +17,8 @@ from typing import Any
 import pytest
 
 import src.herdr_client as herdr_client_mod
+import src.herdr_ops as herdr_ops_mod
+import src.herdr_supervisor as herdr_supervisor_mod
 import src.launcher as launcher_mod
 import src.terminal_bridge as bridge
 from src.agent_limits import effective_repo_config, get_repo_agent_limit, list_repo_workers, worker_repo
@@ -99,9 +101,9 @@ def ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.fixture
 def herdr(monkeypatch: pytest.MonkeyPatch) -> FakeHerdr:
     client = FakeHerdr()
-    monkeypatch.setattr(bridge, "is_herdr_available", lambda: True)
-    monkeypatch.setattr(bridge, "get_herdr_bin", lambda: "herdr")
-    monkeypatch.setattr(bridge, "ensure_herdr_supervisor", lambda workspace=None: True)
+    monkeypatch.setattr(herdr_ops_mod, "is_herdr_available", lambda: True)
+    monkeypatch.setattr(herdr_ops_mod, "get_herdr_bin", lambda: "herdr")
+    monkeypatch.setattr(herdr_supervisor_mod, "ensure_herdr_supervisor", lambda workspace=None: True)
     monkeypatch.setattr(herdr_client_mod, "HerdrClient", lambda *a, **k: client)
     monkeypatch.setattr(launcher_mod, "is_herdr_available", lambda: True)
     monkeypatch.setattr(launcher_mod, "is_tmux_available", lambda: False)

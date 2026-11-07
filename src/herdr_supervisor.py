@@ -1,0 +1,312 @@
+"""Agent Zarządca w Herdr: polecenie startowe, restart, karty aktywnych worktree i serwer Herdr (AGP-035, AGP-040)."""
+from __future__ import annotations
+
+import logging
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+from src import herdr_layout, herdr_ops
+from src.agent_command import AgentCommandBuilder
+
+logger = logging.getLogger("agentpulse.terminal_bridge")  # nazwa sprzed AGP-040: te same logi
+
+
+_SUPERVISOR_BOOTSTRAPPED_PANES: set[str] = set()
+
+
+def _resolve_supervisor_agent_cmd(ws: Path) -> str:
+    """Zwraca komendę startową Agenta Zarządcy (agy / claude) wg Ustawień Globalnych (AGP-032).
+
+    Narzędzie: AGENTPULSE_SUPERVISOR_AGENT > `default_ai_tool` z `.apcfg/agentpulse.json` > PATH.
+    Polecenie (model, effort, tryb) składa AgentCommandBuilder — bez promptu. Gdy wybranego CLI
+    nie ma w PATH, startuje Herder TUI (bez cichej podmiany na drugie narzędzie).
+    """
+    from src.cli_tool import load_ai_config, resolve_cli_tool
+
+    cfg = load_ai_config(ws)
+    chosen = resolve_cli_tool(cfg=cfg, use_supervisor_env=True)
+    if not shutil.which(chosen):
+        logger.warning("Agent Zarządca: narzędzie '%s' niedostępne w PATH — start Herder TUI.", chosen)
+        return f'"{sys.executable}" -m src.terminal_bridge --herder'
+    agent_cmd = (
+        AgentCommandBuilder(chosen)
+        .with_model(str(cfg.get("default_model") or ""))
+        .with_effort(str(cfg.get("effort") or ""))
+        .with_mode(str(cfg.get("agent_mode") or ""))
+        .build_worker_cli_command()
+    )
+    sb_dir = ws / "secound-brain"
+    cd_part = f'cd "{sb_dir}" 2>/dev/null || cd "{ws}"; ' if sb_dir.is_dir() else ""
+    return (
+        f'{cd_part}clear && printf "\\033[1;36m👑 AGENT ZARZĄDCA (SUPERVISOR) — Czat Orkiestracji ({chosen})\\033[0m\\n'
+        f'\\033[90mPrzestrzeń: {ws} | Przełącz silnik: agy / claude / herder\\033[0m\\n\\n" && {agent_cmd}'
+    )
+
+
+_AGENT_TOOL_RE = re.compile(r"(?:^|[\s/\\])(agy|claude)(?=$|[\s\-]|\.(?:js|exe|cmd)\b)", re.IGNORECASE)
+
+
+def detect_agent_tool(foreground: list[dict[str, Any]] | None) -> str | None:
+    """Rozpoznaje CLI agenta (agy / claude) wśród procesów pierwszego planu karty (`pane.process_info`)."""
+    for proc in foreground or []:
+        if not isinstance(proc, dict):
+            continue
+        parts: list[str] = []
+        for key in ("name", "exe", "command", "cmdline", "argv", "args"):
+            value = proc.get(key)
+            if isinstance(value, list):
+                parts.extend(str(v) for v in value)
+            elif value:
+                parts.append(str(value))
+        m = _AGENT_TOOL_RE.search(" ".join(parts))
+        if m:
+            return m.group(1).lower()
+    return None
+
+
+def _expected_supervisor_tool(ws: Path) -> str | None:
+    """CLI, na którym powinien działać Zarządca (wg `active`); None, gdy nie wymuszamy (przełączanie, brak CLI)."""
+    from src.ai_switch import load_state
+    from src.cli_tool import load_ai_config, resolve_cli_tool
+
+    if load_state(ws)["state"] == "switching":
+        return None
+    chosen = resolve_cli_tool(cfg=load_ai_config(ws), use_supervisor_env=True)
+    return chosen if shutil.which(chosen) else None
+
+
+def _pane_foreground(client: Any, pane_id: str) -> list[dict[str, Any]]:
+    pinfo = client.send_socket_request("pane.process_info", {"pane_id": pane_id})
+    fg = ((pinfo or {}).get("result") or {}).get("process_info", {}).get("foreground_processes", [])
+    return fg if isinstance(fg, list) else []
+
+
+def _replace_supervisor_pane(client: Any, ws: Path) -> tuple[bool, str]:
+    """Zastępuje kartę `supervisor` nową z bieżącym CLI (AGP-035); historia rozmowy świadomie przepada.
+
+    Nowa karta powstaje PRZED zamknięciem starego panelu, więc przestrzeń robocza Herdr nigdy nie
+    zostaje pusta. Polecenie startowe składa `_resolve_supervisor_agent_cmd` (narzędzie, model, effort, tryb).
+    """
+    old_pane = client.resolve_pane_id("supervisor")
+    res = client.send_socket_request("tab.create", {"label": "supervisor", "cwd": str(ws), "focus": True})
+    result = (res or {}).get("result")
+    if not isinstance(result, dict):
+        return False, f"Herdr nie utworzył nowej karty Zarządcy ({(res or {}).get('error') or 'brak odpowiedzi gniazda'})."
+    new_pane = str((result.get("root_pane") or {}).get("pane_id") or result.get("pane_id") or "")
+    if not new_pane:
+        return False, "Herdr nie zwrócił identyfikatora panelu nowej karty Zarządcy."
+    if old_pane and old_pane != new_pane:
+        client.send_socket_request("pane.close", {"pane_id": old_pane})
+    herdr_layout._PANE_TAB_LABELS[new_pane] = "supervisor"
+    _SUPERVISOR_BOOTSTRAPPED_PANES.add(new_pane)
+    if not client.send_terminal_input(new_pane, _resolve_supervisor_agent_cmd(ws)):
+        return False, f"Nie udało się wysłać polecenia startowego do panelu Zarządcy {new_pane}."
+    logger.info("Agent Zarządca uruchomiony ponownie w panelu %s (poprzedni: %s).", new_pane, old_pane or "brak")
+    return True, ""
+
+
+def restart_herdr_supervisor(workspace: Path | str | None = None) -> tuple[bool, str]:
+    """Restartuje Agenta Zarządcę na AI z ustawień (AGP-035); bez Herdr nie ma czego restartować (sukces)."""
+    if not herdr_ops.is_herdr_available():
+        return True, ""
+    ws = Path(workspace or herdr_ops.get_workspace_root()).resolve()
+    hc = herdr_ops.get_herdr_bin()
+    if hc == "herdr":
+        from src.herdr_client import HerdrClient
+
+        client = HerdrClient()
+        if not client.is_socket_available():
+            return False, "Gniazdo Herdr Socket API jest niedostępne."
+        return _replace_supervisor_pane(client, ws)
+    try:
+        subprocess.run([hc, "kill", "supervisor"], capture_output=True, check=False, timeout=3.0)
+        subprocess.run([hc, "rm", "supervisor"], capture_output=True, check=False, timeout=3.0)
+        res = subprocess.run(
+            [hc, "run", "--bg", "--name", "supervisor", "--cwd", str(ws), "bash", "-lc", _resolve_supervisor_agent_cmd(ws)],
+            capture_output=True, check=False, timeout=5.0,
+        )
+    except Exception as e:
+        return False, f"Błąd restartu Zarządcy przez {hc}: {e}"
+    return (True, "") if res.returncode == 0 else (False, f"{hc} run zakończył się kodem {res.returncode}.")
+
+
+def cleanup_orphaned_herdr_panes(client: Any | None = None) -> int:
+    """Zamyka osierocone panele Herdr utworzone w skasowanych katalogach lub testach pytest (/tmp/pytest...)."""
+    if client is None:
+        from src.herdr_client import HerdrClient
+        client = HerdrClient()
+    if not client.is_socket_available():
+        return 0
+    snap = client.get_snapshot() or {}
+    panes = snap.get("panes", [])
+    closed = 0
+    for idx, p in enumerate(panes):
+        pid = str(p.get("pane_id", ""))
+        cwd = str(p.get("cwd", "")).replace("\\", "/")
+        if idx == 0 or pid == "w1:p1":
+            continue
+        if "/tmp/pytest" in cwd or "pytest-of-" in cwd or "(deleted)" in cwd:
+            client.send_socket_request("pane.close", {"pane_id": pid})
+            closed += 1
+    return closed
+
+
+def repair_worktree_gitdir_paths(wt_dir: Path) -> None:
+    """Naprawia metadane worktree zapisane w innym środowisku przez `git worktree repair` po bieżącej stronie (AGP-036).
+
+    Wcześniej plik `.git` był przepisywany na ścieżki względne, których git < 2.48 nie rozumie po stronie
+    repozytorium — worktree zostawał `prunable`, a `git worktree prune` go wyrejestrowywał.
+    """
+    from src.git_ops import ensure_worktree_usable, resolve_base_repo
+
+    try:
+        wt = Path(wt_dir)
+        if not (wt / ".git").is_file():
+            return
+        base = resolve_base_repo(wt)
+        if base != wt.resolve():
+            ensure_worktree_usable(base, wt)
+    except Exception as e:
+        logger.debug("Naprawa metadanych worktree %s nie powiodła się: %s", wt_dir, e)
+
+
+def sync_active_worktrees_to_herdr(workspace: Path | str | None = None) -> int:
+    """Otwiera w Herdr karty dla aktywnych katalogów worktree (.worktrees/<REPO>-<TICKET>) z poszanowaniem limitu Max agentów."""
+    if not herdr_ops.is_herdr_available() or herdr_ops.get_herdr_bin() != "herdr":
+        return 0
+    from src.herdr_client import HerdrClient
+    ws = Path(workspace or herdr_ops.get_workspace_root()).resolve()
+    wt_root = ws / ".worktrees"
+    if not wt_root.is_dir() and (ws.parent / ".worktrees").is_dir():
+        wt_root = ws.parent / ".worktrees"
+    if not wt_root.is_dir():
+        return 0
+    client = HerdrClient()
+    if not client.is_socket_available():
+        return 0
+    cleanup_orphaned_herdr_panes(client)
+    snap = client.get_snapshot() or {}
+    existing_labels = {str(t.get("label", "")).strip().lower() for t in snap.get("tabs", [])}
+    from src.agent_limits import get_repo_agent_limit, repo_workers, snapshot_workers
+    from src.git_ops import resolve_base_repo
+
+    # AGP-059: limit i licznik per repozytorium bazowe każdego worktree (+ karty otwarte w tym przebiegu).
+    workers = snapshot_workers(client)
+    slots: dict[Path, tuple[int, int]] = {}
+    opened = 0
+    for item in sorted(wt_root.iterdir()):
+        if not item.is_dir() or item.name.startswith(".") or "pytest" in item.name.lower():
+            continue
+        repair_worktree_gitdir_paths(item)
+        parts = item.name.split("-")
+        ticket_label = f"{parts[-2]}-{parts[-1]}" if len(parts) >= 3 and parts[-1].isdigit() else item.name
+        if ticket_label.lower() in existing_labels or item.name.lower() in existing_labels:
+            continue
+        base = resolve_base_repo(item)
+        if base not in slots:
+            slots[base] = (get_repo_agent_limit(base), len(repo_workers(workers, base)))
+        limit, active = slots[base]
+        if active >= limit:
+            logger.info("Pominięto kartę %s: limit Max agentów %s osiągnięty (%d/%d).", ticket_label, base.name, active, limit)
+            continue
+        w_cwd = str(item.resolve())
+        res = client.send_socket_request("tab.create", {"label": ticket_label, "cwd": w_cwd, "focus": False})
+        if res and isinstance(res.get("result"), dict):
+            existing_labels.add(ticket_label.lower())
+            opened += 1
+            slots[base] = (limit, active + 1)
+            pane_id = (res["result"].get("root_pane") or {}).get("pane_id") or res["result"].get("pane_id")
+            if pane_id:
+                banner_cmd = (
+                    f'clear && printf "\\033[1;35m🟣 TERMINAL GITA — WORKER TASKA: {ticket_label}\\033[0m\\n'
+                    f'\\033[90mWorktree: {w_cwd} | Skróty Git: gs, gl, gd, gw, tig | Agenci: agy / claude\\033[0m\\n\\n" && git status -sb'
+                )
+                client.send_terminal_input(str(pane_id), banner_cmd)
+    return opened
+
+
+def ensure_herdr_supervisor(workspace: Path | str | None = None) -> bool:
+    """Uruchamia serwer Herdr, czat Agenta Zarządcy (supervisor) oraz karty aktywnych worktrees."""
+    if not herdr_ops.is_herdr_available():
+        return False
+    ws = Path(workspace or herdr_ops.get_workspace_root()).resolve()
+    hc = herdr_ops.get_herdr_bin()
+    if hc == "herdr":
+        from src.herdr_client import HerdrClient
+        herdr_ops._ensure_herdr_config_file()
+        client = HerdrClient()
+        if not client.is_socket_available():
+            try:
+                subprocess.Popen(
+                    [hc, "server"],
+                    start_new_session=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    cwd=str(ws),
+                )
+                for _ in range(15):
+                    time.sleep(0.1)
+                    if client.is_socket_available():
+                        break
+            except Exception as e:
+                logger.warning("Nie udało się uruchomić serwera herdr: %s", e)
+        if client.is_socket_available():
+            client.send_socket_request("server.reload_config", {})
+            client.send_socket_request("popup.close", {})
+            cleanup_orphaned_herdr_panes(client)
+            herdr_layout.repair_herdr_tab_labels(client)
+            snap = client.get_snapshot()
+            created_ws = False
+            if not snap or not snap.get("workspaces"):
+                client.send_socket_request("workspace.create", {"cwd": str(ws), "label": "AgentPulse", "focus": True})
+                snap = client.get_snapshot()
+                created_ws = True
+            if snap and snap.get("tabs"):
+                herdr_layout.repair_herdr_tab_labels(client)
+                sup_tab_id = client.resolve_tab_id("supervisor") or str(snap["tabs"][0].get("tab_id", "w1:t1"))
+                sup_pane_id = client.resolve_pane_id("supervisor") or "w1:p1"
+                fg = _pane_foreground(client, sup_pane_id)
+                running_tool = detect_agent_tool(fg)
+                expected_tool = _expected_supervisor_tool(ws) if running_tool else None
+                if running_tool and expected_tool and running_tool != expected_tool:
+                    # AGP-035: ustawienie wygrywa ze wznowieniem sesji przez Herdr (np. `agy --conversation <id>`).
+                    logger.info("Zarządca działa na '%s', a ustawienie to '%s' — zastępuję kartę supervisor.", running_tool, expected_tool)
+                    ok, error = _replace_supervisor_pane(client, ws)
+                    if ok:
+                        sup_tab_id = client.resolve_tab_id("supervisor") or sup_tab_id
+                    else:
+                        logger.warning("Nie udało się zastąpić Zarządcy: %s", error)
+                elif sup_pane_id not in _SUPERVISOR_BOOTSTRAPPED_PANES:
+                    is_idle_shell = len(fg) <= 1 and all(
+                        str(p.get("name", "")).lower() in ("bash", "sh", "zsh", "") for p in fg
+                    )
+                    if is_idle_shell:
+                        out_txt = client.read_terminal_output(sup_pane_id, lines=5).strip()
+                        if len(out_txt.splitlines()) <= 2:
+                            sup_cmd = _resolve_supervisor_agent_cmd(ws)
+                            client.send_terminal_input(sup_pane_id, sup_cmd)
+                    _SUPERVISOR_BOOTSTRAPPED_PANES.add(sup_pane_id)
+                if created_ws or "__worktrees_synced__" not in _SUPERVISOR_BOOTSTRAPPED_PANES:
+                    _SUPERVISOR_BOOTSTRAPPED_PANES.add("__worktrees_synced__")
+                    opened = sync_active_worktrees_to_herdr(ws)
+                    if created_ws or opened > 0:
+                        client.send_socket_request("tab.focus", {"tab_id": sup_tab_id})
+            return True
+
+    if herdr_ops.herdr_has_terminal("supervisor"):
+        return True
+    herder_cmd = f'"{sys.executable}" -m src.terminal_bridge --herder'
+    try:
+        cmd_args = [hc, "run", "--bg", "--name", "supervisor", "--cwd", str(ws)]
+        cmd_args.extend(shlex.split(herder_cmd, posix=(sys.platform != "win32")))
+        res = subprocess.run(cmd_args, capture_output=True, check=False, timeout=5.0)
+        return res.returncode == 0
+    except Exception as e:
+        logger.warning("Błąd uruchamiania Zarządcy w Herdr: %s", e)
+        return False

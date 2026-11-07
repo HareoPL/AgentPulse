@@ -1,0 +1,12 @@
+Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. Przeczytaj najpierw GEMINI.md w repozytorium Second Brain oraz profil projektu 01_Projects/AgentPulse/README.md.
+
+WZORZEC HUB-AND-SPOKE (ŚCIEŻKI BEZWZGLĘDNE):
+- HUB (Centrala Second Brain): '<TMP>/sb'
+- NOTATKA ARCHITEKTONICZNA PROJEKTU: '<TMP>/sb/01_Projects/AgentPulse/README.md'
+- REPOZYTORIUM DOCELOWE (SPOKE): '<TMP>/repo'
+- DOCELOWY PŁOT ZADANIA: '<TMP>/repo/docs/tasks/AGP-NNN.md'
+- DOCELOWY BACKLOG: '<TMP>/repo/docs/plans/backlog.md'
+- DOCELOWE KONTRAKTY: '<TMP>/repo/contracts/*.json'
+- DOCELOWY REJESTR DECYZJI: '<TMP>/repo/docs/decisions.md'
+
+Zaplanujmy kolejny krok i zadanie architektoniczne dla projektu 'AgentPulse' (klucz: AGP) metodą 3 Warstw (DLACZEGO -> CO -> JAK).

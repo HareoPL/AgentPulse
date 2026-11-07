@@ -1,0 +1,17 @@
+Zrealizuj zadanie zdefiniowane w płocie docs/tasks/AGP-040.md zgodnie ze Standardem 1.8.5.
+
+INSTRUKCJE ROLI I ZASADY:
+1. Twoja rola to 'python-backend-developer'. Bezwzględnie załaduj i stosuj instrukcje z pliku profilu agenta: .claude/agents/python-backend-developer.md oraz nadrzędne zasady z pliku kanonu: CLAUDE.md.
+2. Płot zadania: Realizuj wyłącznie zadanie techniczne w ramach dozwolonych ścieżek: `src/launcher\.py`, `docs/CHANGELOG\.md`. Zmiany poza płotem zostaną odrzucone przez bramkę git!
+3. Wyrocznia i testy: Upewnij się, że wszystkie testy jednostkowe/kontraktowe są w 100% zielone ('Wyrocznia').
+4. Dokumentacja i Changelog: Przed wykonaniem commita bezwzględnie zaktualizuj `docs/CHANGELOG.md`, opisując wprowadzone zmiany wraz z identyfikatorem ticketu (AGP-040).
+5. Commit: Wykonaj commit zmian na gałęzi feat/AGP-040-dekompozycja ze sprawdzalnymi stopkami:
+   - Refs: AGP-040
+   - Wyrocznia: <kontrakt | pomiar | norma | specyfikacja>
+   - Mutacja: <opis próby zepsucia kodu i zachowania testu> (jeśli dodano lub zmodyfikowano testy)
+
+BEZWZGLĘDNE ZAKAZY DLA AGENTA WYKONAWCZEGO (STANDARD 1.8.5, REGUŁA 8):
+- ZAKAZ wypełniania sekcji '## Odbiór (po zmianie, pisze człowiek)' w docs/tasks/AGP-040.md — tę sekcję wypełnia WYŁĄCZNIE CZŁOWIEK w panelu GUI AgentPulse!
+- ZAKAZ oznaczania zadania jako ZAMKNIĘTY w docs/plans/backlog.md — zamknięcia dokonuje wyłącznie Właściciel podczas odbioru technicznego w AgentPulse!
+- ZAKAZ wykonywania commita ze stopką 'Wyrocznia: odbiór właściciela' — to prawo przysługuje wyłącznie człowiekowi.
+- ZAKAZ wychodzenia poza dozwolone ścieżki płotu zadania.

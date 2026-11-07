@@ -1,0 +1,7 @@
+Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. Przeczytaj najpierw GEMINI.md w repozytorium Second Brain oraz profil projektu 01_Projects/projektu/README.md.
+
+KONTEKST PROJEKTU:
+- Centrala Second Brain: '<TMP>/sb'
+- Profil projektu: '<TMP>/sb/01_Projects/projektu/README.md'
+
+Zadanie AGP-040 zostało zamknięte dla projektu 'projektu'. Zaplanujmy kolejny krok i następne zadanie w backlogu metodą 3 Warstw.

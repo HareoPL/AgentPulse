@@ -1,0 +1,1 @@
+Działasz jako Główny Architekt w Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. Przeanalizuj pomysł 'Eksport PDF' z pliku 'work/AgentPulse/inbox/2026-11-07-eksport-pdf.md' dla projektu 'AgentPulse' i przeprowadź ze mną ustrukturyzowany wywiad metodą 3 Warstw (DLACZEGO -> CO -> JAK).

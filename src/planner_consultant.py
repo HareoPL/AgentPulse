@@ -25,46 +25,16 @@ from src.question_buffer import (
     QuestionItem,
     get_question_buffer,
 )
+from src.prompts import TOKEN_NO_KNOWLEDGE, build_planner_consultation_prompt  # builder żyje w src.prompts (AGP-040)
 from src.second_brain_sync import resolve_second_brain_dir
 from src.terminal_bridge import WORKER_LABEL_RE
 
 logger = logging.getLogger("agentpulse.planner_consultant")
 
-TOKEN_NO_KNOWLEDGE = "[BRAK_WIEDZY_W_SECOND_BRAIN]"
-
 
 def resolve_second_brain_path(path_override: Path | str | None = None) -> Path:
     """Zwraca ścieżkę do katalogu Second Brain przez centralny resolver (AGP-030)."""
     return resolve_second_brain_dir(path_override)
-
-
-def build_planner_consultation_prompt(ticket: str, question: str, context: dict[str, Any] | None = None) -> str:
-    """Buduje pancerny prompt wykluczający konfabulację i wymuszający fact-grounding w Second Brain."""
-    ctx_str = ""
-    if context:
-        ctx_parts = [f"- {k}: {v}" for k, v in context.items() if v]
-        if ctx_parts:
-            ctx_str = "KONTEKST ZADANIA:\n" + "\n".join(ctx_parts) + "\n\n"
-
-    return f"""Jesteś Ekspertem Architektury i Weryfikatorem Wiedzy Second Brain w Standardzie 1.8.5.
-Pracujesz jako automatyczny doradca techniczny dla pracującego agenta wykonawczego dla zadania {ticket}.
-
-{ctx_str}ZADANE PYTANIE OD AGENTA:
-"{question}"
-
-TWOJE JEDYNE ŹRÓDŁO WIEDZY (FACT GROUNDING):
-Wyrocznią faktów jest repozytorium Second Brain (pliki: 01_Projects/, 02_Areas/, docs/decisions.md, contracts/, standard-prowadzenia-projektu-1.8.5/).
-
-ŻELAZNE ZASADY KONSULTACJI:
-1. BEZWZGLĘDNY ZAKAZ ZGADYWANIA I KONFABULACJI: Nie domyślaj się intencji Właściciela, nie twórz nowych zasad architektonicznych i nie wybieraj arbitralnie rozwiązań, które nie są wprost zapisane w Second Brain.
-2. ZAKAZ AUTONOMICZNYCH DECYZJI BIZNESOWYCH I ARBITRALNYCH: Jeśli pytanie dotyczy wyboru nowej biblioteki, zmiany zakresu, nowego kontraktu lub kwestii, o której Second Brain milczy — NIE PODEJMUJ TEJ DECYZJI.
-3. KRYTERIUM WYJŚCIOWE:
-   - Jeśli informacja ZNAJDUJE SIĘ w Second Brain: Odpowiedz krótko, precyzyjnie i technicznie, cytując konkretny plik źródłowy (np. "Wg 02_Areas/Python_Web/... sekcja 3...").
-   - Jeśli informacji NIE MA w Second Brain: Zwróć DOKŁADNIE:
-     {TOKEN_NO_KNOWLEDGE}
-     Powód: <jedno zdanie dlaczego dokumentacja nie pozwala na rozstrzygnięcie>
-     Pytanie do Właściciela: <sformatowane pytanie z opcjami wyboru dla człowieka>
-"""
 
 
 def parse_planner_response(response_text: str) -> tuple[bool, str]:

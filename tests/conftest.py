@@ -2,8 +2,10 @@
 
 Strażnik terminala (AGP-033): żaden test nie może otworzyć prawdziwego okna Windows Terminal ani
 procesu `agy` / `claude` / `herdr`. Podmieniany jest wyłącznie `subprocess` widziany przez
-`src.launcher` i `src.terminal_bridge` (dynamiczny shim modułu) — git, `subprocess.run`
-i sesje PTY zwykłej powłoki działają naprawdę. Wyłącznik: `AGENTPULSE_ALLOW_REAL_TERMINAL=1`.
+moduły `GUARDED_MODULES` (dynamiczny shim modułu) — git, `subprocess.run` i sesje PTY zwykłej
+powłoki działają naprawdę. Wyłącznik: `AGENTPULSE_ALLOW_REAL_TERMINAL=1`.
+Po dekompozycji AGP-040 lista obejmuje fasady i każdy moduł `src/`, który importuje `subprocess`
+po wydzieleniu z `terminal_bridge` / `launcher` (test statyczny w `tests/test_terminal_guard.py`).
 """
 from __future__ import annotations
 
@@ -19,7 +21,19 @@ from typing import Any
 import pytest
 
 ALLOW_ENV = "AGENTPULSE_ALLOW_REAL_TERMINAL"
-GUARDED_MODULES: tuple[str, ...] = ("src.launcher", "src.terminal_bridge")
+GUARDED_MODULES: tuple[str, ...] = (
+    "src.launcher",
+    "src.terminal_bridge",
+    "src.herdr_ops",
+    "src.herdr_layout",
+    "src.herdr_supervisor",
+    "src.herdr_workers",
+    "src.herder_tui",
+    "src.model_catalog",
+    "src.planner_launch",
+    "src.pty_ws",
+    "src.tmux_ops",
+)
 BLOCKED_PROGRAMS: frozenset[str] = frozenset({"wt", "agy", "claude", "herdr", "hc"})
 SHELL_PROGRAMS: frozenset[str] = frozenset({"powershell", "pwsh", "cmd", "bash", "sh", "zsh", "dash"})
 _AGENT_IN_COMMAND = re.compile(r"(?<![\w.-])(agy|claude)(?![\w-])", re.IGNORECASE)

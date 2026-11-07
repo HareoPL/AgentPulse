@@ -17,6 +17,9 @@ import jsonschema
 import pytest
 
 import src.herdr_client as herdr_client_mod
+import src.herdr_layout as herdr_layout_mod
+import src.herdr_ops as herdr_ops_mod
+import src.herdr_supervisor as herdr_supervisor_mod
 import src.server as srv
 import src.terminal_bridge as bridge
 from src.ai_switch import PENDING_REASON, AiSwitchService, launch_block_message, load_state
@@ -110,15 +113,15 @@ def ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def herdr(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Herdr na atrapie widziany przez terminal_bridge: gniazdo, karty workerów i procesy karty supervisor."""
     state: dict[str, Any] = {"terminals": [{"name": "supervisor"}], "client": FakeHerdr([{"name": "bash"}])}
-    monkeypatch.setattr(bridge, "is_herdr_available", lambda: True)
-    monkeypatch.setattr(bridge, "get_herdr_bin", lambda: "herdr")
-    monkeypatch.setattr(bridge, "herdr_list_terminals", lambda: list(state["terminals"]))
-    monkeypatch.setattr(bridge, "_ensure_herdr_config_file", lambda cfg_dir=None: None)
-    monkeypatch.setattr(bridge, "cleanup_orphaned_herdr_panes", lambda client=None: 0)
-    monkeypatch.setattr(bridge, "repair_herdr_tab_labels", lambda client: None)
-    monkeypatch.setattr(bridge, "sync_active_worktrees_to_herdr", lambda workspace=None: 0)
+    monkeypatch.setattr(herdr_ops_mod, "is_herdr_available", lambda: True)
+    monkeypatch.setattr(herdr_ops_mod, "get_herdr_bin", lambda: "herdr")
+    monkeypatch.setattr(herdr_layout_mod, "herdr_list_terminals", lambda: list(state["terminals"]))
+    monkeypatch.setattr(herdr_ops_mod, "_ensure_herdr_config_file", lambda cfg_dir=None: None)
+    monkeypatch.setattr(herdr_supervisor_mod, "cleanup_orphaned_herdr_panes", lambda client=None: 0)
+    monkeypatch.setattr(herdr_layout_mod, "repair_herdr_tab_labels", lambda client: None)
+    monkeypatch.setattr(herdr_supervisor_mod, "sync_active_worktrees_to_herdr", lambda workspace=None: 0)
     monkeypatch.setattr(herdr_client_mod, "HerdrClient", lambda *a, **k: state["client"])
-    monkeypatch.setattr(bridge, "_SUPERVISOR_BOOTSTRAPPED_PANES", set())
+    monkeypatch.setattr(herdr_supervisor_mod, "_SUPERVISOR_BOOTSTRAPPED_PANES", set())
     return state
 
 

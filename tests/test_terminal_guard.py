@@ -14,9 +14,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+import src.herdr_ops as herdr_ops_mod
 import src.launcher as launcher_mod
 import src.terminal_bridge as bridge_mod
-from tests.conftest import ALLOW_ENV, FakeTerminalProcess, install_terminal_guard, is_blocked_command
+from tests.conftest import ALLOW_ENV, GUARDED_MODULES, FakeTerminalProcess, install_terminal_guard, is_blocked_command
 
 
 def _init_repo_with_fence(repo: Path, ticket: str = "AGP-901") -> None:
@@ -94,10 +95,10 @@ def test_d_allow_env_disables_guard() -> None:
 def test_e_herdr_server_from_terminal_bridge_is_intercepted(tmp_path: Path, _no_real_terminal_spawn: list[list[str]]) -> None:
     client = MagicMock()
     client.is_socket_available.return_value = False
-    with patch.object(bridge_mod, "is_herdr_available", return_value=True), \
-         patch.object(bridge_mod, "get_herdr_bin", return_value="herdr"), \
-         patch.object(bridge_mod, "_ensure_herdr_config_file"), \
-         patch.object(bridge_mod, "herdr_has_terminal", return_value=True), \
+    with patch.object(herdr_ops_mod, "is_herdr_available", return_value=True), \
+         patch.object(herdr_ops_mod, "get_herdr_bin", return_value="herdr"), \
+         patch.object(herdr_ops_mod, "_ensure_herdr_config_file"), \
+         patch.object(herdr_ops_mod, "herdr_has_terminal", return_value=True), \
          patch.object(bridge_mod.time, "sleep"), \
          patch("src.herdr_client.HerdrClient", return_value=client):
         assert bridge_mod.ensure_herdr_supervisor(tmp_path) is True
@@ -122,3 +123,12 @@ def test_e_herdr_server_from_terminal_bridge_is_intercepted(tmp_path: Path, _no_
 )
 def test_blocked_command_classification(cmd: list[str], blocked: bool) -> None:
     assert is_blocked_command(cmd) is blocked
+
+
+# (AGP-040, Wyrocznia d) każdy moduł `src/` z `subprocess.Popen` jest pod strażnikiem
+def test_every_module_with_popen_is_guarded() -> None:
+    src_dir = Path(__file__).resolve().parents[1] / "src"
+    with_popen = {f"src.{p.stem}" for p in src_dir.glob("*.py") if "subprocess.Popen" in p.read_text(encoding="utf-8")}
+
+    assert with_popen, "brak modułów z subprocess.Popen — test nie sprawdza niczego"
+    assert sorted(with_popen - set(GUARDED_MODULES)) == []

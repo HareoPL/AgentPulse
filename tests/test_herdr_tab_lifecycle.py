@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 import src.herdr_client as herdr_client_mod
+import src.herdr_ops as herdr_ops_mod
 import src.terminal_bridge as bridge
 
 WT_DELETED = "/workspace/.worktrees/repo-MR-010 (deleted)"
@@ -59,8 +60,8 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeHerdr:
         tabs=[_tab("t1", "supervisor"), _tab("t2", "planner"), _tab("t3", "git-0001"), _tab("t4", "repo-MR-010 (deleted)")],
         panes=[_pane("t1", "/workspace"), _pane("t2", "/workspace/secound-brain"), _pane("t3", "/workspace/repo"), _pane("t4", WT_DELETED)],
     )
-    monkeypatch.setattr(bridge, "is_herdr_available", lambda: True)
-    monkeypatch.setattr(bridge, "get_herdr_bin", lambda: "herdr")
+    monkeypatch.setattr(herdr_ops_mod, "is_herdr_available", lambda: True)
+    monkeypatch.setattr(herdr_ops_mod, "get_herdr_bin", lambda: "herdr")
     monkeypatch.setattr(herdr_client_mod, "HerdrClient", lambda *a, **k: client)
     bridge._PANE_TAB_LABELS.clear()
     return client
@@ -125,7 +126,7 @@ def test_sweep_closes_closed_and_orphan_workers_only(fake: FakeHerdr, tmp_path: 
 def test_herdr_config_written_under_home_even_if_root_exists(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
-    monkeypatch.setattr(bridge, "_ensure_git_bash_environment", lambda: "/bin/bash")
+    monkeypatch.setattr(herdr_ops_mod, "_ensure_git_bash_environment", lambda: "/bin/bash")
     real_is_dir = Path.is_dir
     monkeypatch.setattr(Path, "is_dir", lambda self: True if self.as_posix() == "/root" else real_is_dir(self))
 
