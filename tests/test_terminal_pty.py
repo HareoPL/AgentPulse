@@ -352,13 +352,14 @@ def test_tmux_conf_file_contents():
 
 
 def test_docker_compose_and_appliance_tmux_integration():
-    """Weryfikuje AGP-029: montowanie i kopiowanie docker/.tmux.conf w Dockerfile i compose."""
+    """Weryfikuje AGP-029: docker/.tmux.conf jako systemowy /etc/tmux.conf (AGP-038: niezależnie od HOME)."""
     dockerfile = (ROOT / "docker" / "appliance.Dockerfile").read_text(encoding="utf-8")
     assert "tmux" in dockerfile
-    assert "COPY docker/.tmux.conf /root/.tmux.conf" in dockerfile
+    assert "COPY docker/.tmux.conf /etc/tmux.conf" in dockerfile
 
     compose = (ROOT / "docker" / "docker-compose.yml").read_text(encoding="utf-8")
-    assert ".tmux.conf:/root/.tmux.conf:ro" in compose
+    assert ".tmux.conf:/etc/tmux.conf:ro" in compose
+    assert "/root/" not in compose
 
 
 def test_tmux_orchestration_command_generation():
@@ -679,7 +680,7 @@ def test_launch_agent_cli_with_herdr(tmp_path: Path):
 
 
 def test_docker_appliance_and_compose_herdr_integration():
-    """Weryfikuje AGP-029: instalację Herdr Core, Claude, agy oraz montowanie poświadczeń w appliance."""
+    """Weryfikuje AGP-029: instalację Herdr Core, Claude, agy; poświadczenia w .apcfg/home zamiast profilu hosta (AGP-038)."""
     dockerfile = (ROOT / "docker" / "appliance.Dockerfile").read_text(encoding="utf-8")
     assert "releases.herdr.dev/core/install.sh" in dockerfile
     assert "claude-code" in dockerfile
@@ -687,13 +688,11 @@ def test_docker_appliance_and_compose_herdr_integration():
     assert "/usr/local/bin/herder" in dockerfile
 
     compose = (ROOT / "docker" / "docker-compose.yml").read_text(encoding="utf-8")
-    assert ".gemini:/root/.gemini:rw" in compose
-    assert ".claude:/root/.claude:rw" in compose
-    assert ".claude.json:/root/.claude.json:rw" in compose
-    assert ".config:/root/.config:rw" in compose
-    assert "GEMINI_API_KEY" in compose
-    assert "ANTHROPIC_API_KEY" in compose
-    assert "HERDR_SOCKET_PATH" in compose
+    for host_profile_mount in (".gemini:", ".claude:", ".claude.json:", ".config:", ".gitconfig:"):
+        assert host_profile_mount not in compose
+    assert "HOME=/workspace/.apcfg/home" in compose
+    assert "/.apcfg/secrets.env" in compose
+    assert "HERDR_SOCKET_PATH=/workspace/.apcfg/home/.config/herdr/herdr.sock" in compose
 
 
 def test_herdr_questions_rest_endpoints(terminal_server: str):

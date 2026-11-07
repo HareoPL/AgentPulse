@@ -4,6 +4,34 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-07 (AGP-038)
+
+### Zmieniono
+- Docker Appliance: cały stan aplikacji **i agentów** (`claude`, `agy`, Herdr, git) leży w `<WORKSPACE_ROOT>/.apcfg/`,
+  a kontener jest jednorazowy — `docker compose down`, przebudowa obrazu albo usunięcie kontenera niczego nie gubią.
+  Jedyne montowanie danych to `${WORKSPACE_ROOT}:/workspace`; profil użytkownika hosta (`~/.claude.json`, `~/.claude`,
+  `~/.gemini`, `~/.config`, `~/.gitconfig`) nie jest już montowany, nie ma nazwanych wolumenów (`AGP-038`, D-10).
+- Kontener działa jako użytkownik `agent` (uid/gid 1000) z `HOME=/workspace/.apcfg/home` — `claude` może działać
+  z `--dangerously-skip-permissions`. Cache w `/tmp` (`XDG_CACHE_HOME`, `npm_config_cache`), gniazdo Herdr
+  w `.apcfg/home/.config/herdr/herdr.sock`, tmux z `/etc/tmux.conf`, automatyczna aktualizacja `claude` wyłączona (`AGP-038`).
+- Pierwszy start (`docker/entrypoint.sh`) tworzy w `.apcfg/` tylko brakujące pliki z wartości domyślnych obrazu
+  (konfiguracja Herdr, szablon `secrets.env`, `mcp/`), jednorazowo instaluje integracje Herdr `claude` / `antigravity-cli`
+  i ustawia `git config --global user.name/email` z `git_user_name` / `git_user_email` w `agentpulse.json`.
+  Istniejący plik nigdy nie jest nadpisywany (`AGP-038`).
+- Klucze API wyłącznie z opcjonalnego `.apcfg/secrets.env` (brak pliku nie blokuje startu), a nie ze środowiska hosta.
+  `WORKSPACE_ROOT` bez wartości domyślnej Windows — brak zmiennej daje czytelny błąd `docker compose config` (`AGP-038`).
+
+### Dodano
+- `scripts/migrate_host_profile.py`: jednorazowa migracja (na hoście, domyślnie podgląd, `--apply` zapisuje) zaufanych
+  folderów `claude` repozytoriów workspace do `.apcfg/home/.claude.json` z przemapowaniem `C:/…` → `/workspace/…`,
+  bez tokenów, konta, sesji i historii; profil hosta bez zmian (`AGP-038`).
+- `docker/README.md`: zasada `.apcfg`, instrukcja przekazania AgentPulse innej osobie, logowanie `claude` / `agy`
+  w karcie Herdr i lista plików, których nigdy nie przekazywać (`AGP-038`).
+
+### Usunięto
+- Zapis konfiguracji Herdr do `/root/.config/herdr` i `herdr integration install` w czasie budowy obrazu — były
+  w runtime przykryte montowaniem z hosta (`AGP-038`).
+
 ## Niewydane — 2026-11-06 (AGP-037)
 
 ### Naprawiono

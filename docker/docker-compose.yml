@@ -1,6 +1,10 @@
 # Konfiguracja Docker Compose dla AgentPulse Appliance (Linux)
 # Uruchomienie: docker compose -f docker/docker-compose.yml up -d
 # Walidacja: docker compose -f docker/docker-compose.yml config
+#
+# Kontener jest jednorazowy (D-10, AGP-038): cały stan aplikacji i agentów (`claude`, `agy`, Herdr, git) leży
+# w `${WORKSPACE_ROOT}/.apcfg/`. Jedyna wartość spoza `.apcfg` to `WORKSPACE_ROOT` w `docker/.env`
+# (wzór w docker/README.md). Bez nazwanych wolumenów i bez montowania profilu użytkownika hosta.
 
 services:
   agentpulse:
@@ -12,24 +16,24 @@ services:
     restart: unless-stopped
     ports:
       - "8765:8765"
+    # Klucze API (GEMINI_API_KEY, ANTHROPIC_API_KEY, GOOGLE_API_KEY) wyłącznie z `.apcfg/secrets.env`;
+    # brak pliku nie blokuje startu. Nie dublować ich w `environment` — tam wygrywają nad env_file.
+    env_file:
+      - path: ${WORKSPACE_ROOT:?Ustaw WORKSPACE_ROOT w docker/.env (wzór w docker/README.md)}/.apcfg/secrets.env
+        required: false
     environment:
       - AGENTPULSE_WORKSPACE_ROOT=/workspace
       - SECOND_BRAIN_DIR=/workspace/secound-brain
       - PYTHONUNBUFFERED=1
       - SHELL=/bin/bash
-      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
-      - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
-      - HERDR_SOCKET_PATH=/root/.config/herdr/herdr.sock
+      - HOME=/workspace/.apcfg/home
+      - XDG_CACHE_HOME=/tmp/cache
+      - npm_config_cache=/tmp/npm
+      - HERDR_SOCKET_PATH=/workspace/.apcfg/home/.config/herdr/herdr.sock
     volumes:
-      - ${WORKSPACE_ROOT:-C:/.Code/0_AI_Workspace}:/workspace
+      - ${WORKSPACE_ROOT:?Ustaw WORKSPACE_ROOT w docker/.env (wzór w docker/README.md)}:/workspace
       - ../src:/app/src:ro
       - ../web:/app/web:ro
       - ../contracts:/app/contracts:ro
-      - ${USERPROFILE:-C:/Users/Jan}/.gitconfig:/root/.gitconfig:ro
-      - ${USERPROFILE:-C:/Users/Jan}/.claude.json:/root/.claude.json:rw
-      - ${USERPROFILE:-C:/Users/Jan}/.claude:/root/.claude:rw
-      - ${USERPROFILE:-C:/Users/Jan}/.gemini:/root/.gemini:rw
-      - ${USERPROFILE:-C:/Users/Jan}/.config:/root/.config:rw
-      - ./.tmux.conf:/root/.tmux.conf:ro
+      - ./.tmux.conf:/etc/tmux.conf:ro
     working_dir: /workspace

@@ -24,6 +24,8 @@ work/
 *.sqlite3
 
 # Konfiguracja lokalna instancji
+# Stan aplikacji i agentów Docker Appliance (D-10, AGP-038) — tokeny, sesje, sekrety
+.apcfg/
 agentpulse.json
 daemon_control.json
 

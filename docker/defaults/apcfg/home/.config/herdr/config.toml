@@ -1,0 +1,13 @@
+onboarding = false
+
+[terminal]
+default_shell = "/usr/local/bin/git-bash"
+new_cwd = "follow"
+
+[ui]
+prompt_new_tab_name = false
+confirm_close = false
+
+[update]
+version_check = false
+manifest_check = false

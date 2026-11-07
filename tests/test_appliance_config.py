@@ -1,0 +1,168 @@
+"""Testy AGP-038: `.apcfg` jedynym katalogiem stanu Docker Appliance, kontener jednorazowy, użytkownik `agent`.
+
+Wyrocznia: specyfikacja płotu `docs/tasks/AGP-038.md` (decyzja D-10). Bez Dockera — parsowanie plików
+`docker/docker-compose.yml` i `docker/appliance.Dockerfile` oraz uruchomienie `docker/entrypoint.sh` przez
+`bash` na katalogu tymczasowym (zamiast `/workspace/.apcfg` i `/app/defaults/apcfg`).
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+COMPOSE_FILE = REPO_ROOT / "docker" / "docker-compose.yml"
+DOCKERFILE = REPO_ROOT / "docker" / "appliance.Dockerfile"
+ENTRYPOINT = REPO_ROOT / "docker" / "entrypoint.sh"
+DEFAULTS_DIR = REPO_ROOT / "docker" / "defaults" / "apcfg"
+APCFG_HOME = "/workspace/.apcfg/home"
+FORBIDDEN_IN_VOLUMES = ("USERPROFILE", "C:/Users", ".claude.json", ".gemini", ".config", ".gitconfig", "/root")
+BASH = shutil.which("bash")
+needs_bash = pytest.mark.skipif(BASH is None, reason="brak bash — entrypoint.sh testowany tylko z bash (AGP-038)")
+
+
+def _yaml_list(text: str, key: str) -> list[str]:
+    """Elementy listy `key:` w docker-compose.yml (jedna usługa; bez zależności od PyYAML)."""
+    items: list[str] = []
+    key_indent: int | None = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        if key_indent is None:
+            if stripped == f"{key}:":
+                key_indent = indent
+            continue
+        if indent <= key_indent:
+            break
+        if stripped.startswith("- "):
+            items.append(stripped[2:].strip().strip('"'))
+    return items
+
+
+def _environment() -> dict[str, str]:
+    entries = _yaml_list(COMPOSE_FILE.read_text(encoding="utf-8"), "environment")
+    return dict(entry.split("=", 1) for entry in entries)
+
+
+def _run_entrypoint(apcfg: Path, home: Path, *extra_env: tuple[str, str]) -> subprocess.CompletedProcess[str]:
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": str(home),
+        "APCFG_DIR": str(apcfg),
+        "APCFG_DEFAULTS_DIR": str(DEFAULTS_DIR),
+        "APCFG_SKIP_HERDR_INTEGRATIONS": "1",
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    env.update(dict(extra_env))
+    return subprocess.run(
+        [BASH, str(ENTRYPOINT)], env=env, capture_output=True, text=True, check=False, timeout=30
+    )
+
+
+def _snapshot(root: Path) -> dict[str, tuple[bytes, int]]:
+    return {
+        str(p.relative_to(root)): (p.read_bytes(), p.stat().st_mtime_ns) for p in sorted(root.rglob("*")) if p.is_file()
+    }
+
+
+def test_a_compose_mounts_only_workspace_rw_and_no_host_profile() -> None:
+    volumes = _yaml_list(COMPOSE_FILE.read_text(encoding="utf-8"), "volumes")
+    assert volumes, "brak listy volumes w docker-compose.yml"
+    for volume in volumes:
+        for forbidden in FORBIDDEN_IN_VOLUMES:
+            assert forbidden not in volume, f"montowanie profilu hosta: {volume}"
+    rw_targets = [v.split(":")[-1] if not v.endswith(":ro") else None for v in volumes]
+    rw_targets = [t for t in rw_targets if t is not None]
+    assert rw_targets == ["/workspace"], f"jedyne montowanie rw ma być /workspace, jest: {rw_targets}"
+    workspace_volume = next(v for v in volumes if v.endswith(":/workspace"))
+    assert workspace_volume.startswith("${WORKSPACE_ROOT:?"), "brak WORKSPACE_ROOT ma dawać błąd compose config"
+    assert "C:/" not in COMPOSE_FILE.read_text(encoding="utf-8"), "domyślna ścieżka Windows w compose"
+
+
+def test_a_compose_has_no_named_volumes_and_optional_secrets_env_file() -> None:
+    text = COMPOSE_FILE.read_text(encoding="utf-8")
+    assert not re.search(r"^volumes:", text, re.MULTILINE), "nazwane wolumeny Dockera są zakazane (D-10)"
+    assert "/.apcfg/secrets.env" in text
+    assert re.search(r"required:\s*false", text), "brak secrets.env nie może blokować startu"
+    env = _environment()
+    for key in ("GEMINI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY"):
+        assert key not in env, f"{key} w environment przykrywa secrets.env"
+
+
+def test_b_compose_home_cache_and_herdr_socket() -> None:
+    env = _environment()
+    assert env["HOME"] == APCFG_HOME
+    assert env["XDG_CACHE_HOME"].startswith("/tmp/")
+    assert env["npm_config_cache"].startswith("/tmp/")
+    assert env["HERDR_SOCKET_PATH"].startswith((APCFG_HOME + "/", "/tmp/", "/run/"))
+
+
+def test_c_dockerfile_runs_as_agent_with_entrypoint() -> None:
+    text = DOCKERFILE.read_text(encoding="utf-8")
+    assert re.search(r"^USER agent$", text, re.MULTILINE)
+    assert re.search(r"useradd[^\n]*--uid 1000", text) and re.search(r"groupadd[^\n]*--gid 1000", text)
+    assert re.search(r"^ENTRYPOINT \[\"/app/docker/entrypoint\.sh\"\]$", text, re.MULTILINE)
+    assert "COPY docker/entrypoint.sh /app/docker/entrypoint.sh" in text
+    assert "COPY docker/defaults/apcfg/ /app/defaults/apcfg/" in text
+    assert "/root/.config/herdr" not in text, "konfiguracja Herdr w obrazie byłaby przykryta / nieużywana"
+    assert f"HOME={APCFG_HOME}" in text
+
+
+@needs_bash
+def test_d_entrypoint_creates_missing_and_never_overwrites(tmp_path: Path) -> None:
+    apcfg = tmp_path / ".apcfg"
+    home = apcfg / "home"
+    owner_config = apcfg / "home" / ".config" / "herdr" / "config.toml"
+    owner_config.parent.mkdir(parents=True)
+    owner_config.write_text("onboarding = true\n# ustawienia Właściciela\n", encoding="utf-8")
+    owner_db = apcfg / "agentpulse.db"
+    owner_db.write_bytes(b"SQLite format 3\x00")
+    os.utime(owner_config, ns=(1_000_000_000_000_000_000, 1_000_000_000_000_000_000))
+    before_owner = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in (owner_config, owner_db)}
+
+    first = _run_entrypoint(apcfg, home)
+    assert first.returncode == 0, first.stderr
+    assert (apcfg / "secrets.env").is_file(), "brak szablonu secrets.env"
+    assert (apcfg / "mcp").is_dir()
+    for path, state in before_owner.items():
+        assert (path.read_bytes(), path.stat().st_mtime_ns) == state, f"nadpisano istniejący plik {path}"
+
+    after_first = _snapshot(apcfg)
+    second = _run_entrypoint(apcfg, home)
+    assert second.returncode == 0, second.stderr
+    assert _snapshot(apcfg) == after_first, "drugi start zmienił pliki w .apcfg"
+
+
+@needs_bash
+def test_d_entrypoint_fresh_apcfg_gets_all_defaults(tmp_path: Path) -> None:
+    apcfg = tmp_path / ".apcfg"
+    result = _run_entrypoint(apcfg, apcfg / "home")
+    assert result.returncode == 0, result.stderr
+    herdr_config = apcfg / "home" / ".config" / "herdr" / "config.toml"
+    assert herdr_config.read_bytes() == (DEFAULTS_DIR / "home" / ".config" / "herdr" / "config.toml").read_bytes()
+    assert (apcfg / "secrets.env").read_bytes() == (DEFAULTS_DIR / "secrets-env.template").read_bytes()
+    assert not (apcfg / "secrets-env.template").exists()
+
+
+@needs_bash
+@pytest.mark.skipif(shutil.which("git") is None or shutil.which("python3") is None, reason="brak git/python3 (AGP-038)")
+def test_d_entrypoint_git_identity_from_agentpulse_json_is_idempotent(tmp_path: Path) -> None:
+    apcfg = tmp_path / ".apcfg"
+    home = apcfg / "home"
+    apcfg.mkdir()
+    (apcfg / "agentpulse.json").write_text(
+        '{"git_user_name": "Fikcyjny Autor", "git_user_email": "autor@example.invalid"}', encoding="utf-8"
+    )
+    assert _run_entrypoint(apcfg, home).returncode == 0
+    gitconfig = home / ".gitconfig"
+    text = gitconfig.read_text(encoding="utf-8")
+    assert "Fikcyjny Autor" in text and "autor@example.invalid" in text
+    state = (gitconfig.read_bytes(), gitconfig.stat().st_mtime_ns)
+    assert _run_entrypoint(apcfg, home).returncode == 0
+    assert (gitconfig.read_bytes(), gitconfig.stat().st_mtime_ns) == state, "drugi start przepisał .gitconfig"
