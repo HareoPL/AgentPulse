@@ -84,6 +84,16 @@ python scripts/migrate_host_profile.py --workspace-root C:/.Code/0_AI_Workspace 
 Do `.apcfg/home/.claude.json` trafiają tylko wpisy `projects` repozytoriów workspace (`C:/…` → `/workspace/…`)
 z polem `hasTrustDialogAccepted`. Logowanie `claude` / `agy` wykonaj potem raz w karcie Herdr (krok 6 powyżej).
 
+## Przełączanie między wersjami obrazu
+
+Każda wersja (gałąź, commit, rebase) buduje obraz pod tą samą nazwą `agentpulse-appliance:latest`. Bez `--build`
+compose bierze ostatnio zbudowany obraz — także ze starszej wersji kodu (np. jeszcze z `USER agent` albo z montowaniem
+profilu hosta). Dlatego przy przełączaniu wersji zawsze:
+
+```sh
+docker compose -f docker/docker-compose.yml up -d --build
+```
+
 ## Testy
 
 - `python -m pytest tests/test_appliance_config.py tests/test_migrate_host_profile.py -q` — konfiguracja appliance

@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -171,15 +172,18 @@ def test_c_entrypoint_drops_to_uid_1000_without_reset_env() -> None:
 def test_c_root_start_runs_final_command_through_setpriv_as_agent(tmp_path: Path) -> None:
     apcfg = tmp_path / ".apcfg"
     probe = tmp_path / "probe.txt"
-    result = _run_entrypoint(
-        apcfg, apcfg / "home", uid="0", args=("/bin/sh", "-c", f'echo "$FAKE_UID $HOME" > "{probe}"')
-    )
+    final_command = f'echo "$FAKE_UID $HOME" > "{probe.as_posix()}"'
+    result = _run_entrypoint(apcfg, apcfg / "home", uid="0", args=("/bin/sh", "-c", final_command))
     assert result.returncode == 0, result.stderr
-    assert _fake_log(tmp_path, "setpriv") == [
-        f"--reuid 1000 --regid 1000 --init-groups -- {BASH} {ENTRYPOINT} /bin/sh -c "
-        f'echo "$FAKE_UID $HOME" > "{probe}"'
-    ]
-    assert probe.read_text(encoding="utf-8").split() == [FAKE_AGENT_UID, str(apcfg / "home")]
+    setpriv_calls = _fake_log(tmp_path, "setpriv")
+    assert len(setpriv_calls) == 1, setpriv_calls
+    # Ścieżki bash i entrypoint.sh zależą od systemu (Git Bash: `/usr/bin/bash`, `C:\…`) — porównanie po `/`.
+    options, separator, command = setpriv_calls[0].replace("\\", "/").partition(" -- ")
+    assert separator and options == "--reuid 1000 --regid 1000 --init-groups"
+    assert "docker/entrypoint.sh /bin/sh -c " in command and command.endswith(final_command)
+    uid, home = probe.read_text(encoding="utf-8").split()
+    assert uid == FAKE_AGENT_UID
+    assert home.replace("\\", "/").endswith("/.apcfg/home"), "HOME zachowany po setpriv (bez --reset-env)"
     assert (apcfg / "secrets.env").is_file(), "bootstrap po zejściu na agenta"
 
 
@@ -192,6 +196,7 @@ def test_c_start_as_uid_1000_skips_ownership_migration(tmp_path: Path) -> None:
 
 
 @needs_bash
+@pytest.mark.skipif(sys.platform != "linux", reason="find -uid wymaga uid Linuksa; Git Bash na Windows ich nie widzi (AGP-038)")
 def test_ownership_migration_runs_only_without_marker(tmp_path: Path) -> None:
     apcfg = tmp_path / ".apcfg"
     repo_file = tmp_path / "Repo" / ".git" / "config"
