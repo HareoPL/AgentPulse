@@ -18,6 +18,9 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   „Supervisor”); `pane.move` z `destination: {"type": "new_workspace", "label", "tab_label"}` tworzy przestrzeń
   z przeniesionym kaflem, który dostaje nowy `pane_id` (`w4:p1` → `w5:p1`); zamknięcie ostatniej karty zamyka
   przestrzeń (`AGP-061`).
+- Przestrzeń domyślna (pomiar przed odbiorem, izolowany `herdr server`): świeży serwer **nie ma** żadnej przestrzeni
+  (`workspaces: []`); pierwsze podłączenie klienta TUI (`herdr`) tworzy przestrzeń `~` z jedną kartą „1” w katalogu
+  klienta i ta przestrzeń zostaje po odłączeniu. Tak powstała przestrzeń `w3` „~” w sesji appliance (`AGP-061`).
 
 ### Dodano
 - `src/herdr_spaces.py` — jedno źródło mapowania karta ↔ przestrzeń ↔ repozytorium: `SUPERVISOR_SPACE = "Supervisor"`,
@@ -51,6 +54,13 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   `herdr_spaces`) zamiast leniwych importów z fasady `terminal_bridge`; poprawiony docstring. Fasada i migawka
   `tests/snapshots/facade_names.json` bez zmian (`SYSTEM_TABS` mieszka w `herdr_spaces`, `herdr_layout` go
   reeksportuje) (`AGP-061`).
+- Poprawki przed odbiorem: `ensure_herdr_supervisor` bierze katalog Zarządcy zawsze z
+  `herdr_ops.get_workspace_root()`, a nie z argumentu `workspace` (launcher podawał ścieżkę worktree ⇒ przestrzeń
+  `Supervisor` z `cwd` w `.worktrees/`, a `repair_herdr_tab_labels` przemianowywał kartę Zarządcy na ticket).
+  Sprawdzenie i utworzenie przestrzeni (`ensure_space`, `open_tab_in_space`, `ensure_supervisor_space`) to jedna sekcja
+  krytyczna `threading.Lock`: dwa równoległe starty dają jedno `workspace.create`. Pusta przestrzeń domyślna (jedna
+  karta „1”, nazwa spoza monitorowanych repozytoriów, np. `~` z TUI) jest przemianowywana na `Supervisor`,
+  a jej karta na `supervisor`, zamiast tworzenia drugiej przestrzeni obok (`AGP-061`).
 - Degradacja: błąd `workspace.create` albo `tab.create` z `workspace_id` ⇒ `WARNING` (`agentpulse.herdr_spaces`) i karta
   w przestrzeni z fokusem; sesja, której karty nie mają `workspace_id` (Herdr sprzed przestrzeni), dostaje karty jak
   dotąd, bez `workspace.create`. 409 `agent_limit` i 503 `terminal_unavailable` bez zmian (`AGP-061`).

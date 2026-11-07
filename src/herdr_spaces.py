@@ -9,7 +9,12 @@ Jedno źródło mapowania karta ↔ przestrzeń ↔ repozytorium. Kształt API z
 - `workspace.rename` (`workspace_id`, `label`) istnieje;
 - `session.snapshot` podaje `tabs[].workspace_id`, `panes[].workspace_id` i `workspaces[].label`;
 - `pane.move` z `destination: {"type": "new_workspace", "label", "tab_label"}` tworzy przestrzeń z przeniesionym
-  kaflem (kafel dostaje nowy `pane_id`), a zamknięcie ostatniej karty zamyka przestrzeń.
+  kaflem (kafel dostaje nowy `pane_id`), a zamknięcie ostatniej karty zamyka przestrzeń;
+- świeży `herdr server` nie ma przestrzeni; pierwsze podłączenie TUI tworzy domyślną „~” z jedną kartą „1”
+  (cwd klienta), która zostaje po odłączeniu — taką pustą przestrzeń przejmuje `Supervisor`.
+
+Sprawdzenie i utworzenie przestrzeni to jedna sekcja krytyczna (`_SPACE_LOCK`): Herdr nie deduplikuje etykiet,
+więc dwa równoległe starty (demon + GUI) bez blokady tworzyłyby dwie przestrzenie o tej samej nazwie.
 
 Moduł nie importuje klienta Herdr — dostaje go przez port `SpaceClient`; błąd przestrzeni nigdy nie przerywa
 startu karty (degradacja do przestrzeni z fokusem z `WARNING`).
@@ -17,6 +22,7 @@ startu karty (degradacja do przestrzeni z fokusem z `WARNING`).
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -28,6 +34,8 @@ SUPERVISOR_SPACE = "Supervisor"
 SUPERVISOR_TAB = "supervisor"
 # AGP-039: karty systemowe nigdy nie są workerami (reeksport w `herdr_layout`, jedno źródło).
 SYSTEM_TABS: frozenset[str] = frozenset({SUPERVISOR_TAB, "planner"})
+ROOT_TAB_LABELS: frozenset[str] = frozenset({"1", ""})  # etykieta karty głównej nowej przestrzeni (pomiar 0.9.5)
+_SPACE_LOCK = threading.Lock()
 
 
 class SpaceClient(Protocol):
@@ -130,11 +138,12 @@ def _adopt_root_tab(client: SpaceClient, created: dict[str, Any], tab_label: str
 
 def ensure_space(client: SpaceClient, label: str, cwd: Path | str) -> str | None:
     """`workspace_id` istniejącej przestrzeni `label` albo nowo utworzonej; bez duplikatów; błąd ⇒ None."""
-    existing = find_space(client.get_snapshot(), label)
-    if existing:
-        return existing
-    created = _create_space(client, label, cwd)
-    return str(created["workspace"]["workspace_id"]) if created else None
+    with _SPACE_LOCK:
+        existing = find_space(client.get_snapshot(), label)
+        if existing:
+            return existing
+        created = _create_space(client, label, cwd)
+        return str(created["workspace"]["workspace_id"]) if created else None
 
 
 def open_tab_in_space(client: SpaceClient, tab_label: str, cwd: Path | str, space: str, focus: bool) -> dict[str, Any] | None:
@@ -144,15 +153,16 @@ def open_tab_in_space(client: SpaceClient, tab_label: str, cwd: Path | str, spac
     `workspace_id` (przestrzeń z fokusem, zachowanie sprzed AGP-061). Sesja z kartami bez `workspace_id`
     (Herdr sprzed przestrzeni) ⇒ `tab.create` bez przestrzeni i bez `workspace.create`.
     """
-    snap = client.get_snapshot()
-    if not _dicts(snap, "tabs") or space_ids(snap):
-        result = _open_in_space(client, snap, tab_label, cwd, space, focus)
-        if result is not None:
-            return result
+    with _SPACE_LOCK:
+        snap = client.get_snapshot()
+        result = _open_in_space(client, snap, tab_label, cwd, space, focus) if not _dicts(snap, "tabs") or space_ids(snap) else None
+    if result is not None:
+        return result
     return _result(client.send_socket_request("tab.create", {"label": tab_label, "cwd": str(cwd), "focus": focus}))
 
 
 def _open_in_space(client: SpaceClient, snap: dict[str, Any] | None, tab_label: str, cwd: Path | str, space: str, focus: bool) -> dict[str, Any] | None:
+    """Karta w przestrzeni `space` (istniejącej albo nowej); wołana wyłącznie pod `_SPACE_LOCK`."""
     ws_id = find_space(snap, space)
     if ws_id is None:
         created = _create_space(client, space, cwd, focus)
@@ -200,9 +210,27 @@ def _migrate_supervisor(client: SpaceClient, snap: dict[str, Any], sup_tab: dict
 def ensure_supervisor_space(client: SpaceClient, cwd: Path | str) -> str | None:
     """Przestrzeń `Supervisor` z kartą Zarządcy: istniejąca, zmigrowana z innej przestrzeni albo nowa.
 
-    Nowa przestrzeń ⇒ jej karta główna dostaje etykietę `supervisor` (start Zarządcy w `ensure_herdr_supervisor`).
+    Pusta przestrzeń domyślna (jedna karta „1”, nazwa spoza repozytoriów `cwd`) ⇒ przemianowana na `Supervisor`;
+    nowa przestrzeń ⇒ jej karta główna dostaje etykietę `supervisor` (start Zarządcy w `ensure_herdr_supervisor`).
     Snapshot bez przestrzeni (`tabs[].workspace_id`) ⇒ None bez zmian w sesji.
     """
+    with _SPACE_LOCK:
+        return _ensure_supervisor_space_locked(client, cwd)
+
+
+def _empty_default_space(snap: dict[str, Any], workspace_root: Path | str) -> dict[str, Any] | None:
+    """Karta „1” jedynej karty przestrzeni bez repozytorium (domyślna „~” z TUI) albo None."""
+    for w in _dicts(snap, "workspaces"):
+        ws_id = str(w.get("workspace_id") or "")
+        tabs = [t for t in _dicts(snap, "tabs") if str(t.get("workspace_id")) == ws_id]
+        panes = [p for p in _dicts(snap, "panes") if tabs and str(p.get("tab_id")) == str(tabs[0].get("tab_id"))]
+        if len(tabs) == 1 and len(panes) == 1 and str(tabs[0].get("label") or "").strip() in ROOT_TAB_LABELS:
+            if repo_for_label(str(w.get("label") or ""), workspace_root) is None:
+                return tabs[0]
+    return None
+
+
+def _ensure_supervisor_space_locked(client: SpaceClient, cwd: Path | str) -> str | None:
     snap = client.get_snapshot() or {}
     existing = find_space(snap, SUPERVISOR_SPACE)
     if existing:
@@ -210,6 +238,14 @@ def ensure_supervisor_space(client: SpaceClient, cwd: Path | str) -> str | None:
     sup_tab = _supervisor_tab(snap)
     if sup_tab is not None:
         return _migrate_supervisor(client, snap, sup_tab) if sup_tab.get("workspace_id") else None
+    default_tab = _empty_default_space(snap, cwd)
+    if default_tab is not None:
+        ws_id = str(default_tab["workspace_id"])
+        if _result(client.send_socket_request("workspace.rename", {"workspace_id": ws_id, "label": SUPERVISOR_SPACE})):
+            client.send_socket_request("tab.rename", {"tab_id": str(default_tab["tab_id"]), "label": SUPERVISOR_TAB})
+            logger.info("Pusta przestrzeń domyślna %s przemianowana na %s.", ws_id, SUPERVISOR_SPACE)
+            return ws_id
+        logger.warning("Herdr nie przemianował pustej przestrzeni %s — tworzę nową %s.", ws_id, SUPERVISOR_SPACE)
     created = _create_space(client, SUPERVISOR_SPACE, cwd, focus=True)
     if not created:
         return None

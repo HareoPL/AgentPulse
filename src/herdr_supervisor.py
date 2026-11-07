@@ -232,10 +232,15 @@ def sync_active_worktrees_to_herdr(workspace: Path | str | None = None) -> int:
 
 
 def ensure_herdr_supervisor(workspace: Path | str | None = None) -> bool:
-    """Uruchamia serwer Herdr, czat Agenta Zarządcy (supervisor) oraz karty aktywnych worktrees."""
+    """Uruchamia serwer Herdr, czat Agenta Zarządcy (supervisor) oraz karty aktywnych worktrees.
+
+    AGP-061: katalog Zarządcy to zawsze `herdr_ops.get_workspace_root()`; argument `workspace` jest ignorowany
+    (zgodność sygnatury), bo launcher podaje ścieżkę worktree — przestrzeń `Supervisor` z `cwd` w `.worktrees/`
+    `repair_herdr_tab_labels` przemianowałby na ticket.
+    """
     if not herdr_ops.is_herdr_available():
         return False
-    ws = Path(workspace or herdr_ops.get_workspace_root()).resolve()
+    ws = herdr_ops.get_workspace_root().resolve()
     hc = herdr_ops.get_herdr_bin()
     if hc == "herdr":
         from src.herdr_client import HerdrClient

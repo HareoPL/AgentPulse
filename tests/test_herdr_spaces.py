@@ -9,6 +9,7 @@ Atrapa `FakeHerdrServer` odtwarza te odpowiedzi; reszta logiki klienta (`HerdrCl
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,8 @@ from src import herdr_layout, herdr_spaces, herdr_workers
 from src.herdr_client import HerdrClient
 
 AP, MR = "AgentPulse", "monthly_report"
+# Górna granica czekania wątku na drugi wątek w teście wyścigu (ten sam stan końcowy przy każdym przeplocie).
+RACE_BARRIER_TIMEOUT_S = 0.5
 
 
 class FakeHerdrServer(HerdrClient):
@@ -36,6 +39,7 @@ class FakeHerdrServer(HerdrClient):
         self.fail_workspace_create = False
         self.rename_supported = True
         self.closed_spaces: set[str] = set()  # w snapshocie, ale zamknięte przed `tab.create` (wyścig)
+        self.race_barrier: threading.Barrier | None = None  # wymusza przeplot dwóch odczytów snapshotu
         self._n = 0
 
     def _next(self) -> int:
@@ -63,11 +67,18 @@ class FakeHerdrServer(HerdrClient):
 
     def get_snapshot(self) -> dict[str, Any]:
         focused_tab = next((t["tab_id"] for t in self.tabs if t["workspace_id"] == self.focused_ws), None)
-        return {
+        snap = {
             "version": "0.9.5", "protocol": 22, "focused_workspace_id": self.focused_ws, "focused_tab_id": focused_tab,
             "workspaces": [dict(w) for w in self.workspaces], "tabs": [dict(t) for t in self.tabs],
             "panes": [dict(p) for p in self.panes], "agents": [],
         }
+        if self.race_barrier is not None:
+            # Stan odczytany PRZED barierą: bez blokady oba wątki trzymają ten sam stary snapshot.
+            try:
+                self.race_barrier.wait()
+            except threading.BrokenBarrierError:
+                pass  # drugi wątek czeka na `_SPACE_LOCK` — blokada działa, przeplot niemożliwy
+        return snap
 
     def _tab_result(self, tab_id: str, pane_id: str) -> dict[str, Any]:
         tab = next(t for t in self.tabs if t["tab_id"] == tab_id)
@@ -375,3 +386,71 @@ def test_space_helpers_map_tabs_to_repositories(herdr: FakeHerdrServer, ws: Path
     assert herdr_spaces.repo_for_space(snap, ids["mr"], ws) == (ws / MR).resolve()
     assert herdr_spaces.repo_for_space(snap, ids["sup"], ws) is None
     assert herdr_spaces.space_label_for_repo(ws / ".worktrees" / f"{MR}-MR-011") == MR
+
+
+# AGP-061 poprawka (1): katalog Zarządcy z przestrzeni roboczej, nie ze ścieżki worktree podanej przez launcher
+def test_supervisor_cwd_is_workspace_root_not_worktree_argument(herdr: FakeHerdrServer, ws: Path) -> None:
+    wt = ws / ".worktrees" / f"{AP}-AGP-061"
+    wt.mkdir(parents=True)
+
+    assert herdr_supervisor_mod.ensure_herdr_supervisor(wt) is True
+
+    created = {c["label"]: c["cwd"] for c in herdr.requested("workspace.create")}
+    assert created[herdr_spaces.SUPERVISOR_SPACE] == str(ws.resolve())
+    sup_tab = next(t for t in herdr.tabs if t["label"] == "supervisor")
+    assert next(p["cwd"] for p in herdr.panes if p["tab_id"] == sup_tab["tab_id"]) == str(ws.resolve())
+    assert herdr.space_of("supervisor") == herdr_spaces.SUPERVISOR_SPACE
+    # karta zadania z synchronizacji worktree — w przestrzeni repozytorium, Zarządca nie przemianowany na ticket
+    assert herdr.space_of("AGP-061") == AP and [t["label"] for t in herdr.tabs].count("AGP-061") == 1
+
+
+# AGP-061 poprawka (2): dwa równoległe starty ⇒ jedno `workspace.create` (Herdr nie deduplikuje etykiet)
+def test_parallel_ensure_space_creates_one_space(herdr: FakeHerdrServer, ws: Path) -> None:
+    herdr.race_barrier = threading.Barrier(2, timeout=RACE_BARRIER_TIMEOUT_S)
+    ids: list[str | None] = []
+    threads = [threading.Thread(target=lambda: ids.append(herdr_spaces.ensure_space(herdr, MR, ws / MR))) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert len(herdr.requested("workspace.create")) == 1
+    assert len(set(ids)) == 1 and ids[0] is not None
+
+
+def test_parallel_open_tab_creates_one_space(herdr: FakeHerdrServer, ws: Path) -> None:
+    sup = herdr.add_space(herdr_spaces.SUPERVISOR_SPACE)
+    herdr.add_tab(sup, "supervisor", str(ws))
+    herdr.race_barrier = threading.Barrier(2, timeout=RACE_BARRIER_TIMEOUT_S)
+    threads = [
+        threading.Thread(target=herdr_spaces.open_tab_in_space, args=(herdr, ticket, ws / MR, MR, False)) for ticket in ("MR-012", "MR-013")
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert [c["label"] for c in herdr.requested("workspace.create")] == [MR]
+    assert herdr.space_of("MR-012") == MR and herdr.space_of("MR-013") == MR
+
+
+# AGP-061 poprawka (3): domyślna przestrzeń „~” z kartą „1” (pierwsze podłączenie TUI) przemianowana na Supervisor
+def test_empty_default_space_is_renamed_to_supervisor(herdr: FakeHerdrServer, ws: Path) -> None:
+    default = herdr.add_space("~")
+    tab, _ = herdr.add_tab(default, "1", str(ws))
+
+    assert herdr_supervisor_mod.ensure_herdr_supervisor(ws) is True
+
+    assert herdr.requested("workspace.create") == []
+    assert herdr.requested("workspace.rename") == [{"workspace_id": default, "label": herdr_spaces.SUPERVISOR_SPACE}]
+    assert [(t["tab_id"], t["label"]) for t in herdr.tabs] == [(tab, "supervisor")]
+
+
+def test_empty_repository_space_is_not_taken_by_supervisor(herdr: FakeHerdrServer, ws: Path) -> None:
+    repo_space = herdr.add_space(MR)
+    herdr.add_tab(repo_space, "1", str(ws / MR))
+
+    assert herdr_spaces.ensure_supervisor_space(herdr, ws) is not None
+
+    assert herdr.requested("workspace.rename") == []
+    assert [c["label"] for c in herdr.requested("workspace.create")] == [herdr_spaces.SUPERVISOR_SPACE]
