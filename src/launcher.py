@@ -14,6 +14,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import urllib.error
 import urllib.request
 from datetime import datetime
@@ -21,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from src.ai_switch import PENDING_REASON, launch_block_message
+from src.claude_trust import trust_worktree, untrust_worktree
 from src.cli_tool import build_tool_flags, prompt_args, resolve_cli_tool
 from src.fence_parser import parse_task_file
 from src.git_ops import detect_base_branch, prepare_branch, prepare_worktree, rollback_task_workspace, snapshot_task_workspace
@@ -30,6 +32,8 @@ from src.terminal_bridge import (
     count_active_herdr_workers,
     get_max_concurrent_agents_limit,
     get_workspace_root,
+    herdr_close_task_tab,
+    herdr_focus_task_tab,
     herdr_open_worker,
     is_herdr_available,
     is_tmux_available,
@@ -88,6 +92,35 @@ def ensure_ai_switch_allows_launch(ai_runtime_root: Path | str | None = None) ->
     message = launch_block_message(ai_runtime_root or get_workspace_root())
     if message:
         raise TaskBlockedError(message, reason=PENDING_REASON)
+
+
+LAUNCH_IN_PROGRESS_REASON = "launch_in_progress"
+
+
+class LaunchGuard:
+    """Blokada startu per (repo, ticket): worktree, limit i karta jako jedna operacja (AGP-039).
+
+    Wspólna dla serwera i Demona (ten sam proces); drugie żądanie w trakcie nie czeka — od razu HTTP 409.
+    """
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._active: set[tuple[str, str]] = set()
+
+    def try_acquire(self, repo: Path, ticket: str) -> tuple[str, str] | None:
+        key = (str(repo).lower(), ticket.strip().upper())
+        with self._guard:
+            if key in self._active:
+                return None
+            self._active.add(key)
+            return key
+
+    def release(self, key: tuple[str, str]) -> None:
+        with self._guard:
+            self._active.discard(key)
+
+
+LAUNCH_GUARD = LaunchGuard()
 
 
 class TerminalUnavailableError(RuntimeError):
@@ -448,10 +481,30 @@ def launch_agent_cli(
     """Weryfikuje stan zadania, izoluje w git worktree lub gałęzi roboczej i uruchamia terminal agenta.
 
     `ai_runtime_root` — katalog z `.apcfg/ai_runtime.json` (domyślnie przestrzeń robocza, AGP-035).
+    Równoległy start tego samego zadania ⇒ TaskBlockedError(`launch_in_progress`), bez żadnych zmian (AGP-039).
     """
     repo = Path(repo_path).resolve()
     if not repo.is_dir():
         raise FileNotFoundError(f"Katalog repozytorium nie istnieje: {repo}")
+    key = LAUNCH_GUARD.try_acquire(repo, ticket) if not dry_run else None
+    if key is None and not dry_run:
+        raise TaskBlockedError(f"Start zadania {ticket} już trwa — poczekaj na jego wynik.", reason=LAUNCH_IN_PROGRESS_REASON)
+    try:
+        return _launch_agent_locked(
+            repo, ticket, role, ai_tool, model, mode, effort, interactive, sandbox, skip_permissions,
+            second_brain_dir, dry_run, use_worktree, use_tmux, ai_runtime_root,
+        )
+    finally:
+        if key is not None:
+            LAUNCH_GUARD.release(key)
+
+
+def _launch_agent_locked(
+    repo: Path, ticket: str, role: str, ai_tool: str, model: str, mode: str, effort: str, interactive: bool,
+    sandbox: bool, skip_permissions: bool, second_brain_dir: Path | str | None, dry_run: bool,
+    use_worktree: bool, use_tmux: bool | None, ai_runtime_root: Path | str | None,
+) -> dict[str, Any]:
+    """Właściwy start agenta pod blokadą `LAUNCH_GUARD`."""
 
     tasks_dir = repo / "docs" / "tasks"
     task_file = tasks_dir / f"{ticket}.md"
@@ -484,6 +537,8 @@ def launch_agent_cli(
 
     should_use_herdr = is_herdr_available()
     max_agents: int | None = None
+    if should_use_herdr and not dry_run and herdr_focus_task_tab(ticket, _expected_worktree(repo, ticket, use_worktree)):
+        return _already_running_result(repo, ticket, effective_role)
     if should_use_herdr and not dry_run:
         # AGP-034: jedno sprawdzenie limitu dla repozytorium bazowego, ZANIM powstanie gałąź i worktree.
         max_agents = get_max_concurrent_agents_limit(repo)
@@ -506,6 +561,8 @@ def launch_agent_cli(
 
     req_tool = (ai_tool or "").strip().lower()
     cli_tool = resolve_cli_tool(req_tool)
+    if cli_tool == "claude" and worktree_path is not None and not dry_run:
+        trust_worktree(worktree_path, repo, ticket)
     canon = "GEMINI.md" if (cli_tool == "agy" and (target_dir / "GEMINI.md").is_file()) else ("CLAUDE.md" if (target_dir / "CLAUDE.md").is_file() else "GEMINI.md")
 
     prompt_text = build_agent_prompt(ticket, target_branch, effective_role, agent_file, canon, allowed_paths)
@@ -523,6 +580,8 @@ def launch_agent_cli(
             opened_via = _open_agent_terminal(ticket, target_dir, cmd, builder.build_worker_cli_command(), should_use_herdr, should_use_tmux, max_agents)
         except TerminalUnavailableError as e:
             rollback = rollback_task_workspace(repo, ticket, snapshot, target_branch, base_branch)
+            if rollback.get("worktree_removed") and worktree_path is not None:
+                _release_worker_traces(ticket, worktree_path, should_use_herdr)
             logger.warning("Terminal agenta %s nie powstał (%s); wycofanie miejsca pracy: %s", ticket, e, rollback)
             raise TerminalUnavailableError(f"{e} Zadanie zostaje w stanie „Ogrodzone”.", rollback=rollback) from e
 
@@ -546,8 +605,36 @@ def launch_agent_cli(
         "worktree_path": str(worktree_path.as_posix()) if worktree_path else None,
         "herdr_pane": opened_via == "herdr",
         "tmux_pane": opened_via == "tmux",
+        "already_running": False,
         "message": msg,
     }
+
+
+def _expected_worktree(repo: Path, ticket: str, use_worktree: bool) -> Path | None:
+    """Katalog worktree zadania wg konwencji `prepare_worktree` (bez jego tworzenia)."""
+    return (repo.parent / ".worktrees" / f"{repo.name}-{ticket}") if use_worktree is not False else None
+
+
+def _already_running_result(repo: Path, ticket: str, role: str) -> dict[str, Any]:
+    """Odpowiedź dla działającej już karty zadania: fokus zamiast nowego startu (AGP-039)."""
+    logger.info("Agent %s już działa w karcie Herdr — przełączono fokus.", ticket)
+    return {
+        "status": "ok",
+        "ticket": ticket,
+        "repo": repo.name,
+        "role": role,
+        "herdr_pane": True,
+        "tmux_pane": False,
+        "already_running": True,
+        "message": f"Agent {ticket} już działa w karcie Herdr — przełączono na nią fokus.",
+    }
+
+
+def _release_worker_traces(ticket: str, worktree_path: Path, use_herdr: bool) -> None:
+    """Wycofanie pustego worktree (AGP-034) zamyka kartę, jeśli powstała, i usuwa wpis zaufania (AGP-039)."""
+    if use_herdr and not herdr_close_task_tab(ticket, worktree_path):
+        logger.warning("Nie udało się zamknąć karty Herdr wycofanego zadania %s.", ticket)
+    untrust_worktree(worktree_path)
 
 
 def _open_agent_terminal(

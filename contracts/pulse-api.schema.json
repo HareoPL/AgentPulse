@@ -356,7 +356,7 @@
       "required": ["status", "reason", "message"],
       "properties": {
         "status": { "type": "string", "const": "error" },
-        "reason": { "type": "string", "enum": ["agent_limit", "dependency_blocked", "dependency_cycle", "terminal_unavailable", "ai_switch_pending"] },
+        "reason": { "type": "string", "enum": ["agent_limit", "dependency_blocked", "dependency_cycle", "terminal_unavailable", "ai_switch_pending", "launch_in_progress"] },
         "message": { "type": "string" },
         "is_blocked": { "type": "boolean" },
         "ticket": { "type": "string" },
@@ -370,6 +370,29 @@
         }
       },
       "additionalProperties": false
+    },
+    "launch_agent_success": {
+      "type": "object",
+      "description": "AGP-039: odpowiedź 200 launch-agent; already_running true ⇒ karta zadania już działała (tylko fokus)",
+      "required": ["status", "ticket", "already_running", "message"],
+      "properties": {
+        "status": { "type": "string", "const": "ok" },
+        "ticket": { "type": "string" },
+        "already_running": { "type": "boolean" },
+        "herdr_pane": { "type": "boolean" },
+        "tmux_pane": { "type": "boolean" },
+        "message": { "type": "string" }
+      }
+    },
+    "task_terminal_release": {
+      "type": "object",
+      "description": "AGP-039: odpowiedź 200 signoff / cleanup-worktree; terminal_closed false ⇒ karta zadania w Herdr została",
+      "required": ["status", "ticket", "terminal_closed"],
+      "properties": {
+        "status": { "type": "string", "const": "ok" },
+        "ticket": { "type": "string" },
+        "terminal_closed": { "type": "boolean" }
+      }
     },
     "ai_selection": {
       "type": "object",

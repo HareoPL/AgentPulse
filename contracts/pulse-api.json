@@ -383,6 +383,10 @@
           "conflicted_files": ["string"],
           "message": "string"
         },
+        "success_schema_ref": "#/$defs/task_terminal_release",
+        "success_fields": {
+          "terminal_closed": "boolean — karta zadania w Herdr zamknięta po udanym merge --ff-only (AGP-039); false ⇒ GUI: „Karta terminala nie została zamknięta”"
+        },
         "error_schema_ref": "#/$defs/signoff_error_response",
         "error_responses": {
           "409": {
@@ -424,11 +428,15 @@
         "status_code": 200,
         "content_type": "application/json",
         "success_condition": "status ok wyłącznie wtedy, gdy terminal agenta naprawdę powstał (karta Herdr, kafelek tmux lub okno terminala) — AGP-034",
+        "success_schema_ref": "#/$defs/launch_agent_success",
+        "success_fields": {
+          "already_running": "boolean — karta zadania już działała, przełączono fokus bez nowego startu (AGP-039)"
+        },
         "error_schema_ref": "#/$defs/launch_agent_error_response",
         "error_responses": {
           "409": {
-            "description": "Zadanie nie może wystartować; gałąź i worktree nie są tworzone (ai_switch_pending: trwa zmiana AI, czekamy na zakończenie kart workerów w Herdr — AGP-035)",
-            "reasons": ["agent_limit", "dependency_blocked", "dependency_cycle", "ai_switch_pending"],
+            "description": "Zadanie nie może wystartować; gałąź i worktree nie są tworzone (ai_switch_pending: trwa zmiana AI, czekamy na zakończenie kart workerów w Herdr — AGP-035; launch_in_progress: start tego zadania już trwa — AGP-039)",
+            "reasons": ["agent_limit", "dependency_blocked", "dependency_cycle", "ai_switch_pending", "launch_in_progress"],
             "example": {
               "status": "error",
               "is_blocked": true,
@@ -454,10 +462,14 @@
     {
       "path": "/api/tasks/{repo_id}/{ticket}/cleanup-worktree",
       "method": "POST",
-      "description": "Sprzątnięcie zablokowanego wcześniej przez procesy Windows katalogu roboczego worktree po zakończeniu zadania",
+      "description": "Sprzątnięcie zablokowanego wcześniej przez procesy Windows katalogu roboczego worktree po zakończeniu zadania; karta zadania zamykana tylko dla gałęzi scalonej, wpis zaufania claude usuwany (AGP-039)",
       "response": {
         "status_code": 200,
-        "content_type": "application/json"
+        "content_type": "application/json",
+        "success_schema_ref": "#/$defs/task_terminal_release",
+        "success_fields": {
+          "terminal_closed": "boolean — karta zadania w Herdr zamknięta (AGP-039)"
+        }
       }
     },
     {

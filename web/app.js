@@ -338,6 +338,20 @@ function toggleRepoAccordion(repoName) {
   renderTasksAccordion(loadedRepositories);
 }
 
+// AGP-039: natychmiastowa informacja o starcie i ochrona przed wielokrotnym kliknięciem „Realizuj zadanie”.
+const LAUNCH_IDLE_LABEL = '🚀 Realizuj zadanie';
+const LAUNCH_BUSY_LABEL = '⏳ Uruchamiam…';
+const TOAST_SUCCESS_MS = 5000;
+const LAUNCH_REASON_LABELS = {
+  agent_limit: 'limit agentów',
+  terminal_unavailable: 'terminal niedostępny',
+  dependency_blocked: 'zależności',
+  dependency_cycle: 'cykl zależności',
+  ai_switch_pending: 'zmiana AI',
+  launch_in_progress: 'start już trwa',
+};
+const launchingTickets = new Set();
+
 function renderTaskRowHtml(task) {
   let statusBadge = '';
   let actionBtn = '';
@@ -355,7 +369,10 @@ function renderTaskRowHtml(task) {
     statusBadge = '<span class="pill pill-fenced">🛡️ ZAPŁOTOWANE</span>';
     const isBlocked = Boolean(task.is_blocked);
     const disabledAttr = isBlocked ? 'disabled title="Zadanie zablokowane przez: ' + escapeHtml((task.blocked_by || []).join(', ')) + '"' : '';
-    actionBtn = `<button type="button" class="btn btn-sm btn-action-launch" ${disabledAttr} onclick="event.stopPropagation(); launchAgentForTask('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">🚀 Realizuj zadanie</button>`;
+    const isLaunching = launchingTickets.has(launchKey(task.repoName, task.ticket));
+    const launchAttr = isLaunching ? 'disabled aria-busy="true"' : disabledAttr;
+    const launchLabel = isLaunching ? LAUNCH_BUSY_LABEL : LAUNCH_IDLE_LABEL;
+    actionBtn = `<button type="button" class="btn btn-sm btn-action-launch" data-launch-ticket="${escapeHtml(task.ticket)}" ${launchAttr} onclick="event.stopPropagation(); launchAgentForTask('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">${launchLabel}</button>`;
   } else {
     statusBadge = '<span class="pill pill-need-fence">⏳ DO ZAPLANOWANIA</span>';
     actionBtn = `<button type="button" class="btn btn-sm btn-action-plan" onclick="event.stopPropagation(); launchPlannerForTask('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">🧠 Zaplanuj płot</button>`;
@@ -751,6 +768,9 @@ function updateModalViewByStatus(status) {
           btnLaunchAgent.disabled = false;
           btnLaunchAgent.title = '';
         }
+        if (currentTask && launchingTickets.has(launchKey(currentTask.repoName, currentTask.ticket))) {
+          setLaunchButtonsBusy(currentTask.repoName, currentTask.ticket, true);
+        }
       }
       if (btnLaunchPlanner) btnLaunchPlanner.classList.add('hidden');
     } else if (status === 'NEED_FENCE' || status === 'OPEN') {
@@ -892,6 +912,7 @@ async function submitSignoff(event) {
       throw new Error('Brak potwierdzenia zatwierdzenia commita w Git (brak commit_sha).');
     }
 
+    warnIfTerminalNotClosed(currentTask.ticket, data);
     if (data.worktree_cleanup_pending) {
       if (feedback) {
         feedback.className = 'feedback-msg alert-warning';
@@ -907,6 +928,7 @@ async function submitSignoff(event) {
     }
 
     // Sukces sign-off — natychmiast zamykamy modal i odświeżamy pulpit
+    showToast(`✓ ${data.message || 'Zadanie odebrane i zamknięte.'}`, 'success', TOAST_SUCCESS_MS);
     closeTaskModal();
     fetchPulse();
   } catch (err) {
@@ -1877,7 +1899,69 @@ async function copyIdeaPrompt(ideaId) {
   }
 }
 
+
+function launchKey(repoName, ticket) {
+  return `${repoName}::${ticket}`;
+}
+
+function ensureToastContainer() {
+  let box = document.querySelector('.toast-container');
+  if (!box) {
+    box = document.createElement('div');
+    box.className = 'toast-container';
+    box.setAttribute('aria-live', 'polite');
+    document.body.appendChild(box);
+  }
+  return box;
+}
+
+/** Nieblokujące powiadomienie; `autoHideMs` > 0 ⇒ znika samo, inaczej zostaje do zamknięcia (×). */
+function showToast(message, kind = 'info', autoHideMs = 0, toast = null) {
+  const el = toast || document.createElement('div');
+  el.className = `toast toast-${kind}`;
+  el.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+  el.textContent = '';
+  const text = document.createElement('span');
+  text.className = 'toast-text';
+  text.textContent = message;
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'toast-close';
+  close.setAttribute('aria-label', 'Zamknij powiadomienie');
+  close.textContent = '×';
+  close.addEventListener('click', () => el.remove());
+  el.append(text, close);
+  if (!el.isConnected) ensureToastContainer().appendChild(el);
+  clearTimeout(el._hideTimer);
+  if (autoHideMs > 0) el._hideTimer = setTimeout(() => el.remove(), autoHideMs);
+  return el;
+}
+
+function setLaunchButtonsBusy(repoName, ticket, busy) {
+  const buttons = Array.from(document.querySelectorAll('[data-launch-ticket]')).filter(b => b.dataset.launchTicket === ticket);
+  const modalBtn = document.getElementById('btn-modal-launch-agent');
+  if (modalBtn && currentTask && currentTask.ticket === ticket && currentTask.repoName === repoName) buttons.push(modalBtn);
+  buttons.forEach(btn => {
+    if (busy) {
+      if (!btn.dataset.idleLabel) btn.dataset.idleLabel = btn.textContent;
+      btn.textContent = LAUNCH_BUSY_LABEL;
+      btn.disabled = true;
+      btn.setAttribute('aria-busy', 'true');
+    } else {
+      btn.textContent = btn.dataset.idleLabel || LAUNCH_IDLE_LABEL;
+      delete btn.dataset.idleLabel;
+      btn.disabled = false;
+      btn.removeAttribute('aria-busy');
+    }
+  });
+}
+
 async function launchAgentForTask(repoName, ticket) {
+  const key = launchKey(repoName, ticket);
+  if (launchingTickets.has(key)) return;
+  launchingTickets.add(key);
+  setLaunchButtonsBusy(repoName, ticket, true);
+  const toast = showToast(`${ticket}: przygotowuję worktree i terminal agenta…`, 'info');
   try {
     const aiTool = globalConfig.default_ai_tool || localStorage.getItem('agentpulse_ai_tool') || 'agy';
     const url = `/api/tasks/${encodeURIComponent(repoName)}/${encodeURIComponent(ticket)}/launch-agent`;
@@ -1898,19 +1982,24 @@ async function launchAgentForTask(repoName, ticket) {
 
     const data = await res.json();
     if (!res.ok || data.status !== 'ok') {
-      // AGP-034: 409 (agent_limit / zależności) i 503 (terminal_unavailable) — terminal NIE powstał.
-      const reasonLabels = { agent_limit: 'limit agentów', terminal_unavailable: 'terminal niedostępny', dependency_blocked: 'zależności', dependency_cycle: 'cykl zależności', ai_switch_pending: 'zmiana AI' };
-      const reason = reasonLabels[data.reason] ? ` [${reasonLabels[data.reason]}]` : '';
-      showLaunchAgentFeedback(ticket, `❌ Agent nie został uruchomiony${reason} (HTTP ${res.status}): ${data.message || 'nieznany błąd'}`, true);
-      fetchPulse();
+      // AGP-034: 409 (agent_limit / zależności / launch_in_progress) i 503 (terminal_unavailable) — terminal NIE powstał.
+      const reason = LAUNCH_REASON_LABELS[data.reason] ? ` [${LAUNCH_REASON_LABELS[data.reason]}]` : '';
+      const message = `❌ ${ticket}: agent nie został uruchomiony${reason} (HTTP ${res.status}): ${data.message || 'nieznany błąd'}`;
+      showToast(message, 'error', 0, toast);
+      showLaunchAgentFeedback(ticket, message, true);
       return;
     }
 
-    showLaunchAgentFeedback(ticket, `✓ ${data.message || `Uruchomiono terminal agenta dla zadania ${ticket}`}`, false);
-    fetchPulse();
+    const message = data.already_running ? `✓ Agent ${ticket} już działa` : `✓ Agent ${ticket} uruchomiony w karcie Herdr`;
+    showToast(message, 'success', TOAST_SUCCESS_MS, toast);
+    showLaunchAgentFeedback(ticket, `✓ ${data.message || message}`, false);
   } catch (err) {
     console.error('Błąd uruchamiania agenta:', err);
-    showLaunchAgentFeedback(ticket, `❌ Błąd uruchamiania agenta: ${err.message}`, true);
+    showToast(`❌ ${ticket}: błąd uruchamiania agenta: ${err.message}`, 'error', 0, toast);
+  } finally {
+    launchingTickets.delete(key);
+    setLaunchButtonsBusy(repoName, ticket, false);
+    fetchPulse();
   }
 }
 
@@ -1918,10 +2007,7 @@ function showLaunchAgentFeedback(ticket, message, isError) {
   const modal = document.getElementById('task-modal');
   const actions = document.getElementById('modal-agent-actions');
   const modalOpen = modal && !modal.classList.contains('hidden') && currentTask && currentTask.ticket === ticket;
-  if (!modalOpen || !actions) {
-    alert(message);
-    return;
-  }
+  if (!modalOpen || !actions) return;
   // Element tworzony dynamicznie (web/index.html poza płotem AGP-034) — identyfikowany klasą, nie id.
   let box = modal.querySelector('.launch-agent-feedback');
   if (!box) {
@@ -1931,6 +2017,12 @@ function showLaunchAgentFeedback(ticket, message, isError) {
   }
   box.className = `launch-agent-feedback feedback-msg ${isError ? 'error' : 'alert-success'}`;
   box.textContent = message;
+}
+
+function warnIfTerminalNotClosed(ticket, data) {
+  if (data && data.terminal_closed === false) {
+    showToast(`⚠️ ${ticket}: Karta terminala nie została zamknięta — zamknij ją ręcznie w Herdr.`, 'warning');
+  }
 }
 
 async function cleanupWorktree(repoName, ticket) {
@@ -1944,12 +2036,13 @@ async function cleanupWorktree(repoName, ticket) {
     if (!res.ok || data.status !== 'ok') {
       throw new Error(data.message || `HTTP ${res.status}`);
     }
-    alert(data.message || `Posprzątano drzewo robocze dla zadania ${ticket}`);
+    showToast(`✓ ${data.message || `Posprzątano drzewo robocze dla zadania ${ticket}`}`, 'success', TOAST_SUCCESS_MS);
+    warnIfTerminalNotClosed(ticket, data);
     closeTaskModal();
     fetchPulse();
   } catch (err) {
     console.error('Błąd czyszczenia worktree:', err);
-    alert(`Nie udało się posprzątać worktree: ${err.message}`);
+    showToast(`❌ Nie udało się posprzątać worktree ${ticket}: ${err.message}`, 'error');
   }
 }
 

@@ -1930,3 +1930,57 @@ select:disabled {
   border: 1px solid #ef4444;
   color: #fca5a5;
 }
+
+/* AGP-039: nieblokujące powiadomienia (kontener tworzony dynamicznie w web/app.js) */
+.toast-container {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2000;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: min(420px, calc(100vw - 32px));
+}
+
+.toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  border-left-width: 4px;
+  background-color: var(--bg-card);
+  color: var(--text-main);
+  box-shadow: var(--shadow-md);
+  font-size: 0.9rem;
+  line-height: 1.35;
+}
+
+.toast-info { border-left-color: var(--accent-blue); }
+.toast-success { border-left-color: var(--accent-green); }
+.toast-warning { border-left-color: var(--accent-yellow); }
+.toast-error { border-left-color: var(--accent-red); }
+
+.toast-text {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.toast-close {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 1.1rem;
+  line-height: 1;
+  padding: 0 2px;
+}
+
+.toast-close:hover { color: var(--text-main); }
+
+.btn-action-launch[aria-busy="true"] {
+  cursor: progress;
+  opacity: 0.75;
+}

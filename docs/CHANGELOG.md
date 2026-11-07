@@ -4,6 +4,43 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-07 (AGP-039)
+
+### Dodano
+- „Realizuj zadanie” z `claude` w worktree nie zatrzymuje się na dialogu zaufania folderu: przed startem AgentPulse
+  dopisuje `projects["<worktree>"].hasTrustDialogAccepted` w `$HOME/.claude.json` — wyłącznie dla katalogu worktree
+  zadania (`resolve_task_worktree`) monitorowanego repozytorium, którego korzeń Właściciel już zaufał. Zapis pod
+  blokadą pliku, z walidacją JSON, atomowo (`.tmp` + `os.replace`), z kopią `.claude.json.bak` raz na start serwera;
+  uszkodzony plik nie jest nigdy nadpisywany. `agy` bez zmian (`AGP-039`, `src/claude_trust.py`).
+- Natychmiastowa informacja o starcie: po kliknięciu „Realizuj zadanie” przycisk (w wierszu i w podglądzie) przechodzi
+  w „⏳ Uruchamiam…” i jest zablokowany, a nieblokujące powiadomienie pokazuje „<TICKET>: przygotowuję worktree
+  i terminal agenta…”. Sukces znika sam po ~5 s, błąd zostaje do zamknięcia z przyczyną. Powiadomienia zastępują
+  `alert()` w „Realizuj zadanie”, „Posprzątaj worktree” i odbiorze (`AGP-039`).
+- Serwer i Demon: blokada startu per (repozytorium, ticket) obejmuje worktree, limit „Max agentów” i otwarcie karty —
+  drugie żądanie w trakcie dostaje od razu HTTP 409 `reason: launch_in_progress` bez żadnych zmian; działająca karta
+  zadania ⇒ fokus i `already_running: true` zamiast drugiego startu (`AGP-039`).
+- Demon co 6 cykli (nie częściej niż raz na minutę) zamyka karty workerów zadań `CLOSED` albo bez katalogu worktree,
+  usuwa wpisy zaufania spod `.worktrees/` bez katalogu i katalogi sesji `claude` worktree po
+  `agent_sessions_retention_days` dni (klucz `agentpulse.json`, domyślnie 7, `0` = od razu). Karty `supervisor`,
+  `planner`, `git-NNNN` nigdy nie są zamykane (`AGP-039`).
+
+### Zmieniono
+- „Odbierz” zamyka kartę zadania w Herdr (kończy proces agenta) **dopiero po udanym** `git merge --ff-only`, przed
+  `git worktree remove` — koniec z kartą `…-MR-010 (deleted)` po odbiorze i z blokadą katalogu przez otwarty terminal.
+  Na końcu usuwany jest wpis zaufania worktree. Błąd scalenia ⇒ karta i zaufanie zostają; błąd zamknięcia karty ⇒
+  ostrzeżenie, odbiór nadal `ok` z `terminal_closed: false` (GUI: „Karta terminala nie została zamknięta”). To samo
+  dla „Posprzątaj worktree” (karta zamykana tylko, gdy gałąź jest scalona) i wycofania pustego worktree (`AGP-039`).
+- Workerem jest wyłącznie karta z kaflem w `/.worktrees/` (także z sufiksem „ (deleted)”) albo etykietą ticketu —
+  „Terminal Gita” (`git-NNNN`), `supervisor` i `planner` nie blokują już zmiany AI ani limitu „Max agentów” (`AGP-039`).
+- Domyślne gniazdo i konfiguracja Herdr liczone z `HERDR_SOCKET_PATH` / `Path.home()` zamiast stałego `/root`
+  (po AGP-038 kontener działa jako `agent`); `/root/.bashrc` modyfikowany tylko, gdy `HOME` to `/root` (`AGP-039`).
+- Kontrakt `pulse-api`: `terminal_closed` w odpowiedzi `signoff` i `cleanup-worktree`, `already_running` w `launch-agent`,
+  powód `launch_in_progress` (`AGP-039`).
+
+### Naprawiono
+- Sufiks „ (deleted)” w `cwd` kafla nie trafia już do etykiety karty — karta zachowuje nazwę ticketu i jest znajdowana
+  przez `find_worker_tab` (najpierw po katalogu worktree, potem po etykiecie) (`AGP-039`).
+
 ## Niewydane — 2026-11-07 (AGP-038)
 
 ### Zmieniono

@@ -67,7 +67,7 @@ from src.task_manager import (
     RebaseConflictError,
     SignoffError,
     TaskBlockedError,
-    cleanup_worktree,
+    cleanup_task_worktree,
     delete_idea,
     launch_agent_cli,
     launch_planner_cli,
@@ -77,6 +77,7 @@ from src.task_manager import (
     signoff_task,
 )
 from src.terminal_bridge import (
+    HerdrTaskTerminalPort,
     close_terminal_tab,
     create_terminal_tab,
     get_active_agents_list,
@@ -88,7 +89,6 @@ from src.terminal_bridge import (
     is_herdr_available,
     is_tmux_available,
     sync_herder_grid,
-    tmux_close_worker_pane,
     tmux_enter_copy_mode,
     tmux_has_session,
     tmux_kill_current_pane,
@@ -797,6 +797,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 zmierzono=zmierzono,
                 nie_uruchomiono=nie_uruchomiono,
                 co_by_to_obaliło=co_by_to_obaliło,
+                terminal=HerdrTaskTerminalPort(),
             )
 
             # Natychmiastowe odświeżenie stanu w SQLite dla tego repozytorium
@@ -815,12 +816,6 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             finally:
                 if should_close and conn is not None:
                     conn.close()
-
-            # Jeśli aktywna jest siatka tmux herder-grid, zamykamy kafelek odebranego zadania
-            try:
-                tmux_close_worker_pane(ticket)
-            except Exception as e:
-                logger.debug("Brak kafelka tmux do zamknięcia dla %s: %s", ticket, e)
 
             self._send_json(200, result)
         except RebaseConflictError as e:
@@ -968,13 +963,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             return
 
         try:
-            result = cleanup_worktree(repo_path, ticket)
-            # Jeśli aktywna jest siatka tmux herder-grid, zamykamy kafelek odebranego zadania
-            try:
-                tmux_close_worker_pane(ticket)
-            except Exception as e:
-                logger.debug("Brak kafelka tmux do zamknięcia dla %s: %s", ticket, e)
-
+            result = cleanup_task_worktree(repo_path, ticket, terminal=HerdrTaskTerminalPort())
             self._send_json(200, result)
         except RuntimeError as e:
             logger.warning("Błąd czyszczenia worktree dla %s w %s: %s", ticket, repo_id, e)

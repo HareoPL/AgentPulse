@@ -13,15 +13,18 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from src.ai_switch import PENDING_REASON
+from src.claude_trust import DEFAULT_SESSIONS_RETENTION_DAYS, purge_agent_sessions, sweep_orphan_trust
 from src.git_ops import create_worktree_for_task, is_repo_clean
 from src.io_utils import atomic_read_json, atomic_write_json
 from src.launcher import TaskBlockedError, launch_agent_cli
 from src.scanner import paths_overlap, scan_tasks
+from src.terminal_bridge import sweep_orphan_worker_tabs
 
 logger = logging.getLogger("agentpulse.daemon")
 
@@ -32,6 +35,25 @@ class AiSwitchControl(Protocol):
     def try_switch(self) -> dict[str, Any]: ...
 
     def launch_block_message(self) -> str | None: ...
+
+# AGP-039: zamiatanie sierot co N cykli, nie częściej niż raz na minutę.
+SWEEP_EVERY_TICKS = 6
+SWEEP_MIN_INTERVAL_S = 60.0
+SESSIONS_RETENTION_KEY = "agent_sessions_retention_days"
+
+OrphanSweep = Callable[[list[Path], set[str], int], dict[str, Any]]
+
+
+def sweep_orphans(target_repos: list[Path], closed_tickets: set[str], retention_days: int) -> dict[str, Any]:
+    """Zamyka karty workerów zadań CLOSED / bez worktree, usuwa osierocone wpisy zaufania i stare sesje agenta."""
+    closed_upper = {t.upper() for t in closed_tickets}
+    tabs = sweep_orphan_worker_tabs(lambda ticket: ticket.upper() in closed_upper)
+    trust = sweep_orphan_trust()
+    sessions: list[str] = []
+    for root in sorted({r.parent / ".worktrees" for r in target_repos}):
+        sessions.extend(purge_agent_sessions(root, retention_days))
+    return {"tabs_closed": tabs, "trust_removed": trust, "sessions_removed": sessions}
+
 
 DEFAULT_DAEMON_CONFIG: dict[str, Any] = {
     "mode": "manual",
@@ -108,6 +130,8 @@ class TaskDaemon(threading.Thread):
         git_clean_checker: Callable[[Path], bool] | None = None,
         dry_run: bool = False,
         ai_switch: AiSwitchControl | None = None,
+        orphan_sweep: OrphanSweep | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         super().__init__(daemon=True, name="TaskDaemon")
         self.target_repos = [Path(r).resolve() for r in target_repos] if target_repos else [Path.cwd().resolve()]
@@ -122,6 +146,10 @@ class TaskDaemon(threading.Thread):
         self.last_tick: str | None = None
         self.dispatched_history: list[dict[str, Any]] = []
         self.last_status: dict[str, Any] = {}
+        self.orphan_sweep = orphan_sweep or sweep_orphans
+        self.clock = clock or time.monotonic
+        self._ticks_since_sweep = 0
+        self._last_sweep_at: float | None = None
 
     def stop(self) -> None:
         """Sygnalizuje zatrzymanie pętli demona."""
@@ -215,6 +243,28 @@ class TaskDaemon(threading.Thread):
             logger.info("Demon [%s]: start %s wstrzymany (%s): %s", repo_path.name, task.get("ticket"), e.reason, e)
             return None
 
+    def _retention_days(self) -> int:
+        try:
+            return max(0, int(self._get_ai_config().get(SESSIONS_RETENTION_KEY, DEFAULT_SESSIONS_RETENTION_DAYS)))
+        except (TypeError, ValueError):
+            return DEFAULT_SESSIONS_RETENTION_DAYS
+
+    def _maybe_sweep_orphans(self, closed_tickets: set[str]) -> dict[str, Any] | None:
+        """AGP-039: zamiatanie co `SWEEP_EVERY_TICKS` cykli i nie częściej niż co `SWEEP_MIN_INTERVAL_S`."""
+        self._ticks_since_sweep += 1
+        now = self.clock()
+        if self._ticks_since_sweep < SWEEP_EVERY_TICKS:
+            return None
+        if self._last_sweep_at is not None and now - self._last_sweep_at < SWEEP_MIN_INTERVAL_S:
+            return None
+        self._ticks_since_sweep = 0
+        self._last_sweep_at = now
+        try:
+            return self.orphan_sweep(self.target_repos, closed_tickets, self._retention_days())
+        except Exception as e:
+            logger.error("Demon: błąd zamiatania sierot: %s", e, exc_info=True)
+            return None
+
     def _step_ai_switch(self) -> dict[str, Any] | None:
         """AGP-035: jeden krok przełącznika AI w każdym cyklu (manual i auto)."""
         if self.ai_switch is None:
@@ -240,6 +290,7 @@ class TaskDaemon(threading.Thread):
         dispatched_in_tick: list[dict[str, Any]] = []
         total_active_agents = 0
         total_max_concurrent = 0
+        closed_tickets: set[str] = set()
 
         for repo_path in self.target_repos:
             repo_name = repo_path.name
@@ -251,6 +302,7 @@ class TaskDaemon(threading.Thread):
             total_max_concurrent += max_concurrent
 
             tasks = scan_tasks(repo_path)
+            closed_tickets.update(str(t["ticket"]) for t in tasks if t.get("status") == "CLOSED" and t.get("ticket"))
             active_tasks = [t for t in tasks if t.get("status") in ("IN_PROGRESS", "READY_FOR_REVIEW")]
             num_active = len(active_tasks)
             total_active_agents += num_active
@@ -312,6 +364,7 @@ class TaskDaemon(threading.Thread):
                     busy_paths.append(cand_paths)
                     slots -= 1
 
+        self._maybe_sweep_orphans(closed_tickets)
         is_running = self.is_alive() if hasattr(self, "is_alive") else True
         status_payload = {
             "status": "ok",

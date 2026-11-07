@@ -11,9 +11,10 @@ import logging
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 # Re-eksporty z modułów domenowych (Fasada kompatybilności wstecznej)
+from src.claude_trust import untrust_worktree
 from src.fence_parser import (
     ensure_backlog_in_task_fence,
     format_odbiór_section,
@@ -85,6 +86,46 @@ from src.second_brain_sync import (
 logger = logging.getLogger("agentpulse.task_manager")
 
 
+class TerminalPort(Protocol):
+    """Port terminala zadania (AGP-039); implementacja: `src.terminal_bridge.HerdrTaskTerminalPort`."""
+
+    def close_task_terminal(self, ticket: str, worktree_path: Path | None) -> bool: ...
+
+
+def _close_terminal(terminal: TerminalPort | None, ticket: str, worktree_path: Path | None) -> bool:
+    """Zamyka kartę zadania po udanym scaleniu; błąd ⇒ ostrzeżenie i `False`, odbiór trwa dalej."""
+    if terminal is None:
+        return False
+    try:
+        closed = bool(terminal.close_task_terminal(ticket, worktree_path))
+    except Exception as e:
+        logger.warning("Zamknięcie karty terminala zadania %s nie powiodło się: %s", ticket, e)
+        return False
+    if not closed:
+        logger.warning("Karta terminala zadania %s nie została zamknięta.", ticket)
+    return closed
+
+
+def _release_worktree_trust(worktree_path: Path) -> None:
+    """Usuwa wpis zaufania `claude` dla worktree zadania (AGP-039); błąd nie przerywa odbioru."""
+    try:
+        untrust_worktree(worktree_path)
+    except Exception as e:
+        logger.warning("Nie udało się usunąć wpisu zaufania dla %s: %s", worktree_path, e)
+
+
+def cleanup_task_worktree(repo_path: Path | str, ticket: str, terminal: TerminalPort | None = None) -> dict[str, Any]:
+    """`POST …/cleanup-worktree`: zamyka kartę zadania (tylko gdy gałąź jest scalona), usuwa worktree i zaufanie."""
+    repo = Path(repo_path).resolve()
+    wt_path = resolve_task_worktree(repo, ticket, repair=False) or (repo.parent / ".worktrees" / f"{repo.name}-{ticket}")
+    branch = find_task_branch(repo, ticket)
+    merged = branch is None or is_ancestor(repo, branch, detect_base_branch(repo))
+    terminal_closed = _close_terminal(terminal, ticket, wt_path) if merged else False
+    result = cleanup_worktree(repo, ticket)
+    _release_worktree_trust(wt_path)
+    return {**result, "terminal_closed": terminal_closed}
+
+
 def signoff_task(
     repo_path: Path,
     ticket: str,
@@ -94,8 +135,13 @@ def signoff_task(
     co_by_to_obaliło: str,
     second_brain_dir: Path | None = None,
     date_str: str | None = None,
+    terminal: TerminalPort | None = None,
 ) -> dict[str, Any]:
-    """W 100% deterministyczny branch-aware proces odbioru i zamknięcia zadania wg decyzji D-05 oraz AGP-013 i AGP-015."""
+    """W 100% deterministyczny branch-aware proces odbioru i zamknięcia zadania wg decyzji D-05 oraz AGP-013 i AGP-015.
+
+    AGP-039: karta zadania (`terminal`) jest zamykana dopiero po udanym `merge --ff-only`, przed `git worktree remove`;
+    wpis zaufania `claude` usuwany na końcu. Błąd scalenia ⇒ karta i zaufanie zostają.
+    """
     repo = Path(repo_path).resolve()
     if not repo.is_dir():
         raise FileNotFoundError(f"Katalog repozytorium nie istnieje: {repo}")
@@ -170,6 +216,7 @@ def signoff_task(
                 # i następuje jedynie bezpieczne doprzątnięcie zablokowanego katalogu worktree
                 cleanup_pending = False
                 cleanup_msg = ""
+                terminal_closed = _close_terminal(terminal, ticket, task_worktree_path)
                 res_wt_rm = subprocess.run(["git", "-C", str(main_repo), "worktree", "remove", str(task_worktree_path)], capture_output=True, text=True, check=False)
                 if res_wt_rm.returncode != 0 and "not a working tree" not in (res_wt_rm.stderr or "").lower():
                     res_wt_rm = subprocess.run(["git", "-C", str(main_repo), "worktree", "remove", "--force", str(task_worktree_path)], capture_output=True, text=True, check=False)
@@ -198,6 +245,7 @@ def signoff_task(
 
                 res_head = subprocess.run(["git", "-C", str(main_repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
                 commit_sha = (res_head.stdout or "").strip()[:7]
+                _release_worktree_trust(task_worktree_path)
 
                 return {
                     "status": "ok",
@@ -209,6 +257,7 @@ def signoff_task(
                     "worktree_removed": str(task_worktree_path) if not cleanup_pending else None,
                     "worktree_cleanup_pending": cleanup_pending,
                     "cleanup_message": cleanup_msg,
+                    "terminal_closed": terminal_closed,
                     "backlog_updated": True,
                     "second_brain_updated": False,
                     "second_brain_committed": False,
@@ -287,7 +336,10 @@ def signoff_task(
             err_mg = (res_merge.stderr or res_merge.stdout or "").strip()
             raise SignoffError(f"Błąd 'git merge --ff-only {task_branch}': {err_mg}", reason="merge_failed")
 
-        # 6. Usunięcie drzewa roboczego worktree po udanym scaleniu do main
+        # 6. Zamknięcie karty zadania (kończy proces agenta, zwalnia katalog) — dopiero po udanym scaleniu (AGP-039)
+        terminal_closed = _close_terminal(terminal, ticket, task_worktree_path)
+
+        # 7. Usunięcie drzewa roboczego worktree po udanym scaleniu do main
         cleanup_pending = False
         cleanup_msg = ""
         res_wt_rm = subprocess.run(["git", "-C", str(main_repo), "worktree", "remove", str(task_worktree_path)], capture_output=True, text=True, check=False)
@@ -315,7 +367,7 @@ def signoff_task(
             if res_del.returncode != 0:
                 subprocess.run(["git", "-C", str(main_repo), "branch", "-D", task_branch], capture_output=True)
 
-        # 7. Aktualizacja Second Brain
+        # 8. Aktualizacja Second Brain
         sb_base = resolve_second_brain_dir(second_brain_dir)
         sb_project_readme = sb_base / "01_Projects" / main_repo.name / "README.md"
         sb_updated = update_second_brain(sb_project_readme, ticket, commit_sha, date_str=date_str)
@@ -331,6 +383,7 @@ def signoff_task(
                 )
             except Exception as e:
                 logger.warning("Nie udało się scommitować zmian w Second Brain: %s", e)
+        _release_worktree_trust(task_worktree_path)
 
         return {
             "status": "ok",
@@ -342,6 +395,7 @@ def signoff_task(
             "worktree_removed": str(task_worktree_path) if not cleanup_pending else None,
             "worktree_cleanup_pending": cleanup_pending,
             "cleanup_message": cleanup_msg,
+            "terminal_closed": terminal_closed,
             "backlog_updated": backlog_updated,
             "second_brain_updated": sb_updated,
             "second_brain_committed": sb_committed,
@@ -434,6 +488,7 @@ def signoff_task(
         backlog_updated = True
 
     merge_info = merge_to_main_if_needed(repo, branch_to_merge=task_branch or current_branch)
+    terminal_closed = _close_terminal(terminal, ticket, None)
 
     sb_base = resolve_second_brain_dir(second_brain_dir)
     sb_project_readme = sb_base / "01_Projects" / repo.name / "README.md"
@@ -458,6 +513,7 @@ def signoff_task(
         "commit_sha": commit_sha,
         "branch": merge_info["current_branch"],
         "merged_branch": merge_info.get("merged_branch"),
+        "terminal_closed": terminal_closed,
         "backlog_updated": backlog_updated,
         "second_brain_updated": sb_updated,
         "second_brain_committed": sb_committed,

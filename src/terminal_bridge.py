@@ -24,7 +24,7 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 logger = logging.getLogger("agentpulse.terminal_bridge")
 
@@ -187,8 +187,8 @@ def _ensure_git_bash_environment() -> str:
             )
             git_bash_bin.write_text(wrapper, encoding="utf-8")
             git_bash_bin.chmod(0o755)
-        root_bashrc = Path("/root/.bashrc")
-        if root_bashrc.parent.is_dir() and os.access(root_bashrc.parent, os.W_OK):
+        root_bashrc = Path.home() / ".bashrc"
+        if Path.home().as_posix() == "/root" and root_bashrc.parent.is_dir() and os.access(root_bashrc.parent, os.W_OK):
             cur_rc = root_bashrc.read_text(encoding="utf-8", errors="replace") if root_bashrc.exists() else ""
             if "/etc/git-bash.bashrc" not in cur_rc:
                 root_bashrc.write_text(
@@ -204,7 +204,7 @@ def _ensure_herdr_config_file(cfg_dir: Path | None = None) -> None:
     """Zapewnia poprawną bazową konfigurację ~/.config/herdr/config.toml (brak onboardingu, powłoka Terminala Gita)."""
     is_custom_dir = cfg_dir is not None
     if cfg_dir is None:
-        cfg_dir = Path("/root/.config/herdr") if Path("/root").is_dir() else (Path.home() / ".config" / "herdr")
+        cfg_dir = Path.home() / ".config" / "herdr"
     default_shell = "/bin/bash" if is_custom_dir else _ensure_git_bash_environment()
     cfg_file = cfg_dir / "config.toml"
     clean_toml = (
@@ -348,27 +348,170 @@ def get_max_concurrent_agents_limit(repo_path: Path | str | None = None) -> int:
         return 1
 
 
+# AGP-039: karty systemowe nigdy nie są workerami; worker = kafel w `.worktrees/` albo etykieta ticketu.
+SYSTEM_TABS: frozenset[str] = frozenset({"supervisor", "planner"})
+WORKER_LABEL_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d{3}(-qa)?$")
+DELETED_SUFFIX = " (deleted)"
+
+
+def strip_deleted_suffix(path: str) -> str:
+    """Obcina sufiks „ (deleted)”, który Linux dopisuje do `cwd` procesu po usunięciu katalogu."""
+    text = str(path or "").replace("\\", "/").rstrip()
+    while text.endswith(DELETED_SUFFIX.strip()):
+        text = text[: -len(DELETED_SUFFIX.strip())].rstrip()
+    return text.rstrip("/")
+
+
+def _pane_worktree_dirs(pane: dict[str, Any]) -> list[str]:
+    """Katalogi `.worktrees/<nazwa>` z `cwd` / `foreground_cwd` kafla (bez sufiksu „ (deleted)”)."""
+    dirs: list[str] = []
+    for key in ("cwd", "foreground_cwd"):
+        raw = strip_deleted_suffix(str(pane.get(key) or ""))
+        if "/.worktrees/" in raw:
+            head, tail = raw.split("/.worktrees/", 1)
+            dirs.append(f"{head}/.worktrees/{tail.split('/')[0]}")
+    return dirs
+
+
+def is_worker_tab(label: str, panes: list[dict[str, Any]]) -> bool:
+    """Jedno kryterium workera (AGP-039): kafel w `.worktrees/` albo etykieta ticketu; nigdy `SYSTEM_TABS`."""
+    name = str(label or "").strip()
+    if name.lower() in SYSTEM_TABS:
+        return False
+    if any(_pane_worktree_dirs(p) for p in panes):
+        return True
+    return bool(WORKER_LABEL_RE.match(name))
+
+
+def worker_tabs_from_snapshot(snap: dict[str, Any]) -> list[dict[str, Any]]:
+    """Karty workerów ze snapshotu Herdr: `tab_id`, `label`, `ticket`, `worktree` (katalog lub '')."""
+    panes = [p for p in snap.get("panes", []) if isinstance(p, dict)]
+    workers: list[dict[str, Any]] = []
+    for tab in snap.get("tabs", []):
+        if not isinstance(tab, dict):
+            continue
+        t_id = str(tab.get("tab_id") or "")
+        label = str(tab.get("label") or "").strip()
+        t_panes = [p for p in panes if str(p.get("tab_id")) == t_id]
+        if not t_id or not is_worker_tab(label, t_panes):
+            continue
+        wt_dirs = [d for p in t_panes for d in _pane_worktree_dirs(p)]
+        ticket = next((_extract_worktree_ticket(p) for p in t_panes if _extract_worktree_ticket(p)), "")
+        workers.append({"tab_id": t_id, "label": label, "ticket": ticket or label.upper(), "worktree": wt_dirs[0] if wt_dirs else ""})
+    return workers
+
+
+def find_worker_tab(snap: dict[str, Any] | None, ticket: str, worktree_path: Path | str | None = None) -> str | None:
+    """`tab_id` karty zadania: najpierw kafel z `cwd` równym katalogowi worktree, potem etykieta ticketu."""
+    if not snap:
+        return None
+    workers = worker_tabs_from_snapshot(snap)
+    if worktree_path:
+        want = strip_deleted_suffix(str(worktree_path)).lower()
+        for w in workers:
+            if w["worktree"] and w["worktree"].lower() == want:
+                return str(w["tab_id"])
+    want_label = (ticket or "").strip().lower()
+    for w in workers:
+        if want_label and w["label"].lower() == want_label:
+            return str(w["tab_id"])
+    return None
+
+
+def _live_herdr_client() -> Any | None:
+    """Klient Herdr z aktywnym gniazdem albo None (brak Herdr / tryb CLI)."""
+    if not is_herdr_available() or get_herdr_bin() != "herdr":
+        return None
+    from src.herdr_client import HerdrClient
+    client = HerdrClient()
+    return client if client.is_socket_available() else None
+
+
 def list_active_herdr_workers(exclude_ticket: str | None = None) -> list[str]:
-    """Zwraca nazwy otwartych kart/terminali workerów w Herdr (z wyłączeniem supervisor) — AGP-035."""
-    terms = herdr_list_terminals()
+    """Nazwy otwartych kart workerów w Herdr wg `is_worker_tab` (AGP-035, AGP-039)."""
     excl = (exclude_ticket or "").strip().lower()
+    client = _live_herdr_client()
+    snap = client.get_snapshot() if client is not None else None
+    if snap and isinstance(snap.get("tabs"), list):
+        repair_herdr_tab_labels(client)
+        snap = client.get_snapshot() or snap
+        return [w["label"] for w in worker_tabs_from_snapshot(snap) if not excl or w["label"].lower() != excl]
     names: list[str] = []
-    for idx, t in enumerate(terms):
+    for t in herdr_list_terminals():
         label = str(t.get("name") or t.get("id") or "").strip()
-        name = label.lower()
-        if idx == 0 and name in ("supervisor", "1", "w1:t1"):
+        if excl and label.lower() == excl:
             continue
-        if name == "supervisor":
-            continue
-        if excl and name == excl:
-            continue
-        names.append(label)
+        if is_worker_tab(label, [{"cwd": t.get("cwd", "")}]):
+            names.append(label)
     return names
 
 
 def count_active_herdr_workers(exclude_ticket: str | None = None) -> int:
-    """Zwraca liczbę aktualnie otwartych kart/terminali workerów w Herdr (z wyłączeniem supervisor)."""
+    """Liczba otwartych kart workerów w Herdr (to samo kryterium co `list_active_herdr_workers`)."""
     return len(list_active_herdr_workers(exclude_ticket))
+
+
+def herdr_focus_task_tab(ticket: str, worktree_path: Path | str | None = None) -> bool:
+    """Przełącza fokus na działającą kartę zadania; True, gdy karta istnieje (AGP-039: `already_running`)."""
+    client = _live_herdr_client()
+    if client is None:
+        return False
+    tab_id = find_worker_tab(client.get_snapshot(), ticket, worktree_path)
+    if not tab_id:
+        return False
+    client.send_socket_request("tab.focus", {"tab_id": tab_id})
+    return True
+
+
+def herdr_close_task_tab(ticket: str, worktree_path: Path | str | None = None) -> bool:
+    """Zamyka kartę zadania (`tab.close`, kończy proces agenta); True także, gdy karty już nie ma."""
+    if not is_herdr_available():
+        return True
+    client = _live_herdr_client()
+    if client is None:
+        return herdr_close_worker(ticket)
+    snap = client.get_snapshot()
+    if not snap:
+        return False
+    tab_id = find_worker_tab(snap, ticket, worktree_path)
+    if not tab_id:
+        return True
+    res = client.send_socket_request("tab.close", {"tab_id": tab_id})
+    return bool(res and "result" in res and "error" not in res)
+
+
+class HerdrTaskTerminalPort:
+    """Implementacja `task_manager.TerminalPort`: karta Herdr zadania + kafel starej siatki tmux."""
+
+    def close_task_terminal(self, ticket: str, worktree_path: Path | str | None) -> bool:
+        try:
+            closed = herdr_close_task_tab(ticket, worktree_path)
+        except Exception as e:
+            logger.warning("Błąd zamykania karty Herdr zadania %s: %s", ticket, e)
+            closed = False
+        try:
+            tmux_close_worker_pane(ticket)
+        except Exception as e:
+            logger.debug("Brak kafelka tmux do zamknięcia dla %s: %s", ticket, e)
+        return closed
+
+
+def sweep_orphan_worker_tabs(is_ticket_closed: Callable[[str], bool], client: Any | None = None) -> list[str]:
+    """Zamyka karty workerów zadań `CLOSED` albo bez katalogu worktree; nigdy kart systemowych ani `git-NNNN`."""
+    client = client or _live_herdr_client()
+    snap = client.get_snapshot() if client is not None else None
+    if not snap:
+        return []
+    closed: list[str] = []
+    for w in worker_tabs_from_snapshot(snap):
+        orphan = bool(w["worktree"]) and not Path(w["worktree"]).is_dir()
+        if not orphan and not (w["ticket"] and is_ticket_closed(w["ticket"])):
+            continue
+        res = client.send_socket_request("tab.close", {"tab_id": w["tab_id"]})
+        if res and "result" in res:
+            closed.append(w["label"])
+            logger.info("Zamiatanie: zamknięto osieroconą kartę workera %s (%s).", w["label"], w["worktree"] or "zadanie zamknięte")
+    return closed
 
 
 _AGENT_TOOL_RE = re.compile(r"(?:^|[\s/\\])(agy|claude)(?=$|[\s\-]|\.(?:js|exe|cmd)\b)", re.IGNORECASE)
@@ -678,30 +821,8 @@ def herdr_open_worker(ticket: str, work_dir: Path | str, command: str | None = N
         ensure_herdr_supervisor(work_dir)
         client = HerdrClient()
         if client.is_socket_available():
-            cleanup_orphaned_herdr_panes(client)
-            # 1. Jeśli karta dla tego ticketa już istnieje, przełącz na nią fokus (brak duplikatów!)
-            existing_tab_id = client.resolve_tab_id(ticket)
-            if existing_tab_id:
-                client.send_socket_request("tab.focus", {"tab_id": existing_tab_id})
-                return True
-            # 2. Egzekwowanie limitu Max agentów (max_concurrent_agents z daemon_control.json)
-            if max_agents is None:
-                max_agents = get_max_concurrent_agents_limit(work_dir)
-            active_workers = count_active_herdr_workers(exclude_ticket=ticket)
-            if active_workers >= max_agents:
-                logger.warning(
-                    "Zablokowano powołanie workera %s w Herdr: osiągnięto limit max_concurrent_agents (%d/%d).",
-                    ticket,
-                    active_workers,
-                    max_agents,
-                )
-                return False
-            res = client.send_socket_request("tab.create", {"label": ticket, "cwd": wpath, "focus": True})
-            if res and isinstance(res.get("result"), dict):
-                pane_id = res["result"].get("root_pane", {}).get("pane_id")
-                if command and pane_id:
-                    client.send_terminal_input(str(pane_id), command)
-                return True
+            with _HERDR_OPEN_LOCK:
+                return _herdr_open_worker_locked(client, ticket, work_dir, wpath, command, max_agents)
 
     cmd_args = [hc, "run", "--bg", "--name", ticket, "--cwd", wpath]
     if command:
@@ -714,6 +835,40 @@ def herdr_open_worker(ticket: str, work_dir: Path | str, command: str | None = N
     except Exception as e:
         logger.warning("Błąd uruchamiania workera %s w Herdr: %s", ticket, e)
         return False
+
+
+_HERDR_OPEN_LOCK = threading.Lock()
+
+
+def _herdr_open_worker_locked(
+    client: Any, ticket: str, work_dir: Path | str, wpath: str, command: str | None, max_agents: int | None
+) -> bool:
+    """Sprawdzenie istniejącej karty, limitu i `tab.create` jako jedna sekcja krytyczna (AGP-039)."""
+    cleanup_orphaned_herdr_panes(client)
+    # 1. Jeśli karta dla tego ticketa już istnieje, przełącz na nią fokus (brak duplikatów!)
+    existing_tab_id = find_worker_tab(client.get_snapshot(), ticket, wpath) or client.resolve_tab_id(ticket)
+    if existing_tab_id:
+        client.send_socket_request("tab.focus", {"tab_id": existing_tab_id})
+        return True
+    # 2. Egzekwowanie limitu Max agentów (max_concurrent_agents z daemon_control.json)
+    if max_agents is None:
+        max_agents = get_max_concurrent_agents_limit(work_dir)
+    active_workers = count_active_herdr_workers(exclude_ticket=ticket)
+    if active_workers >= max_agents:
+        logger.warning(
+            "Zablokowano powołanie workera %s w Herdr: osiągnięto limit max_concurrent_agents (%d/%d).",
+            ticket,
+            active_workers,
+            max_agents,
+        )
+        return False
+    res = client.send_socket_request("tab.create", {"label": ticket, "cwd": wpath, "focus": True})
+    if res and isinstance(res.get("result"), dict):
+        pane_id = res["result"].get("root_pane", {}).get("pane_id")
+        if command and pane_id:
+            client.send_terminal_input(str(pane_id), command)
+        return True
+    return False
 
 
 def herdr_close_worker(ticket: str) -> bool:
@@ -909,7 +1064,7 @@ _PANE_TAB_LABELS: dict[str, str] = {}
 def _extract_worktree_ticket(pane_info: dict[str, Any]) -> str:
     """Wyciąga identyfikator zadania (np. AGP-029) ze ścieżki cwd/foreground_cwd kafelka w .worktrees/."""
     for key in ("foreground_cwd", "cwd"):
-        raw = str(pane_info.get(key) or "").replace("\\", "/")
+        raw = strip_deleted_suffix(str(pane_info.get(key) or ""))
         if "/.worktrees/" in raw:
             wt_part = raw.split("/.worktrees/", 1)[1].split("/")[0]
             m = re.search(r"([A-Z0-9]+-\d+)$", wt_part, re.IGNORECASE)

@@ -1050,6 +1050,16 @@ def test_server_cleanup_worktree_endpoint(test_server):
 
     assert result["status"] == "ok"
     assert not wt_path.exists()
+    # AGP-039: gałąź bez commitów ponad main jest scalona ⇒ karta zamykana; bez Herdr nie ma czego zamykać.
+    assert result["terminal_closed"] is True
+
+
+def test_server_signoff_and_cleanup_inject_terminal_port():
+    """AGP-039: serwer wstrzykuje `HerdrTaskTerminalPort` do odbioru i sprzątania (bez importu terminal_bridge w task_manager)."""
+    root = Path(__file__).resolve().parent.parent
+    server_src = (root / "src" / "server.py").read_text(encoding="utf-8")
+    assert server_src.count("terminal=HerdrTaskTerminalPort()") == 2
+    assert "from src.terminal_bridge" not in (root / "src" / "task_manager.py").read_text(encoding="utf-8")
 
 
 def test_server_config_get_and_post(test_server):

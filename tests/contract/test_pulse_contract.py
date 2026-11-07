@@ -568,3 +568,38 @@ def test_tool_capabilities_contract_parity(contract, schema):
 
     assert '"capabilities": tool_capabilities(tool)' in PRODUCER_PATH.read_text(encoding="utf-8"), "src/server.py nie zwraca capabilities"
     assert "data.capabilities" in CONSUMER_PATH.read_text(encoding="utf-8"), "web/app.js nie czyta pola capabilities"
+
+
+def test_task_terminal_lifecycle_contract_parity(contract, schema):
+    """AGP-039: `terminal_closed` (signoff, cleanup-worktree), `already_running` i powód `launch_in_progress`."""
+    from src.launcher import LAUNCH_IN_PROGRESS_REASON
+
+    endpoints = {e["path"]: e for e in contract.get("additional_endpoints", [])}
+    for path in ("/api/tasks/{repo_id}/{ticket}/signoff", "/api/tasks/{repo_id}/{ticket}/cleanup-worktree"):
+        response = endpoints[path]["response"]
+        assert response["success_schema_ref"] == "#/$defs/task_terminal_release", path
+        assert "terminal_closed" in response["success_fields"], path
+    release = schema["$defs"]["task_terminal_release"]
+    assert release["properties"]["terminal_closed"] == {"type": "boolean"}
+    assert "terminal_closed" in release["required"]
+
+    launch = endpoints["/api/tasks/{repo_id}/{ticket}/launch-agent"]["response"]
+    assert launch["success_schema_ref"] == "#/$defs/launch_agent_success"
+    assert "already_running" in launch["success_fields"]
+    assert schema["$defs"]["launch_agent_success"]["properties"]["already_running"] == {"type": "boolean"}
+    assert LAUNCH_IN_PROGRESS_REASON in launch["error_responses"]["409"]["reasons"]
+    assert LAUNCH_IN_PROGRESS_REASON in schema["$defs"]["launch_agent_error_response"]["properties"]["reason"]["enum"]
+
+    jsonschema.validate(instance={"status": "ok", "ticket": "AGP-039", "terminal_closed": False}, schema=_defs_validator(schema, "task_terminal_release"))
+    jsonschema.validate(
+        instance={"status": "ok", "ticket": "AGP-039", "already_running": True, "message": "x"},
+        schema=_defs_validator(schema, "launch_agent_success"),
+    )
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance={"status": "ok", "ticket": "AGP-039"}, schema=_defs_validator(schema, "task_terminal_release"))
+
+    producer = (pathlib.Path(__file__).resolve().parents[2] / "src" / "task_manager.py").read_text(encoding="utf-8")
+    assert '"terminal_closed": terminal_closed' in producer
+    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    assert "data.terminal_closed === false" in app_source and "Karta terminala nie została zamknięta" in app_source
+    assert "data.already_running" in app_source and "launch_in_progress" in app_source

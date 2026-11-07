@@ -197,3 +197,119 @@ def test_http_409_agent_limit_and_503_terminal_unavailable(test_server: dict[str
     jsonschema.validate(body, ERROR_SCHEMA)
     assert find_task_branch(repo, "AGP-001") is None
     assert not _worktree(repo, "AGP-001").exists()
+
+
+# --- AGP-039: blokada startu per (repo, ticket) i `already_running` ------------------------------------------
+
+import threading  # noqa: E402
+
+from src.launcher import LAUNCH_GUARD  # noqa: E402
+
+SYNC_TIMEOUT_S = 10.0  # jedno źródło limitu synchronizacji wątków w tych testach
+
+
+@pytest.fixture
+def launch_spy(monkeypatch: pytest.MonkeyPatch, herdr: dict[str, Any]) -> dict[str, Any]:
+    """Liczy `prepare_worktree` i `tab.create` (atrapa `herdr_open_worker`); działająca karta ⇒ fokus."""
+    spy: dict[str, Any] = {"prepared": [], "gate": None, "tabs": set()}
+    real_prepare = launcher_mod.prepare_worktree
+
+    def prepare(repo: Path, ticket: str, *args: Any, **kwargs: Any) -> Any:
+        spy["prepared"].append(ticket)
+        if spy["gate"] is not None:
+            spy["gate"]()
+        return real_prepare(repo, ticket, *args, **kwargs)
+
+    def open_worker(**kwargs: Any) -> bool:
+        herdr["calls"].append({"method": "tab.create", **kwargs})
+        spy["tabs"].add(kwargs["ticket"])
+        return True
+
+    monkeypatch.setattr(launcher_mod, "prepare_worktree", prepare)
+    monkeypatch.setattr(launcher_mod, "herdr_open_worker", open_worker)
+    monkeypatch.setattr(launcher_mod, "herdr_focus_task_tab", lambda ticket, worktree_path=None: ticket in spy["tabs"])
+    return spy
+
+
+def _run_parallel(targets: list[tuple[Path, str]], on_blocked: threading.Event | None = None) -> list[Any]:
+    """Startuje równoległe `launch_agent_cli` za `threading.Barrier`; `on_blocked` ⇐ pierwsze TaskBlockedError."""
+    barrier = threading.Barrier(len(targets))
+    results: list[Any] = [None] * len(targets)
+
+    def worker(i: int, repo: Path, ticket: str) -> None:
+        barrier.wait(timeout=SYNC_TIMEOUT_S)
+        try:
+            results[i] = launch_agent_cli(repo, ticket, ai_tool="agy")
+        except TaskBlockedError as e:
+            results[i] = e
+            if on_blocked is not None:
+                on_blocked.set()
+
+    threads = [threading.Thread(target=worker, args=(i, r, t)) for i, (r, t) in enumerate(targets)]
+    for th in threads:
+        th.start()
+    return [threads, results]
+
+
+# (l) dwa równoległe starty tego samego ticketu ⇒ jedno prepare_worktree, jedno tab.create, drugie launch_in_progress
+def test_l_parallel_launch_same_ticket_runs_once(tmp_path: Path, herdr: dict[str, Any], launch_spy: dict[str, Any]) -> None:
+    repo = _make_repo(tmp_path)
+    blocked_seen = threading.Event()
+    launch_spy["gate"] = lambda: blocked_seen.wait(timeout=SYNC_TIMEOUT_S)
+
+    # Zwycięzca czeka w prepare_worktree, aż drugie żądanie dostanie 409 — oba starty nakładają się w czasie.
+    threads, results = _run_parallel([(repo, TICKET), (repo, TICKET)], on_blocked=blocked_seen)
+    for th in threads:
+        th.join(timeout=SYNC_TIMEOUT_S)
+
+    errors = [r for r in results if isinstance(r, TaskBlockedError)]
+    oks = [r for r in results if isinstance(r, dict)]
+    assert len(errors) == 1 and errors[0].reason == "launch_in_progress"
+    assert len(oks) == 1 and oks[0]["status"] == "ok" and oks[0]["already_running"] is False
+    assert launch_spy["prepared"] == [TICKET]
+    assert [c["method"] for c in herdr["calls"]] == ["tab.create"]
+
+
+# (m) po zakończonym starcie kolejne żądanie ⇒ already_running, bez nowej karty i worktree
+def test_m_second_launch_after_success_reports_already_running(tmp_path: Path, herdr: dict[str, Any], launch_spy: dict[str, Any]) -> None:
+    repo = _make_repo(tmp_path)
+    first = launch_agent_cli(repo, TICKET, ai_tool="agy")
+    second = launch_agent_cli(repo, TICKET, ai_tool="agy")
+
+    assert first["already_running"] is False
+    assert second["status"] == "ok" and second["already_running"] is True
+    assert launch_spy["prepared"] == [TICKET]
+    assert len(herdr["calls"]) == 1
+
+
+# (n) równoległy start dwóch różnych ticketów nie jest blokowany
+def test_n_parallel_launch_of_different_tickets_is_not_blocked(tmp_path: Path, herdr: dict[str, Any], launch_spy: dict[str, Any]) -> None:
+    repo = _make_repo(tmp_path)
+    (repo / "docs" / "tasks" / "AGP-902.md").write_text(
+        "# AGP-902 — Drugi\n\n> **Rola:** python-backend-developer\n\n## Cel\nTest\n\n## Dozwolone ścieżki\n- `src/y\\.py`\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "docs(tasks): AGP-902\n\nRefs: AGP-001")
+    inside = threading.Barrier(2)
+    launch_spy["gate"] = lambda: inside.wait(timeout=SYNC_TIMEOUT_S)
+
+    threads, results = _run_parallel([(repo, TICKET), (repo, "AGP-902")])
+    for th in threads:
+        th.join(timeout=SYNC_TIMEOUT_S)
+
+    assert all(isinstance(r, dict) and r["status"] == "ok" for r in results), results
+    assert sorted(launch_spy["prepared"]) == sorted([TICKET, "AGP-902"])
+
+
+def test_http_409_launch_in_progress_matches_contract(test_server: dict[str, Any], herdr: dict[str, Any]) -> None:  # noqa: F811
+    key = LAUNCH_GUARD.try_acquire(test_server["repo_path"].resolve(), "AGP-001")
+    assert key is not None
+    try:
+        code, body = _post_launch(test_server["url"])
+    finally:
+        LAUNCH_GUARD.release(key)
+    assert code == 409 and body["reason"] == "launch_in_progress" and body["is_blocked"] is True
+    jsonschema.validate(body, ERROR_SCHEMA)
+    assert herdr["calls"] == []
+    assert find_task_branch(test_server["repo_path"], "AGP-001") is None

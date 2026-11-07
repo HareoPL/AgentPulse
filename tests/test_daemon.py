@@ -458,3 +458,46 @@ def test_daemon_thread_lifecycle(dummy_repo: Path, tmp_path: Path) -> None:
     daemon.stop()
     daemon.join(timeout=2.0)
     assert not daemon.is_alive()
+
+
+def test_daemon_orphan_sweep_every_n_ticks_and_at_most_once_per_minute(dummy_repo: Path, tmp_path: Path) -> None:
+    """AGP-039: zamiatanie sierot co `SWEEP_EVERY_TICKS` cykli, nie częściej niż co `SWEEP_MIN_INTERVAL_S`,
+    z ticketami CLOSED z repozytoriów i retencją sesji z `agentpulse.json`."""
+    from src.daemon import SWEEP_EVERY_TICKS, SWEEP_MIN_INTERVAL_S
+
+    control_file = tmp_path / "daemon_control.json"
+    save_daemon_control({"mode": "manual", "global_pause": False}, control_file)
+    config_file = tmp_path / "agentpulse.json"
+    config_file.write_text(json.dumps({"agent_sessions_retention_days": 3}), encoding="utf-8")
+    (dummy_repo / "docs" / "tasks" / "AGP-120.md").write_text(
+        "# AGP-120 — Zamknięte\n\n> **Rola:** fw-core-developer\n\n## Cel\nCel\n\n## Dozwolone ścieżki\n- `src/`\n\n"
+        "## Odbiór (po zmianie, pisze człowiek)\n- zmieniono: Zmieniono moduł\n- zmierzono: Testy zielone\n"
+        "- nie uruchomiono: Brak sprzętu\n- co by to obaliło: Czerwony test\n",
+        encoding="utf-8",
+    )
+    sweeps: list[tuple[list[Path], set[str], int]] = []
+    now = [1000.0]
+    daemon = TaskDaemon(
+        target_repos=[dummy_repo],
+        control_file=control_file,
+        config_file=config_file,
+        launcher_func=lambda **kw: {"status": "ok"},
+        git_clean_checker=lambda _: True,
+        dry_run=True,
+        orphan_sweep=lambda repos, closed, days: sweeps.append((repos, closed, days)) or {},
+        clock=lambda: now[0],
+    )
+
+    for _ in range(SWEEP_EVERY_TICKS - 1):
+        daemon.tick()
+    assert sweeps == []
+    daemon.tick()
+    assert sweeps == [([dummy_repo.resolve()], {"AGP-120"}, 3)]
+
+    for _ in range(SWEEP_EVERY_TICKS):
+        now[0] += 1.0
+        daemon.tick()
+    assert len(sweeps) == 1, "nie częściej niż raz na minutę"
+    now[0] += SWEEP_MIN_INTERVAL_S
+    daemon.tick()
+    assert len(sweeps) == 2

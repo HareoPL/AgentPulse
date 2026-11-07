@@ -2461,3 +2461,119 @@ def test_agent_command_builder_posix_uses_shell_instead_of_powershell(monkeypatc
     assert cmd[:2] == ["/bin/bash", "-c"]
     assert not any("powershell" in part.lower() for part in cmd)
     assert cmd[2].startswith(f"cd '{work_dir.resolve().as_posix()}' && claude --model sonnet ")
+
+
+# --- AGP-039: zamknięcie karty zadania (TerminalPort) dopiero po udanym `merge --ff-only` -----------------
+
+
+class _RecordingTerminal:
+    """Atrapa `TerminalPort`: zapisuje wywołania we wspólnym dzienniku zdarzeń."""
+
+    def __init__(self, events: list[str], result: bool = True) -> None:
+        self.events = events
+        self.result = result
+        self.calls: list[tuple[str, Path | None]] = []
+
+    def close_task_terminal(self, ticket: str, worktree_path: Path | None) -> bool:
+        self.calls.append((ticket, worktree_path))
+        self.events.append("close_task_terminal")
+        return self.result
+
+
+def _worktree_task_repo(base: Path, ticket: str, conflict: bool = False) -> tuple[Path, Path]:
+    """Repozytorium z płotem `ticket` i worktree `.worktrees/Repo-<ticket>` z commitem agenta (prawdziwy git)."""
+    repo = base / "Repo"
+    _init_git_repo(repo)
+    (repo / "docs" / "tasks").mkdir(parents=True)
+    (repo / "docs" / "tasks" / f"{ticket}.md").write_text(
+        f"# {ticket} — Karta\n\n> **Wymaga:** brak\n\n## Dozwolone ścieżki\n- `src/app\\.py`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+    (repo / "src").mkdir()
+    (repo / "src" / "app.py").write_text("VERSION = '1.0'\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(repo), check=True)
+    subprocess.run(["git", "commit", "-m", f"chore: setup {ticket}"], cwd=str(repo), check=True)
+    wt = base / ".worktrees" / f"Repo-{ticket}"
+    subprocess.run(["git", "-C", str(repo), "worktree", "add", "-b", f"feat/{ticket}-karta", str(wt), "main"], check=True, capture_output=True)
+    (wt / "src" / "app.py").write_text("VERSION = '2.0-task'\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(wt), "commit", "-am", f"feat: praca\n\nRefs: {ticket}"], check=True)
+    if conflict:
+        (repo / "src" / "app.py").write_text("VERSION = '2.0-main'\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "commit", "-am", "feat: main change"], check=True)
+    return repo, wt
+
+
+def _record_git_steps(monkeypatch: pytest.MonkeyPatch, events: list[str]) -> None:
+    """Dopisuje do dziennika `merge --ff-only` i `worktree remove` wykonywane przez `signoff_task`."""
+    real_run = subprocess.run
+
+    def run(cmd, *args, **kwargs):
+        res = real_run(cmd, *args, **kwargs)
+        if isinstance(cmd, list) and "merge" in cmd and "--ff-only" in cmd and res.returncode == 0:
+            events.append("merge_ff_only")
+        if isinstance(cmd, list) and "worktree" in cmd and "remove" in cmd:
+            events.append("worktree_remove")
+        return res
+
+    monkeypatch.setattr(subprocess, "run", run)
+
+
+def _signoff(repo: Path, ticket: str, sb: Path, terminal: _RecordingTerminal) -> dict:
+    return signoff_task(
+        repo_path=repo, ticket=ticket, zmieniono="Zmieniono app.py", zmierzono="pytest zielony",
+        nie_uruchomiono="Nic", co_by_to_obaliło="Czerwony test", second_brain_dir=sb, terminal=terminal,
+    )
+
+
+# (e) udany odbiór ⇒ karta zamykana po merge --ff-only i przed git worktree remove
+def test_signoff_closes_task_terminal_after_ff_merge_before_worktree_remove(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo, wt = _worktree_task_repo(tmp_path, "AGP-201")
+    events: list[str] = []
+    terminal = _RecordingTerminal(events)
+    _record_git_steps(monkeypatch, events)
+
+    result = _signoff(repo, "AGP-201", tmp_path / "sb", terminal)
+
+    assert result["status"] == "ok" and result["terminal_closed"] is True
+    assert terminal.calls == [("AGP-201", wt.resolve())]
+    assert events.index("merge_ff_only") < events.index("close_task_terminal") < events.index("worktree_remove")
+    assert not wt.exists()
+
+
+# (f) konflikt rebase ⇒ karta zostaje (close_task_terminal niewywołane)
+def test_signoff_rebase_conflict_keeps_task_terminal(tmp_path: Path) -> None:
+    from src.git_ops import RebaseConflictError
+
+    repo, wt = _worktree_task_repo(tmp_path, "AGP-202", conflict=True)
+    terminal = _RecordingTerminal([])
+
+    with pytest.raises(RebaseConflictError):
+        _signoff(repo, "AGP-202", tmp_path / "sb", terminal)
+
+    assert terminal.calls == []
+    assert wt.is_dir()
+
+
+# (g) atrapa zwraca False ⇒ odbiór nadal ok, terminal_closed false
+def test_signoff_terminal_close_failure_is_warning_only(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    repo, _wt = _worktree_task_repo(tmp_path, "AGP-203")
+    terminal = _RecordingTerminal([], result=False)
+
+    result = _signoff(repo, "AGP-203", tmp_path / "sb", terminal)
+
+    assert result["status"] == "ok" and result["terminal_closed"] is False
+    assert len(terminal.calls) == 1
+    assert "nie została zamknięta" in caplog.text
+
+
+def test_cleanup_task_worktree_closes_terminal_only_for_merged_branch(tmp_path: Path) -> None:
+    from src.task_manager import cleanup_task_worktree
+
+    repo, wt = _worktree_task_repo(tmp_path, "AGP-204")
+    terminal = _RecordingTerminal([])
+
+    result = cleanup_task_worktree(repo, "AGP-204", terminal=terminal)
+
+    assert result["status"] == "ok" and result["terminal_closed"] is False
+    assert terminal.calls == []
+    assert not wt.exists()

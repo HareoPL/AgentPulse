@@ -1,6 +1,6 @@
 """Natywny klient Herdr Socket API (herdr.dev v0.9.5, protocol 22) oraz menedżer stanów agentów (AGP-029).
 
-Komunikuje się z lokalnym gniazdem Unix (~/.config/herdr/herdr.sock lub HERDR_SOCKET_PATH)
+Komunikuje się z lokalnym gniazdem Unix (HERDR_SOCKET_PATH lub ~/.config/herdr/herdr.sock bieżącego użytkownika)
 za pomocą protokołu newline-delimited JSON (schema herdr api schema --json)
 z fallbackiem do wywołań binarza herdr / hc (herdr-core) w przypadku braku otwartego gniazda.
 """
@@ -13,32 +13,32 @@ import re
 import shutil
 import socket
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger("agentpulse.herdr_client")
 
-DEFAULT_SOCKET_PATH = "/root/.config/herdr/herdr.sock"
-FALLBACK_USER_SOCKET = Path.home() / ".config" / "herdr" / "herdr.sock"
+SOCKET_RELATIVE_PATH = Path(".config") / "herdr" / "herdr.sock"
+
+
+def home_socket_path() -> str:
+    """Gniazdo Herdr bieżącego użytkownika (`Path.home()`; w appliance po AGP-038 użytkownik `agent`)."""
+    return str(Path.home() / SOCKET_RELATIVE_PATH)
 
 
 def get_default_socket_path() -> str:
-    """Zwraca aktywną ścieżkę do gniazda Herdr z uwzględnieniem zmiennych środowiskowych."""
+    """Zwraca ścieżkę gniazda Herdr: `HERDR_SOCKET_PATH`, a bez niej `~/.config/herdr/herdr.sock` (AGP-039)."""
     env_path = os.environ.get("HERDR_SOCKET_PATH")
     if env_path:
         return env_path
-    if Path(DEFAULT_SOCKET_PATH).is_socket() or Path(DEFAULT_SOCKET_PATH).exists():
-        return DEFAULT_SOCKET_PATH
-    if FALLBACK_USER_SOCKET.exists():
-        return str(FALLBACK_USER_SOCKET)
-    return DEFAULT_SOCKET_PATH
+    return home_socket_path()
 
 
 @dataclass
 class HerdrSocketConfig:
     """Konfiguracja połączenia z gniazdem Herdr."""
-    socket_path: str = get_default_socket_path()
+    socket_path: str = field(default_factory=get_default_socket_path)
     timeout: float = 3.0
 
 
@@ -63,8 +63,7 @@ class HerdrClient:
         """Blokuje dotyk produkcyjnego gniazda Herdr podczas wykonywania testów pytest."""
         if "PYTEST_CURRENT_TEST" in os.environ and os.environ.get("AGENTPULSE_FORCE_HERDR") != "1":
             try:
-                sp_norm = str(self.config.socket_path).replace("\\", "/")
-                if sp_norm == "/root/.config/herdr/herdr.sock":
+                if Path(self.config.socket_path).resolve() == Path(home_socket_path()).resolve():
                     return True
                 if Path(self.config.socket_path).resolve() == Path(get_default_socket_path()).resolve():
                     return True
