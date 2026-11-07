@@ -21,6 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from src.agent_limits import agent_limit_message, get_repo_agent_limit, list_repo_workers
 from src.ai_switch import PENDING_REASON, launch_block_message
 from src.claude_trust import trust_worktree, untrust_worktree
 from src.cli_tool import build_tool_flags, prompt_args, resolve_cli_tool
@@ -29,8 +30,6 @@ from src.git_ops import detect_base_branch, prepare_branch, prepare_worktree, ro
 from src.scanner import extract_task_role
 from src.second_brain_sync import resolve_second_brain_dir
 from src.terminal_bridge import (
-    count_active_herdr_workers,
-    get_max_concurrent_agents_limit,
     get_workspace_root,
     herdr_close_task_tab,
     herdr_focus_task_tab,
@@ -540,15 +539,11 @@ def _launch_agent_locked(
     if should_use_herdr and not dry_run and herdr_focus_task_tab(ticket, _expected_worktree(repo, ticket, use_worktree)):
         return _already_running_result(repo, ticket, effective_role)
     if should_use_herdr and not dry_run:
-        # AGP-034: jedno sprawdzenie limitu dla repozytorium bazowego, ZANIM powstanie gałąź i worktree.
-        max_agents = get_max_concurrent_agents_limit(repo)
-        active_workers = count_active_herdr_workers(exclude_ticket=ticket)
-        if active_workers >= max_agents:
-            raise TaskBlockedError(
-                f"Osiągnięto limit równoległych agentów ({active_workers}/{max_agents}) dla {repo.name} — "
-                f"zamknij kartę innego agenta w Herdr albo zwiększ „Max agentów” w ustawieniach Demona.",
-                reason="agent_limit",
-            )
+        # AGP-034/AGP-059: jedno sprawdzenie limitu repozytorium bazowego wobec jego kart, ZANIM powstanie gałąź i worktree.
+        max_agents = get_repo_agent_limit(repo)
+        repo_labels = list_repo_workers(repo, exclude_ticket=ticket)
+        if len(repo_labels) >= max_agents:
+            raise TaskBlockedError(agent_limit_message(repo.name, repo_labels, max_agents), reason="agent_limit")
 
     snapshot = snapshot_task_workspace(repo, ticket) if not dry_run else {}
     should_worktree = use_worktree is not False

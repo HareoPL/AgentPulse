@@ -56,8 +56,10 @@ def herdr(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     state: dict[str, Any] = {"limit": 3, "active": 0, "opened": True, "calls": []}
     monkeypatch.setattr(launcher_mod, "is_herdr_available", lambda: True)
     monkeypatch.setattr(launcher_mod, "is_tmux_available", lambda: False)
-    monkeypatch.setattr(launcher_mod, "get_max_concurrent_agents_limit", lambda repo=None: state["limit"])
-    monkeypatch.setattr(launcher_mod, "count_active_herdr_workers", lambda exclude_ticket=None: state["active"])
+    monkeypatch.setattr(launcher_mod, "get_repo_agent_limit", lambda repo=None: state["limit"])
+    monkeypatch.setattr(
+        launcher_mod, "list_repo_workers", lambda repo, exclude_ticket=None, client=None: [f"AGP-9{i:02d}" for i in range(state["active"])]
+    )
 
     def fake_open(**kwargs: Any) -> bool:
         state["calls"].append(kwargs)
@@ -146,11 +148,10 @@ def test_c_preexisting_worktree_is_never_removed(tmp_path: Path, herdr: dict[str
 def test_d_limit_resolved_for_base_repository_from_worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ws = tmp_path / "workspace"
     repo = _make_repo(ws)
-    (repo / "daemon_control.json").write_text(
+    (ws / ".apcfg").mkdir()
+    (ws / ".apcfg" / "daemon_control.json").write_text(
         json.dumps({"repositories": {"AgentPulse": {"execution_mode": "worktree", "max_concurrent_agents": 3}}}), encoding="utf-8"
     )
-    (ws / ".apcfg").mkdir()
-    (ws / ".apcfg" / "daemon_control.json").write_text(json.dumps({"repositories": {}}), encoding="utf-8")
     wt = _worktree(repo)
     _git(repo, "worktree", "add", "-b", f"feat/{TICKET}-x", str(wt), "main")
     monkeypatch.setenv("AGENTPULSE_WORKSPACE_ROOT", str(ws))

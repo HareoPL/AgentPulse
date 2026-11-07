@@ -284,68 +284,13 @@ def _resolve_supervisor_agent_cmd(ws: Path) -> str:
 
 
 def get_max_concurrent_agents_limit(repo_path: Path | str | None = None) -> int:
-    """Odczytuje maksymalną dozwoloną liczbę równoległych agentów (Max agentów) z .apcfg/daemon_control.json.
+    """Limit „Max agentów” repozytorium bazowego — delegacja do `src.agent_limits.get_repo_agent_limit` (AGP-059).
 
-    Ścieżka worktree (`.worktrees/<repo>-<TICKET>`) jest zamieniana na repozytorium bazowe (AGP-034),
-    więc limit jest zawsze liczony dla repozytorium, a nie dla katalogu roboczego zadania.
+    Źródło: wyłącznie `<przestrzeń robocza>/.apcfg/daemon_control.json` (plik GUI i demona), reguła demona.
     """
-    from src.git_ops import resolve_base_repo
+    from src.agent_limits import get_repo_agent_limit
 
-    repo_path = resolve_base_repo(repo_path) if repo_path else None
-    ws = get_workspace_root()
-    candidates = [
-        ws / ".apcfg" / "daemon_control.json",
-        ws / "daemon_control.json",
-        Path.cwd() / ".apcfg" / "daemon_control.json",
-        Path.cwd() / "daemon_control.json",
-        Path("/app/daemon_control.json"),
-    ]
-    if repo_path:
-        rp = Path(repo_path).resolve()
-        candidates.insert(0, rp / "daemon_control.json")
-        candidates.insert(1, rp / ".apcfg" / "daemon_control.json")
-        candidates.insert(2, rp.parent / ".apcfg" / "daemon_control.json")
-        candidates.insert(3, rp.parent / "daemon_control.json")
-
-    ctrl: dict[str, Any] = {}
-    for cpath in candidates:
-        try:
-            if cpath.is_file():
-                ctrl = json.loads(cpath.read_text(encoding="utf-8"))
-                if isinstance(ctrl, dict):
-                    break
-        except Exception:
-            continue
-
-    repos = ctrl.get("repositories", {})
-    if isinstance(repos, list):
-        repos = {item["name"]: item for item in repos if isinstance(item, dict) and "name" in item}
-
-    repo_name = ""
-    if repo_path:
-        rp_str = Path(repo_path).resolve().name
-        # Jeśli to worktree np. AgentPulse-AGP-029 -> wyciągnij nazwę bazowego repozytorium
-        parts = rp_str.split("-")
-        repo_name = "-".join(parts[:-2]) if len(parts) >= 3 and parts[-1].isdigit() else rp_str
-
-    if isinstance(repos, dict) and repos:
-        cfg = repos.get(repo_name) or repos.get("AgentPulse") or repos.get("default")
-        if not isinstance(cfg, dict):
-            first_val = next(iter(repos.values()), None)
-            if isinstance(first_val, dict):
-                cfg = first_val
-        if isinstance(cfg, dict):
-            if str(cfg.get("execution_mode", "sequential")).lower() == "sequential":
-                return 1
-            try:
-                return max(1, int(cfg.get("max_concurrent_agents", 1)))
-            except Exception:
-                return 1
-
-    try:
-        return max(1, int(ctrl.get("max_concurrent_agents", 1)))
-    except Exception:
-        return 1
+    return get_repo_agent_limit(repo_path or get_workspace_root())
 
 
 # AGP-039: karty systemowe nigdy nie są workerami; worker = kafel w `.worktrees/` albo etykieta ticketu.
@@ -671,24 +616,34 @@ def sync_active_worktrees_to_herdr(workspace: Path | str | None = None) -> int:
     cleanup_orphaned_herdr_panes(client)
     snap = client.get_snapshot() or {}
     existing_labels = {str(t.get("label", "")).strip().lower() for t in snap.get("tabs", [])}
-    max_agents = get_max_concurrent_agents_limit(ws)
-    active_workers = count_active_herdr_workers()
+    from src.agent_limits import get_repo_agent_limit, repo_workers, snapshot_workers
+    from src.git_ops import resolve_base_repo
+
+    # AGP-059: limit i licznik per repozytorium bazowe każdego worktree (+ karty otwarte w tym przebiegu).
+    workers = snapshot_workers(client)
+    slots: dict[Path, tuple[int, int]] = {}
     opened = 0
     for item in sorted(wt_root.iterdir()):
         if not item.is_dir() or item.name.startswith(".") or "pytest" in item.name.lower():
             continue
         repair_worktree_gitdir_paths(item)
-        if (active_workers + opened) >= max_agents:
-            break
         parts = item.name.split("-")
         ticket_label = f"{parts[-2]}-{parts[-1]}" if len(parts) >= 3 and parts[-1].isdigit() else item.name
         if ticket_label.lower() in existing_labels or item.name.lower() in existing_labels:
+            continue
+        base = resolve_base_repo(item)
+        if base not in slots:
+            slots[base] = (get_repo_agent_limit(base), len(repo_workers(workers, base)))
+        limit, active = slots[base]
+        if active >= limit:
+            logger.info("Pominięto kartę %s: limit Max agentów %s osiągnięty (%d/%d).", ticket_label, base.name, active, limit)
             continue
         w_cwd = str(item.resolve())
         res = client.send_socket_request("tab.create", {"label": ticket_label, "cwd": w_cwd, "focus": False})
         if res and isinstance(res.get("result"), dict):
             existing_labels.add(ticket_label.lower())
             opened += 1
+            slots[base] = (limit, active + 1)
             pane_id = (res["result"].get("root_pane") or {}).get("pane_id") or res["result"].get("pane_id")
             if pane_id:
                 banner_cmd = (
@@ -850,16 +805,19 @@ def _herdr_open_worker_locked(
     if existing_tab_id:
         client.send_socket_request("tab.focus", {"tab_id": existing_tab_id})
         return True
-    # 2. Egzekwowanie limitu Max agentów (max_concurrent_agents z daemon_control.json)
+    # 2. Limit „Max agentów” i licznik kart liczone dla repozytorium bazowego `work_dir` (AGP-059)
+    from src.agent_limits import get_repo_agent_limit, list_repo_workers
+
     if max_agents is None:
-        max_agents = get_max_concurrent_agents_limit(work_dir)
-    active_workers = count_active_herdr_workers(exclude_ticket=ticket)
-    if active_workers >= max_agents:
+        max_agents = get_repo_agent_limit(work_dir)
+    repo_labels = list_repo_workers(work_dir, exclude_ticket=ticket, client=client)
+    if len(repo_labels) >= max_agents:
         logger.warning(
-            "Zablokowano powołanie workera %s w Herdr: osiągnięto limit max_concurrent_agents (%d/%d).",
+            "Zablokowano powołanie workera %s w Herdr: osiągnięto limit max_concurrent_agents (%d/%d) repozytorium: %s.",
             ticket,
-            active_workers,
+            len(repo_labels),
             max_agents,
+            ", ".join(repo_labels),
         )
         return False
     res = client.send_socket_request("tab.create", {"label": ticket, "cwd": wpath, "focus": True})

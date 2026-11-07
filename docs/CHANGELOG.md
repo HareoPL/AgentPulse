@@ -4,6 +4,28 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-07 (AGP-059)
+
+### Naprawiono
+- Limit „Max agentów” liczony per repozytorium: „Realizuj zadanie” w repozytorium X porównuje limit X wyłącznie
+  z kartami workerów Herdr tego samego repozytorium — otwarta karta AgentPulse nie blokuje już startu zadania
+  monthly_report (zmierzone 2026-11-07: 409 „(1/1) dla monthly_report” przy jedynej karcie AGP-039). Repozytorium
+  karty: z kafla w `.worktrees/` (także „ (deleted)”), a bez kafla — po płocie `docs/tasks/<TICKET>.md`; kartę, której
+  repozytorium nie da się ustalić, liczymy zachowawczo do każdego repozytorium (z ostrzeżeniem w logu). Ta sama reguła
+  w trzech miejscach: przed utworzeniem gałęzi i worktree, przy otwieraniu karty (`herdr_open_worker`) i przy
+  synchronizacji kart worktree, która otwiera teraz karty per repozytorium zamiast przerywać po limicie globalnym
+  (`AGP-059`, nowy moduł `src/agent_limits.py`).
+- Limit czytany wyłącznie z `<przestrzeń robocza>/.apcfg/daemon_control.json` — tego samego pliku, który zapisuje
+  GUI i czyta Demon — regułą Demona (wpis repozytorium → `default` → tryb `sequential`, limit 1). Stary
+  `<repo>/daemon_control.json` jest ignorowany, a brak wpisu repozytorium nie bierze już ustawień AgentPulse ani
+  pierwszego wpisu z brzegu; zmiana „Max agentów” w GUI działa od następnego startu bez restartu serwera (`AGP-059`).
+
+### Zmieniono
+- Komunikat 409 `agent_limit` wymienia karty, które zajmują miejsca: „Osiągnięto limit równoległych agentów (n/limit)
+  dla <repo>: <etykiety> — zamknij kartę agenta tego repozytorium w Herdr albo zwiększ „Max agentów” (tryb worktree)
+  w ustawieniach Demona.” Struktura odpowiedzi i kontrakt `pulse-api` bez zmian. Globalny licznik kart dla zmiany AI
+  (AGP-035) bez zmian (`AGP-059`).
+
 ## Niewydane — 2026-11-07 (AGP-039)
 
 ### Dodano

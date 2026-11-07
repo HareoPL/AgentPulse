@@ -965,18 +965,22 @@ def test_herdr_arrange_layout_and_extra_actions(tmp_path: Path):
     # 5. Synchronizacja aktywnych katalogów .worktrees/* do kart Herdr z poszanowaniem max_concurrent_agents
     wt_root = tmp_path / ".worktrees" / "AgentPulse-AGP-099"
     wt_root.mkdir(parents=True)
+    # AGP-059: limit z <przestrzeń>/.apcfg/daemon_control.json dla repozytorium bazowego worktree (AgentPulse)
+    (tmp_path / "AgentPulse" / ".git").mkdir(parents=True)
+    (tmp_path / ".apcfg").mkdir()
     with patch("src.terminal_bridge.is_herdr_available", return_value=True), \
          patch("src.terminal_bridge.get_herdr_bin", return_value="herdr"), \
-         patch("src.herdr_client.HerdrClient", return_value=fake_client):
+         patch("src.herdr_client.HerdrClient", return_value=fake_client), \
+         patch.dict(os.environ, {"AGENTPULSE_WORKSPACE_ROOT": str(tmp_path)}):
         # Domyślnie max_concurrent_agents = 1, a w fake_client działają już 2 workerzy (AGP-029, AGP-030) -> blokada
         assert sync_active_worktrees_to_herdr(tmp_path) == 0
 
         # Po zwiększeniu limitu max_concurrent_agents w daemon_control.json -> otwiera AGP-099
-        (tmp_path / "daemon_control.json").write_text(
+        (tmp_path / ".apcfg" / "daemon_control.json").write_text(
             json.dumps({
                 "mode": "auto",
                 "repositories": {
-                    tmp_path.name: {"enabled": True, "execution_mode": "worktree", "max_concurrent_agents": 5}
+                    "AgentPulse": {"enabled": True, "execution_mode": "worktree", "max_concurrent_agents": 5}
                 },
             }),
             encoding="utf-8",
@@ -1050,7 +1054,8 @@ def test_herdr_pytest_guard_and_max_concurrent_agents_limit(tmp_path: Path):
             ]
             self.panes = [
                 {"pane_id": "w1:p1", "tab_id": "w1:t1", "title": "supervisor", "cwd": "/workspace"},
-                {"pane_id": "w1:p2", "tab_id": "w1:t2", "title": "AGP-029", "cwd": "/workspace/.worktrees/AgentPulse-AGP-029"},
+                # AGP-059: fikcyjny korzeń bez repozytorium bazowego -> karta liczona zachowawczo do każdego repozytorium
+                {"pane_id": "w1:p2", "tab_id": "w1:t2", "title": "AGP-029", "cwd": "/atrapa-ws-agp059/.worktrees/AgentPulse-AGP-029"},
                 {"pane_id": "w1:p99", "tab_id": "w1:t99", "title": "AGP-106", "cwd": "/tmp/pytest-of-root/pytest-0/.worktrees/test-AGP-106 (deleted)"},
             ]
 
@@ -1079,7 +1084,8 @@ def test_herdr_pytest_guard_and_max_concurrent_agents_limit(tmp_path: Path):
     assert any(m == "pane.close" and p.get("pane_id") == "w1:p99" for m, p in fake_c.calls)
 
     # 3b. Przy max_concurrent_agents = 1 i 1 aktywnym workerze (AGP-029), otwarcie nowego workera (AGP-030) jest blokowane
-    (tmp_path / "daemon_control.json").write_text(
+    (tmp_path / ".apcfg").mkdir(exist_ok=True)
+    (tmp_path / ".apcfg" / "daemon_control.json").write_text(
         json.dumps({
             "mode": "manual",
             "repositories": {
@@ -1089,7 +1095,8 @@ def test_herdr_pytest_guard_and_max_concurrent_agents_limit(tmp_path: Path):
         encoding="utf-8",
     )
 
-    with patch("src.terminal_bridge.is_herdr_available", return_value=True), \
+    with patch.dict(os.environ, {"AGENTPULSE_WORKSPACE_ROOT": str(tmp_path)}), \
+         patch("src.terminal_bridge.is_herdr_available", return_value=True), \
          patch("src.terminal_bridge.get_herdr_bin", return_value="herdr"), \
          patch("src.terminal_bridge.ensure_herdr_supervisor", return_value=True), \
          patch("src.herdr_client.HerdrClient", return_value=fake_c):
@@ -1104,7 +1111,8 @@ def test_herdr_pytest_guard_and_max_concurrent_agents_limit(tmp_path: Path):
     tasks_dir.mkdir(parents=True, exist_ok=True)
     (tasks_dir / "AGP-030.md").write_text("# AGP-030\n## Cel\nTest limitu\n", encoding="utf-8")
 
-    with patch("src.launcher.is_herdr_available", return_value=True), \
+    with patch.dict(os.environ, {"AGENTPULSE_WORKSPACE_ROOT": str(tmp_path)}), \
+         patch("src.launcher.is_herdr_available", return_value=True), \
          patch("src.terminal_bridge.is_herdr_available", return_value=True), \
          patch("src.terminal_bridge.get_herdr_bin", return_value="herdr"), \
          patch("src.herdr_client.HerdrClient", return_value=fake_c), \
