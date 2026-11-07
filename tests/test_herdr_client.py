@@ -116,6 +116,7 @@ def test_herdr_client_socket_api_v22_snapshot_and_tabs() -> None:
         assert len(terms) == 2
         assert terms[0]["id"] == "w1:t1"
         assert terms[0]["name"] == "supervisor"
+        assert terms[0]["workspace_id"] == "w1"  # AGP-061: przestrzeń karty z `tabs[].workspace_id`
         assert terms[0]["active"] is False
         assert terms[1]["id"] == "w1:t2"
         assert terms[1]["name"] == "AGP-029"

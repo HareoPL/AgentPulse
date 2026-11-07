@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from src import herdr_layout, herdr_ops, herdr_supervisor, tmux_ops
+from src import herdr_layout, herdr_ops, herdr_spaces, herdr_supervisor, tmux_ops
 
 logger = logging.getLogger("agentpulse.terminal_bridge")  # nazwa sprzed AGP-040: te same logi
 
@@ -201,13 +201,14 @@ def _herdr_open_worker_locked(
             ", ".join(repo_labels),
         )
         return False
-    res = client.send_socket_request("tab.create", {"label": ticket, "cwd": wpath, "focus": True})
-    if res and isinstance(res.get("result"), dict):
-        pane_id = res["result"].get("root_pane", {}).get("pane_id")
-        if command and pane_id:
-            client.send_terminal_input(str(pane_id), command)
-        return True
-    return False
+    # 3. AGP-061: karta w przestrzeni repozytorium bazowego worktree (nigdy w `Supervisor`)
+    result = herdr_spaces.open_tab_in_space(client, ticket, wpath, herdr_spaces.space_label_for_repo(work_dir), focus=True)
+    if result is None:
+        return False
+    pane_id = herdr_spaces.root_pane_id(result)
+    if command and pane_id:
+        client.send_terminal_input(pane_id, command)
+    return True
 
 
 def herdr_close_worker(ticket: str) -> bool:
@@ -256,12 +257,11 @@ def create_terminal_tab(name: str | None = None, command: str | None = None, ses
             herdr_supervisor.ensure_herdr_supervisor(ws)
             client = HerdrClient()
             if client.is_socket_available():
-                res = client.send_socket_request("tab.create", {"label": tab_name, "cwd": str(git_cwd), "focus": True})
-                if res and isinstance(res.get("result"), dict):
-                    tab_obj = res["result"].get("tab", {})
-                    pane_obj = res["result"].get("root_pane", {})
-                    tab_id = str(tab_obj.get("tab_id") or tab_name)
-                    pane_id = str(pane_obj.get("pane_id") or tab_id)
+                space = herdr_spaces.space_label_for_repo(git_cwd)
+                result = herdr_spaces.open_tab_in_space(client, tab_name, git_cwd, space, focus=True)
+                if result is not None:
+                    tab_id = str((result.get("tab") or {}).get("tab_id") or result.get("tab_id") or tab_name)
+                    pane_id = herdr_spaces.root_pane_id(result) or tab_id
                     if command and pane_id:
                         client.send_socket_request("pane.send_input", {"pane_id": pane_id, "text": command, "submit": True})
                     return {"status": "ok", "id": tab_id, "pane_id": pane_id, "name": tab_name, "mode": "herdr"}

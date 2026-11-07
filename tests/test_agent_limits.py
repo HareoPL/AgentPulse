@@ -250,3 +250,65 @@ def test_j_entry_for_other_repository_gives_default_limit(ws: Path) -> None:
 
     _control(ws, {MR: {"execution_mode": "sequential", "max_concurrent_agents": 3}})
     assert get_repo_agent_limit(ws / MR) == 1
+
+
+class SpacesClient:
+    """Atrapa Herdr z przestrzeniami (AGP-061): snapshot z `workspaces[].label` i `tabs[].workspace_id`."""
+
+    def __init__(self, ws: Path) -> None:
+        self.snap: dict[str, Any] = {
+            "workspaces": [{"workspace_id": "w1", "label": "Supervisor"}, {"workspace_id": "w2", "label": AP}, {"workspace_id": "w3", "label": MR}],
+            "tabs": [
+                {"tab_id": "w1:t1", "workspace_id": "w1", "label": "supervisor"},
+                {"tab_id": "w3:t2", "workspace_id": "w3", "label": "MR-012"},
+            ],
+            "panes": [
+                {"pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "cwd": str(ws)},
+                {"pane_id": "w3:p2", "tab_id": "w3:t2", "workspace_id": "w3", "cwd": str(ws / MR)},
+            ],
+            "agents": [],
+        }
+
+    def get_snapshot(self) -> dict[str, Any]:
+        return self.snap
+
+    def send_socket_request(self, method: str, params: dict[str, Any] | None = None, req_id: str = "req-1") -> dict[str, Any]:
+        return {"id": req_id, "result": {}}
+
+
+# (k) AGP-061 (i): repozytorium po przestrzeni karty — bez kafla w .worktrees/ i przy płocie MR-012 w obu repozytoriach
+def test_k_worker_repo_resolved_by_space_despite_duplicate_fence(ws: Path, caplog: pytest.LogCaptureFixture) -> None:
+    (ws / AP / "docs" / "tasks" / "MR-012.md").write_text("# MR-012\n", encoding="utf-8")
+    client = SpacesClient(ws)
+    _control(ws, {AP: {"execution_mode": "sequential"}, MR: {"execution_mode": "sequential"}})
+
+    assert list_repo_workers(ws / MR, client=client) == ["MR-012"]
+    assert list_repo_workers(ws / AP, client=client) == []
+    assert worker_repo({"label": "MR-012", "space": MR}, ws) == (ws / MR).resolve()
+    with caplog.at_level(logging.WARNING, logger="agentpulse.agent_limits"):
+        assert worker_repo({"label": "MR-012", "space": "Supervisor"}, ws) is None
+    assert "2 repozytoriach" in caplog.text
+
+
+def test_k_worktree_of_other_repository_wins_over_legacy_space(ws: Path) -> None:
+    (ws / ".worktrees" / f"{MR}-MR-011").mkdir(parents=True)
+    worker = {"label": "MR-011", "space": AP, "worktree": _wt(ws, MR, "MR-011")}
+    assert worker_repo(worker, ws) == (ws / MR).resolve()
+
+
+# (l) AGP-061 (j): łatka na modułach docelowych (nie na fasadzie) zmienia wynik snapshot_workers
+def test_l_snapshot_workers_uses_target_modules(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import src.herdr_layout as herdr_layout_mod
+    import src.herdr_workers as herdr_workers_mod
+    from src.agent_limits import snapshot_workers
+
+    client = SpacesClient(ws)
+    sentinel = [{"tab_id": "w9:t9", "label": "AGP-999", "ticket": "AGP-999", "worktree": "", "space": AP}]
+    monkeypatch.setattr(herdr_workers_mod, "_live_herdr_client", lambda: client)
+    monkeypatch.setattr(herdr_layout_mod, "repair_herdr_tab_labels", lambda c: None)
+    monkeypatch.setattr(herdr_layout_mod, "worker_tabs_from_snapshot", lambda snap: list(sentinel))
+    assert snapshot_workers() == sentinel
+
+    monkeypatch.setattr(herdr_workers_mod, "_live_herdr_client", lambda: None)
+    monkeypatch.setattr(herdr_layout_mod, "herdr_list_terminals", lambda: [{"name": "AGP-998", "cwd": str(ws)}])
+    assert [w["label"] for w in snapshot_workers()] == ["AGP-998"]

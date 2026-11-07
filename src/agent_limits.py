@@ -6,12 +6,13 @@ Jedno źródło prawdy dla trzech miejsc porównania limitu z licznikiem kart wo
 - limit: wyłącznie `<przestrzeń robocza>/.apcfg/daemon_control.json` (ten sam plik, który zapisuje GUI
   przez `POST /api/daemon/control` i czyta demon), reguła `TaskDaemon._get_repo_config`
   (repozytorium → `default` → `DEFAULT_REPO_CONFIG`); `sequential` ⇒ 1;
-- licznik: karty workerów (kryterium `is_worker_tab`, AGP-039) przypisane do repozytorium bazowego;
-  karta, której repozytorium nie da się ustalić, liczy się zachowawczo do każdego repozytorium.
+- licznik: karty workerów (kryterium `is_worker_tab`, AGP-039) przypisane do repozytorium bazowego —
+  najpierw po przestrzeni Herdr karty (AGP-061), potem po ścieżce worktree i po płocie; karta, której
+  repozytorium nie da się ustalić, liczy się zachowawczo do każdego repozytorium.
 
-Globalny licznik `count_active_herdr_workers` (zmiana AI, AGP-035) zostaje w `terminal_bridge` bez zmian.
-Moduł nie uruchamia procesów; Herdr i przestrzeń robocza są pobierane leniwie z `terminal_bridge`
-(import na poziomie modułu tworzyłby cykl `terminal_bridge` → `agent_limits` → `terminal_bridge`).
+Globalny licznik `count_active_herdr_workers` (zmiana AI, AGP-035) żyje w `herdr_workers`. Moduł nie uruchamia
+procesów; Herdr i przestrzeń robocza pochodzą wprost z modułów docelowych (`herdr_ops`, `herdr_layout`,
+`herdr_workers` — te importują `agent_limits` dopiero w funkcjach, więc cyklu nie ma), nie z fasady `terminal_bridge`.
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ import re
 from pathlib import Path
 from typing import Any, Protocol
 
+from src import herdr_layout, herdr_ops, herdr_spaces, herdr_workers
 from src.git_ops import resolve_base_repo
 from src.io_utils import atomic_read_json, resolve_apcfg_path
 
@@ -67,15 +69,9 @@ def agent_limit_from_config(cfg: dict[str, Any]) -> int:
         return 1
 
 
-def _workspace_root() -> Path:
-    from src.terminal_bridge import get_workspace_root
-
-    return get_workspace_root()
-
-
 def control_file_path() -> Path:
     """Plik sterujący demona, który zapisuje GUI: `<przestrzeń robocza>/.apcfg/daemon_control.json`."""
-    return resolve_apcfg_path(_workspace_root(), CONTROL_FILENAME)
+    return resolve_apcfg_path(herdr_ops.get_workspace_root(), CONTROL_FILENAME)
 
 
 def load_control() -> dict[str, Any]:
@@ -109,20 +105,27 @@ def _monitored_repos(workspace: Path) -> list[Path]:
 def worker_repo(worker: dict[str, Any], workspace: Path | str) -> Path | None:
     """Repozytorium bazowe karty workera albo None, gdy nie da się go jednoznacznie ustalić.
 
+    Przestrzeń Herdr karty (`space`, AGP-061) nazwana jak repozytorium monitorowane ⇒ to repozytorium; kafel
+    w `.worktrees/` innego repozytorium wygrywa (karta z płaskiej sesji sprzed przestrzeni, z `WARNING`).
     Karta z kaflem w `.worktrees/` ⇒ `resolve_base_repo` (działa też dla usuniętego katalogu „ (deleted)”).
     Karta bez kafla ⇒ jedyne repozytorium monitorowane w `workspace` z płotem `docs/tasks/<TICKET>.md`.
     """
-    from src.terminal_bridge import strip_deleted_suffix
-
     label = str(worker.get("label") or "")
-    worktree = strip_deleted_suffix(str(worker.get("worktree") or ""))
+    space_repo = herdr_spaces.repo_for_label(str(worker.get("space") or ""), workspace)
+    worktree = herdr_layout.strip_deleted_suffix(str(worker.get("worktree") or ""))
     if worktree:
         path = Path(worktree)
         base = resolve_base_repo(path)
         if base != path.resolve():
+            if space_repo is not None and space_repo != base:
+                logger.warning("Karta %s: przestrzeń %s, a worktree %s — liczona do %s.", label, space_repo.name, worktree, base.name)
             return base
+        if space_repo is not None:
+            return space_repo
         logger.warning("Karta %s: nie ustalono repozytorium bazowego worktree %s — liczona do każdego repozytorium.", label, worktree)
         return None
+    if space_repo is not None:
+        return space_repo
     ticket = _fence_ticket(worker)
     matches = [d for d in _monitored_repos(Path(workspace)) if ticket and (d / "docs" / "tasks" / f"{ticket}.md").is_file()]
     if len(matches) == 1:
@@ -150,19 +153,17 @@ def repo_workers(workers: list[dict[str, Any]], repo: Path | str, exclude_ticket
 
 def snapshot_workers(client: SnapshotClient | None = None) -> list[dict[str, Any]]:
     """Karty workerów Herdr (`worker_tabs_from_snapshot`); bez gniazda — terminale z `herdr_list_terminals`."""
-    from src import terminal_bridge as tb
-
-    client = client if client is not None else tb._live_herdr_client()
+    client = client if client is not None else herdr_workers._live_herdr_client()
     snap = client.get_snapshot() if client is not None else None
     if snap and isinstance(snap.get("tabs"), list):
-        tb.repair_herdr_tab_labels(client)
-        return tb.worker_tabs_from_snapshot(client.get_snapshot() or snap)
+        herdr_layout.repair_herdr_tab_labels(client)
+        return herdr_layout.worker_tabs_from_snapshot(client.get_snapshot() or snap)
     workers: list[dict[str, Any]] = []
-    for t in tb.herdr_list_terminals():
+    for t in herdr_layout.herdr_list_terminals():
         label = str(t.get("name") or t.get("id") or "").strip()
         pane = {"cwd": str(t.get("cwd") or "")}
-        if tb.is_worker_tab(label, [pane]):
-            dirs = tb._pane_worktree_dirs(pane)
+        if herdr_layout.is_worker_tab(label, [pane]):
+            dirs = herdr_layout._pane_worktree_dirs(pane)
             workers.append({"label": label, "ticket": label.upper(), "worktree": dirs[0] if dirs else ""})
     return workers
 

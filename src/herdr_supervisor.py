@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from src import herdr_layout, herdr_ops
+from src import herdr_layout, herdr_ops, herdr_spaces
 from src.agent_command import AgentCommandBuilder
 
 logger = logging.getLogger("agentpulse.terminal_bridge")  # nazwa sprzed AGP-040: te same logi
@@ -94,11 +94,11 @@ def _replace_supervisor_pane(client: Any, ws: Path) -> tuple[bool, str]:
     zostaje pusta. Polecenie startowe składa `_resolve_supervisor_agent_cmd` (narzędzie, model, effort, tryb).
     """
     old_pane = client.resolve_pane_id("supervisor")
-    res = client.send_socket_request("tab.create", {"label": "supervisor", "cwd": str(ws), "focus": True})
-    result = (res or {}).get("result")
-    if not isinstance(result, dict):
-        return False, f"Herdr nie utworzył nowej karty Zarządcy ({(res or {}).get('error') or 'brak odpowiedzi gniazda'})."
-    new_pane = str((result.get("root_pane") or {}).get("pane_id") or result.get("pane_id") or "")
+    # AGP-061: nowa karta Zarządcy zawsze w przestrzeni `Supervisor`.
+    result = herdr_spaces.open_tab_in_space(client, herdr_spaces.SUPERVISOR_TAB, ws, herdr_spaces.SUPERVISOR_SPACE, focus=True)
+    if result is None:
+        return False, "Herdr nie utworzył nowej karty Zarządcy (brak odpowiedzi gniazda lub błąd tab.create)."
+    new_pane = herdr_spaces.root_pane_id(result)
     if not new_pane:
         return False, "Herdr nie zwrócił identyfikatora panelu nowej karty Zarządcy."
     if old_pane and old_pane != new_pane:
@@ -216,12 +216,12 @@ def sync_active_worktrees_to_herdr(workspace: Path | str | None = None) -> int:
             logger.info("Pominięto kartę %s: limit Max agentów %s osiągnięty (%d/%d).", ticket_label, base.name, active, limit)
             continue
         w_cwd = str(item.resolve())
-        res = client.send_socket_request("tab.create", {"label": ticket_label, "cwd": w_cwd, "focus": False})
-        if res and isinstance(res.get("result"), dict):
+        result = herdr_spaces.open_tab_in_space(client, ticket_label, w_cwd, base.name, focus=False)
+        if result is not None:
             existing_labels.add(ticket_label.lower())
             opened += 1
             slots[base] = (limit, active + 1)
-            pane_id = (res["result"].get("root_pane") or {}).get("pane_id") or res["result"].get("pane_id")
+            pane_id = herdr_spaces.root_pane_id(result)
             if pane_id:
                 banner_cmd = (
                     f'clear && printf "\\033[1;35m🟣 TERMINAL GITA — WORKER TASKA: {ticket_label}\\033[0m\\n'
@@ -260,17 +260,17 @@ def ensure_herdr_supervisor(workspace: Path | str | None = None) -> bool:
             client.send_socket_request("server.reload_config", {})
             client.send_socket_request("popup.close", {})
             cleanup_orphaned_herdr_panes(client)
+            snap = client.get_snapshot()
+            created_ws = not snap or not snap.get("workspaces")
+            # AGP-061: Zarządca mieszka w przestrzeni `Supervisor` (nowa, zmigrowana albo istniejąca).
+            herdr_spaces.ensure_supervisor_space(client, ws)
             herdr_layout.repair_herdr_tab_labels(client)
             snap = client.get_snapshot()
-            created_ws = False
-            if not snap or not snap.get("workspaces"):
-                client.send_socket_request("workspace.create", {"cwd": str(ws), "label": "AgentPulse", "focus": True})
-                snap = client.get_snapshot()
-                created_ws = True
-            if snap and snap.get("tabs"):
-                herdr_layout.repair_herdr_tab_labels(client)
-                sup_tab_id = client.resolve_tab_id("supervisor") or str(snap["tabs"][0].get("tab_id", "w1:t1"))
-                sup_pane_id = client.resolve_pane_id("supervisor") or "w1:p1"
+            sup_tab_id = client.resolve_tab_id("supervisor") if snap and snap.get("tabs") else None
+            sup_pane_id = client.resolve_pane_id("supervisor") if sup_tab_id else None
+            if not sup_tab_id or not sup_pane_id:
+                logger.warning("Herdr: brak karty Zarządcy (supervisor) w przestrzeni %s — start Zarządcy pominięty.", herdr_spaces.SUPERVISOR_SPACE)
+            else:
                 fg = _pane_foreground(client, sup_pane_id)
                 running_tool = detect_agent_tool(fg)
                 expected_tool = _expected_supervisor_tool(ws) if running_tool else None
@@ -292,11 +292,11 @@ def ensure_herdr_supervisor(workspace: Path | str | None = None) -> bool:
                             sup_cmd = _resolve_supervisor_agent_cmd(ws)
                             client.send_terminal_input(sup_pane_id, sup_cmd)
                     _SUPERVISOR_BOOTSTRAPPED_PANES.add(sup_pane_id)
-                if created_ws or "__worktrees_synced__" not in _SUPERVISOR_BOOTSTRAPPED_PANES:
-                    _SUPERVISOR_BOOTSTRAPPED_PANES.add("__worktrees_synced__")
-                    opened = sync_active_worktrees_to_herdr(ws)
-                    if created_ws or opened > 0:
-                        client.send_socket_request("tab.focus", {"tab_id": sup_tab_id})
+            if created_ws or "__worktrees_synced__" not in _SUPERVISOR_BOOTSTRAPPED_PANES:
+                _SUPERVISOR_BOOTSTRAPPED_PANES.add("__worktrees_synced__")
+                opened = sync_active_worktrees_to_herdr(ws)
+                if sup_tab_id and (created_ws or opened > 0):
+                    client.send_socket_request("tab.focus", {"tab_id": sup_tab_id})
             return True
 
     if herdr_ops.herdr_has_terminal("supervisor"):

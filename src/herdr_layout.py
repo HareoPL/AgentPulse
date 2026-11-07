@@ -13,13 +13,13 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from src import herdr_ops
+from src import herdr_ops, herdr_spaces
+from src.herdr_spaces import SYSTEM_TABS  # noqa: F401  reeksport: jedno źródło w `herdr_spaces` (AGP-061)
 
 logger = logging.getLogger("agentpulse.terminal_bridge")  # nazwa sprzed AGP-040: te same logi
 
 
-# AGP-039: karty systemowe nigdy nie są workerami; worker = kafel w `.worktrees/` albo etykieta ticketu.
-SYSTEM_TABS: frozenset[str] = frozenset({"supervisor", "planner"})
+# AGP-039: worker = kafel w `.worktrees/` albo etykieta ticketu; karty `SYSTEM_TABS` nigdy.
 WORKER_LABEL_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d{3}(-qa)?$")
 DELETED_SUFFIX = " (deleted)"
 
@@ -54,7 +54,8 @@ def is_worker_tab(label: str, panes: list[dict[str, Any]]) -> bool:
 
 
 def worker_tabs_from_snapshot(snap: dict[str, Any]) -> list[dict[str, Any]]:
-    """Karty workerów ze snapshotu Herdr: `tab_id`, `label`, `ticket`, `worktree` (katalog lub '')."""
+    """Karty workerów ze snapshotu Herdr: `tab_id`, `label`, `ticket`, `worktree` (katalog lub ''),
+    `workspace_id` i `space` (etykieta przestrzeni karty, AGP-061; '' w snapshocie bez przestrzeni)."""
     panes = [p for p in snap.get("panes", []) if isinstance(p, dict)]
     workers: list[dict[str, Any]] = []
     for tab in snap.get("tabs", []):
@@ -67,7 +68,11 @@ def worker_tabs_from_snapshot(snap: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         wt_dirs = [d for p in t_panes for d in _pane_worktree_dirs(p)]
         ticket = next((_extract_worktree_ticket(p) for p in t_panes if _extract_worktree_ticket(p)), "")
-        workers.append({"tab_id": t_id, "label": label, "ticket": ticket or label.upper(), "worktree": wt_dirs[0] if wt_dirs else ""})
+        ws_id = str(tab.get("workspace_id") or "")
+        workers.append({
+            "tab_id": t_id, "label": label, "ticket": ticket or label.upper(), "worktree": wt_dirs[0] if wt_dirs else "",
+            "workspace_id": ws_id, "space": herdr_spaces.space_label(snap, ws_id) or "",
+        })
     return workers
 
 
@@ -130,11 +135,14 @@ def repair_herdr_tab_labels(client: Any) -> None:
         return
     tabs = snap.get("tabs", [])
     panes = snap.get("panes", [])
+    # AGP-061: przy przestrzeni `Supervisor` kartą Zarządcy może być wyłącznie karta tej przestrzeni.
+    sup_space = herdr_spaces.find_space(snap, herdr_spaces.SUPERVISOR_SPACE)
     supervisor_seen = False
     for idx, tab in enumerate(tabs):
         t_id = str(tab.get("tab_id") or "")
         if not t_id:
             continue
+        may_be_supervisor = sup_space is None or str(tab.get("workspace_id") or "") == sup_space
         cur_lbl = str(tab.get("label") or "").strip()
         t_panes = [p for p in panes if str(p.get("tab_id")) == t_id]
         if len(t_panes) == 1:
@@ -147,7 +155,7 @@ def repair_herdr_tab_labels(client: Any) -> None:
                     client.send_socket_request("tab.rename", {"tab_id": t_id, "label": wt_ticket})
                 continue
             if cur_lbl in ("1", "", "supervisor") or cur_lbl.startswith("AGP-10"):
-                if not supervisor_seen:
+                if not supervisor_seen and may_be_supervisor:
                     supervisor_seen = True
                     _PANE_TAB_LABELS[pid] = "supervisor"
                     if cur_lbl != "supervisor":
@@ -178,6 +186,12 @@ def herdr_arrange_layout(client: Any, layout: str = "tiled") -> bool:
     all_panes_info = snap.get("panes", [])
     if not all_panes_info:
         return True
+    ws_id = str(snap.get("focused_workspace_id") or herdr_spaces.space_of_tab(snap, str(snap.get("focused_tab_id") or "")) or "w1")
+    # AGP-061: układ wyłącznie w przestrzeni z fokusem — kafle innych przestrzeni zostają na miejscu.
+    space_panes = herdr_spaces.panes_in_space(snap, ws_id)
+    if not space_panes:
+        return True
+    space_tab_ids = {str(p.get("tab_id")) for p in space_panes}
 
     tabs_list = snap.get("tabs", []) if isinstance(snap.get("tabs"), list) else []
     tabs_by_id = {str(t.get("tab_id")): t for t in tabs_list if isinstance(t, dict) and t.get("tab_id")}
@@ -190,16 +204,17 @@ def herdr_arrange_layout(client: Any, layout: str = "tiled") -> bool:
     for p in all_panes_info:
         _infer_pane_label(p, tabs_by_id, tab_pane_counts)
 
-    ws_id = str(snap.get("focused_workspace_id") or "w1")
-    focused_tab_id = str(snap.get("focused_tab_id") or all_panes_info[0].get("tab_id") or "w1:t1")
-    sup_tab_id = client.resolve_tab_id("supervisor") or focused_tab_id
-    sup_pane_id = client.resolve_pane_id("supervisor")
+    focused_tab_id = str(snap.get("focused_tab_id") or space_panes[0].get("tab_id") or "w1:t1")
+    sup_tab_id = client.resolve_tab_id("supervisor")
+    sup_pane_id = client.resolve_pane_id("supervisor") if sup_tab_id in space_tab_ids else None
+    # Kafel główny: Zarządca w jego przestrzeni, w przestrzeni repozytorium — pierwszy kafel przestrzeni.
+    sup_tab_id = sup_tab_id if sup_tab_id in space_tab_ids else str(space_panes[0].get("tab_id") or focused_tab_id)
     if sup_pane_id and sup_pane_id not in _PANE_TAB_LABELS:
         _PANE_TAB_LABELS[str(sup_pane_id)] = "supervisor"
 
     if layout == "disperse-tabs":
         # Rozdziel wszystkie podzielone karty z powrotem do osobnych kart i przywróć ich nazwy
-        split_tab_ids = [tid for tid, cnt in tab_pane_counts.items() if cnt > 1]
+        split_tab_ids = [tid for tid, cnt in tab_pane_counts.items() if cnt > 1 and tid in space_tab_ids]
         if not split_tab_ids and focused_tab_id in tab_pane_counts:
             split_tab_ids = [focused_tab_id]
         for s_tid in split_tab_ids:
@@ -211,7 +226,7 @@ def herdr_arrange_layout(client: Any, layout: str = "tiled") -> bool:
                 next((p for p in t_panes if not _extract_worktree_ticket(p)), t_panes[0]),
             )
             primary_pid = str(primary_p.get("pane_id"))
-            primary_lbl = _PANE_TAB_LABELS.get(primary_pid) or _infer_pane_label(primary_p, tabs_by_id, tab_pane_counts) or "supervisor"
+            primary_lbl = _PANE_TAB_LABELS.get(primary_pid) or _infer_pane_label(primary_p, tabs_by_id, tab_pane_counts) or ("supervisor" if sup_pane_id else "")
             if primary_lbl:
                 client.send_socket_request("tab.rename", {"tab_id": s_tid, "label": primary_lbl})
             for p_other in t_panes:
@@ -231,16 +246,17 @@ def herdr_arrange_layout(client: Any, layout: str = "tiled") -> bool:
                 if new_tid and saved_lbl:
                     client.send_socket_request("tab.rename", {"tab_id": new_tid, "label": saved_lbl})
         repair_herdr_tab_labels(client)
-        final_sup_tid = client.resolve_tab_id("supervisor") or sup_tab_id
+        final_sup_tid = client.resolve_tab_id("supervisor") if sup_pane_id else None
+        final_sup_tid = final_sup_tid or sup_tab_id
         client.send_socket_request("tab.focus", {"tab_id": final_sup_tid})
         return True
 
     target_tab_id = sup_tab_id
-    tab_panes_info = [p for p in all_panes_info if str(p.get("tab_id")) == focused_tab_id]
+    tab_panes_info = [p for p in space_panes if str(p.get("tab_id")) == focused_tab_id]
 
     # Jeśli w bieżącej karcie jest tylko 1 okno (lub wybrano gather-all / main-vertical), zbierz wszystkie aktualnie otwarte okna do karty supervisor
     if layout in ("gather-all", "main-vertical") or len(tab_panes_info) <= 1:
-        selected_info = list(all_panes_info)
+        selected_info = list(space_panes)
         target_tab_id = sup_tab_id
     else:
         selected_info = list(tab_panes_info)

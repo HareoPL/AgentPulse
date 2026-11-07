@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from src import herdr_spaces
 from src.question_detector import detect_question
 
 logger = logging.getLogger("agentpulse.herdr_client")
@@ -26,6 +27,31 @@ SOCKET_RELATIVE_PATH = Path(".config") / "herdr" / "herdr.sock"
 def home_socket_path() -> str:
     """Gniazdo Herdr bieżącego użytkownika (`Path.home()`; w appliance po AGP-038 użytkownik `agent`)."""
     return str(Path.home() / SOCKET_RELATIVE_PATH)
+
+
+def _has_worktree_pane(panes: list[dict[str, Any]], tab_id: str) -> bool:
+    return any(
+        "/.worktrees/" in str(p.get("cwd") or p.get("foreground_cwd") or "").replace("\\", "/")
+        for p in panes if str(p.get("tab_id")) == tab_id
+    )
+
+
+def supervisor_tab_id(snap: dict[str, Any]) -> str | None:
+    """Karta Zarządcy (AGP-061): etykieta `supervisor`, najpierw w przestrzeni `Supervisor`, bez kafla worktree.
+
+    Reguła pozycyjna (pierwsza karta bez worktree / `tabs[0]`) zostaje wyłącznie dla sesji z jedną przestrzenią.
+    """
+    tabs = [t for t in snap.get("tabs", []) if isinstance(t, dict) and t.get("tab_id")]
+    panes = [p for p in snap.get("panes", []) if isinstance(p, dict)]
+    sup_space = herdr_spaces.find_space(snap, herdr_spaces.SUPERVISOR_SPACE)
+    labelled = [t for t in tabs if str(t.get("label", "")).strip() == herdr_spaces.SUPERVISOR_TAB]
+    labelled.sort(key=lambda t: (str(t.get("workspace_id") or "") != sup_space, _has_worktree_pane(panes, str(t["tab_id"]))))
+    if labelled:
+        return str(labelled[0]["tab_id"])
+    if not tabs or herdr_spaces.is_multi_space(snap):
+        return None
+    plain = [t for t in tabs if any(str(p.get("tab_id")) == str(t["tab_id"]) for p in panes) and not _has_worktree_pane(panes, str(t["tab_id"]))]
+    return str((plain or tabs)[0]["tab_id"])
 
 
 def get_default_socket_path() -> str:
@@ -147,26 +173,11 @@ class HerdrClient:
         for t in tabs:
             if t.get("tab_id") == target:
                 return str(t["tab_id"])
-        if target == "supervisor":
-            sup_tabs = [t for t in tabs if str(t.get("label", "")).strip() == "supervisor"]
-            if len(sup_tabs) > 1:
-                for st in sup_tabs:
-                    st_id = str(st.get("tab_id"))
-                    st_panes = [p for p in panes if str(p.get("tab_id")) == st_id]
-                    if st_panes and not any("/.worktrees/" in str(p.get("cwd") or p.get("foreground_cwd") or "").replace("\\", "/") for p in st_panes):
-                        return st_id
-            if sup_tabs:
-                return str(sup_tabs[0]["tab_id"])
+        if target == herdr_spaces.SUPERVISOR_TAB:
+            return supervisor_tab_id(snap)
         for t in tabs:
             if str(t.get("label", "")).strip() == target:
                 return str(t["tab_id"])
-        if target == "supervisor" and tabs:
-            for st in tabs:
-                st_id = str(st.get("tab_id"))
-                st_panes = [p for p in panes if str(p.get("tab_id")) == st_id]
-                if st_panes and not any("/.worktrees/" in str(p.get("cwd") or p.get("foreground_cwd") or "").replace("\\", "/") for p in st_panes):
-                    return st_id
-            return str(tabs[0]["tab_id"])
         for p in panes:
             if p.get("pane_id") == target:
                 return str(p.get("tab_id", "")) or None
@@ -216,11 +227,14 @@ class HerdrClient:
             tabs = snap.get("tabs", [])
             panes = snap.get("panes", [])
             agents_map = {a.get("pane_id"): a for a in snap.get("agents", []) if isinstance(a, dict)}
+            # AGP-061: „indeks 0 ⇒ supervisor” wyłącznie w sesji z jedną przestrzenią (zgodność wstecz).
+            positional = not herdr_spaces.is_multi_space(snap)
             result: list[dict[str, Any]] = []
             for idx, tab in enumerate(tabs):
                 t_id = str(tab.get("tab_id", f"w1:t{idx + 1}"))
-                label = str(tab.get("label") or ("supervisor" if idx == 0 else t_id))
-                if idx == 0 and label == "1":
+                first = positional and idx == 0
+                label = str(tab.get("label") or ("supervisor" if first else t_id))
+                if first and label == "1":
                     label = "supervisor"
                 tab_panes = [p for p in panes if p.get("tab_id") == t_id]
                 primary_pane = next((p for p in tab_panes if p.get("focused")), tab_panes[0] if tab_panes else {})
@@ -232,6 +246,7 @@ class HerdrClient:
                 result.append({
                     "id": t_id,
                     "tab_id": t_id,
+                    "workspace_id": str(tab.get("workspace_id") or primary_pane.get("workspace_id") or ""),
                     "pane_id": p_id,
                     "name": label,
                     "state": state,
