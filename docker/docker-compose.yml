@@ -4,7 +4,7 @@
 #
 # Kontener jest jednorazowy (D-10, AGP-038): cały stan aplikacji i agentów (`claude`, `agy`, Herdr, git) leży
 # w `${WORKSPACE_ROOT}/.apcfg/`. Jedyna wartość spoza `.apcfg` to `WORKSPACE_ROOT` w `docker/.env`
-# (wzór w docker/README.md). Bez nazwanych wolumenów i bez montowania profilu użytkownika hosta.
+# (wzór: docker/env.example). Bez nazwanych wolumenów i bez montowania profilu użytkownika hosta.
 
 services:
   agentpulse:
@@ -19,7 +19,7 @@ services:
     # Klucze API (GEMINI_API_KEY, ANTHROPIC_API_KEY, GOOGLE_API_KEY) wyłącznie z `.apcfg/secrets.env`;
     # brak pliku nie blokuje startu. Nie dublować ich w `environment` — tam wygrywają nad env_file.
     env_file:
-      - path: ${WORKSPACE_ROOT:?Ustaw WORKSPACE_ROOT w docker/.env (wzór w docker/README.md)}/.apcfg/secrets.env
+      - path: ${WORKSPACE_ROOT:?Ustaw WORKSPACE_ROOT w docker/.env (wzór: docker/env.example)}/.apcfg/secrets.env
         required: false
     environment:
       - AGENTPULSE_WORKSPACE_ROOT=/workspace
@@ -31,7 +31,7 @@ services:
       - npm_config_cache=/tmp/npm
       - HERDR_SOCKET_PATH=/workspace/.apcfg/home/.config/herdr/herdr.sock
     volumes:
-      - ${WORKSPACE_ROOT:?Ustaw WORKSPACE_ROOT w docker/.env (wzór w docker/README.md)}:/workspace
+      - ${WORKSPACE_ROOT:?Ustaw WORKSPACE_ROOT w docker/.env (wzór: docker/env.example)}:/workspace
       - ../src:/app/src:ro
       - ../web:/app/web:ro
       - ../contracts:/app/contracts:ro

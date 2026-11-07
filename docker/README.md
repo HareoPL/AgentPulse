@@ -7,6 +7,7 @@
 | `defaults/apcfg/` | wartości domyślne stanu w obrazie (konfiguracja Herdr, szablon sekretów, `mcp/`) |
 | `selftest.Dockerfile`, `test.Dockerfile`, `run-tests.sh`, `run-tests.ps1` | testy `pr-safe` bez sieci |
 | `.tmux.conf` | konfiguracja tmux (w kontenerze `/etc/tmux.conf`) |
+| `env.example` | wzór `docker/.env` (`WORKSPACE_ROOT`) |
 
 ## Zasada: `.apcfg/` jedynym katalogiem stanu (D-10, AGP-038)
 
@@ -29,22 +30,14 @@ Cały stan aplikacji i agentów leży w `<WORKSPACE_ROOT>/.apcfg/`:
   `.apcfg/home/.config/herdr/.agentpulse-integration-<nazwa>`) wykonuje `herdr integration install claude` /
   `antigravity-cli`, a `git config --global user.name/email` ustawia z kluczy `git_user_name` / `git_user_email`
   w `.apcfg/agentpulse.json`, jeśli są (zapis tylko przy różnicy).
-- Jedyna wartość spoza `.apcfg` to `WORKSPACE_ROOT` w pliku `docker/.env` (poza gitem). Brak zmiennej ⇒
-  `docker compose config` kończy się błędem `Ustaw WORKSPACE_ROOT w docker/.env`.
-
-Wzór `docker/.env`:
-
-```dotenv
-# Katalog workspace na hoście (zawiera repozytoria i .apcfg/). Przykłady:
-#   Windows (Docker Desktop): WORKSPACE_ROOT=C:/.Code/0_AI_Workspace
-#   Linux:                    WORKSPACE_ROOT=/home/<użytkownik>/workspace
-WORKSPACE_ROOT=
-```
+- Jedyna wartość spoza `.apcfg` to `WORKSPACE_ROOT` w pliku `docker/.env` (poza gitem), tworzonym z wzoru
+  `docker/env.example` (`cp docker/env.example docker/.env`). Brak zmiennej ⇒ `docker compose config` kończy się
+  błędem `Ustaw WORKSPACE_ROOT w docker/.env`.
 
 ## Przekazanie AgentPulse innej osobie
 
 1. Sklonuj repozytorium AgentPulse do katalogu workspace (obok innych repozytoriów).
-2. Utwórz `docker/.env` wg wzoru powyżej (`WORKSPACE_ROOT` = katalog workspace).
+2. `cp docker/env.example docker/.env` i wpisz `WORKSPACE_ROOT` (katalog workspace na hoście).
    Linux: katalog workspace musi być zapisywalny dla uid 1000 (kontener działa jako `agent`), np. `chown -R 1000:1000`.
 3. `docker compose -f docker/docker-compose.yml up -d --build` — pierwszy start tworzy `.apcfg/` z wartości domyślnych.
 4. Imię i e-mail autora commitów: klucze `git_user_name` i `git_user_email` w `.apcfg/agentpulse.json`

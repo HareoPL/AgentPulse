@@ -19,6 +19,8 @@ COMPOSE_FILE = REPO_ROOT / "docker" / "docker-compose.yml"
 DOCKERFILE = REPO_ROOT / "docker" / "appliance.Dockerfile"
 ENTRYPOINT = REPO_ROOT / "docker" / "entrypoint.sh"
 DEFAULTS_DIR = REPO_ROOT / "docker" / "defaults" / "apcfg"
+ENV_EXAMPLE = REPO_ROOT / "docker" / "env.example"
+HOOK_ENTRYPOINTS = ("scripts/hooks/commit-msg", "scripts/hooks/pre-commit", "scripts/hooks/pre-push")
 APCFG_HOME = "/workspace/.apcfg/home"
 FORBIDDEN_IN_VOLUMES = ("USERPROFILE", "C:/Users", ".claude.json", ".gemini", ".config", ".gitconfig", "/root")
 BASH = shutil.which("bash")
@@ -166,3 +168,32 @@ def test_d_entrypoint_git_identity_from_agentpulse_json_is_idempotent(tmp_path: 
     state = (gitconfig.read_bytes(), gitconfig.stat().st_mtime_ns)
     assert _run_entrypoint(apcfg, home).returncode == 0
     assert (gitconfig.read_bytes(), gitconfig.stat().st_mtime_ns) == state, "drugi start przepisał .gitconfig"
+
+
+def test_env_example_template_has_empty_workspace_root() -> None:
+    lines = [ln for ln in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#")]
+    assert lines == ["WORKSPACE_ROOT="], "wzór docker/.env bez wartości domyślnej (brak zmiennej = błąd compose)"
+    assert "docker/.env" in ENV_EXAMPLE.read_text(encoding="utf-8")
+
+
+def _git_index_modes() -> dict[str, str] | None:
+    git = shutil.which("git")
+    if git is None:
+        return None
+    result = subprocess.run(
+        [git, "-C", str(REPO_ROOT), "ls-files", "-s", "scripts/hooks"],
+        capture_output=True, text=True, check=False, timeout=30,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    return {line.split("\t", 1)[1]: line.split()[0] for line in result.stdout.splitlines()}
+
+
+def test_g_hooks_are_executable_in_git_index() -> None:
+    modes = _git_index_modes()
+    if modes is None:
+        pytest.skip("brak gita lub repozytorium (eksport indeksu) — tryb hooków nieweryfikowalny (AGP-038)")
+    expected = [p for p in modes if p in HOOK_ENTRYPOINTS or re.fullmatch(r"scripts/hooks/[a-z-]+\.sh", p)]
+    assert set(HOOK_ENTRYPOINTS) <= set(expected)
+    not_executable = sorted(p for p in expected if modes[p] != "100755")
+    assert not not_executable, f"hooki bez trybu 100755 (git na Linuksie je pominie): {not_executable}"

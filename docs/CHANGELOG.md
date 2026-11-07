@@ -19,7 +19,11 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   i ustawia `git config --global user.name/email` z `git_user_name` / `git_user_email` w `agentpulse.json`.
   Istniejący plik nigdy nie jest nadpisywany (`AGP-038`).
 - Klucze API wyłącznie z opcjonalnego `.apcfg/secrets.env` (brak pliku nie blokuje startu), a nie ze środowiska hosta.
-  `WORKSPACE_ROOT` bez wartości domyślnej Windows — brak zmiennej daje czytelny błąd `docker compose config` (`AGP-038`).
+  `WORKSPACE_ROOT` (wzór `docker/env.example` → `docker/.env`) bez wartości domyślnej Windows — brak zmiennej daje
+  czytelny błąd `docker compose config` (`AGP-038`).
+- Hooki `scripts/hooks/commit-msg`, `pre-commit`, `pre-push` i `scripts/hooks/*.sh` zapisane w gicie jako wykonywalne
+  (100755): w checkoutcie na Linuksie (worktree w kontenerze) bramki działają bez ręcznego `chmod` — wcześniej git
+  po cichu je pomijał. Treść hooków bez zmian (`AGP-038`).
 
 ### Dodano
 - `scripts/migrate_host_profile.py`: jednorazowa migracja (na hoście, domyślnie podgląd, `--apply` zapisuje) zaufanych
