@@ -4,6 +4,40 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-07 (AGP-028)
+
+### Dodano
+- Płoty wielorolowe: linia `> **Rola:** <wykonawca> ➔ <recenzent>` (także `->` i `→`) oraz para
+  `> **Rola implementacji:** <a>` + `> **Rola weryfikacji:** <b>` są rozpoznawane; zadanie zwraca `primary_role`,
+  `verifier_role` (`null` dla płotu jednorolowego), `verifier_kind` (`writer`, gdy profil `.claude/agents/<b>.md`
+  ma w `tools:` `Write` lub `Edit`; inaczej i przy braku profilu `readonly`) oraz `verification_round` (`AGP-028`).
+- Stany `IN_VERIFICATION` i `QA_FAILED` dla płotów z recenzentem (D-09), wyznaczane ze stopek commitów z `Refs:`:
+  `Etap: implementacja-gotowa` ⇒ `IN_VERIFICATION`, `Weryfikacja: PASS` + `Recenzent: <rola>` ⇒ `READY_FOR_REVIEW`,
+  `Weryfikacja: FAIL` ⇒ `QA_FAILED`, kolejny `Etap:` ⇒ nowa runda `IN_VERIFICATION`. Werdykt może być pustym
+  commitem (`--allow-empty`); `PASS` bez `Recenzent:` i werdykt poza trwającą rundą są pomijane. Stopki są czytane
+  w tym samym, jedynym przejściu `git log` skanu (`AGP-028`).
+- Kontrakt `pulse-api` 1.9.0: enum statusu rozszerzony o `IN_VERIFICATION` i `QA_FAILED`, nowe opcjonalne pola
+  zadania `primary_role`, `verifier_role`, `verifier_kind`, `verification_round` (`AGP-028`).
+- `docs/tasks/TEMPLATE.md`: komentarz linii roli opisuje format wielorolowy z przykładem
+  `> **Rola:** python-backend-developer ➔ contract-fence-reviewer` (`AGP-028`).
+
+### Zmieniono
+- Status zadania liczy jedna funkcja `compute_task_status` (`src/fence_parser.py`), używana przez skaner (płoty
+  i wiersze backlogu), `parse_task_file` (także ścieżka zapasowa bez wpisu w pamięci skanu) i `GET /api/tasks`
+  dla ticketu tylko z backlogu; płoty jednorolowe zachowują dotychczasowe przejścia
+  `FENCED` → `IN_PROGRESS` → `READY_FOR_REVIEW` → `CLOSED` (`AGP-028`).
+- Zadanie z recenzentem nie trafia do odbioru po pierwszym commicie implementacji — bez stopki `Etap:` pozostaje
+  `IN_PROGRESS` niezależnie od liczby commitów; commit z `Refs:` zmieniający tylko płot, backlog lub CHANGELOG
+  zostawia je w `FENCED`, jak płot jednorolowy (`AGP-028`).
+- `GET /api/pulse` dokłada do zadań z pamięci skanu pola `primary_role`, `verifier_role`, `verifier_kind`,
+  `verification_round`; kontrakt rejestruje odstępstwo konsumenta (`web/app.js` nie zna jeszcze nowych stanów
+  i pól — AGP-052) (`AGP-028`).
+- Stała `ACTIVE_STATUSES` (`IN_PROGRESS`, `IN_VERIFICATION`, `QA_FAILED`, `READY_FOR_REVIEW`) wspólna dla demona
+  (liczba aktywnych zadań), skanera (kolizje ścieżek) i serwera (liczniki `active_fences` / `open_tasks` w
+  `/api/pulse` liczą także `IN_VERIFICATION` i `QA_FAILED`) (`AGP-028`).
+- Parser roli przeniesiony ze `src/scanner.py` do `src/fence_parser.py`; `src.scanner.extract_task_role` pozostaje
+  jako re-eksport, a dla formatu wielorolowego zwraca rolę wykonawcy zamiast zgadywać ją ze ścieżek (`AGP-028`).
+
 ## Niewydane — 2026-11-07 (AGP-058)
 
 ### Dodano

@@ -87,9 +87,15 @@ def test_a_scan_tasks_30_fences_and_backlog_runs_single_git_log(
         closed_suffix = " **ZAMKNIĘTY 2026-11-01**" if idx <= 3 else ""
         backlog_rows.append(f"| `{ticket}` | Zadanie {idx} | src/ | Kryterium{closed_suffix} |\n")
         if idx <= 30:
+            # AGP-028: płoty 5–10 w formacie wielorolowym (recenzent), reszta jednorolowa
+            role_line = (
+                "> **Rola:** python-backend-developer ➔ contract-fence-reviewer\n"
+                if 5 <= idx <= 10
+                else "> **Rola:** python-backend-developer\n"
+            )
             (repo / "docs" / "tasks" / f"{ticket}.md").write_text(
                 f"# {ticket} — Zadanie {idx}\n\n"
-                "> **Rola:** python-backend-developer\n"
+                f"{role_line}"
                 "> **Wymaga:** brak\n\n"
                 "## Cel\nCel\n\n"
                 f"## Dozwolone ścieżki\n- `src/mod_{idx}\\.py`\n",
@@ -105,6 +111,17 @@ def test_a_scan_tasks_30_fences_and_backlog_runs_single_git_log(
     _git(repo, "add", ".")
     _git(repo, "commit", "-m", "feat: implementacja AGP-004\n\nRefs: AGP-004")
 
+    # Stopki weryfikacji płotów wielorolowych czytane w tym samym przejściu `git log` (AGP-028)
+    for idx in (5, 6, 7):
+        (repo / "src" / f"mod_{idx}.py").write_text(f"VALUE = {idx}\n", encoding="utf-8")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-m", f"feat: AGP-{idx:03d}\n\nEtap: implementacja-gotowa\nRefs: AGP-{idx:03d}")
+    _git(repo, "commit", "--allow-empty", "-m", "test: werdykt\n\nWeryfikacja: PASS\nRecenzent: contract-fence-reviewer\nRefs: AGP-006")
+    _git(repo, "commit", "--allow-empty", "-m", "test: werdykt\n\nWeryfikacja: FAIL\nRecenzent: contract-fence-reviewer\nRefs: AGP-007")
+    (repo / "src" / "mod_8.py").write_text("VALUE = 8\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "feat: AGP-008 bez etapu\n\nRefs: AGP-008")
+
     invalidate(repo)
     counter = _GitLogCounter(monkeypatch)
     tasks = scan_tasks(repo)
@@ -116,6 +133,11 @@ def test_a_scan_tasks_30_fences_and_backlog_runs_single_git_log(
     assert by_ticket["AGP-004"] == "READY_FOR_REVIEW"
     assert by_ticket["AGP-010"] == "FENCED"
     assert by_ticket["AGP-035"] == "NEED_FENCE"
+    assert by_ticket["AGP-005"] == "IN_VERIFICATION"
+    assert by_ticket["AGP-006"] == "READY_FOR_REVIEW"
+    assert by_ticket["AGP-007"] == "QA_FAILED"
+    assert by_ticket["AGP-008"] == "IN_PROGRESS"
+    assert by_ticket["AGP-009"] == "FENCED"
 
 
 # (b) Parzystość statusów i pól DAG dla wszystkich 8 przypadków referencyjnych

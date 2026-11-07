@@ -336,7 +336,9 @@ def test_task_lifecycle_statuses_in_schema_and_contract(schema, contract):
     """Weryfikuje obecność precyzyjnych stanów cyklu życia zadań, w tym READY_FOR_REVIEW (AGP-026)."""
     task_props = schema["$defs"]["pulse_response"]["properties"]["repositories"]["items"]["properties"]["tasks"]["items"]["properties"]
     status_enums = task_props["status"]["enum"]
-    expected_statuses = {"NEED_FENCE", "FENCED", "IN_PROGRESS", "READY_FOR_REVIEW", "CLOSED", "OPEN"}
+    expected_statuses = {
+        "NEED_FENCE", "FENCED", "IN_PROGRESS", "IN_VERIFICATION", "QA_FAILED", "READY_FOR_REVIEW", "CLOSED", "OPEN",
+    }
     assert set(expected_statuses) == set(status_enums), (
         f"Schemat pulse-api.schema.json musi precyzyjnie definiować stany: {expected_statuses}"
     )
@@ -609,7 +611,7 @@ def test_daemon_cycle_timing_contract_parity(contract, schema, tmp_path):
     """AGP-057: parzystość `last_cycle_started_at` i `last_cycle_duration_ms` w `daemon_status_response`."""
     from src.daemon import TaskDaemon, save_daemon_control
 
-    assert contract["version"] == "1.8.0"
+    assert tuple(int(x) for x in contract["version"].split(".")) >= (1, 8, 0)
     daemon_ep = next(
         (e for e in contract.get("additional_endpoints", []) if e["path"] == "/api/daemon/status"),
         None,
@@ -652,3 +654,40 @@ def test_daemon_cycle_timing_contract_parity(contract, schema, tmp_path):
     jsonschema.validate(instance=after, schema=validator)
     assert isinstance(after["last_cycle_started_at"], str)
     assert after["last_cycle_duration_ms"] == 1250
+
+
+def test_pipeline_roles_and_verification_states_contract_parity(contract, schema):
+    """AGP-028: enum statusu i pola potoku ról — parzystość kontraktu, schematu i `compute_task_status`."""
+    import itertools
+
+    from src.fence_parser import EVENT_FAIL, EVENT_PASS, EVENT_READY, compute_task_status
+
+    assert tuple(int(x) for x in contract["version"].split(".")) >= (1, 9, 0)
+    task_schema = schema["$defs"]["pulse_response"]["properties"]["repositories"]["items"]["properties"]["tasks"]["items"]
+    new_fields = ("primary_role", "verifier_role", "verifier_kind", "verification_round")
+    field_ids = {f["id"] for f in contract.get("fields", [])}
+    for name in new_fields:
+        assert name in task_schema["properties"], f"Schemat nie definiuje pola zadania '{name}'"
+        assert f"repositories[].tasks[].{name}" in field_ids, f"Kontrakt nie opisuje pola '{name}' w fields"
+    assert set(task_schema["properties"]["verifier_kind"]["enum"]) == {"writer", "readonly", None}
+
+    example_tasks = contract["response"]["example"]["repositories"][0]["tasks"]
+    verified = [t for t in example_tasks if t.get("verifier_role")]
+    assert verified and verified[0]["status"] == "IN_VERIFICATION"
+    for t in example_tasks:
+        jsonschema.validate(instance=t, schema=task_schema)
+
+    # Każdy wynik jedynej funkcji statusu musi należeć do enum kontraktu (wyrocznia: kontrakt)
+    status_enum = set(task_schema["properties"]["status"]["enum"])
+    produced: set[str] = set()
+    event_lists = ([], [EVENT_READY], [EVENT_READY, EVENT_PASS], [EVENT_READY, EVENT_FAIL])
+    for closed, fence, verifier, branch, has_refs, has_impl, events in itertools.product(
+        (False, True), (False, True), (False, True), (False, True), (False, True), (False, True), event_lists
+    ):
+        flags = {"has_refs": has_refs, "has_impl": has_impl, "verification_events": events}
+        produced.add(compute_task_status(
+            is_closed=closed, has_fence=fence, has_verifier=verifier,
+            commit_flags=flags, is_in_branch_or_worktree=branch,
+        ))
+    assert produced <= status_enum
+    assert {"IN_VERIFICATION", "QA_FAILED", "READY_FOR_REVIEW", "IN_PROGRESS", "FENCED", "NEED_FENCE", "CLOSED"} <= produced

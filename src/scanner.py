@@ -21,6 +21,16 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from src.db import save_repository_scan
+from src.fence_parser import (  # noqa: F401  extract_task_role re-eksportowany dla zgodności importów (AGP-028)
+    ACTIVE_STATUSES,
+    compute_task_status,
+    extract_allowed_paths,
+    extract_task_role,
+    extract_verification_events,
+    parse_task_roles,
+    resolve_verifier_kind,
+    summarize_verification,
+)
 from src.scan_cache import get_cached_tasks
 
 logger = logging.getLogger("agentpulse.scanner")
@@ -222,36 +232,6 @@ def is_fence_or_backlog_path(file_path: str) -> bool:
     )
 
 
-def extract_task_role(text: str, allowed_paths: list[str] | None = None) -> str:
-    """Ekstrahuje rolę dedykowanego agenta z linii '> **Rola:** <rola>' lub dedukuje fallback."""
-    m = re.search(r">\s*\*\*Rola:\*\*\s*`?([A-Za-z0-9_-]+)`?", text)
-    if m:
-        role = m.group(1).strip("`* ")
-        if role and not role.startswith("<!--"):
-            return role
-
-    paths = allowed_paths or []
-    for p in paths:
-        p_lower = p.lower()
-        if any(k in p_lower for k in ("web/", "index.html", "app.js", "styles.css", "frontend", "ui/")):
-            return "ui-developer"
-        if any(k in p_lower for k in ("bsp/", "driver", "drivers/")):
-            return "fw-bsp-developer"
-        if any(k in p_lower for k in ("hw/", "kicad", "pcb", "hardware")):
-            return "hw-kicad-engineer"
-        if any(k in p_lower for k in ("hil", "test_hil", "external/")):
-            return "qa-hil-engineer"
-        if any(k in p_lower for k in ("contracts/", "contracts", "docs/plans")):
-            return "architect-planner"
-
-    for p in paths:
-        p_lower = p.lower()
-        if any(k in p_lower for k in ("src/", "core/", "lib/", "app/")):
-            return "fw-core-developer"
-
-    return "ui-developer"
-
-
 def extract_task_dependencies(text: str) -> list[str]:
     """Ekstrahuje listę ticketów z nagłówka '> **Wymaga:** <TICKET-1, TICKET-2>'.
 
@@ -342,9 +322,13 @@ def detect_task_cycles(adj: dict[str, list[str]]) -> set[str]:
 
 def scan_commit_ticket_map(
     repo_path: Path, max_commits: int = DEFAULT_HISTORY_MAX_COMMITS
-) -> dict[str, dict[str, bool]]:
-    """Buduje w jednym przejściu `git log --all --name-only` mapę ticket -> {has_refs, has_impl}."""
-    ticket_map: dict[str, dict[str, bool]] = {}
+) -> dict[str, dict[str, Any]]:
+    """Buduje w jednym przejściu `git log --all --name-only` mapę ticket -> flagi i zdarzenia weryfikacji.
+
+    Wpis: `has_refs`, `has_impl` oraz `verification_events` — chronologiczna lista zdarzeń ze stopek
+    `Etap:` / `Weryfikacja:` / `Recenzent:` (AGP-028); commit werdyktu może być pusty (`--allow-empty`).
+    """
+    ticket_map: dict[str, dict[str, Any]] = {}
     cmd = [
         "git", "-C", str(repo_path), "log", "--all", f"-n{max_commits}",
         "--name-only", "--pretty=format:%x1e%H%x00%B%x00",
@@ -354,9 +338,10 @@ def scan_commit_ticket_map(
         if res.returncode == 0 and res.stdout:
             for entry in res.stdout.split("\x1e"):
                 parts = entry.strip().split("\x00") if entry.strip() else []
-                if len(parts) < 3:
+                if len(parts) < 2:
                     continue
-                _sha, body, files_raw = parts[0], parts[1], parts[2]
+                body = parts[1]
+                files_raw = parts[2] if len(parts) > 2 else ""
                 commit_tickets: list[str] = []
                 for ref_match in re.finditer(r"Refs:\s*([^\r\n]+)", body, re.IGNORECASE):
                     tail = ref_match.group(1)
@@ -368,10 +353,15 @@ def scan_commit_ticket_map(
                 if not commit_tickets:
                     continue
                 is_impl = any(not is_fence_or_backlog_path(f.strip()) for f in files_raw.splitlines() if f.strip())
+                events = extract_verification_events(body)
                 for t_id in commit_tickets:
-                    slot = ticket_map.setdefault(t_id, {"has_refs": False, "has_impl": False})
+                    slot = ticket_map.setdefault(
+                        t_id, {"has_refs": False, "has_impl": False, "verification_events": []}
+                    )
                     slot["has_refs"] = True
                     slot["has_impl"] = slot["has_impl"] or is_impl
+                    # `git log` idzie od najnowszego commita — starsze zdarzenia trafiają na początek listy
+                    slot["verification_events"][0:0] = events
     except Exception as exc:
         logger.debug("Błąd skanowania historii commitów w %s: %s", repo_path, exc)
     return ticket_map
@@ -529,6 +519,7 @@ def _scan_tasks_uncached(repo_path: Path) -> list[dict[str, Any]]:
     backlog_text = backlog_path.read_text(encoding="utf-8") if backlog_path.is_file() else ""
     backlog_tasks = parse_backlog_tasks(backlog_text) if backlog_text else {}
 
+    agents_dir = repo_path / ".claude" / "agents"
     tasks_dir = repo_path / "docs" / "tasks"
     tasks_files = sorted(tasks_dir.glob("*.md")) if tasks_dir.is_dir() else []
 
@@ -551,19 +542,7 @@ def _scan_tasks_uncached(repo_path: Path) -> list[dict[str, Any]]:
         elif "-" in header:
             title = header.split("-", 1)[1].strip()
 
-        allowed_paths: list[str] = []
-        in_fence = False
-        for line in lines:
-            if line.startswith("## Dozwolone ścieżki"):
-                in_fence = True
-                continue
-            if in_fence and line.startswith("## "):
-                in_fence = False
-                continue
-            if in_fence and line.strip().startswith("- "):
-                p = line.strip()[2:].strip().strip("`")
-                if p:
-                    allowed_paths.append(p)
+        allowed_paths = extract_allowed_paths(lines)
 
         is_closed = False
         if ticket in backlog_tasks and backlog_tasks[ticket]["is_closed"]:
@@ -590,18 +569,17 @@ def _scan_tasks_uncached(repo_path: Path) -> list[dict[str, Any]]:
                 if len(zmieniono_val) >= 5 and len(zmierzono_val) >= 5:
                     is_closed = True
 
-        role = extract_task_role(text, allowed_paths)
-        depends_on = extract_task_dependencies(text)
-        has_impl = bool(commit_tickets.get(ticket.upper(), {}).get("has_impl"))
-
-        if is_closed:
-            status = "CLOSED"
-        elif has_impl:
-            status = "READY_FOR_REVIEW"
-        elif ticket in worktrees or ticket in task_branches:
-            status = "IN_PROGRESS"
-        else:
-            status = "FENCED"
+        roles = parse_task_roles(text)
+        primary_role = extract_task_role(text, allowed_paths)
+        flags = commit_tickets.get(ticket.upper())
+        status = compute_task_status(
+            is_closed=is_closed,
+            has_fence=True,
+            has_verifier=roles.verifier is not None,
+            commit_flags=flags,
+            is_in_branch_or_worktree=ticket in worktrees or ticket in task_branches,
+        )
+        _state, verification_round = summarize_verification((flags or {}).get("verification_events", ()))
 
         seen_tickets.add(ticket)
         tasks.append(
@@ -609,9 +587,13 @@ def _scan_tasks_uncached(repo_path: Path) -> list[dict[str, Any]]:
                 "ticket": ticket,
                 "title": title,
                 "status": status,
-                "role": role,
+                "role": primary_role,
+                "primary_role": primary_role,
+                "verifier_role": roles.verifier,
+                "verifier_kind": resolve_verifier_kind(agents_dir, roles.verifier),
+                "verification_round": verification_round,
                 "allowed_paths": allowed_paths,
-                "depends_on": depends_on,
+                "depends_on": extract_task_dependencies(text),
                 "worktree_path": worktrees.get(ticket, None),
             }
         )
@@ -620,16 +602,13 @@ def _scan_tasks_uncached(repo_path: Path) -> list[dict[str, Any]]:
         if b_ticket in seen_tickets:
             continue
         seen_tickets.add(b_ticket)
-        has_impl = bool(commit_tickets.get(b_ticket.upper(), {}).get("has_impl"))
-
-        if b_info["is_closed"]:
-            status = "CLOSED"
-        elif has_impl:
-            status = "READY_FOR_REVIEW"
-        elif b_ticket in worktrees or b_ticket in task_branches:
-            status = "IN_PROGRESS"
-        else:
-            status = "NEED_FENCE"
+        status = compute_task_status(
+            is_closed=bool(b_info["is_closed"]),
+            has_fence=False,
+            has_verifier=False,
+            commit_flags=commit_tickets.get(b_ticket.upper()),
+            is_in_branch_or_worktree=b_ticket in worktrees or b_ticket in task_branches,
+        )
 
         tasks.append(
             {
@@ -637,6 +616,10 @@ def _scan_tasks_uncached(repo_path: Path) -> list[dict[str, Any]]:
                 "title": b_info["title"],
                 "status": status,
                 "role": "architect-planner",
+                "primary_role": "architect-planner",
+                "verifier_role": None,
+                "verifier_kind": None,
+                "verification_round": 0,
                 "allowed_paths": [],
                 "depends_on": [],
                 "worktree_path": worktrees.get(b_ticket, None),
@@ -649,7 +632,7 @@ def _scan_tasks_uncached(repo_path: Path) -> list[dict[str, Any]]:
     status_by_ticket = {t["ticket"]: t["status"] for t in tasks}
     adj = {t["ticket"]: t.get("depends_on", []) for t in tasks}
     cycle_tickets = detect_task_cycles(adj)
-    in_progress_tasks = [t for t in tasks if t.get("status") in ("IN_PROGRESS", "READY_FOR_REVIEW")]
+    in_progress_tasks = [t for t in tasks if t.get("status") in ACTIVE_STATUSES]
 
     for t in tasks:
         blocked_by = [dep for dep in t.get("depends_on", []) if status_by_ticket.get(dep) != "CLOSED"]

@@ -1,6 +1,6 @@
 # AGP-NNN — <!-- WYPEŁNIJ: jedna funkcja, jedno zdanie -->
 
-> **Rola:** <!-- WYPEŁNIJ: nazwa agenta ze standardu, np. ui-developer, fw-core-developer, fw-bsp-developer, architect-planner, qa-hil-engineer -->
+> **Rola:** <!-- WYPEŁNIJ: nazwa agenta ze standardu, np. ui-developer, fw-core-developer, fw-bsp-developer, architect-planner, qa-hil-engineer; z recenzentem (D-09) format wielorolowy `wykonawca ➔ recenzent` (także `->`, `→`), np. `> **Rola:** python-backend-developer ➔ contract-fence-reviewer`, albo dwie linie `> **Rola implementacji:** <a>` i `> **Rola weryfikacji:** <b>`; recenzent wymaga stopek `Etap: implementacja-gotowa` oraz `Weryfikacja: PASS|FAIL` + `Recenzent: <rola>` -->
 > **Wymaga:** <!-- WYPEŁNIJ: TICKET-1, TICKET-2 lub brak -->
 
 Płot zadania: pisze **człowiek / architekt** przed pierwszym diffem asystenta. `commit-msg` czyta `Refs: AGP-NNN`

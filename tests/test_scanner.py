@@ -772,9 +772,9 @@ def test_scan_commit_ticket_map_and_step_debug_logs(tmp_path: Path, caplog):
     subprocess.run(["git", "commit", "-m", "feat: kod\n\nRefs: AGP-702, AGP-703"], cwd=str(tmp_path), check=True)
 
     cmap = scan_commit_ticket_map(tmp_path)
-    assert cmap["AGP-701"] == {"has_refs": True, "has_impl": False}
-    assert cmap["AGP-702"] == {"has_refs": True, "has_impl": True}
-    assert cmap["AGP-703"] == {"has_refs": True, "has_impl": True}
+    assert cmap["AGP-701"] == {"has_refs": True, "has_impl": False, "verification_events": []}
+    assert cmap["AGP-702"] == {"has_refs": True, "has_impl": True, "verification_events": []}
+    assert cmap["AGP-703"] == {"has_refs": True, "has_impl": True, "verification_events": []}
 
     invalidate(tmp_path)
     with caplog.at_level(logging.DEBUG):

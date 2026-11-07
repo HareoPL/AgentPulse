@@ -185,10 +185,24 @@
                     "title": { "type": "string", "minLength": 1 },
                     "status": {
                       "type": "string",
-                      "enum": ["NEED_FENCE", "FENCED", "IN_PROGRESS", "READY_FOR_REVIEW", "CLOSED", "OPEN"]
+                      "enum": ["NEED_FENCE", "FENCED", "IN_PROGRESS", "IN_VERIFICATION", "QA_FAILED", "READY_FOR_REVIEW", "CLOSED", "OPEN"]
                     },
                     "role": {
                       "type": "string"
+                    },
+                    "primary_role": {
+                      "type": "string"
+                    },
+                    "verifier_role": {
+                      "type": ["string", "null"]
+                    },
+                    "verifier_kind": {
+                      "type": ["string", "null"],
+                      "enum": ["writer", "readonly", null]
+                    },
+                    "verification_round": {
+                      "type": "integer",
+                      "minimum": 0
                     },
                     "allowed_paths": {
                       "type": "array",

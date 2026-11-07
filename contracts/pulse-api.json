@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "updated": "2026-11-07",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -130,6 +130,28 @@
               "blocked_by": [],
               "path_conflicts_with": [],
               "worktree_path": "C:/.Code/0_AI_Workspace/.worktrees/AgentPulse-AGP-026"
+            },
+            {
+              "ticket": "AGP-028",
+              "title": "Potok ról w płocie zadania: parser formatów wielorolowych, jedno źródło statusu i stany weryfikacji",
+              "status": "IN_VERIFICATION",
+              "role": "python-backend-developer",
+              "primary_role": "python-backend-developer",
+              "verifier_role": "contract-fence-reviewer",
+              "verifier_kind": "readonly",
+              "verification_round": 1,
+              "allowed_paths": [
+                "src/fence_parser.py",
+                "src/scanner.py",
+                "contracts/pulse-api.json"
+              ],
+              "depends_on": [
+                "AGP-057"
+              ],
+              "is_blocked": false,
+              "blocked_by": [],
+              "path_conflicts_with": [],
+              "worktree_path": "C:/.Code/0_AI_Workspace/.worktrees/AgentPulse-AGP-028"
             }
           ],
           "contracts": [
@@ -301,7 +323,7 @@
       "id": "repositories[].tasks[].status",
       "name": "status",
       "type": "string",
-      "description": "Precyzyjny stan cyklu życia zadania (NEED_FENCE, FENCED, IN_PROGRESS, READY_FOR_REVIEW, CLOSED, OPEN)",
+      "description": "Precyzyjny stan cyklu życia zadania (NEED_FENCE, FENCED, IN_PROGRESS, IN_VERIFICATION, QA_FAILED, READY_FOR_REVIEW, CLOSED, OPEN); stany IN_VERIFICATION i QA_FAILED wyznaczają stopki Etap:/Weryfikacja:/Recenzent: commitów płotu z recenzentem (AGP-028, D-09)",
       "producer_key": "status",
       "consumer_property": "status"
     },
@@ -312,6 +334,38 @@
       "description": "Rola dedykowanego agenta wykonawczego (np. ui-developer, fw-core-developer, architect-planner)",
       "producer_key": "role",
       "consumer_property": "role"
+    },
+    {
+      "id": "repositories[].tasks[].primary_role",
+      "name": "primary_role",
+      "type": "string",
+      "description": "Rola wykonawcy z nagłówka płotu (Rola: a, Rola: a ➔ b lub Rola implementacji:); równa polu role",
+      "producer_key": "primary_role",
+      "consumer_property": "primary_role"
+    },
+    {
+      "id": "repositories[].tasks[].verifier_role",
+      "name": "verifier_role",
+      "type": "string",
+      "description": "Rola recenzenta z formatu wielorolowego płotu (Rola: a ➔ b lub Rola weryfikacji:); null dla płotu jednorolowego",
+      "producer_key": "verifier_role",
+      "consumer_property": "verifier_role"
+    },
+    {
+      "id": "repositories[].tasks[].verifier_kind",
+      "name": "verifier_kind",
+      "type": "string",
+      "description": "Rodzaj recenzenta z tools: profilu .claude/agents/<rola>.md: writer (Write/Edit) albo readonly (brak narzędzi zapisu lub profilu); null bez recenzenta",
+      "producer_key": "verifier_kind",
+      "consumer_property": "verifier_kind"
+    },
+    {
+      "id": "repositories[].tasks[].verification_round",
+      "name": "verification_round",
+      "type": "integer",
+      "description": "Numer rundy weryfikacji: liczba stopek Etap: implementacja-gotowa otwierających nową rundę (0 przed pierwszą)",
+      "producer_key": "verification_round",
+      "consumer_property": "verification_round"
     },
     {
       "id": "repositories[].tasks[].depends_on",
@@ -341,7 +395,7 @@
       "id": "repositories[].tasks[].path_conflicts_with",
       "name": "path_conflicts_with",
       "type": "array",
-      "description": "Lista ticketów w stanie IN_PROGRESS, z którymi to zadanie posiada nakładające się ścieżki w płocie",
+      "description": "Lista ticketów w stanach aktywnych (ACTIVE_STATUSES: IN_PROGRESS, IN_VERIFICATION, QA_FAILED, READY_FOR_REVIEW), z którymi to zadanie posiada nakładające się ścieżki w płocie",
       "producer_key": "path_conflicts_with",
       "consumer_property": "path_conflicts_with"
     },
@@ -362,7 +416,14 @@
       "consumer_property": "contracts"
     }
   ],
-  "deviations": [],
+  "deviations": [
+    {
+      "id": "repositories[].tasks[].status",
+      "side": "consumer",
+      "ticket": "AGP-052",
+      "note": "web/app.js nie obsługuje jeszcze stanów IN_VERIFICATION i QA_FAILED ani pól primary_role, verifier_role, verifier_kind, verification_round (plakietki i oś potoku ról — GUI w AGP-052)"
+    }
+  ],
   "additional_endpoints": [
     {
       "path": "/api/tasks/{repo_id}/{ticket}/signoff",

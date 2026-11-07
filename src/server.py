@@ -51,6 +51,7 @@ from src.daemon import (
     save_daemon_control,
 )
 from src.db import build_pulse_payload, init_schema, open_db
+from src.fence_parser import ACTIVE_STATUSES, compute_task_status
 from src.cli_tool import SUPPORTED_TOOLS, resolve_cli_tool, tool_capabilities, validate_tool_settings
 from src.io_utils import atomic_write_json, resolve_apcfg_path  # noqa: F401  re-eksport zgodności wstecznej (AGP-032)
 from src.launcher import TerminalUnavailableError, discover_available_models
@@ -58,10 +59,8 @@ from src.scan_cache import invalidate as invalidate_scan_cache, peek_cached_task
 from src.scanner import (
     discover_repositories,
     extract_task_role,
-    has_implementation_commits,
     scan_and_save,
     scan_multiple_repositories,
-    scan_task_branches,
     scan_tasks,
     scan_worktrees,
 )
@@ -107,6 +106,8 @@ logger = logging.getLogger("agentpulse.server")
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DEFAULT_INTERVAL_SECONDS = 60
+# Pola potoku ról (AGP-028) dokładane do zadań `/api/pulse` z pamięci skanu — baza SQLite ich nie przechowuje
+PIPELINE_TASK_FIELDS = ("primary_role", "verifier_role", "verifier_kind", "verification_round")
 
 # AGP-036: przyczyna dla błędów odbioru spoza `SignoffError` (np. odrzucenie commita przez bramkę gita).
 SIGNOFF_GENERIC_REASON = "signoff_failed"
@@ -727,12 +728,19 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                             title = parts[1].strip("`* ") if len(parts) > 1 else ticket
                             is_closed = bool(re.search(r"\*\*ZAMKNIĘT", line, re.IGNORECASE))
                             cached_entry = next((t for t in scan_tasks(repo_path) if t["ticket"] == ticket), None)
-                            status = "CLOSED" if is_closed else (cached_entry["status"] if cached_entry else "NEED_FENCE")
+                            status = cached_entry["status"] if cached_entry else compute_task_status(
+                                is_closed=is_closed, has_fence=False, has_verifier=False,
+                                commit_flags=None, is_in_branch_or_worktree=False,
+                            )
                             self._send_json(200, {
                                 "ticket": ticket,
                                 "title": title,
                                 "status": status,
                                 "role": "architect-planner",
+                                "primary_role": "architect-planner",
+                                "verifier_role": None,
+                                "verifier_kind": None,
+                                "verification_round": 0,
                                 "allowed_paths": [],
                                 "receipt": {
                                     "zmieniono": "",
@@ -1058,7 +1066,12 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 repo_dir = Path(r.get("path", ""))
                 cached_tasks = peek_cached_tasks(repo_dir) if r.get("path") else None
                 roles_by_ticket = {ct["ticket"]: ct["role"] for ct in cached_tasks if "role" in ct} if cached_tasks else {}
+                pipeline_by_ticket = {ct["ticket"]: ct for ct in cached_tasks} if cached_tasks else {}
                 for t in r.get("tasks", []):
+                    cached_task = pipeline_by_ticket.get(t["ticket"], {})
+                    for key in PIPELINE_TASK_FIELDS:
+                        if key in cached_task and key not in t:
+                            t[key] = cached_task[key]
                     if "role" not in t:
                         if t["ticket"] in roles_by_ticket:
                             t["role"] = roles_by_ticket[t["ticket"]]
@@ -1073,11 +1086,14 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
 
             all_tasks = [t for r in payload.get("repositories", []) for t in r.get("tasks", [])]
             if "summary" in payload:
+                # Liczniki jak przed AGP-028: FENCED + praca agentów, bez czekających na odbiór (READY_FOR_REVIEW)
+                working_statuses = {"FENCED"} | (ACTIVE_STATUSES - {"READY_FOR_REVIEW"})
                 payload["summary"]["active_fences"] = sum(
-                    1 for t in all_tasks if t.get("status") in ("FENCED", "IN_PROGRESS")
+                    1 for t in all_tasks if t.get("status") in working_statuses
                 )
                 payload["summary"]["open_tasks"] = sum(
-                    1 for t in all_tasks if t.get("status") in ("NEED_FENCE", "FENCED", "IN_PROGRESS", "OPEN")
+                    1 for t in all_tasks
+                    if t.get("status") in ("NEED_FENCE", "OPEN") or t.get("status") in working_statuses
                 )
 
             body = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")

@@ -20,6 +20,7 @@ from typing import Any, Callable, Protocol
 
 from src.ai_switch import PENDING_REASON
 from src.claude_trust import DEFAULT_SESSIONS_RETENTION_DAYS, purge_agent_sessions, sweep_orphan_trust
+from src.fence_parser import ACTIVE_STATUSES
 from src.git_ops import create_worktree_for_task, is_repo_clean
 from src.io_utils import atomic_read_json, atomic_write_json
 from src.launcher import TaskBlockedError, launch_agent_cli
@@ -306,7 +307,7 @@ class TaskDaemon(threading.Thread):
 
             tasks = scan_tasks(repo_path)
             closed_tickets.update(str(t["ticket"]) for t in tasks if t.get("status") == "CLOSED" and t.get("ticket"))
-            active_tasks = [t for t in tasks if t.get("status") in ("IN_PROGRESS", "READY_FOR_REVIEW")]
+            active_tasks = [t for t in tasks if t.get("status") in ACTIVE_STATUSES]
             num_active = len(active_tasks)
             total_active_agents += num_active
             clean = self.git_clean_checker(repo_path)

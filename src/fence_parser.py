@@ -1,5 +1,8 @@
 """Moduł czystej logiki domenowej parsowania i walidacji plików płotów (docs/tasks/*.md).
 
+Jedno źródło prawdy dla ról płotu (AGP-028: formaty wielorolowe) i statusu zadania
+(`compute_task_status`, `ACTIVE_STATUSES`) — używane przez skaner, serwer i demon.
+
 Zgodny ze Standardem Architektury Second Brain (Python_Architecture_Standards.md):
 - Czysta domena i niezmienne struktury danych (@dataclass(frozen=True))
 - Bezpieczny zapis atomowy (atomic_write_text)
@@ -9,21 +12,32 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from src.io_utils import atomic_write_text
-from src.scanner import (
-    extract_task_dependencies,
-    extract_task_role,
-    has_implementation_commits,
-    scan_task_branches,
-    scan_tasks,
-)
 
 logger = logging.getLogger("agentpulse.fence_parser")
+
+ACTIVE_STATUSES: frozenset[str] = frozenset({"IN_PROGRESS", "IN_VERIFICATION", "QA_FAILED", "READY_FOR_REVIEW"})
+"""Stany z żywą gałęzią pracy agenta (limit współbieżności demona, kolizje ścieżek, liczniki `/api/pulse`)."""
+
+EVENT_READY = "ready"
+EVENT_PASS = "pass"
+EVENT_FAIL = "fail"
+
+_ARROW_RE = re.compile(r"\s*(?:➔|->|→)\s*")
+_ROLE_TOKEN_RE = re.compile(r"([A-Za-z0-9_-]+)")
+_ROLE_LINE_RE = re.compile(r"^[ \t]*>\s*\*\*Rola:\*\*[ \t]*(.*)$", re.MULTILINE)
+_ROLE_IMPL_RE = re.compile(r"^[ \t]*>\s*\*\*Rola implementacji:\*\*[ \t]*(.*)$", re.MULTILINE | re.IGNORECASE)
+_ROLE_VERIFY_RE = re.compile(r"^[ \t]*>\s*\*\*Rola weryfikacji:\*\*[ \t]*(.*)$", re.MULTILINE | re.IGNORECASE)
+_STAGE_READY_RE = re.compile(r"^Etap:[ \t]*implementacja-gotowa[ \t]*$", re.MULTILINE | re.IGNORECASE)
+_VERDICT_RE = re.compile(r"^Weryfikacja:[ \t]*(PASS|FAIL)\b", re.MULTILINE | re.IGNORECASE)
+_REVIEWER_RE = re.compile(r"^Recenzent:[ \t]*\S+", re.MULTILINE | re.IGNORECASE)
+_WRITER_TOOLS = frozenset({"Write", "Edit"})
 
 
 @dataclass(frozen=True)
@@ -34,6 +48,14 @@ class TaskReceipt:
     zmierzono: str
     nie_uruchomiono: str
     co_by_to_obaliło: str
+
+
+@dataclass(frozen=True)
+class TaskRoles:
+    """Role zadeklarowane w nagłówku płotu: wykonawca i (opcjonalnie) recenzent."""
+
+    primary: str | None
+    verifier: str | None
 
 
 def format_odbiór_section(
@@ -52,66 +74,212 @@ def format_odbiór_section(
     )
 
 
+def _role_token(raw: str) -> str | None:
+    """Zwraca nazwę roli z fragmentu linii (bez backticków i komentarzy HTML) albo None dla placeholdera."""
+    cleaned = re.sub(r"<!--.*?-->", "", raw).strip().strip("`* ")
+    m = _ROLE_TOKEN_RE.match(cleaned)
+    return m.group(1) if m else None
+
+
+def parse_task_roles(text: str) -> TaskRoles:
+    """Rozpoznaje `> **Rola:** a`, `> **Rola:** a ➔ b` (`->`, `→`) oraz parę `Rola implementacji`/`Rola weryfikacji`."""
+    m_impl = _ROLE_IMPL_RE.search(text)
+    if m_impl:
+        m_verify = _ROLE_VERIFY_RE.search(text)
+        return TaskRoles(_role_token(m_impl.group(1)), _role_token(m_verify.group(1)) if m_verify else None)
+    m_line = _ROLE_LINE_RE.search(text)
+    if not m_line:
+        return TaskRoles(None, None)
+    parts = _ARROW_RE.split(re.sub(r"<!--.*?-->", "", m_line.group(1)), maxsplit=1)
+    return TaskRoles(_role_token(parts[0]), _role_token(parts[1]) if len(parts) > 1 else None)
+
+
+_PATH_ROLE_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("web/", "index.html", "app.js", "styles.css", "frontend", "ui/"), "ui-developer"),
+    (("bsp/", "driver", "drivers/"), "fw-bsp-developer"),
+    (("hw/", "kicad", "pcb", "hardware"), "hw-kicad-engineer"),
+    (("hil", "test_hil", "external/"), "qa-hil-engineer"),
+    (("contracts/", "contracts", "docs/plans"), "architect-planner"),
+)
+
+
+def _role_from_paths(paths: Sequence[str]) -> str:
+    """Dedukuje rolę wykonawcy ze ścieżek płotu, gdy nagłówek jej nie deklaruje."""
+    for p in paths:
+        for keys, role in _PATH_ROLE_RULES:
+            if any(k in p.lower() for k in keys):
+                return role
+    if any(k in p.lower() for p in paths for k in ("src/", "core/", "lib/", "app/")):
+        return "fw-core-developer"
+    return "ui-developer"
+
+
+def extract_task_role(text: str, allowed_paths: list[str] | None = None) -> str:
+    """Zwraca rolę wykonawcy (`primary_role`) z nagłówka płotu albo dedukcję ze ścieżek."""
+    return parse_task_roles(text).primary or _role_from_paths(allowed_paths or [])
+
+
+def _frontmatter_tools(profile_text: str) -> set[str]:
+    """Czyta `tools:` z frontmattera YAML profilu agenta (zapis w linii `tools: A, B` lub lista `- A`)."""
+    m = re.match(r"\A---\s*\n(.*?)\n---", profile_text, re.DOTALL)
+    m_tools = re.search(r"^tools:[ \t]*(.*)\n?((?:[ \t]+-[^\n]*\n?)*)", m.group(1) + "\n", re.MULTILINE) if m else None
+    if not m_tools:
+        return set()
+    inline = [t.strip() for t in m_tools.group(1).strip("[] ").split(",")]
+    listed = [ln.strip()[1:].strip() for ln in m_tools.group(2).splitlines()]
+    return {t for t in inline + listed if t}
+
+
+def resolve_verifier_kind(agents_dir: Path | None, verifier_role: str | None) -> str | None:
+    """`writer`, gdy profil `.claude/agents/<rola>.md` ma `Write`/`Edit`; brak profilu lub narzędzi ⇒ `readonly`."""
+    if not verifier_role:
+        return None
+    profile = agents_dir / f"{verifier_role}.md" if agents_dir is not None else None
+    if profile is None or not profile.is_file():
+        return "readonly"
+    tools = _frontmatter_tools(profile.read_text(encoding="utf-8"))
+    return "writer" if tools & _WRITER_TOOLS else "readonly"
+
+
+def extract_verification_events(commit_body: str) -> list[str]:
+    """Zdarzenia weryfikacji ze stopek jednego commita w kolejności: gotowość, potem werdykt."""
+    events: list[str] = []
+    if _STAGE_READY_RE.search(commit_body):
+        events.append(EVENT_READY)
+    m_verdict = _VERDICT_RE.search(commit_body)
+    if m_verdict:
+        if m_verdict.group(1).upper() == "FAIL":
+            events.append(EVENT_FAIL)
+        elif _REVIEWER_RE.search(commit_body):
+            events.append(EVENT_PASS)
+        else:
+            logger.debug("Pominięto 'Weryfikacja: PASS' bez stopki 'Recenzent:'")
+    return events
+
+
+def summarize_verification(events: Sequence[str]) -> tuple[str | None, int]:
+    """Zwija chronologiczne zdarzenia w (stan weryfikacji, numer rundy); werdykt liczy się tylko w trwającej rundzie."""
+    state: str | None = None
+    rounds = 0
+    for event in events:
+        if event == EVENT_READY and state != "IN_VERIFICATION":
+            rounds += 1
+            state = "IN_VERIFICATION"
+        elif state == "IN_VERIFICATION" and event == EVENT_PASS:
+            state = "READY_FOR_REVIEW"
+        elif state == "IN_VERIFICATION" and event == EVENT_FAIL:
+            state = "QA_FAILED"
+    return state, rounds
+
+
+def compute_task_status(
+    *,
+    is_closed: bool,
+    has_fence: bool,
+    has_verifier: bool,
+    commit_flags: Mapping[str, Any] | None,
+    is_in_branch_or_worktree: bool,
+) -> str:
+    """Jedyna funkcja wyliczająca status zadania (D-09: z recenzentem stan wyznaczają stopki commitów)."""
+    if is_closed:
+        return "CLOSED"
+    flags = commit_flags or {}
+    if has_fence and has_verifier:
+        state, _rounds = summarize_verification(flags.get("verification_events", ()))
+        if state:
+            return state
+        return "IN_PROGRESS" if flags.get("has_impl") or is_in_branch_or_worktree else "FENCED"
+    if flags.get("has_impl"):
+        return "READY_FOR_REVIEW"
+    if is_in_branch_or_worktree:
+        return "IN_PROGRESS"
+    return "FENCED" if has_fence else "NEED_FENCE"
+
+
+def extract_allowed_paths(lines: Sequence[str]) -> list[str]:
+    """Ekstrahuje pozycje sekcji `## Dozwolone ścieżki`."""
+    allowed_paths: list[str] = []
+    in_fence = False
+    for line in lines:
+        if line.startswith("## Dozwolone ścieżki"):
+            in_fence = True
+        elif in_fence and line.startswith("## "):
+            in_fence = False
+        elif in_fence and line.strip().startswith("- "):
+            if p := line.strip()[2:].strip().strip("`"):
+                allowed_paths.append(p)
+    return allowed_paths
+
+
+_RECEIPT_PATTERNS: dict[str, str] = {
+    "zmieniono": r"^-\s*zmieniono:\s*(.*)$",
+    "zmierzono": r"^-\s*zmierzono:\s*(.*)$",
+    "nie_uruchomiono": r"^-\s*nie\s*uruchomiono:\s*(.*)$",
+    "co_by_to_obaliło": r"^-\s*co\s*by\s*to\s*obaliło:\s*(.*)$",
+}
+
+
+def _extract_receipt(text: str) -> dict[str, str]:
+    """Ekstrahuje pola sekcji `## Odbiór` (wypełnianej wyłącznie przez człowieka)."""
+    receipt = dict.fromkeys(_RECEIPT_PATTERNS, "")
+    m_odbior = re.search(r"## Odbiór\s*(?:\([^)]+\))?\s*\r?\n((?:[ \t]*- [^\r\n]+\r?\n?)+)", text, re.MULTILINE)
+    for line in m_odbior.group(1).splitlines() if m_odbior else []:
+        for key, pattern in _RECEIPT_PATTERNS.items():
+            if m := re.match(pattern, line.strip(), re.IGNORECASE):
+                receipt[key] = m.group(1).strip()
+                break
+    return receipt
+
+
+def _is_closed_in_backlog(root: Path, ticket: str) -> bool:
+    """Sprawdza znacznik `**ZAMKNIĘTY` w wierszu ticketu w `docs/plans/backlog.md` katalogu `root`."""
+    backlog_path = root / "docs" / "plans" / "backlog.md"
+    if not backlog_path.is_file():
+        return False
+    pattern = rf"\|\s*`?{re.escape(ticket)}`?\s*\|[^\n]*\*\*ZAMKNIĘT"
+    return bool(re.search(pattern, backlog_path.read_text(encoding="utf-8"), re.IGNORECASE))
+
+
+def _fallback_status(target_repo: Path, ticket: str, has_verifier: bool, worktree_path: str | None) -> tuple[str, int]:
+    """Status dla płotu bez wpisu w pamięci skanu — te same flagi git co skaner, ta sama funkcja statusu."""
+    from src import scanner  # import leniwy: skaner importuje ten moduł (parser ról i statusu)
+
+    flags = scanner.scan_commit_ticket_map(target_repo).get(ticket.upper())
+    in_branch = bool(worktree_path)
+    if not in_branch:
+        try:
+            in_branch = ticket in scanner.scan_task_branches(target_repo)
+        except Exception as exc:
+            logger.debug("Brak listy gałęzi zadań w %s: %s", target_repo, exc)
+    status = compute_task_status(
+        is_closed=False, has_fence=True, has_verifier=has_verifier,
+        commit_flags=flags, is_in_branch_or_worktree=in_branch,
+    )
+    _state, rounds = summarize_verification((flags or {}).get("verification_events", ()))
+    return status, rounds
+
+
 def parse_task_file(task_path: Path, repo_path: Path | None = None) -> dict[str, Any]:
-    """Ekstrahuje metadane, płot, zawartość oraz sekcję Odbiór z pliku zadania markdown."""
+    """Ekstrahuje metadane, role, płot, status, zawartość oraz sekcję Odbiór z pliku zadania markdown."""
+    from src import scanner  # import leniwy: skaner importuje ten moduł (parser ról i statusu)
+
     if not task_path.is_file():
         raise FileNotFoundError(f"Nie znaleziono pliku zadania: {task_path}")
 
     text = task_path.read_text(encoding="utf-8")
     lines = text.splitlines()
-
     header = lines[0] if lines else ""
     m_ticket = re.search(r"(AGP-\d+|[A-Z][A-Z0-9]+-\d+)", header)
     ticket = m_ticket.group(1) if m_ticket else task_path.stem
-
     title = header
     if "—" in header:
         title = header.split("—", 1)[1].strip()
     elif "-" in header:
         title = header.split("-", 1)[1].strip()
 
-    # Ekstrakcja dozwolonych ścieżek
-    allowed_paths: list[str] = []
-    in_fence = False
-    for line in lines:
-        if line.startswith("## Dozwolone ścieżki"):
-            in_fence = True
-            continue
-        if in_fence and line.startswith("## "):
-            in_fence = False
-            continue
-        if in_fence and line.strip().startswith("- "):
-            p = line.strip()[2:].strip().strip("`")
-            if p:
-                allowed_paths.append(p)
-
-    # Ekstrakcja sekcji odbioru
-    receipt: dict[str, str] = {
-        "zmieniono": "",
-        "zmierzono": "",
-        "nie_uruchomiono": "",
-        "co_by_to_obaliło": "",
-    }
-    odbiór_match = re.search(
-        r"## Odbiór\s*(?:\([^)]+\))?\s*\r?\n((?:[ \t]*- [^\r\n]+\r?\n?)+)",
-        text,
-        re.MULTILINE,
-    )
-    if odbiór_match:
-        for l in odbiór_match.group(1).splitlines():
-            l_strip = l.strip()
-            if m := re.match(r"^-\s*zmieniono:\s*(.*)$", l_strip, re.IGNORECASE):
-                receipt["zmieniono"] = m.group(1).strip()
-            elif m := re.match(r"^-\s*zmierzono:\s*(.*)$", l_strip, re.IGNORECASE):
-                receipt["zmierzono"] = m.group(1).strip()
-            elif m := re.match(r"^-\s*nie\s*uruchomiono:\s*(.*)$", l_strip, re.IGNORECASE):
-                receipt["nie_uruchomiono"] = m.group(1).strip()
-            elif m := re.match(r"^-\s*co\s*by\s*to\s*obaliło:\s*(.*)$", l_strip, re.IGNORECASE):
-                receipt["co_by_to_obaliło"] = m.group(1).strip()
-
-    is_closed_by_receipt = (
-        len(receipt["zmieniono"].strip()) >= 5 and len(receipt["zmierzono"].strip()) >= 5
-    )
+    allowed_paths = extract_allowed_paths(lines)
+    receipt = _extract_receipt(text)
+    is_closed_by_receipt = len(receipt["zmieniono"]) >= 5 and len(receipt["zmierzono"]) >= 5
 
     target_repo = repo_path
     task_tree_root = task_path.parents[2] if len(task_path.parents) >= 3 else None
@@ -119,78 +287,59 @@ def parse_task_file(task_path: Path, repo_path: Path | None = None) -> dict[str,
         if (task_tree_root / ".git").exists() or (task_tree_root / "docs" / "plans" / "backlog.md").is_file():
             target_repo = task_tree_root
 
-    role = extract_task_role(text, allowed_paths)
-    depends_on = extract_task_dependencies(text)
-    is_blocked = False
-    blocked_by: list[str] = []
-    has_cycle = False
-    path_conflicts: list[str] = []
-    worktree_path: str | None = None
+    roles = parse_task_roles(text)
+    agents_root = target_repo or task_tree_root
+    verifier_kind = resolve_verifier_kind(agents_root / ".claude" / "agents" if agents_root else None, roles.verifier)
     found: dict[str, Any] | None = None
-
     if target_repo and target_repo.is_dir():
         try:
-            repo_tasks = scan_tasks(target_repo)
-            found = next((t for t in repo_tasks if t["ticket"] == ticket), None)
-            if found:
-                is_blocked = bool(found.get("is_blocked", False))
-                blocked_by = list(found.get("blocked_by", []))
-                has_cycle = bool(found.get("has_dependency_cycle", False))
-                path_conflicts = list(found.get("path_conflicts_with", []))
-                worktree_path = found.get("worktree_path")
-        except Exception:
-            pass
+            found = next((t for t in scanner.scan_tasks(target_repo) if t["ticket"] == ticket), None)
+        except Exception as exc:
+            logger.warning("Skan zadań %s nie powiódł się przy parsowaniu %s: %s", target_repo, ticket, exc)
+    found = found or {}
+    worktree_path: str | None = found.get("worktree_path")
+    path_conflicts = list(found.get("path_conflicts_with", []))
 
-    # Sprawdzenie zamknięcia w docs/plans/backlog.md (z wyniku pamięci lub fallbacku plikowego)
-    is_closed_in_backlog = bool(found and found.get("status") == "CLOSED")
     backlog_roots: list[Path] = []
     if task_tree_root is not None and (not target_repo or task_tree_root.resolve() != target_repo.resolve()):
         backlog_roots.append(task_tree_root)
-    if found is None and target_repo is not None:
+    if not found and target_repo is not None:
         backlog_roots.append(target_repo)
-    for b_root in backlog_roots:
-        backlog_path = b_root / "docs" / "plans" / "backlog.md"
-        if backlog_path.is_file():
-            backlog_text = backlog_path.read_text(encoding="utf-8")
-            if re.search(rf"\|\s*`?{re.escape(ticket)}`?\s*\|[^\n]*\*\*ZAMKNIĘT", backlog_text, re.IGNORECASE):
-                is_closed_in_backlog = True
-                break
+    is_closed = (
+        found.get("status") == "CLOSED"
+        or is_closed_by_receipt
+        or any(_is_closed_in_backlog(root, ticket) for root in backlog_roots)
+    )
 
-    is_closed = is_closed_in_backlog or is_closed_by_receipt
-
+    has_verifier = roles.verifier is not None
+    verification_round = int(found.get("verification_round", 0))
     if is_closed:
-        status = "CLOSED"
         path_conflicts = []
-    elif found and "status" in found:
+    if not is_closed and "status" in found:
         status = found["status"]
+    elif not is_closed and target_repo and target_repo.is_dir():
+        status, verification_round = _fallback_status(target_repo, ticket, has_verifier, worktree_path)
     else:
-        has_impl_commits = False
-        is_in_branch_or_wt = bool(worktree_path)
-        if target_repo and target_repo.is_dir():
-            has_impl_commits = has_implementation_commits(target_repo, ticket)
-            if not is_in_branch_or_wt:
-                try:
-                    is_in_branch_or_wt = ticket in scan_task_branches(target_repo)
-                except Exception:
-                    pass
-
-        if has_impl_commits:
-            status = "READY_FOR_REVIEW"
-        elif is_in_branch_or_wt:
-            status = "IN_PROGRESS"
-        else:
-            status = "FENCED"
+        status = compute_task_status(
+            is_closed=is_closed, has_fence=True, has_verifier=has_verifier,
+            commit_flags=None, is_in_branch_or_worktree=bool(worktree_path),
+        )
+    primary_role = roles.primary or _role_from_paths(allowed_paths)
 
     return {
         "ticket": ticket,
         "title": title,
         "status": status,
-        "role": role,
+        "role": primary_role,
+        "primary_role": primary_role,
+        "verifier_role": roles.verifier,
+        "verifier_kind": verifier_kind,
+        "verification_round": verification_round,
         "allowed_paths": allowed_paths,
-        "depends_on": depends_on,
-        "is_blocked": is_blocked,
-        "blocked_by": blocked_by,
-        "has_dependency_cycle": has_cycle,
+        "depends_on": scanner.extract_task_dependencies(text),
+        "is_blocked": bool(found.get("is_blocked", False)),
+        "blocked_by": list(found.get("blocked_by", [])),
+        "has_dependency_cycle": bool(found.get("has_dependency_cycle", False)),
         "path_conflicts_with": path_conflicts,
         "worktree_path": worktree_path,
         "receipt": receipt,
