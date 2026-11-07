@@ -22,6 +22,7 @@ DEFAULTS_DIR = REPO_ROOT / "docker" / "defaults" / "apcfg"
 ENV_EXAMPLE = REPO_ROOT / "docker" / "env.example"
 HOOK_ENTRYPOINTS = ("scripts/hooks/commit-msg", "scripts/hooks/pre-commit", "scripts/hooks/pre-push")
 APCFG_HOME = "/workspace/.apcfg/home"
+YAML_KEY_PREFIX = re.compile(r"^[A-Za-z_][\w.-]*:(?: |$)")
 FORBIDDEN_IN_VOLUMES = ("USERPROFILE", "C:/Users", ".claude.json", ".gemini", ".config", ".gitconfig", "/root")
 BASH = shutil.which("bash")
 needs_bash = pytest.mark.skipif(BASH is None, reason="brak bash — entrypoint.sh testowany tylko z bash (AGP-038)")
@@ -197,3 +198,28 @@ def test_g_hooks_are_executable_in_git_index() -> None:
     assert set(HOOK_ENTRYPOINTS) <= set(expected)
     not_executable = sorted(p for p in expected if modes[p] != "100755")
     assert not not_executable, f"hooki bez trybu 100755 (git na Linuksie je pominie): {not_executable}"
+
+
+def _unquoted_values_with_colon_space(text: str) -> list[str]:
+    """Linie compose, których wartość bez cudzysłowu zawiera „: ” po pierwszym kluczu (błąd skanera YAML)."""
+    offending: list[str] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        value = line.strip()
+        if not value or value.startswith("#"):
+            continue
+        if value.startswith("- "):
+            value = value[2:].lstrip()
+        key = YAML_KEY_PREFIX.match(value)
+        if key:
+            value = value[key.end():].lstrip()
+        if value[:1] in ("'", '"'):
+            continue
+        if ": " in value:
+            offending.append(f"l. {number}: {line.strip()}")
+    return offending
+
+
+def test_compose_unquoted_values_have_no_colon_space() -> None:
+    """Regresja a40fd3a: `${WORKSPACE_ROOT:?… (wzór: …)}` bez cudzysłowu — go-yaml „mapping values are not allowed”."""
+    offending = _unquoted_values_with_colon_space(COMPOSE_FILE.read_text(encoding="utf-8"))
+    assert not offending, f"„: ” w wartości YAML bez cudzysłowu: {offending}"
