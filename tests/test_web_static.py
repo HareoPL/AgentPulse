@@ -9,7 +9,8 @@ d) `web/styles.css`: `@keyframes` bez `box-shadow` / `filter`, `.modal-backdrop`
    blok `prefers-reduced-motion: reduce`;
 e) odznaka demona korzysta z `last_cycle_duration_ms` i `poll_interval_sec` (AGP-057);
 f) podgląd Zarządcy nie nadpisuje tekstu bez zmiany i nie przewija bezwarunkowo na dół;
-g) pliki `web/*` bez białych znaków na końcach wierszy (CLAUDE.md, reguła 10).
+g) pliki `web/*` bez białych znaków na końcach wierszy (CLAUDE.md, reguła 10);
+h) otwarcie okna decyzji i zmiana celu wymuszają przewinięcie podglądu na dół, cykl 3 s — nie.
 """
 
 from __future__ import annotations
@@ -52,6 +53,14 @@ def _function_span(source: str, name: str) -> tuple[int, int]:
 
 def _function_body(source: str, name: str) -> str:
     start, end = _function_span(source, name)
+    return source[start:end]
+
+
+def _assigned_function_body(source: str, target: str) -> str:
+    """Treść funkcji przypisanej wyrażeniem, np. `window.name = function (...) {...}`."""
+    match = re.search(rf"{re.escape(target)}\s*=\s*function\s*\([^)]*\)\s*\{{", source)
+    assert match, f"brak przypisania funkcji {target}"
+    start, end = _block_span(source, match.end() - 1)
     return source[start:end]
 
 
@@ -224,14 +233,22 @@ def test_e_daemon_slow_badge_style_exists(styles_css: str) -> None:
 # f) podgląd Zarządcy bez skoku przewinięcia co 3 s
 def test_f_supervisor_preview_skips_unchanged_text_and_keeps_scroll(terminal_html: str) -> None:
     body = _function_body(terminal_html, "refreshSupervisorPreview")
-    compare = re.search(r"if\s*\(\s*supervisorLiveOutput\.textContent\s*===\s*nextText\s*\)\s*return\s*;", body)
+    compare = re.search(r"const\s+isUnchanged\s*=\s*supervisorLiveOutput\.textContent\s*===\s*nextText\s*;", body)
     assign = body.find("supervisorLiveOutput.textContent = nextText")
     assert compare and assign != -1, "brak porównania nowego tekstu z bieżącym"
     assert compare.start() < assign, "porównanie tekstu musi poprzedzać przypisanie textContent"
+    assert re.search(r"if\s*\(\s*isUnchanged\s*&&\s*!forceBottom\s*\)\s*return\s*;", body), (
+        "ten sam tekst bez forceBottom musi kończyć bez zmiany tekstu i przewinięcia"
+    )
+    for line in body.splitlines():
+        if "supervisorLiveOutput.textContent = nextText" in line:
+            assert re.match(r"\s*if\s*\(\s*!isUnchanged\s*\)", line), f"nadpisanie bez zmiany tekstu: {line.strip()}"
     scroll = "supervisorLiveOutput.scrollTop = supervisorLiveOutput.scrollHeight"
     for line in body.splitlines():
         if scroll in line:
-            assert re.match(r"\s*if\s*\(\s*isAtBottom\s*\)", line), f"przewinięcie bezwarunkowe: {line.strip()}"
+            assert re.match(r"\s*if\s*\(\s*forceBottom\s*\|\|\s*isAtBottom\s*\)", line), (
+                f"przewinięcie bezwarunkowe: {line.strip()}"
+            )
     assert "PREVIEW_STICK_TO_BOTTOM_PX" in body
 
 
@@ -246,3 +263,28 @@ def test_g_no_trailing_whitespace(file_name: str) -> None:
     lines = _read(file_name).split("\n")
     bad = [number for number, line in enumerate(lines, start=1) if line != line.rstrip()]
     assert bad == [], f"{file_name}: białe znaki na końcu wierszy {bad[:10]}"
+
+
+# h) podgląd na dole po otwarciu okna decyzji i zmianie celu; cykl 3 s bez wymuszenia
+FORCE_BOTTOM_CALL = r"refreshSupervisorPreview\(\s*\{\s*forceBottom:\s*true\s*\}\s*\)"
+
+
+def test_h_preview_reads_force_bottom_option(terminal_html: str) -> None:
+    start = terminal_html.find("function refreshSupervisorPreview(options)")
+    assert start != -1, "refreshSupervisorPreview nie przyjmuje opcji"
+    assert "options.forceBottom === true" in _function_body(terminal_html, "refreshSupervisorPreview")
+
+
+@pytest.mark.parametrize("target", ["window.switchModalChatTarget", "openDecisionModal"])
+def test_h_target_switch_and_modal_open_force_bottom(terminal_html: str, target: str) -> None:
+    if target.startswith("window."):
+        body = _assigned_function_body(terminal_html, target)
+    else:
+        body = _function_body(terminal_html, target)
+    assert re.search(FORCE_BOTTOM_CALL, body), f"{target} nie wymusza przewinięcia podglądu na dół"
+
+
+def test_h_periodic_poll_does_not_force_bottom(terminal_html: str) -> None:
+    body = _function_body(terminal_html, "pollDecisionHub")
+    assert "refreshSupervisorPreview()" in body
+    assert "forceBottom" not in body, "cykl 3 s nie może ściągać użytkownika na dół"

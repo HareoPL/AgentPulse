@@ -28,6 +28,9 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   tekst nie zmienia ani tekstu, ani przewinięcia; nowy tekst przewija na dół tylko, gdy użytkownik był przy dole
   (mniej niż 24 px). Osłona zamkniętego okna, interwał, endpoint i dopisywanie wiadomości z czatu bez zmian;
   błąd żądania jest logowany zamiast połykany (`AGP-060`).
+- Podgląd Zarządcy po otwarciu okna decyzji i po zmianie celu czatu (`switchModalChatTarget`) zawsze ląduje na dole,
+  także gdy treść jest taka sama: `refreshSupervisorPreview({ forceBottom: true })` pokazuje inny lub zaległy
+  terminal od końca. Odświeżenie co 3 s (`pollDecisionHub`) nie wymusza przewinięcia (`AGP-060`).
 - Higiena białych znaków po b5c124f: usunięte spacje z pustej linii i wyrównane wcięcie w `buildContractsHtml`
   (`web/app.js`); test (g) pilnuje braku białych znaków na końcach wierszy w `web/*` (`AGP-060`).
 
@@ -37,7 +40,8 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   cyklem „brak cyklu”; cykl dłuższy niż interwał ⇒ klasa `daemon-badge-slow`, znak ⚠️ i tekst „cykl dłuższy niż
   interwał” (`AGP-060`).
 - `tests/test_web_static.py`: testy statyczne (a)–(e) z płotu AGP-060 oraz (f) podgląd Zarządcy bez nadpisywania
-  niezmienionego tekstu i bez bezwarunkowego przewinięcia, (g) brak białych znaków na końcach wierszy (`setInterval` tylko w pomocniku, strażnik
+  niezmienionego tekstu i bez bezwarunkowego przewinięcia, (g) brak białych znaków na końcach wierszy, (h) wymuszone
+  przewinięcie podglądu przy otwarciu okna i zmianie celu, bez wymuszenia w cyklu 3 s (`setInterval` tylko w pomocniku, strażnik
   `document.hidden` / flaga „w toku”, sygnatura przed `innerHTML`, `@keyframes` bez `box-shadow`/`filter`,
   `.modal-backdrop`, `prefers-reduced-motion`, czas cyklu demona) (`AGP-060`).
 

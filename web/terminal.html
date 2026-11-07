@@ -2465,7 +2465,7 @@
             btn.classList.toggle('active', btn.getAttribute('data-target') === currentModalChatTarget);
           });
         }
-        refreshSupervisorPreview();
+        refreshSupervisorPreview({ forceBottom: true });
         if (supervisorChatInput) supervisorChatInput.focus();
       };
 
@@ -2487,10 +2487,12 @@
           .catch(() => {});
       }
 
-      // AGP-060: podgląd „przyklejony” do dołu tylko, gdy użytkownik był przy dole przed zmianą tekstu.
+      // AGP-060: podgląd „przyklejony” do dołu tylko, gdy użytkownik był przy dole przed zmianą tekstu;
+      // forceBottom (otwarcie okna, zmiana celu) — inny lub zaległy terminal zawsze ląduje na dole.
       const PREVIEW_STICK_TO_BOTTOM_PX = 24;
 
-      function refreshSupervisorPreview() {
+      function refreshSupervisorPreview(options) {
+        const forceBottom = Boolean(options && options.forceBottom === true);
         if (!decisionModal || !decisionModal.classList.contains('open')) return Promise.resolve();
         return fetch('/api/terminal/pane/action', {
           method: 'POST',
@@ -2501,11 +2503,12 @@
           .then(data => {
             if (!supervisorLiveOutput || typeof data.output !== 'string') return;
             const nextText = data.output.trim() || `(Terminal [${currentModalChatTarget}] jest gotowy. Kliknij pytanie po lewej stronie lub napisz wiadomość w polu poniżej.)`;
-            if (supervisorLiveOutput.textContent === nextText) return;
+            const isUnchanged = supervisorLiveOutput.textContent === nextText;
+            if (isUnchanged && !forceBottom) return;
             const distanceFromBottom = supervisorLiveOutput.scrollHeight - supervisorLiveOutput.scrollTop - supervisorLiveOutput.clientHeight;
             const isAtBottom = distanceFromBottom < PREVIEW_STICK_TO_BOTTOM_PX;
-            supervisorLiveOutput.textContent = nextText;
-            if (isAtBottom) supervisorLiveOutput.scrollTop = supervisorLiveOutput.scrollHeight;
+            if (!isUnchanged) supervisorLiveOutput.textContent = nextText;
+            if (forceBottom || isAtBottom) supervisorLiveOutput.scrollTop = supervisorLiveOutput.scrollHeight;
           })
           .catch(err => console.warn('Nie udało się pobrać podglądu Zarządcy:', err));
       }
@@ -2568,7 +2571,7 @@
         if (decisionModal) decisionModal.classList.add('open');
         syncModalTargetPills();
         loadHerdrQuestions();
-        refreshSupervisorPreview();
+        refreshSupervisorPreview({ forceBottom: true });
         if (supervisorChatInput) setTimeout(() => supervisorChatInput.focus(), 80);
       }
 
