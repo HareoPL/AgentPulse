@@ -246,6 +246,35 @@ def test_task_dependency_fields_in_contract_and_code(contract, schema):
     assert "depends_on" in app_source, "web/app.js nie obsługuje pola depends_on"
 
 
+def test_dependency_warnings_field_in_contract_and_code(contract, schema):
+    """AGP-063: pole dependency_warnings w kontrakcie, schemacie, producencie szczegółów i konsumencie."""
+    field_id = "repositories[].tasks[].dependency_warnings"
+    assert field_id in {f["id"] for f in contract.get("fields", [])}
+
+    task_props = schema["$defs"]["pulse_response"]["properties"]["repositories"]["items"]["properties"]["tasks"]["items"]["properties"]
+    assert task_props["dependency_warnings"]["type"] == "array"
+    assert task_props["dependency_warnings"]["items"]["type"] == "string"
+
+    example_tasks = [t for r in contract["response"]["example"]["repositories"] for t in r.get("tasks", [])]
+    assert any(t.get("dependency_warnings") for t in example_tasks), "Przykład kontraktu nie pokazuje ostrzeżeń"
+
+    fence_parser_source = (ROOT / "src" / "fence_parser.py").read_text(encoding="utf-8")
+    scanner_source = (ROOT / "src" / "scanner.py").read_text(encoding="utf-8")
+    assert '"dependency_warnings"' in fence_parser_source, "Szczegóły zadania nie zwracają dependency_warnings"
+    assert '"dependency_warnings"' in scanner_source, "Skan zadań nie wyznacza dependency_warnings"
+
+    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    assert "dependency_warnings" in app_source, "web/app.js nie obsługuje pola dependency_warnings"
+
+    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    producer_deviations = _get_deviations(contract, "producer")
+    pipeline_line = next((l for l in server_source.splitlines() if l.startswith("PIPELINE_TASK_FIELDS")), "")
+    if "dependency_warnings" in pipeline_line:
+        assert field_id not in producer_deviations, "Producent /api/pulse zwraca pole — usuń wpis z deviations"
+    else:
+        assert field_id in producer_deviations, "Brak pola w /api/pulse wymaga wpisu w deviations"
+
+
 def test_task_worktree_field_in_contract_and_code(contract, schema):
     """Weryfikuje parzystość atrybutu worktree_path i obsługi worktree w kontrakcie i serwerze (AGP-015)."""
     field_ids = {f["id"] for f in contract.get("fields", [])}

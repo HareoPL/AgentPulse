@@ -475,6 +475,59 @@ def test_scan_tasks_dag_blocking(tmp_path: Path):
     assert by_ticket["AGP-004"]["blocked_by"] == ["AGP-999"]
 
 
+def test_scan_tasks_dependency_warnings_agp063(tmp_path: Path):
+    """AGP-063: nieznana zależność blokuje z ostrzeżeniem, samoodwołanie nie blokuje, objaśnienie bez blokady."""
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+    plans_dir = tmp_path / "docs" / "plans"
+    plans_dir.mkdir(parents=True)
+    (plans_dir / "backlog.md").write_text(
+        "| ID | Tytuł | Zakres | Status |\n|---|---|---|---|\n"
+        "| `AGP-020` | Zadanie z backlogu | `src/` | **ZAMKNIĘTY 2026-11-01** |\n",
+        encoding="utf-8",
+    )
+    (tasks_dir / "AGP-021.md").write_text(
+        "# AGP-021 — Zależność spoza repozytorium\n\n> **Wymaga:** AGP-020, MR-03\n\n"
+        "## Dozwolone ścieżki\n- `src/a\\.py`\n",
+        encoding="utf-8",
+    )
+    (tasks_dir / "AGP-022.md").write_text(
+        "# AGP-022 — Samoodwołanie w objaśnieniu\n\n"
+        "> **Wymaga:** AGP-020 (gałąź AGP-022 startuje po AGP-021 — po scaleniu)\n\n"
+        "## Dozwolone ścieżki\n- `src/b\\.py`\n",
+        encoding="utf-8",
+    )
+
+    by_ticket = {t["ticket"]: t for t in scan_tasks(tmp_path)}
+
+    unknown = by_ticket["AGP-021"]
+    assert unknown["depends_on"] == ["AGP-020", "MR-03"]
+    assert unknown["is_blocked"] is True
+    assert unknown["blocked_by"] == ["MR-03"]
+    assert unknown["dependency_warnings"] == ["nie znaleziono MR-03 w tym repozytorium"]
+
+    self_ref = by_ticket["AGP-022"]
+    assert self_ref["depends_on"] == ["AGP-020"]
+    assert self_ref["is_blocked"] is False
+    assert self_ref["blocked_by"] == []
+    assert self_ref["dependency_warnings"] == [
+        "pominięto identyfikatory w objaśnieniu: AGP-021",
+        "pole Wymaga wskazuje samo zadanie",
+    ]
+
+    assert by_ticket["AGP-020"]["dependency_warnings"] == []
+
+
+def test_extract_task_dependencies_drops_explanations_agp063():
+    """AGP-063: nakładka extract_task_dependencies zwraca tylko rzeczywiste zależności (pomiar MR-031)."""
+    mr031 = (
+        "# MR-031 — Eksport\n\n> **Wymaga:** MR-029 (parser), MR-030 (gałąź MR-031 startuje z main "
+        "po scaleniu MR-030 — inaczej konflikt)\n"
+    )
+    assert extract_task_dependencies(mr031) == ["MR-029", "MR-030"]
+    assert extract_task_dependencies("# MR-010 — X\n\n> **Wymaga:** brak (niezależny od MR-009)\n") == []
+
+
 def test_scan_tasks_cycle_detection(tmp_path: Path):
     """Weryfikuje detekcję cykli w zależnościach zadań metodą DFS (AGP-014)."""
     tasks_dir = tmp_path / "docs" / "tasks"

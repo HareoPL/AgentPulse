@@ -386,6 +386,13 @@ body {
   font-weight: 500;
 }
 
+.dep-warning {
+  margin-left: 0.35rem;
+  color: #fbbf24;
+  font-weight: 700;
+  cursor: help;
+}
+
 .pill-conflict {
   background-color: rgba(245, 158, 11, 0.18);
   color: #fbbf24;

@@ -32,6 +32,7 @@ from src.fence_parser import (  # noqa: F401  extract_task_role re-eksportowany 
     summarize_verification,
 )
 from src.scan_cache import get_cached_tasks
+from src.task_dependencies import parse_dependencies, unknown_dependency_warnings
 
 logger = logging.getLogger("agentpulse.scanner")
 DEFAULT_HISTORY_MAX_COMMITS = 2000
@@ -233,23 +234,11 @@ def is_fence_or_backlog_path(file_path: str) -> bool:
 
 
 def extract_task_dependencies(text: str) -> list[str]:
-    """Ekstrahuje listę ticketów z nagłówka '> **Wymaga:** <TICKET-1, TICKET-2>'.
+    """Zwraca zależności z nagłówka '> **Wymaga:** <TICKET-1, TICKET-2>' (nakładka na `parse_dependencies`, AGP-063).
 
-    Zwraca pustą listę w przypadku braku pola lub wartości 'brak', 'none', '-'.
+    Pusta lista dla braku pola lub wartości 'brak', 'none', '-', 'n/a'; objaśnienia i samoodwołanie pomijane.
     """
-    m = re.search(r">\s*\*\*Wymaga:\*\*\s*(.*)$", text, re.MULTILINE | re.IGNORECASE)
-    if not m:
-        return []
-    val = m.group(1).strip()
-    val = re.sub(r"<!--.*?-->", "", val).strip()
-    if not val or val.lower() in ("brak", "none", "-", "n/a"):
-        return []
-    tickets = re.findall(r"\b([A-Z][A-Z0-9]+-\d+)\b", val)
-    result: list[str] = []
-    for t in tickets:
-        if t not in result:
-            result.append(t)
-    return result
+    return parse_dependencies(text).tickets
 
 
 def normalize_fence_path(path_str: str) -> str:
@@ -581,6 +570,7 @@ def _scan_tasks_uncached(repo_path: Path) -> list[dict[str, Any]]:
         )
         _state, verification_round = summarize_verification((flags or {}).get("verification_events", ()))
 
+        dependencies = parse_dependencies(text, own_ticket=ticket)
         seen_tickets.add(ticket)
         tasks.append(
             {
@@ -593,7 +583,8 @@ def _scan_tasks_uncached(repo_path: Path) -> list[dict[str, Any]]:
                 "verifier_kind": resolve_verifier_kind(agents_dir, roles.verifier),
                 "verification_round": verification_round,
                 "allowed_paths": allowed_paths,
-                "depends_on": extract_task_dependencies(text),
+                "depends_on": dependencies.tickets,
+                "dependency_warnings": dependencies.warnings,
                 "worktree_path": worktrees.get(ticket, None),
             }
         )
@@ -622,6 +613,7 @@ def _scan_tasks_uncached(repo_path: Path) -> list[dict[str, Any]]:
                 "verification_round": 0,
                 "allowed_paths": [],
                 "depends_on": [],
+                "dependency_warnings": [],
                 "worktree_path": worktrees.get(b_ticket, None),
             }
         )
@@ -638,6 +630,11 @@ def _scan_tasks_uncached(repo_path: Path) -> list[dict[str, Any]]:
         blocked_by = [dep for dep in t.get("depends_on", []) if status_by_ticket.get(dep) != "CLOSED"]
         has_cycle = t["ticket"] in cycle_tickets
         t["blocked_by"] = blocked_by
+        # Nieznana zależność nadal blokuje (zachowanie bezpieczne); ostrzeżenie pokazuje powód na karcie (AGP-063)
+        t["dependency_warnings"] = [
+            *t.get("dependency_warnings", []),
+            *unknown_dependency_warnings(t.get("depends_on", []), status_by_ticket),
+        ]
         t["has_dependency_cycle"] = has_cycle
         t["is_blocked"] = bool(blocked_by) or has_cycle
 

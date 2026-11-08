@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from src.io_utils import atomic_write_text
+from src.task_dependencies import parse_dependencies
 
 logger = logging.getLogger("agentpulse.fence_parser")
 
@@ -325,6 +326,8 @@ def parse_task_file(task_path: Path, repo_path: Path | None = None) -> dict[str,
             commit_flags=None, is_in_branch_or_worktree=bool(worktree_path),
         )
     primary_role = roles.primary or _role_from_paths(allowed_paths)
+    dependencies = parse_dependencies(text, own_ticket=ticket)
+    dependency_warnings = list(dict.fromkeys([*dependencies.warnings, *found.get("dependency_warnings", [])]))
 
     return {
         "ticket": ticket,
@@ -336,7 +339,8 @@ def parse_task_file(task_path: Path, repo_path: Path | None = None) -> dict[str,
         "verifier_kind": verifier_kind,
         "verification_round": verification_round,
         "allowed_paths": allowed_paths,
-        "depends_on": scanner.extract_task_dependencies(text),
+        "depends_on": dependencies.tickets,
+        "dependency_warnings": dependency_warnings,
         "is_blocked": bool(found.get("is_blocked", False)),
         "blocked_by": list(found.get("blocked_by", [])),
         "has_dependency_cycle": bool(found.get("has_dependency_cycle", False)),

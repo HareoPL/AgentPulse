@@ -493,12 +493,15 @@ function renderTaskRowHtml(task) {
     : '<span style="color: var(--text-muted); font-size: 0.75rem;">—</span>';
 
   let depsBadge = '';
+  const depWarning = buildDependencyWarningBadge(task.dependency_warnings);
   if (task.depends_on && task.depends_on.length > 0) {
     if (task.is_blocked) {
-      depsBadge = `<div class="task-deps-badge"><span class="pill pill-blocked" title="Zablokowane przez: ${escapeHtml((task.blocked_by || []).join(', '))}">🔒 Wymaga: ${escapeHtml(task.depends_on.join(', '))}</span></div>`;
+      depsBadge = `<div class="task-deps-badge"><span class="pill pill-blocked" title="Zablokowane przez: ${escapeHtml((task.blocked_by || []).join(', '))}">🔒 Wymaga: ${escapeHtml(task.depends_on.join(', '))}</span>${depWarning}</div>`;
     } else {
-      depsBadge = `<div class="task-deps-badge"><span class="pill pill-dep" title="Wszystkie wymagane zadania zamknięte">✓ Wymaga: ${escapeHtml(task.depends_on.join(', '))}</span></div>`;
+      depsBadge = `<div class="task-deps-badge"><span class="pill pill-dep" title="Wszystkie wymagane zadania zamknięte">✓ Wymaga: ${escapeHtml(task.depends_on.join(', '))}</span>${depWarning}</div>`;
     }
+  } else if (depWarning) {
+    depsBadge = `<div class="task-deps-badge">${depWarning}</div>`;
   }
 
   let conflictBadge = '';
@@ -796,6 +799,7 @@ async function openTaskModal(repoName, ticket) {
         updateBadge(details.status);
       }
       if (details.depends_on !== undefined) currentTask.depends_on = details.depends_on;
+      if (details.dependency_warnings !== undefined) currentTask.dependency_warnings = details.dependency_warnings;
       if (details.is_blocked !== undefined) currentTask.is_blocked = details.is_blocked;
       if (details.blocked_by !== undefined) currentTask.blocked_by = details.blocked_by;
       if (details.path_conflicts_with !== undefined) currentTask.path_conflicts_with = details.path_conflicts_with;
@@ -806,14 +810,15 @@ async function openTaskModal(repoName, ticket) {
 
   const depsEl = document.getElementById('modal-task-deps');
   if (depsEl) {
+    const modalDepWarning = buildDependencyWarningBadge(currentTask.dependency_warnings);
     if (currentTask.depends_on && currentTask.depends_on.length > 0) {
       if (currentTask.is_blocked) {
-        depsEl.innerHTML = `<span class="pill pill-blocked">🔒 Wymaga: ${escapeHtml(currentTask.depends_on.join(', '))} (blokuje: ${escapeHtml((currentTask.blocked_by || []).join(', '))})</span>`;
+        depsEl.innerHTML = `<span class="pill pill-blocked">🔒 Wymaga: ${escapeHtml(currentTask.depends_on.join(', '))} (blokuje: ${escapeHtml((currentTask.blocked_by || []).join(', '))})</span>${modalDepWarning}`;
       } else {
-        depsEl.innerHTML = `<span class="pill pill-dep">✓ Wymaga: ${escapeHtml(currentTask.depends_on.join(', '))}</span>`;
+        depsEl.innerHTML = `<span class="pill pill-dep">✓ Wymaga: ${escapeHtml(currentTask.depends_on.join(', '))}</span>${modalDepWarning}`;
       }
     } else {
-      depsEl.innerHTML = '<span style="color: var(--text-muted); font-size: 0.75rem;">brak</span>';
+      depsEl.innerHTML = `<span style="color: var(--text-muted); font-size: 0.75rem;">brak</span>${modalDepWarning}`;
     }
     if (currentTask.path_conflicts_with && currentTask.path_conflicts_with.length > 0) {
       depsEl.innerHTML += ` <span class="pill pill-conflict" title="Współdzielenie ścieżek z zadaniem IN_PROGRESS (praca w worktree odblokowana)">⚠️ Kolizja: ${escapeHtml(currentTask.path_conflicts_with.join(', '))}</span>`;
@@ -2243,6 +2248,12 @@ function setChecked(elementId, val) {
 
 function jsonStringify(obj) {
   return JSON.stringify(obj);
+}
+
+// AGP-063: znaczek ⚠ przy „Wymaga” z podpowiedzią listującą ostrzeżenia pola (dependency_warnings z API).
+function buildDependencyWarningBadge(warnings) {
+  if (!Array.isArray(warnings) || warnings.length === 0) return '';
+  return `<span class="dep-warning" title="${escapeHtml(warnings.join('\n'))}" aria-label="Ostrzeżenia pola Wymaga">⚠</span>`;
 }
 
 function escapeHtml(str) {

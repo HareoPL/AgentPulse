@@ -4,6 +4,27 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-08 (AGP-063)
+
+### Naprawiono
+- Pole „Wymaga” w płocie daje tylko rzeczywiste zależności: treść w nawiasach `(...)` i `[...]`, komentarz po
+  pierwszym `;`, ` — ` lub ` – ` oraz komentarze `<!-- -->` nie tworzą blokad; `brak`, `none`, `-`, `n/a` na początku
+  wartości (także `brak (…)`) dają pustą listę. Przed zmianą linia z płotu MR-031 dawała „🔒 Wymaga: MR-029, MR-030,
+  MR-031”, czyli zadanie czekało na samo siebie; teraz `MR-029, MR-030` (`AGP-063`).
+- Numer własnego zadania w polu „Wymaga” (z tytułu `# KLUCZ-NNN — …`) jest pomijany — zadanie nie blokuje się samo
+  (`AGP-063`).
+
+### Dodano
+- Moduł `src/task_dependencies.py` (`parse_dependencies(text, own_ticket=None) -> DependencyParse` z polami
+  `tickets` i `warnings`); `scanner.extract_task_dependencies()` jest nakładką zwracającą `tickets` (`AGP-063`).
+- Ostrzeżenia pola „Wymaga” w nowym polu zadania `dependency_warnings` (kontrakt `pulse-api` 1.10.0, schemat
+  i przykład): „pominięto identyfikatory w objaśnieniu: …”, „pole Wymaga wskazuje samo zadanie”, „nie znaleziono
+  KLUCZ-NNN w tym repozytorium”. Zależność spoza zadań repozytorium (płoty + backlog) nadal blokuje zadanie —
+  ostrzeżenie pokazuje powód. Pole zwracają skan zadań i szczegóły zadania (`GET /api/tasks/{repo_id}/{ticket}`)
+  (`AGP-063`).
+- Znaczek `⚠` z podpowiedzią listującą ostrzeżenia przy „Wymaga” na karcie zadania i w oknie szczegółów
+  (`web/app.js`, klasa `.dep-warning` w `web/styles.css`) (`AGP-063`).
+
 ## Niewydane — 2026-11-07 (AGP-060)
 
 ### Zmieniono
