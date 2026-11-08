@@ -433,12 +433,6 @@
       "side": "consumer",
       "ticket": "AGP-052",
       "note": "web/app.js nie obsługuje jeszcze stanów IN_VERIFICATION i QA_FAILED ani pól primary_role, verifier_role, verifier_kind, verification_round (plakietki i oś potoku ról — GUI w AGP-052)"
-    },
-    {
-      "id": "repositories[].tasks[].dependency_warnings",
-      "side": "producer",
-      "ticket": "AGP-063",
-      "note": "GET /api/pulse buduje zadania z bazy SQLite (src/db.py), a src/server.py dokłada z pamięci skanu tylko PIPELINE_TASK_FIELDS; oba pliki są poza płotem AGP-063, więc pole dociera dziś tylko do szczegółów zadania (GET /api/tasks/{repo_id}/{ticket}, src/fence_parser.py). Domknięcie: dopisanie dependency_warnings do PIPELINE_TASK_FIELDS po rozszerzeniu płotu przez Właściciela"
     }
   ],
   "additional_endpoints": [

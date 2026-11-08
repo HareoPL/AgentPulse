@@ -20,10 +20,14 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 - Ostrzeżenia pola „Wymaga” w nowym polu zadania `dependency_warnings` (kontrakt `pulse-api` 1.10.0, schemat
   i przykład): „pominięto identyfikatory w objaśnieniu: …”, „pole Wymaga wskazuje samo zadanie”, „nie znaleziono
   KLUCZ-NNN w tym repozytorium”. Zależność spoza zadań repozytorium (płoty + backlog) nadal blokuje zadanie —
-  ostrzeżenie pokazuje powód. Pole zwracają skan zadań i szczegóły zadania (`GET /api/tasks/{repo_id}/{ticket}`)
-  (`AGP-063`).
+  ostrzeżenie pokazuje powód. Pole zwracają skan zadań, szczegóły zadania (`GET /api/tasks/{repo_id}/{ticket}`)
+  oraz `GET /api/pulse` (dokładane z pamięci skanu przez `PIPELINE_TASK_FIELDS` w `src/server.py`) (`AGP-063`).
 - Znaczek `⚠` z podpowiedzią listującą ostrzeżenia przy „Wymaga” na karcie zadania i w oknie szczegółów
   (`web/app.js`, klasa `.dep-warning` w `web/styles.css`) (`AGP-063`).
+
+### Zmieniono
+- Prompt planera (Warstwa 3) podaje regułę kanonu dla pola „Wymaga”: wyłącznie identyfikatory oddzielone
+  przecinkami albo `brak`, objaśnienia w osobnym akapicie pod nagłówkiem płotu (`AGP-063`).
 
 ## Niewydane — 2026-11-07 (AGP-060)
 

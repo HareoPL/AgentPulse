@@ -106,8 +106,9 @@ logger = logging.getLogger("agentpulse.server")
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DEFAULT_INTERVAL_SECONDS = 60
-# Pola potoku ról (AGP-028) dokładane do zadań `/api/pulse` z pamięci skanu — baza SQLite ich nie przechowuje
-PIPELINE_TASK_FIELDS = ("primary_role", "verifier_role", "verifier_kind", "verification_round")
+# Pola potoku ról (AGP-028) i ostrzeżenia pola Wymaga (AGP-063) dokładane do zadań `/api/pulse` z pamięci skanu —
+# baza SQLite ich nie przechowuje
+PIPELINE_TASK_FIELDS = ("primary_role", "verifier_role", "verifier_kind", "verification_round", "dependency_warnings")
 
 # AGP-036: przyczyna dla błędów odbioru spoza `SignoffError` (np. odrzucenie commita przez bramkę gita).
 SIGNOFF_GENERIC_REASON = "signoff_failed"

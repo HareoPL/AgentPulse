@@ -819,6 +819,10 @@ def test_launch_planner_cli_layer3_prompt_structure_agp012(tmp_path: Path):
     assert "WARSTWA 3 (JAK)" in prompt
     assert "> **Wymaga:**" in prompt
     assert "docs/CHANGELOG" in prompt
+    # AGP-063: reguła kanonu dla pola Wymaga — wyłącznie identyfikatory albo brak, objaśnienia osobno
+    assert "pole Wymaga zawiera wyłącznie identyfikatory zadań oddzielone przecinkami" in prompt
+    assert "albo słowo `brak`" in prompt
+    assert "objaśnienia zależności zapisz w osobnym akapicie pod nagłówkiem płotu" in prompt
 
 
 def test_detect_base_branch_main_and_master(tmp_path: Path):
