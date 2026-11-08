@@ -9,12 +9,14 @@ Weryfikuje:
 from __future__ import annotations
 
 import json
+import sqlite3
 import subprocess
 import sys
 import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -1600,92 +1602,213 @@ def test_h_run_server_serves_pulse_while_initial_scan_blocked(tmp_path: Path, mo
         t.join(timeout=3.0)
 
 
-# (i) AGP-057: POST .../signoff zwraca 200 przed końcem zablokowanego skanu w tle, a po zwolnieniu zapisuje SQLite
-def test_i_signoff_returns_before_background_scan_and_persists_closed_after_release(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _init_fenced_repo(tmp_path: Path, name: str, ticket: str) -> tuple[Path, Path]:
+    """Repozytorium git z jednym płotem `ticket` (status FENCED) i bazą SQLite po pierwszym skanie."""
     import src.server as srv
 
-    fake_sb = tmp_path / "sb"
-    fake_sb.mkdir()
-    monkeypatch.setenv("SECOND_BRAIN_DIR", str(fake_sb))
-
-    repo = tmp_path / "SignoffRepo"
+    repo = tmp_path / name
     repo.mkdir()
     subprocess.run(["git", "init", "-b", "main"], cwd=str(repo), check=True, capture_output=True)
     subprocess.run(["git", "config", "user.name", "Test"], cwd=str(repo), check=True)
     subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(repo), check=True)
     (repo / "docs" / "tasks").mkdir(parents=True)
     (repo / "docs" / "plans").mkdir(parents=True)
-    (repo / "docs" / "tasks" / "AGP-001.md").write_text(
-        "# AGP-001 — Zadanie do odbioru\n\n> **Rola:** python-backend-developer\n\n"
+    (repo / "docs" / "tasks" / f"{ticket}.md").write_text(
+        f"# {ticket} — Zadanie testowe\n\n> **Rola:** python-backend-developer\n> **Wymaga:** brak\n\n"
         "## Dozwolone ścieżki\n- `docs/`\n",
         encoding="utf-8",
     )
     (repo / "docs" / "plans" / "backlog.md").write_text(
         "# Backlog\n| Ticket | Temat | Zakres | Kryterium |\n|---|---|---|---|\n"
-        "| `AGP-001` | Zadanie | docs/ | Kryterium |\n",
+        f"| `{ticket}` | Zadanie | docs/ | Kryterium |\n",
         encoding="utf-8",
     )
+    (repo / ".gitignore").write_text("*.db*\n", encoding="utf-8")
     subprocess.run(["git", "add", "."], cwd=str(repo), check=True)
-    subprocess.run(["git", "commit", "-m", "chore: init"], cwd=str(repo), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: init"], cwd=str(repo), check=True, capture_output=True)
 
-    db_file = tmp_path / "signoff_bg.db"
+    db_file = tmp_path / f"{name}.db"
     conn = open_db(db_file)
     init_schema(conn)
     srv.scan_and_save(repo, conn)
     conn.close()
+    return repo, db_file
 
-    bg_started = threading.Event()
-    release_bg = threading.Event()
-    bg_finished = threading.Event()
-    orig_scan_and_save = srv.scan_and_save
 
-    def gated_scan_and_save(r_path: Any, r_conn: Any) -> dict[str, Any]:
-        bg_started.set()
-        release_bg.wait(timeout=5.0)
-        res = orig_scan_and_save(r_path, r_conn)
-        bg_finished.set()
-        return res
-
-    monkeypatch.setattr(srv, "scan_and_save", gated_scan_and_save)
-
+@pytest.fixture
+def fenced_repo_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Serwer nad repozytorium z płotem AGP-001 w stanie FENCED (AGP-064)."""
+    fake_sb = tmp_path / "sb"
+    fake_sb.mkdir()
+    monkeypatch.setenv("SECOND_BRAIN_DIR", str(fake_sb))
+    repo, db_file = _init_fenced_repo(tmp_path, "PulseRepo", "AGP-001")
     server = create_server(host="127.0.0.1", port=0, db_path=db_file, repo_root=repo)
-    srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
-    srv_thread.start()
-    base_url = f"http://127.0.0.1:{server.server_address[1]}"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
     try:
-        req = urllib.request.Request(
-            f"{base_url}/api/tasks/{repo.name}/AGP-001/signoff",
-            data=json.dumps(
-                {
-                    "zmieniono": "Zrealizowano zmianę",
-                    "zmierzono": "Testy zielone",
-                    "nie_uruchomiono": "Brak HIL",
-                    "co_by_to_obaliło": "Czerwony test",
-                }
-            ).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=3.0) as resp:
-            assert resp.status == 200
-            body = json.loads(resp.read().decode("utf-8"))
-        assert body["status"] == "ok"
-        assert not bg_finished.is_set(), "POST /signoff musi odpowiedzieć przed zakończeniem skanu w tle"
-        assert bg_started.wait(timeout=2.0), "Skan w tle powinien wystartować po odbiorze"
-
-        release_bg.set()
-        assert bg_finished.wait(timeout=3.0), "Skan w tle powinien zapisać stan po zwolnieniu blokady"
-
-        with urllib.request.urlopen(f"{base_url}/api/pulse", timeout=2.0) as pulse_resp:
-            pulse = json.loads(pulse_resp.read().decode("utf-8"))
-        tasks = pulse["repositories"][0]["tasks"]
-        assert next(t for t in tasks if t["ticket"] == "AGP-001")["status"] == "CLOSED"
+        yield {"url": f"http://127.0.0.1:{server.server_address[1]}", "repo": repo, "db": db_file}
     finally:
-        release_bg.set()
         server.shutdown()
         server.server_close()
+        wt_path = repo.parent / ".worktrees" / f"{repo.name}-AGP-001"
+        if wt_path.exists():
+            subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(wt_path)], capture_output=True)
+
+
+def _post_json(url: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    req = urllib.request.Request(
+        url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10.0) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read().decode("utf-8"))
+
+
+def _pulse_task_status(base_url: str, ticket: str) -> str:
+    with urllib.request.urlopen(f"{base_url}/api/pulse", timeout=3.0) as resp:
+        pulse = json.loads(resp.read().decode("utf-8"))
+    tasks = [t for r in pulse["repositories"] for t in r["tasks"]]
+    return next(t for t in tasks if t["ticket"] == ticket)["status"]
+
+
+# (i) AGP-064 (zastępuje wymóg AGP-057 „odbiór bez synchronicznego skanu”): SQLite odświeżona przed odpowiedzią 200
+def test_i_signoff_rescans_before_response_and_pulse_shows_closed(
+    fenced_repo_server: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import src.server as srv
+
+    response_sent = threading.Event()
+    scans_before_response: list[bool] = []
+    orig_scan_and_save = srv.scan_and_save
+
+    def spy_scan_and_save(r_path: Any, r_conn: Any) -> dict[str, Any]:
+        scans_before_response.append(not response_sent.is_set())
+        return orig_scan_and_save(r_path, r_conn)
+
+    monkeypatch.setattr(srv, "scan_and_save", spy_scan_and_save)
+    base_url = fenced_repo_server["url"]
+    repo = fenced_repo_server["repo"]
+    status, body = _post_json(
+        f"{base_url}/api/tasks/{repo.name}/AGP-001/signoff",
+        {
+            "zmieniono": "Zrealizowano zmianę",
+            "zmierzono": "Testy zielone",
+            "nie_uruchomiono": "Brak HIL",
+            "co_by_to_obaliło": "Czerwony test",
+        },
+    )
+    response_sent.set()
+    assert status == 200, body
+    assert body["rescan_ok"] is True
+    assert scans_before_response == [True], "odbiór musi wykonać jeden skan przed odpowiedzią 200"
+    assert _pulse_task_status(base_url, "AGP-001") == "CLOSED"
+
+
+# (k) AGP-064: ETag i If-None-Match dla /api/pulse — 304 bez treści przy braku zmian, 200 po zmianie statusu
+def test_k_pulse_etag_304_when_unchanged_and_200_after_status_change(test_server: dict[str, Any]) -> None:
+    url = f"{test_server['url']}/api/pulse"
+    with urllib.request.urlopen(url, timeout=3.0) as resp:
+        etag = resp.headers.get("ETag")
+        first = json.loads(resp.read().decode("utf-8"))
+    assert etag and etag.startswith('"') and etag.endswith('"')
+    assert resp.headers.get("Cache-Control") == "no-cache"
+
+    req = urllib.request.Request(url, headers={"If-None-Match": etag})
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(req, timeout=3.0)
+    assert exc_info.value.code == 304
+    assert exc_info.value.read() == b""
+    assert exc_info.value.headers.get("ETag") == etag
+
+    db_file = Path(test_server["repo_path"]) / "test_server.db"
+    conn = open_db(db_file)
+    repo = first["repositories"][0]
+    repo["tasks"][0]["status"] = "READY_FOR_REVIEW"
+    save_repository_scan(conn, repo)
+    conn.close()
+
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"If-None-Match": etag}), timeout=3.0) as resp:
+        assert resp.status == 200
+        new_etag = resp.headers.get("ETag")
+        changed = json.loads(resp.read().decode("utf-8"))
+    assert new_etag != etag
+    assert changed["repositories"][0]["tasks"][0]["status"] == "READY_FOR_REVIEW"
+    validate_pulse_response(changed)
+
+
+def test_k_etag_ignores_timestamp_and_matches_rfc_forms() -> None:
+    from src.server import compute_pulse_etag, etag_matches
+
+    payload = {"status": "ok", "timestamp": "2026-11-08T10:00:00Z", "repositories": []}
+    later = {**payload, "timestamp": "2026-11-08T10:00:05Z"}
+    etag = compute_pulse_etag(payload)
+    assert compute_pulse_etag(later) == etag
+    assert compute_pulse_etag({**payload, "status": "warning"}) != etag
+    assert etag_matches(etag, etag)
+    assert etag_matches(f'"inny", W/{etag}', etag)
+    assert etag_matches("*", etag)
+    assert not etag_matches(None, etag)
+    assert not etag_matches('"inny"', etag)
+
+
+# (l) AGP-064: GET /api/pulse zaraz po udanym launch-agent (worktree zadania) nie pokazuje już FENCED
+def test_l_launch_agent_rescans_before_response_pulse_not_fenced(fenced_repo_server: dict[str, Any]) -> None:
+    base_url = fenced_repo_server["url"]
+    repo = fenced_repo_server["repo"]
+    assert _pulse_task_status(base_url, "AGP-001") == "FENCED"
+
+    status, body = _post_json(f"{base_url}/api/tasks/{repo.name}/AGP-001/launch-agent", {"use_worktree": True})
+    assert status == 200, body
+    assert body["rescan_ok"] is True
+    assert body["worktree_path"]
+    assert _pulse_task_status(base_url, "AGP-001") != "FENCED"
+
+
+def test_l_launch_agent_scan_error_keeps_200_with_rescan_ok_false(
+    fenced_repo_server: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import src.server as srv
+
+    monkeypatch.setattr(
+        srv, "launch_agent_cli", lambda *a, **k: {"status": "ok", "ticket": "AGP-001", "already_running": True, "message": "ok"}
+    )
+
+    def broken_scan(*_a: Any, **_k: Any) -> dict[str, Any]:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(srv, "scan_and_save", broken_scan)
+    repo = fenced_repo_server["repo"]
+    status, body = _post_json(f"{fenced_repo_server['url']}/api/tasks/{repo.name}/AGP-001/launch-agent", {})
+    assert status == 200, body
+    assert body["status"] == "ok"
+    assert body["rescan_ok"] is False
+
+
+@pytest.mark.parametrize(
+    ("error_factory", "expected_code"),
+    [
+        (lambda: __import__("src.launcher", fromlist=["TaskBlockedError"]).TaskBlockedError("limit", "agent_limit"), 409),
+        (lambda: __import__("src.launcher", fromlist=["TerminalUnavailableError"]).TerminalUnavailableError("brak"), 503),
+    ],
+)
+def test_l_launch_agent_error_paths_do_not_scan(
+    fenced_repo_server: dict[str, Any], monkeypatch: pytest.MonkeyPatch, error_factory: Any, expected_code: int
+) -> None:
+    import src.server as srv
+
+    def failing_launch(*_a: Any, **_k: Any) -> dict[str, Any]:
+        raise error_factory()
+
+    scans: list[Any] = []
+    monkeypatch.setattr(srv, "launch_agent_cli", failing_launch)
+    monkeypatch.setattr(srv, "scan_and_save", lambda *a, **k: scans.append(a))
+    repo = fenced_repo_server["repo"]
+    status, body = _post_json(f"{fenced_repo_server['url']}/api/tasks/{repo.name}/AGP-001/launch-agent", {})
+    assert status == expected_code, body
+    assert "rescan_ok" not in body
+    assert scans == []
 
 
 # (j) AGP-057: /api/pulse przy ciepłej pamięci nie czyta plików docs/tasks/*.md

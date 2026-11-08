@@ -4,6 +4,38 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-08 (AGP-064)
+
+### Naprawiono
+- Pulpit sam pokazuje aktualne stany zadań bez klikania „Odśwież”: po „Realizuj zadanie” karta przechodzi
+  w „🔵 W REALIZACJI”, po zakończeniu pracy agenta w „🟡 DO ODBIORU”, po odbiorze w „✓ ZAMKNIĘTE”, a nowy płot
+  pojawia się na liście. Zmiany wykryte przez demona docierają w ≤ interwał demona (5 s) + 3 s (`AGP-064`).
+- `POST .../launch-agent` (także `already_running`), `POST .../signoff` i `POST .../cleanup-worktree` odświeżają
+  stan repozytorium w SQLite synchronicznie, zanim odpowiedzą 200, więc pierwszy `GET /api/pulse` po akcji nie zwraca
+  już starego statusu. Błąd tego skanu nie cofa akcji: jest logowany, a odpowiedź ma pole `rescan_ok: false`
+  (przy sukcesie `true`). Ścieżki 409/503 startu agenta skanu nie wykonują. Odbiór nie zleca już skanu w wątku tła
+  (zastępuje zachowanie z `AGP-057`) (`AGP-064`).
+- Po udanym „Realizuj zadanie” przycisk nie wraca do „🚀 Realizuj zadanie”, tylko pokazuje wyłączony
+  „✓ Uruchomiono — odświeżam status…” do pierwszego pulsu ze statusem innym niż `FENCED`. Gdy status nie zmieni się
+  w ciągu 15 s, przycisk wraca do stanu z ostatniego pulsu i pojawia się dymek ostrzeżenia „Agent uruchomiony,
+  ale status karty się nie odświeżył — kliknij Odśwież”. Błąd startu przywraca przycisk od razu, jak wcześniej (`AGP-064`).
+
+### Dodano
+- Cykliczne, „ciche” odświeżanie listy zadań co 3 s (`PULSE_POLL_MS`) przez `startVisiblePoll` — tylko przy
+  widocznej karcie, bez znaczka „Pobieranie...”, bez blokady przycisku „Odśwież” i bez dymków przy błędzie sieci
+  (stan „Błąd połączenia” jak wcześniej). Pierwszy puls po załadowaniu strony idzie tą samą drogą — strona wysyła
+  przy starcie jedno żądanie `/api/pulse` zamiast dwóch (`AGP-064`).
+- `GET /api/pulse` zwraca nagłówki `ETag` (SHA-256 treści bez pola `timestamp`, które zmienia się co sekundę)
+  i `Cache-Control: no-cache` oraz obsługuje `If-None-Match`: przy niezmienionych danych odpowiada `304` bez treści,
+  a pulpit niczego nie przebudowuje. Treść odpowiedzi 200 i kontrakt `contracts/pulse-api.json` bez zmian.
+  Uwaga: `last_sync` repozytorium zmienia się przy każdym skanie demona, więc `200` przychodzi co najmniej raz
+  na cykl demona (`AGP-064`).
+- Dymek „<TICKET>: gotowe do odbioru”, gdy zadanie przejdzie w `READY_FOR_REVIEW` — jeden na przejście, bez
+  powtórzeń w kolejnych cyklach i bez dymków przy pierwszym załadowaniu strony (`AGP-064`).
+- Otwarte okno szczegółów zadania nie jest przebudowywane przez automatyczne odświeżenie: pola formularza Odbioru,
+  fokus i przewinięcie zostają. Gdy status zadania z otwartym oknem się zmieni, okno pokazuje tylko informację
+  „Status zmienił się na …” (`AGP-064`).
+
 ## Niewydane — 2026-11-08 (AGP-063)
 
 ### Naprawiono

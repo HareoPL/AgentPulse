@@ -10,7 +10,9 @@ d) `web/styles.css`: `@keyframes` bez `box-shadow` / `filter`, `.modal-backdrop`
 e) odznaka demona korzysta z `last_cycle_duration_ms` i `poll_interval_sec` (AGP-057);
 f) podgląd Zarządcy nie nadpisuje tekstu bez zmiany i nie przewija bezwarunkowo na dół;
 g) pliki `web/*` bez białych znaków na końcach wierszy (CLAUDE.md, reguła 10);
-h) otwarcie okna decyzji i zmiana celu wymuszają przewinięcie podglądu na dół, cykl 3 s — nie.
+h) otwarcie okna decyzji i zmiana celu wymuszają przewinięcie podglądu na dół, cykl 3 s — nie;
+i) AGP-064: cichy puls `/api/pulse` co 3 s z `If-None-Match`, przycisk startu czeka na zmianę statusu (limit 15 s),
+   automatyczne odświeżenie nie przebudowuje modalu ani formularza Odbioru, dymek „gotowe do odbioru” tylko przy przejściu.
 """
 
 from __future__ import annotations
@@ -93,7 +95,7 @@ def test_a_set_interval_only_inside_visible_poll_helper(file_name: str) -> None:
 @pytest.mark.parametrize(
     ("file_name", "polled"),
     [
-        ("app.js", ["fetchAiSwitchStatus", "fetchDaemonStatus"]),
+        ("app.js", ["fetchAiSwitchStatus", "fetchDaemonStatus", "refreshPulseQuietly"]),
         ("terminal.html", ["loadActiveAgents", "pollDecisionHub"]),
     ],
 )
@@ -114,6 +116,7 @@ def test_a_decision_hub_poll_covers_questions_and_preview(terminal_html: str) ->
     [
         ("app.js", "AI_SWITCH_POLL_MS", 5000),
         ("app.js", "DAEMON_STATUS_POLL_MS", 5000),
+        ("app.js", "PULSE_POLL_MS", 3000),
         ("terminal.html", "DECISION_HUB_POLL_MS", 3000),
         ("terminal.html", "AGENTS_POLL_MS", 2000),
     ],
@@ -288,3 +291,99 @@ def test_h_periodic_poll_does_not_force_bottom(terminal_html: str) -> None:
     body = _function_body(terminal_html, "pollDecisionHub")
     assert "refreshSupervisorPreview()" in body
     assert "forceBottom" not in body, "cykl 3 s nie może ściągać użytkownika na dół"
+
+
+# i) AGP-064: automatyczna aktualizacja stanów zadań
+SIGNOFF_FIELD_IDS = ("signoff-zmieniono", "signoff-zmierzono", "signoff-nie-uruchomiono", "signoff-co-by-to-obalilo")
+AUTO_REFRESH_FUNCTIONS = (
+    "refreshPulseQuietly",
+    "applyPulseData",
+    "restorePulseStatusBadge",
+    "noteModalStatusChange",
+    "notifyReadyForReview",
+    "settleAwaitingLaunches",
+    "restoreModalLaunchButton",
+    "renderDashboard",
+)
+
+
+def test_i_quiet_pulse_only_via_visible_poll_and_sends_if_none_match(app_js: str) -> None:
+    calls = [m.start() for m in re.finditer(r"\brefreshPulseQuietly\b", app_js)]
+    definition = re.search(r"async\s+function\s+refreshPulseQuietly\s*\(", app_js)
+    assert definition
+    others = [pos for pos in calls if pos != definition.start() + len("async function ")]
+    poll_call = re.search(r"startVisiblePoll\(\s*refreshPulseQuietly\s*,\s*PULSE_POLL_MS\s*\)", app_js)
+    assert poll_call
+    stray = [app_js.count("\n", 0, pos) + 1 for pos in others if not poll_call.start() <= pos < poll_call.end()]
+    assert stray == [], f"refreshPulseQuietly wywołane poza startVisiblePoll w liniach {stray}"
+
+    body = _function_body(app_js, "refreshPulseQuietly")
+    assert re.search(r"'If-None-Match'\s*:\s*pulseEtag", body), "cichy puls nie wysyła If-None-Match"
+    assert re.search(r"status\s*===\s*304", body), "brak obsługi 304"
+    not_modified = body[body.find("=== 304"):]
+    assert not_modified.find("return;") < not_modified.find("applyPulseData("), "304 nie może przebudowywać pulpitu"
+    for noisy in ("Pobieranie...", "refresh-btn", "showToast("):
+        assert noisy not in body, f"cichy puls nie powinien używać {noisy!r}"
+    assert "showPulseConnectionError()" in body, "błąd sieci powinien dawać stan „Błąd połączenia”"
+    assert "pulseEtag = response.headers.get('ETag')" in _function_body(app_js, "fetchPulse")
+
+
+def test_i_launch_success_does_not_restore_idle_label_before_status_change(app_js: str) -> None:
+    body = _function_body(app_js, "launchAgentForTask")
+    assert "LAUNCH_IDLE_LABEL" not in body
+    success = body.find("beginAwaitingLaunchStatus(repoName, ticket)")
+    catch = body.find("} catch (err)")
+    assert -1 < success < catch, "sukces startu musi przejść w oczekiwanie na zmianę statusu"
+    final = body[body.find("} finally {"):]
+    guard = re.search(
+        r"if\s*\(\s*awaitingLaunchStatus\.has\(key\)\s*\)\s*\{\s*setLaunchButtonsStarted\(repoName,\s*ticket\);\s*\}"
+        r"\s*else\s*\{\s*setLaunchButtonsBusy\(repoName,\s*ticket,\s*false\);",
+        final,
+    )
+    assert guard, "finally może przywracać przycisk wyłącznie przy błędzie startu"
+    assert re.search(r"const\s+LAUNCH_STARTED_LABEL\s*=\s*'✓ Uruchomiono — odświeżam status…'", app_js)
+    row = _function_body(app_js, "renderTaskRowHtml")
+    assert "awaitingLaunchStatus.has(taskKey)" in row and "LAUNCH_STARTED_LABEL" in row
+    settle = _function_body(app_js, "settleAwaitingLaunches")
+    assert re.search(r"status\s*===\s*'FENCED'\)\s*return", settle), "oczekiwanie kończy dopiero status inny niż FENCED"
+    assert "awaiting" in _function_body(app_js, "renderTasksAccordion")
+
+
+def test_i_launch_status_timeout_15s_with_warning_toast(app_js: str) -> None:
+    assert re.search(r"const\s+LAUNCH_STATUS_TIMEOUT_MS\s*=\s*15000\s*;", app_js)
+    body = _function_body(app_js, "beginAwaitingLaunchStatus")
+    assert "LAUNCH_STATUS_TIMEOUT_MS" in body and "setTimeout(" in body
+    assert "Agent uruchomiony, ale status karty się nie odświeżył — kliknij Odśwież" in body
+    assert "'warning'" in body
+    assert "renderTasksAndContracts(loadedRepositories)" in body, "po limicie karta wraca do stanu z ostatniego pulsu"
+
+
+@pytest.mark.parametrize("function_name", AUTO_REFRESH_FUNCTIONS)
+def test_i_auto_refresh_keeps_task_modal_and_signoff_form(app_js: str, function_name: str) -> None:
+    body = _function_body(app_js, function_name)
+    for forbidden in ("openTaskModal(", "updateModalViewByStatus(", "closeTaskModal(", "setVal(", ".value ="):
+        assert forbidden not in body, f"{function_name}: automatyczne odświeżenie nie może wywoływać {forbidden}"
+    for field_id in SIGNOFF_FIELD_IDS:
+        assert field_id not in body, f"{function_name}: dotyka pola Odbioru {field_id}"
+
+
+def test_i_modal_gets_only_status_change_note(app_js: str) -> None:
+    body = _function_body(app_js, "noteModalStatusChange")
+    assert "Status zmienił się na ${statusLabel(status)}" in body
+    assert "classList.contains('hidden')" in body, "informacja tylko przy otwartym modalu"
+    assert ".innerHTML" not in body
+    assert "noteModalStatusChange(statuses)" in _function_body(app_js, "applyPulseData")
+
+
+def test_i_ready_for_review_toast_only_on_transition(app_js: str) -> None:
+    body = _function_body(app_js, "notifyReadyForReview")
+    assert re.search(r"if\s*\(\s*!previous\s*\)\s*return\s*;", body), "pierwsze załadowanie nie może dawać dymków"
+    assert re.search(r"before\s*!==\s*undefined\s*&&\s*before\s*!==\s*'READY_FOR_REVIEW'", body), (
+        "dymek tylko przy przejściu znanego zadania w READY_FOR_REVIEW"
+    )
+    assert ": gotowe do odbioru" in body
+    apply_body = _function_body(app_js, "applyPulseData")
+    notify = apply_body.find("notifyReadyForReview(knownTaskStatuses, statuses)")
+    remember = apply_body.find("knownTaskStatuses = statuses")
+    assert -1 < notify < remember, "porównanie z poprzednim pulsem przed zapamiętaniem nowego"
+    assert re.search(r"let\s+knownTaskStatuses\s*=\s*null\s*;", app_js)

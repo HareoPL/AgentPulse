@@ -279,6 +279,31 @@ async function retryAiSwitch() {
   }
 }
 
+// AGP-064: lista zadań odświeżana sama przy widocznej karcie; brak zmian ⇒ 304 bez przebudowy DOM.
+const PULSE_POLL_MS = 3000;
+const STATUS_LABELS = {
+  CLOSED: '✓ ZAMKNIĘTE',
+  READY_FOR_REVIEW: '🟡 DO ODBIORU',
+  IN_PROGRESS: '🔵 W REALIZACJI',
+  FENCED: '🛡️ ZAPŁOTOWANE',
+};
+let pulseEtag = null;
+let lastPulseStatus = null;
+// Klucz `repo::ticket` → status z ostatniego pulsu; `null` do pierwszego załadowania (bez dymków przy starcie).
+let knownTaskStatuses = null;
+
+function statusLabel(status) {
+  return STATUS_LABELS[status] || '⏳ DO ZAPLANOWANIA';
+}
+
+function showPulseConnectionError() {
+  const statusBadge = document.getElementById('system-status');
+  if (statusBadge) {
+    statusBadge.className = 'badge status-badge error';
+    statusBadge.textContent = 'Błąd połączenia';
+  }
+}
+
 async function fetchPulse() {
   const statusBadge = document.getElementById('system-status');
   const refreshBtn = document.getElementById('refresh-btn');
@@ -295,18 +320,93 @@ async function fetchPulse() {
       throw new Error(`HTTP ${response.status}: ${response.statusText}`);
     }
 
-    const data = await response.json();
-    renderDashboard(data);
+    pulseEtag = response.headers.get('ETag');
+    applyPulseData(await response.json());
     fetchDaemonStatus();
   } catch (err) {
     console.error('Błąd pobierania pulsu:', err);
-    if (statusBadge) {
-      statusBadge.className = 'badge status-badge error';
-      statusBadge.textContent = 'Błąd połączenia';
-    }
+    showPulseConnectionError();
   } finally {
     if (refreshBtn) refreshBtn.disabled = false;
   }
+}
+
+/** Cykliczny puls (AGP-064): bez znaczka „Pobieranie...”, bez blokady „Odśwież”, bez dymków przy błędzie. */
+async function refreshPulseQuietly() {
+  try {
+    const headers = pulseEtag ? { 'If-None-Match': pulseEtag } : {};
+    const response = await fetch(API_ENDPOINT, { headers });
+    if (response.status === 304) {
+      restorePulseStatusBadge();
+      return;
+    }
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    }
+    pulseEtag = response.headers.get('ETag');
+    applyPulseData(await response.json());
+  } catch (err) {
+    console.warn('Cykliczny puls nie powiódł się:', err);
+    showPulseConnectionError();
+  }
+}
+
+function restorePulseStatusBadge() {
+  const statusBadge = document.getElementById('system-status');
+  if (!statusBadge || !lastPulseStatus || !statusBadge.classList.contains('error')) return;
+  statusBadge.className = `badge status-badge ${lastPulseStatus}`;
+  statusBadge.textContent = lastPulseStatus.toUpperCase();
+}
+
+/** Wspólna ścieżka pulsu ręcznego i cyklicznego: przejścia statusów, oczekujące starty, pulpit, modal. */
+function applyPulseData(data) {
+  lastPulseStatus = data.status || 'unknown';
+  const statuses = collectTaskStatuses(data.repositories || []);
+  notifyReadyForReview(knownTaskStatuses, statuses);
+  knownTaskStatuses = statuses;
+  settleAwaitingLaunches(statuses);
+  renderDashboard(data);
+  noteModalStatusChange(statuses);
+}
+
+function collectTaskStatuses(repositories) {
+  const statuses = new Map();
+  repositories.forEach(repo => {
+    (repo.tasks || []).forEach(t => statuses.set(launchKey(repo.name, t.ticket), t.status));
+  });
+  return statuses;
+}
+
+function notifyReadyForReview(previous, current) {
+  if (!previous) return;
+  current.forEach((status, key) => {
+    const before = previous.get(key);
+    if (status === 'READY_FOR_REVIEW' && before !== undefined && before !== 'READY_FOR_REVIEW') {
+      showToast(`${key.split('::')[1]}: gotowe do odbioru`, 'success', TOAST_SUCCESS_MS);
+    }
+  });
+}
+
+/** Otwarty modal szczegółów nie jest przebudowywany — dostaje tylko informację o nowym statusie. */
+function noteModalStatusChange(statuses) {
+  const modal = document.getElementById('task-modal');
+  if (!modal || modal.classList.contains('hidden') || !currentTask) return;
+  const status = statuses.get(launchKey(currentTask.repoName, currentTask.ticket));
+  let note = modal.querySelector('.task-status-change-note');
+  if (status === undefined || status === currentTask.status) {
+    if (note) note.remove();
+    return;
+  }
+  const actions = document.getElementById('modal-agent-actions');
+  if (!actions) return;
+  // Element tworzony dynamicznie (web/index.html poza płotem AGP-064) — identyfikowany klasą, nie id.
+  if (!note) {
+    note = document.createElement('div');
+    note.className = 'task-status-change-note feedback-msg alert-warning';
+    note.setAttribute('role', 'status');
+    actions.insertAdjacentElement('beforebegin', note);
+  }
+  note.textContent = `Status zmienił się na ${statusLabel(status)}`;
 }
 
 function renderDashboard(data) {
@@ -451,6 +551,9 @@ function toggleRepoAccordion(repoName) {
 // AGP-039: natychmiastowa informacja o starcie i ochrona przed wielokrotnym kliknięciem „Realizuj zadanie”.
 const LAUNCH_IDLE_LABEL = '🚀 Realizuj zadanie';
 const LAUNCH_BUSY_LABEL = '⏳ Uruchamiam…';
+// AGP-064: po udanym starcie przycisk czeka na pierwszy puls ze statusem innym niż FENCED (najdłużej 15 s).
+const LAUNCH_STARTED_LABEL = '✓ Uruchomiono — odświeżam status…';
+const LAUNCH_STATUS_TIMEOUT_MS = 15000;
 const TOAST_SUCCESS_MS = 5000;
 const LAUNCH_REASON_LABELS = {
   agent_limit: 'limit agentów',
@@ -461,6 +564,8 @@ const LAUNCH_REASON_LABELS = {
   launch_in_progress: 'start już trwa',
 };
 const launchingTickets = new Set();
+// Klucz `repo::ticket` → identyfikator timera limitu oczekiwania na zmianę statusu po starcie.
+const awaitingLaunchStatus = new Map();
 
 function renderTaskRowHtml(task) {
   let statusBadge = '';
@@ -479,9 +584,11 @@ function renderTaskRowHtml(task) {
     statusBadge = '<span class="pill pill-fenced">🛡️ ZAPŁOTOWANE</span>';
     const isBlocked = Boolean(task.is_blocked);
     const disabledAttr = isBlocked ? 'disabled title="Zadanie zablokowane przez: ' + escapeHtml((task.blocked_by || []).join(', ')) + '"' : '';
-    const isLaunching = launchingTickets.has(launchKey(task.repoName, task.ticket));
-    const launchAttr = isLaunching ? 'disabled aria-busy="true"' : disabledAttr;
-    const launchLabel = isLaunching ? LAUNCH_BUSY_LABEL : LAUNCH_IDLE_LABEL;
+    const taskKey = launchKey(task.repoName, task.ticket);
+    const isLaunching = launchingTickets.has(taskKey);
+    const isAwaitingStatus = awaitingLaunchStatus.has(taskKey);
+    const launchAttr = (isLaunching || isAwaitingStatus) ? 'disabled aria-busy="true"' : disabledAttr;
+    const launchLabel = isLaunching ? LAUNCH_BUSY_LABEL : (isAwaitingStatus ? LAUNCH_STARTED_LABEL : LAUNCH_IDLE_LABEL);
     actionBtn = `<button type="button" class="btn btn-sm btn-action-launch" data-launch-ticket="${escapeHtml(task.ticket)}" ${launchAttr} onclick="event.stopPropagation(); launchAgentForTask('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">${launchLabel}</button>`;
   } else {
     statusBadge = '<span class="pill pill-need-fence">⏳ DO ZAPLANOWANIA</span>';
@@ -544,6 +651,7 @@ function renderTasksAccordion(repositories) {
     filter: currentTaskStatusFilter,
     expanded: [...expandedRepos].sort(),
     launching: [...launchingTickets].sort(),
+    awaiting: [...awaitingLaunchStatus.keys()].sort(),
     repos: repos.map(repo => [repo.name, repo.branch, repo.tasks || []]),
   });
   renderIfChanged(container, signature, () => buildTasksAccordionHtml(repos));
@@ -685,7 +793,11 @@ function renderTasksAndContracts(repositories) {
   renderTasksAccordion(repositories);
 
   // Tabela zadań (fallback dla DOM)
-  const tasksSignature = JSON.stringify({ launching: [...launchingTickets].sort(), tasks: allTasks });
+  const tasksSignature = JSON.stringify({
+    launching: [...launchingTickets].sort(),
+    awaiting: [...awaitingLaunchStatus.keys()].sort(),
+    tasks: allTasks,
+  });
   renderIfChanged(tasksTbody, tasksSignature, () => (allTasks.length === 0
     ? '<tr><td colspan="6" class="empty-state">Brak zadań w backlogu.</td></tr>'
     : allTasks.map(task => renderTaskRowHtml(task)).join('')));
@@ -719,7 +831,7 @@ function buildContractsHtml(allContracts) {
 async function openTaskModal(repoName, ticket) {
   const modal = document.getElementById('task-modal');
   if (!modal) return;
-  modal.querySelectorAll('.launch-agent-feedback').forEach(el => el.remove());
+  modal.querySelectorAll('.launch-agent-feedback, .task-status-change-note').forEach(el => el.remove());
 
   const task = loadedTasks.find(t => t.repoName === repoName && t.ticket === ticket) || {
     ticket,
@@ -2058,11 +2170,15 @@ function showToast(message, kind = 'info', autoHideMs = 0, toast = null) {
   return el;
 }
 
-function setLaunchButtonsBusy(repoName, ticket, busy) {
+function launchButtonsFor(repoName, ticket) {
   const buttons = Array.from(document.querySelectorAll('[data-launch-ticket]')).filter(b => b.dataset.launchTicket === ticket);
   const modalBtn = document.getElementById('btn-modal-launch-agent');
   if (modalBtn && currentTask && currentTask.ticket === ticket && currentTask.repoName === repoName) buttons.push(modalBtn);
-  buttons.forEach(btn => {
+  return buttons;
+}
+
+function setLaunchButtonsBusy(repoName, ticket, busy) {
+  launchButtonsFor(repoName, ticket).forEach(btn => {
     if (busy) {
       if (!btn.dataset.idleLabel) btn.dataset.idleLabel = btn.textContent;
       btn.textContent = LAUNCH_BUSY_LABEL;
@@ -2075,6 +2191,48 @@ function setLaunchButtonsBusy(repoName, ticket, busy) {
       btn.removeAttribute('aria-busy');
     }
   });
+}
+
+function setLaunchButtonsStarted(repoName, ticket) {
+  launchButtonsFor(repoName, ticket).forEach(btn => {
+    delete btn.dataset.idleLabel;
+    btn.textContent = LAUNCH_STARTED_LABEL;
+    btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
+  });
+}
+
+function beginAwaitingLaunchStatus(repoName, ticket) {
+  const key = launchKey(repoName, ticket);
+  clearTimeout(awaitingLaunchStatus.get(key));
+  const timerId = setTimeout(() => {
+    if (!awaitingLaunchStatus.has(key)) return;
+    awaitingLaunchStatus.delete(key);
+    renderTasksAndContracts(loadedRepositories);
+    restoreModalLaunchButton(repoName, ticket, knownTaskStatuses && knownTaskStatuses.get(key));
+    showToast(`⚠️ ${ticket}: Agent uruchomiony, ale status karty się nie odświeżył — kliknij Odśwież`, 'warning');
+  }, LAUNCH_STATUS_TIMEOUT_MS);
+  awaitingLaunchStatus.set(key, timerId);
+}
+
+function settleAwaitingLaunches(statuses) {
+  awaitingLaunchStatus.forEach((timerId, key) => {
+    const status = statuses.get(key);
+    if (status === undefined || status === 'FENCED') return;
+    clearTimeout(timerId);
+    awaitingLaunchStatus.delete(key);
+    const [repoName, ticket] = key.split('::');
+    restoreModalLaunchButton(repoName, ticket, status);
+  });
+}
+
+/** Stan z ostatniego pulsu dla przycisku w modalu; przyciski na liście odtwarza sygnatura `renderIfChanged`. */
+function restoreModalLaunchButton(repoName, ticket, status) {
+  const modalBtn = document.getElementById('btn-modal-launch-agent');
+  if (!modalBtn || !currentTask || currentTask.ticket !== ticket || currentTask.repoName !== repoName) return;
+  modalBtn.textContent = LAUNCH_IDLE_LABEL;
+  modalBtn.disabled = status !== 'FENCED';
+  modalBtn.removeAttribute('aria-busy');
 }
 
 async function launchAgentForTask(repoName, ticket) {
@@ -2114,12 +2272,17 @@ async function launchAgentForTask(repoName, ticket) {
     const message = data.already_running ? `✓ Agent ${ticket} już działa` : `✓ Agent ${ticket} uruchomiony w karcie Herdr`;
     showToast(message, 'success', TOAST_SUCCESS_MS, toast);
     showLaunchAgentFeedback(ticket, `✓ ${data.message || message}`, false);
+    beginAwaitingLaunchStatus(repoName, ticket);
   } catch (err) {
     console.error('Błąd uruchamiania agenta:', err);
     showToast(`❌ ${ticket}: błąd uruchamiania agenta: ${err.message}`, 'error', 0, toast);
   } finally {
     launchingTickets.delete(key);
-    setLaunchButtonsBusy(repoName, ticket, false);
+    if (awaitingLaunchStatus.has(key)) {
+      setLaunchButtonsStarted(repoName, ticket);
+    } else {
+      setLaunchButtonsBusy(repoName, ticket, false);
+    }
     fetchPulse();
   }
 }
@@ -2310,10 +2473,11 @@ async function fetchTerminalStatus() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  fetchPulse();
+  // Pierwszy puls wysyła od razu cykliczne odpytywanie listy (niżej) — bez drugiego żądania przy starcie.
   loadGlobalConfig();
   startVisiblePoll(fetchDaemonStatus, DAEMON_STATUS_POLL_MS);
   startVisiblePoll(fetchAiSwitchStatus, AI_SWITCH_POLL_MS);
+  startVisiblePoll(refreshPulseQuietly, PULSE_POLL_MS);
 
   const plannerDesc = document.getElementById('planner-feature-desc');
   if (plannerDesc) {

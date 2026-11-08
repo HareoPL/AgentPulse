@@ -13,6 +13,7 @@ Endpoint GET /api/pulse zwraca strukturę JSON z kluczami:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import os
@@ -112,6 +113,24 @@ PIPELINE_TASK_FIELDS = ("primary_role", "verifier_role", "verifier_kind", "verif
 
 # AGP-036: przyczyna dla błędów odbioru spoza `SignoffError` (np. odrzucenie commita przez bramkę gita).
 SIGNOFF_GENERIC_REASON = "signoff_failed"
+
+# AGP-064: pole odpowiedzi `/api/pulse` z czasem wygenerowania — zmienia się co sekundę, więc nie wchodzi do ETag.
+PULSE_ETAG_VOLATILE_KEYS = ("timestamp",)
+
+
+def compute_pulse_etag(payload: dict[str, Any]) -> str:
+    """Silny ETag `/api/pulse`: SHA-256 treści bez pól zależnych wyłącznie od chwili odpowiedzi (AGP-064)."""
+    stable = {key: value for key, value in payload.items() if key not in PULSE_ETAG_VOLATILE_KEYS}
+    digest = hashlib.sha256(json.dumps(stable, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    return f'"{digest}"'
+
+
+def etag_matches(if_none_match: str | None, etag: str) -> bool:
+    """Porównanie słabe z RFC 9110 §13.1.2: lista ETagów po przecinku, `*` i prefiks `W/` (AGP-064)."""
+    if not if_none_match:
+        return False
+    candidates = [part.strip() for part in if_none_match.split(",")]
+    return any(c == "*" or c.removeprefix("W/") == etag for c in candidates)
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "repositories": ["."],
@@ -644,7 +663,8 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
     def _send_cors_headers(self) -> None:
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, If-None-Match")
+        self.send_header("Access-Control-Expose-Headers", "ETag")
 
     def _send_json(self, status_code: int, data: dict[str, Any]) -> None:
         """Wysyła odpowiedź JSON z kodem statusu i nagłówkami CORS."""
@@ -769,30 +789,31 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         except Exception as e:
             self._send_json(500, {"status": "error", "message": str(e)})
 
-    def _schedule_repo_rescan(self, repo_path: Path) -> None:
-        """Unieważnia pamięć skanu i zleca w wątku tła odświeżenie stanu repozytorium w SQLite."""
+    def _rescan_repo_now(self, repo_path: Path) -> bool:
+        """Synchronicznie odświeża stan repozytorium w SQLite, zanim handler odpowie (AGP-064).
+
+        Następny `GET /api/pulse` widzi już status po akcji. Błąd skanu nie cofa akcji: jest logowany,
+        a wynik `False` trafia do odpowiedzi jako `rescan_ok`.
+        """
         invalidate_scan_cache(repo_path)
-        db_path = self.db_path
-        db_conn = self.db_conn
-
-        def _worker() -> None:
-            conn = None
-            should_close = False
-            try:
-                if db_path:
-                    conn = open_db(db_path)
-                    should_close = True
-                elif db_conn:
-                    conn = db_conn
-                if conn:
-                    scan_and_save(repo_path, conn)
-            except Exception as e_db:
-                logger.warning("Błąd odświeżania bazy SQLite w tle dla %s: %s", repo_path.name, e_db)
-            finally:
-                if should_close and conn is not None:
-                    conn.close()
-
-        threading.Thread(target=_worker, daemon=True, name=f"RepoRescan-{repo_path.name}").start()
+        conn = None
+        should_close = False
+        try:
+            if self.db_path:
+                conn = open_db(self.db_path)
+                should_close = True
+            elif self.db_conn:
+                conn = self.db_conn
+            if conn is None:
+                return False
+            scan_and_save(repo_path, conn)
+            return True
+        except Exception as e_db:
+            logger.warning("Błąd synchronicznego odświeżenia bazy SQLite dla %s: %s", repo_path.name, e_db)
+            return False
+        finally:
+            if should_close and conn is not None:
+                conn.close()
 
     def _handle_task_signoff(self, repo_id: str, ticket: str) -> None:
         """Obsługuje POST /api/tasks/{repo_id}/{ticket}/signoff (deterministyczny sign-off bez AI)."""
@@ -827,7 +848,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 co_by_to_obaliło=co_by_to_obaliło,
                 terminal=HerdrTaskTerminalPort(),
             )
-            self._schedule_repo_rescan(repo_path)
+            result["rescan_ok"] = self._rescan_repo_now(repo_path)
             self._send_json(200, result)
         except RebaseConflictError as e:
             logger.warning("Konflikt merge/rebase podczas odbioru dla zadania %s w %s: %s", ticket, repo_id, e)
@@ -945,7 +966,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 skip_permissions=skip_permissions,
                 use_worktree=use_worktree,
             )
-            invalidate_scan_cache(repo_path)
+            result["rescan_ok"] = self._rescan_repo_now(repo_path)
             self._send_json(200, result)
         except TaskBlockedError as e:
             logger.warning("launch-agent %s w %s -> 409 (%s): %s", ticket, repo_id, e.reason, e)
@@ -976,7 +997,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
 
         try:
             result = cleanup_task_worktree(repo_path, ticket, terminal=HerdrTaskTerminalPort())
-            self._schedule_repo_rescan(repo_path)
+            result["rescan_ok"] = self._rescan_repo_now(repo_path)
             self._send_json(200, result)
         except RuntimeError as e:
             logger.warning("Błąd czyszczenia worktree dla %s w %s: %s", ticket, repo_id, e)
@@ -1097,14 +1118,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                     if t.get("status") in ("NEED_FENCE", "OPEN") or t.get("status") in working_statuses
                 )
 
-            body = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
-
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self._send_cors_headers()
-            self.end_headers()
-            self.wfile.write(body)
+            self._send_pulse_body(payload)
         except Exception as e:
             logger.exception("Błąd podczas generowania odpowiedzi GET /api/pulse")
             err_body = json.dumps(
@@ -1126,6 +1140,26 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         finally:
             if should_close and conn is not None:
                 conn.close()
+
+    def _send_pulse_body(self, payload: dict[str, Any]) -> None:
+        """200 z treścią i `ETag` albo `304` bez treści, gdy `If-None-Match` wskazuje bieżący stan (AGP-064)."""
+        etag = compute_pulse_etag(payload)
+        if etag_matches(self.headers.get("If-None-Match"), etag):
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-cache")
+            self._send_cors_headers()
+            self.end_headers()
+            return
+        body = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "no-cache")
+        self._send_cors_headers()
+        self.end_headers()
+        self.wfile.write(body)
 
     def _handle_get_config(self) -> None:
         """Obsługuje GET /api/config."""
