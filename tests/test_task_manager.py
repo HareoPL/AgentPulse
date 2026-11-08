@@ -1721,8 +1721,16 @@ def test_signoff_task_auto_rebases_when_main_diverged(tmp_path: Path):
     assert res_head.stdout.strip() == "main"
 
 
-def test_launch_agent_cli_path_conflicts_warning_only_agp025(tmp_path: Path, caplog):
-    """Weryfikuje AGP-025: kolizja dozwolonych ścieżek jest ostrzeżeniem w logach, a nie twardą blokadą."""
+def test_launch_agent_cli_path_conflicts_warning_only_agp025(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch, caplog
+):
+    """Weryfikuje AGP-025: w trybie worktree kolizja ścieżek jest ostrzeżeniem w logach (sequential ⇒ 409, AGP-074)."""
+    workspace = tmp_path_factory.mktemp("agp025_ws")
+    (workspace / ".apcfg").mkdir()
+    (workspace / ".apcfg" / "daemon_control.json").write_text(
+        '{"repositories": {"default": {"execution_mode": "worktree"}}}', encoding="utf-8"
+    )
+    monkeypatch.setenv("AGENTPULSE_WORKSPACE_ROOT", str(workspace))
     _init_git_repo(tmp_path)
     tasks_dir = tmp_path / "docs" / "tasks"
     tasks_dir.mkdir(parents=True, exist_ok=True)

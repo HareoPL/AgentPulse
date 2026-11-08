@@ -21,7 +21,7 @@ import src.herdr_ops as herdr_ops_mod
 import src.herdr_supervisor as herdr_supervisor_mod
 import src.launcher as launcher_mod
 import src.terminal_bridge as bridge
-from src.agent_limits import effective_repo_config, get_repo_agent_limit, list_repo_workers, worker_repo
+from src.agent_limits import effective_repo_config, get_repo_agent_limit, get_repo_execution_mode, list_repo_workers, worker_repo
 from src.daemon import TaskDaemon
 from src.git_ops import find_task_branch
 from src.launcher import TaskBlockedError, launch_agent_cli
@@ -312,3 +312,18 @@ def test_l_snapshot_workers_uses_target_modules(ws: Path, monkeypatch: pytest.Mo
     monkeypatch.setattr(herdr_workers_mod, "_live_herdr_client", lambda: None)
     monkeypatch.setattr(herdr_layout_mod, "herdr_list_terminals", lambda: [{"name": "AGP-998", "cwd": str(ws)}])
     assert [w["label"] for w in snapshot_workers()] == ["AGP-998"]
+
+
+# (m) AGP-074: tryb repozytorium z tej samej reguły co limit — repozytorium bazowe także dla ścieżki worktree
+@pytest.mark.parametrize(
+    ("entry", "mode", "limit"),
+    [(None, "sequential", 1), ({"execution_mode": "worktree", "max_concurrent_agents": 3}, "worktree", 3),
+     ({"execution_mode": "SEQUENTIAL", "max_concurrent_agents": 3}, "sequential", 1)],
+)
+def test_m_execution_mode_follows_limit_rule(ws: Path, entry: dict[str, Any] | None, mode: str, limit: int) -> None:
+    _control(ws, {AP: entry} if entry else {})
+    wt = ws / ".worktrees" / f"{AP}-AGP-040"
+    _git(ws / AP, "worktree", "add", "-b", "feat/AGP-040-x", str(wt), "main")
+
+    assert get_repo_execution_mode(ws / AP) == mode == get_repo_execution_mode(wt)
+    assert get_repo_agent_limit(ws / AP) == limit

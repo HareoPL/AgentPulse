@@ -385,3 +385,77 @@ def test_rollback_removes_agy_session_file(tmp_path: Path, herdr: dict[str, Any]
     assert "--settings" in herdr["calls"][0]["command"]
     assert not (agy_home["sessions"] / f"{repo.name}-{TICKET}.json").exists()
     assert agy_home["settings"].read_bytes() == before
+
+
+# --- AGP-074: kolizja ścieżek z zadaniem w trakcie — `sequential` blokuje (409), `worktree` ostrzega ----------
+
+import logging  # noqa: E402
+
+OTHER = "AGP-902"
+
+
+def _repo_with_active_conflict(ws: Path, mode: str | None) -> Path:
+    """Repozytorium z AGP-901 i AGP-902 (te same ścieżki); AGP-902 w trakcie, bo ma własny worktree."""
+    repo = _make_repo(ws)
+    (repo / "docs" / "tasks" / f"{OTHER}.md").write_text(
+        f"# {OTHER} — Zadanie w trakcie\n\n> **Rola:** python-backend-developer\n\n## Cel\nTest\n\n## Dozwolone ścieżki\n- `src/x\\.py`\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", f"docs(tasks): {OTHER}\n\nRefs: AGP-001")
+    _git(repo, "worktree", "add", "-b", f"feat/{OTHER}-w-trakcie", str(_worktree(repo, OTHER)), "main")
+    (ws / ".apcfg").mkdir(exist_ok=True)
+    repositories = {repo.name: {"execution_mode": mode, "max_concurrent_agents": 3}} if mode else {}
+    (ws / ".apcfg" / "daemon_control.json").write_text(json.dumps({"repositories": repositories}), encoding="utf-8")
+    return repo
+
+
+@pytest.fixture
+def conflict_ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    ws = tmp_path / "workspace"
+    monkeypatch.setenv("AGENTPULSE_WORKSPACE_ROOT", str(ws))
+    ws.mkdir()
+    return ws
+
+
+# (a) sequential + kolizja -> TaskBlockedError(path_conflict), bez gałęzi, worktree i karty Herdr
+@pytest.mark.parametrize("mode", ["sequential", None])
+def test_a_sequential_path_conflict_blocks_before_workspace(conflict_ws: Path, herdr: dict[str, Any], mode: str | None) -> None:
+    repo = _repo_with_active_conflict(conflict_ws, mode)
+
+    with pytest.raises(TaskBlockedError) as exc:
+        launch_agent_cli(repo, TICKET, ai_tool="agy")
+
+    assert exc.value.reason == "path_conflict"
+    assert OTHER in str(exc.value) and "Tryb sekwencyjny" in str(exc.value)
+    assert find_task_branch(repo, TICKET) is None
+    assert not _worktree(repo).exists()
+    assert herdr["calls"] == []
+
+
+# (b) worktree + kolizja -> start jak dotąd (ostrzeżenie w logu, bez wyjątku)
+def test_b_worktree_path_conflict_warns_and_launches(
+    conflict_ws: Path, herdr: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    repo = _repo_with_active_conflict(conflict_ws, "worktree")
+
+    with caplog.at_level(logging.WARNING, logger="agentpulse.launcher"):
+        result = launch_agent_cli(repo, TICKET, ai_tool="agy")
+
+    assert result["status"] == "ok" and result["herdr_pane"] is True
+    assert (_worktree(repo) / ".git").is_file()
+    assert any(OTHER in r.getMessage() and "współdzieli ścieżki" in r.getMessage() for r in caplog.records)
+
+
+# (c) sequential bez kolizji -> start jak dotąd
+def test_c_sequential_without_conflict_launches(conflict_ws: Path, herdr: dict[str, Any]) -> None:
+    repo = _make_repo(conflict_ws)
+    (conflict_ws / ".apcfg").mkdir()
+    (conflict_ws / ".apcfg" / "daemon_control.json").write_text(
+        json.dumps({"repositories": {repo.name: {"execution_mode": "sequential"}}}), encoding="utf-8"
+    )
+
+    result = launch_agent_cli(repo, TICKET, ai_tool="agy")
+
+    assert result["status"] == "ok"
+    assert len(herdr["calls"]) == 1

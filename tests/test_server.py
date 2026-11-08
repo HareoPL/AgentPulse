@@ -1928,3 +1928,59 @@ def test_server_update_idea_status_endpoint(test_server, tmp_path, monkeypatch):
         urllib.request.urlopen(urllib.request.Request(bad_status_url, data=update_payload, headers={"Content-Type": "application/json"}, method="POST"))
     assert exc_trav.value.code in (400, 403)
 
+
+
+# --- AGP-074: kolizja ścieżek w trybie sequential -> 409 path_conflict; execution_mode w /api/pulse ----------
+
+@pytest.fixture
+def control_ws(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Przestrzeń robocza z pustym `.apcfg/` — źródło `daemon_control.json` dla launchera i `/api/pulse`."""
+    ws = tmp_path_factory.mktemp("control_ws")
+    (ws / ".apcfg").mkdir()
+    monkeypatch.setenv("AGENTPULSE_WORKSPACE_ROOT", str(ws))
+    return ws
+
+
+# (d) POST launch-agent przy kolizji w trybie sequential (brak wpisu) -> 409 path_conflict z listą zadań
+def test_agp074_launch_agent_sequential_path_conflict_returns_409(test_server, control_ws: Path):
+    repo = test_server["repo_path"]
+    for ticket in ("AGP-002", "AGP-003"):
+        (repo / "docs" / "tasks" / f"{ticket}.md").write_text(
+            f"# {ticket} — Kolizja\n\n> **Rola:** python-backend-developer\n\n## Cel\nCel\n\n## Dozwolone ścieżki\n- `src/x\\.py`\n",
+            encoding="utf-8",
+        )
+    subprocess.run(["git", "add", "."], cwd=str(repo), check=True)
+    subprocess.run(["git", "commit", "-m", "docs(tasks): kolizja"], cwd=str(repo), check=True, capture_output=True)
+    worktree = repo.parent / ".worktrees" / f"{repo.name}-AGP-003"
+    subprocess.run(["git", "worktree", "add", "-b", "feat/AGP-003-x", str(worktree), "main"], cwd=str(repo), check=True, capture_output=True)
+
+    code, body = _post_json(f"{test_server['url']}/api/tasks/AgentPulse/AGP-002/launch-agent", {})
+
+    assert code == 409, body
+    assert body["reason"] == "path_conflict" and body["is_blocked"] is True and body["ticket"] == "AGP-002"
+    assert "AGP-003" in body["message"]
+    branches = subprocess.run(["git", "branch", "--list", "*AGP-002*"], cwd=str(repo), check=True, capture_output=True, text=True).stdout
+    assert branches.strip() == ""
+    assert not (repo.parent / ".worktrees" / f"{repo.name}-AGP-002").exists()
+
+
+# (e) /api/pulse: execution_mode dla każdego repozytorium; brak wpisu -> sequential, wpis -> wartość wpisu
+def test_agp074_pulse_has_execution_mode_per_repository(test_server, control_ws: Path):
+    etags: list[str] = []
+
+    def pulse() -> dict[str, Any]:
+        with urllib.request.urlopen(f"{test_server['url']}/api/pulse") as resp:
+            etags.append(resp.headers["ETag"])
+            return json.loads(resp.read().decode("utf-8"))
+
+    data = pulse()
+    validate_pulse_response(data)
+    assert [r["execution_mode"] for r in data["repositories"]] == ["sequential"]
+
+    (control_ws / ".apcfg" / "daemon_control.json").write_text(
+        json.dumps({"repositories": {"AgentPulse": {"execution_mode": "worktree", "max_concurrent_agents": 2}}}), encoding="utf-8"
+    )
+    data = pulse()
+    validate_pulse_response(data)
+    assert [r["execution_mode"] for r in data["repositories"]] == ["worktree"]
+    assert etags[0] != etags[1], "zmiana trybu musi zmienić ETag liczony z treści (AGP-064)"

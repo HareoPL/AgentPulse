@@ -152,6 +152,11 @@
               "path": { "type": "string", "minLength": 1 },
               "branch": { "type": "string", "minLength": 1 },
               "clean": { "type": "boolean" },
+              "execution_mode": {
+                "type": "string",
+                "enum": ["worktree", "sequential"],
+                "description": "AGP-074: tryb repozytorium z effective_repo_config (brak wpisu ⇒ sequential); sequential blokuje start przy kolizji ścieżek"
+              },
               "last_sync": {
                 "type": "string",
                 "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
@@ -374,7 +379,7 @@
       "required": ["status", "reason", "message"],
       "properties": {
         "status": { "type": "string", "const": "error" },
-        "reason": { "type": "string", "enum": ["agent_limit", "dependency_blocked", "dependency_cycle", "terminal_unavailable", "ai_switch_pending", "launch_in_progress"] },
+        "reason": { "type": "string", "enum": ["agent_limit", "dependency_blocked", "dependency_cycle", "terminal_unavailable", "ai_switch_pending", "launch_in_progress", "path_conflict"] },
         "message": { "type": "string" },
         "is_blocked": { "type": "boolean" },
         "ticket": { "type": "string" },

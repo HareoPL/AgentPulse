@@ -562,7 +562,46 @@ const LAUNCH_REASON_LABELS = {
   dependency_cycle: 'cykl zależności',
   ai_switch_pending: 'zmiana AI',
   launch_in_progress: 'start już trwa',
+  path_conflict: 'kolizja ścieżek',
 };
+// AGP-074: dymek pigułki kolizji ścieżek zależny od trybu repozytorium (`execution_mode` z /api/pulse).
+const PATH_CONFLICT_PILL_TITLES = {
+  worktree: 'Te same pliki co zadanie w trakcie — start możliwy w osobnym worktree, konflikt przy scalaniu.',
+  sequential: 'Te same pliki co zadanie w trakcie — start zablokowany do jego zakończenia.',
+};
+
+/** Tryb repozytorium z ostatniego pulsu; brak pola ⇒ `sequential`, jak domyślna reguła serwera (AGP-074). */
+function repoExecutionMode(repoName) {
+  const repo = (loadedRepositories || []).find(r => r.name === repoName);
+  return repo && repo.execution_mode === 'worktree' ? 'worktree' : 'sequential';
+}
+
+function taskPathConflicts(task) {
+  return (task && task.path_conflicts_with) || [];
+}
+
+/** Jedna pigułka kolizji dla listy i okna szczegółów (AGP-074). */
+function buildPathConflictPill(task) {
+  const conflicts = taskPathConflicts(task);
+  if (conflicts.length === 0) return '';
+  const title = PATH_CONFLICT_PILL_TITLES[repoExecutionMode(task.repoName)];
+  return `<span class="pill pill-conflict" title="${escapeHtml(title)}">⚠️ Kolizja: ${escapeHtml(conflicts.join(', '))}</span>`;
+}
+
+/** Dymek wyłączonego przycisku startu w trybie `sequential` przy kolizji; pusty tekst ⇒ start dozwolony. */
+function sequentialConflictBlockTitle(task) {
+  const conflicts = taskPathConflicts(task);
+  if (conflicts.length === 0 || repoExecutionMode(task.repoName) !== 'sequential') return '';
+  const others = conflicts.join(', ');
+  return `Tryb sekwencyjny: zadanie zmienia te same pliki co ${others} (w trakcie). Start po zakończeniu ${others}.`;
+}
+
+/** Tryb `worktree` z kolizją: świadoma decyzja przed startem; bez kolizji — `true` bez pytania. */
+function confirmPathConflictLaunch(task) {
+  const conflicts = taskPathConflicts(task);
+  if (conflicts.length === 0 || repoExecutionMode(task.repoName) !== 'worktree') return true;
+  return confirm(`${task.ticket} zmienia te same pliki co ${conflicts.join(', ')} (w trakcie). Konflikt wyjdzie przy scalaniu. Uruchomić mimo to?`);
+}
 const launchingTickets = new Set();
 // Klucz `repo::ticket` → identyfikator timera limitu oczekiwania na zmianę statusu po starcie.
 const awaitingLaunchStatus = new Map();
@@ -583,7 +622,13 @@ function renderTaskRowHtml(task) {
   } else if (task.status === 'FENCED') {
     statusBadge = '<span class="pill pill-fenced">🛡️ ZAPŁOTOWANE</span>';
     const isBlocked = Boolean(task.is_blocked);
-    const disabledAttr = isBlocked ? 'disabled title="Zadanie zablokowane przez: ' + escapeHtml((task.blocked_by || []).join(', ')) + '"' : '';
+    const conflictBlock = sequentialConflictBlockTitle(task);
+    let disabledAttr = '';
+    if (isBlocked) {
+      disabledAttr = 'disabled title="Zadanie zablokowane przez: ' + escapeHtml((task.blocked_by || []).join(', ')) + '"';
+    } else if (conflictBlock) {
+      disabledAttr = `disabled title="${escapeHtml(conflictBlock)}"`;
+    }
     const taskKey = launchKey(task.repoName, task.ticket);
     const isLaunching = launchingTickets.has(taskKey);
     const isAwaitingStatus = awaitingLaunchStatus.has(taskKey);
@@ -611,10 +656,8 @@ function renderTaskRowHtml(task) {
     depsBadge = `<div class="task-deps-badge">${depWarning}</div>`;
   }
 
-  let conflictBadge = '';
-  if (task.path_conflicts_with && task.path_conflicts_with.length > 0) {
-    conflictBadge = `<div class="task-deps-badge"><span class="pill pill-conflict" title="Kolizja ścieżek z zadaniem IN_PROGRESS">⚠️ Kolizja: ${escapeHtml(task.path_conflicts_with.join(', '))}</span></div>`;
-  }
+  const conflictPill = buildPathConflictPill(task);
+  const conflictBadge = conflictPill ? `<div class="task-deps-badge">${conflictPill}</div>` : '';
 
   const paths = (task.allowed_paths || []).slice(0, 3).map(p => `<div><code>${escapeHtml(p)}</code></div>`).join('');
   const morePaths = (task.allowed_paths || []).length > 3
@@ -652,7 +695,7 @@ function renderTasksAccordion(repositories) {
     expanded: [...expandedRepos].sort(),
     launching: [...launchingTickets].sort(),
     awaiting: [...awaitingLaunchStatus.keys()].sort(),
-    repos: repos.map(repo => [repo.name, repo.branch, repo.tasks || []]),
+    repos: repos.map(repo => [repo.name, repo.branch, repo.execution_mode, repo.tasks || []]),
   });
   renderIfChanged(container, signature, () => buildTasksAccordionHtml(repos));
 }
@@ -983,9 +1026,8 @@ async function openTaskModal(repoName, ticket) {
     } else {
       depsEl.innerHTML = `<span style="color: var(--text-muted); font-size: 0.75rem;">brak</span>${modalDepWarning}`;
     }
-    if (currentTask.path_conflicts_with && currentTask.path_conflicts_with.length > 0) {
-      depsEl.innerHTML += ` <span class="pill pill-conflict" title="Współdzielenie ścieżek z zadaniem IN_PROGRESS (praca w worktree odblokowana)">⚠️ Kolizja: ${escapeHtml(currentTask.path_conflicts_with.join(', '))}</span>`;
-    }
+    const modalConflictPill = buildPathConflictPill(currentTask);
+    if (modalConflictPill) depsEl.innerHTML += ` ${modalConflictPill}`;
   }
 
   updateModalViewByStatus(currentTask.status);
@@ -1045,9 +1087,13 @@ function updateModalViewByStatus(status) {
       agentActions.classList.remove('hidden');
       if (btnLaunchAgent) {
         btnLaunchAgent.classList.remove('hidden');
+        const modalConflictBlock = currentTask ? sequentialConflictBlockTitle(currentTask) : '';
         if (currentTask && currentTask.is_blocked) {
           btnLaunchAgent.disabled = true;
           btnLaunchAgent.title = `Zadanie zablokowane przez: ${(currentTask.blocked_by || []).join(', ')}`;
+        } else if (modalConflictBlock) {
+          btnLaunchAgent.disabled = true;
+          btnLaunchAgent.title = modalConflictBlock;
         } else {
           btnLaunchAgent.disabled = false;
           btnLaunchAgent.title = '';
@@ -1078,9 +1124,9 @@ function updateModalViewByStatus(status) {
       if (currentTask && currentTask.is_blocked) {
         feedback.className = 'feedback-msg alert-warning';
         feedback.textContent = `🔒 Zadanie jest zablokowane przez niezamknięte zadania: ${(currentTask.blocked_by || []).join(', ')}. Wymagane wcześniejsze zamknięcie poprzedników.`;
-      } else if (currentTask && currentTask.path_conflicts_with && currentTask.path_conflicts_with.length > 0) {
+      } else if (currentTask && taskPathConflicts(currentTask).length > 0) {
         feedback.className = 'feedback-msg alert-warning';
-        feedback.textContent = `⚠️ Zadanie współdzieli ścieżki z aktywnym zadaniem: ${currentTask.path_conflicts_with.join(', ')}. Izolacja w worktree zapewnia bezpieczeństwo — możesz uruchomić realizację w terminalu.`;
+        feedback.textContent = `⚠️ ${sequentialConflictBlockTitle(currentTask) || PATH_CONFLICT_PILL_TITLES.worktree}`;
       } else {
         feedback.className = 'feedback-msg alert-info';
         feedback.textContent = `🛡️ Zadanie posiada zdefiniowany płot i rolę (${currentTask?.role || 'agent'}). Użyj przycisku, aby uruchomić realizację w terminalu.`;
@@ -2536,13 +2582,17 @@ function restoreModalLaunchButton(repoName, ticket, status) {
   const modalBtn = document.getElementById('btn-modal-launch-agent');
   if (!modalBtn || !currentTask || currentTask.ticket !== ticket || currentTask.repoName !== repoName) return;
   modalBtn.textContent = LAUNCH_IDLE_LABEL;
-  modalBtn.disabled = status !== 'FENCED';
+  modalBtn.disabled = status !== 'FENCED' || Boolean(sequentialConflictBlockTitle(currentTask));
   modalBtn.removeAttribute('aria-busy');
 }
 
 async function launchAgentForTask(repoName, ticket) {
   const key = launchKey(repoName, ticket);
   if (launchingTickets.has(key)) return;
+  // AGP-074: okno szczegółów ma świeższe pola zadania niż lista; anulowanie nie wysyła żądania ani nie włącza „busy”.
+  const isModalTask = currentTask && currentTask.repoName === repoName && currentTask.ticket === ticket;
+  const task = (isModalTask ? currentTask : loadedTasks.find(t => t.repoName === repoName && t.ticket === ticket)) || { repoName, ticket };
+  if (!confirmPathConflictLaunch(task)) return;
   launchingTickets.add(key);
   setLaunchButtonsBusy(repoName, ticket, true);
   const toast = showToast(`${ticket}: przygotowuję worktree i terminal agenta…`, 'info');

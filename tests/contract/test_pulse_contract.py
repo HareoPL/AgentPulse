@@ -757,3 +757,27 @@ def test_launch_agent_trust_warning_contract_parity(contract, schema):
     producer = (pathlib.Path(__file__).resolve().parents[2] / "src" / "launcher.py").read_text(encoding="utf-8")
     assert '"trust_warning": trust.warning' in producer
     assert "data.trust_warning" in CONSUMER_PATH.read_text(encoding="utf-8")
+
+
+def test_repository_execution_mode_and_path_conflict_contract_parity(contract, schema):
+    """AGP-074: `repositories[].execution_mode` (worktree | sequential) i powód 409 `path_conflict` — kontrakt, producent i GUI."""
+    repo_props = schema["$defs"]["pulse_response"]["properties"]["repositories"]["items"]["properties"]
+    assert repo_props["execution_mode"]["enum"] == ["worktree", "sequential"]
+    assert "repositories[].execution_mode" in {f["id"] for f in contract["fields"]}
+    example = contract["response"]["example"]
+    validate_pulse_response(example)
+    bad = json.loads(json.dumps(example))
+    bad["repositories"][0]["execution_mode"] = "parallel"
+    with pytest.raises(jsonschema.ValidationError):
+        validate_pulse_response(bad)
+
+    endpoints = {e["path"]: e for e in contract.get("additional_endpoints", [])}
+    errors = endpoints["/api/tasks/{repo_id}/{ticket}/launch-agent"]["response"]["error_responses"]
+    assert "path_conflict" in errors["409"]["reasons"]
+    assert "path_conflict" in schema["$defs"]["launch_agent_error_response"]["properties"]["reason"]["enum"]
+
+    assert 'r["execution_mode"] = execution_mode_from_config(' in PRODUCER_PATH.read_text(encoding="utf-8")
+    launcher = (ROOT / "src" / "launcher.py").read_text(encoding="utf-8")
+    assert 'PATH_CONFLICT_REASON = "path_conflict"' in launcher
+    consumer = CONSUMER_PATH.read_text(encoding="utf-8")
+    assert "repo.execution_mode" in consumer and "path_conflict:" in consumer

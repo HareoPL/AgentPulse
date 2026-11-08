@@ -1,4 +1,4 @@
-"""Start Agenta Wykonawczego: blokada startu, izolacja w git worktree i terminal agenta (AGP-025, AGP-039, AGP-071).
+"""Start Agenta Wykonawczego: blokada startu, izolacja w git worktree i terminal agenta (AGP-025, AGP-039, AGP-071, AGP-074).
 
 Fasada (AGP-040): reeksportuje `AgentCommandBuilder` (`src.agent_command`), katalog modeli (`src.model_catalog`),
 `build_agent_prompt` (`src.prompts`) i `launch_planner_cli` (`src.planner_launch`) — dotychczasowe importy
@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from src.agent_command import AgentCommandBuilder
-from src.agent_limits import agent_limit_message, get_repo_agent_limit, list_repo_workers
+from src.agent_limits import SEQUENTIAL_MODE, agent_limit_message, get_repo_agent_limit, get_repo_execution_mode, list_repo_workers
 from src.ai_switch import PENDING_REASON, launch_block_message
 from src.agent_trust import TrustResult, release_task_dir, trust_task_dir
 from src.cli_tool import resolve_cli_tool
@@ -54,8 +54,11 @@ ROLE_ALIASES: dict[str, str] = {
 }
 
 
+PATH_CONFLICT_REASON = "path_conflict"
+
+
 class TaskBlockedError(RuntimeError):
-    """Zadanie nie może wystartować (HTTP 409): zależności DAG, cykl, limit agentów lub trwająca zmiana AI."""
+    """Zadanie nie może wystartować (HTTP 409): zależności DAG, cykl, limit agentów, kolizja ścieżek lub zmiana AI."""
 
     def __init__(self, message: str, reason: str = "dependency_blocked") -> None:
         super().__init__(message)
@@ -67,6 +70,22 @@ def ensure_ai_switch_allows_launch(ai_runtime_root: Path | str | None = None) ->
     message = launch_block_message(ai_runtime_root or get_workspace_root())
     if message:
         raise TaskBlockedError(message, reason=PENDING_REASON)
+
+
+def ensure_no_sequential_path_conflict(repo: Path, ticket: str, conflicts: list[str]) -> None:
+    """AGP-074: kolizja ścieżek z zadaniem w trakcie — `sequential` ⇒ HTTP 409, `worktree` ⇒ ostrzeżenie (AGP-025).
+
+    Tryb z tej samej reguły co limit (`effective_repo_config`); wołane przed gałęzią, worktree i kartą Herdr.
+    """
+    if not conflicts:
+        return
+    joined = ", ".join(conflicts)
+    if get_repo_execution_mode(repo) == SEQUENTIAL_MODE:
+        raise TaskBlockedError(
+            f"Tryb sekwencyjny: zadanie {ticket} zmienia te same pliki co {joined} (w trakcie). Start po zakończeniu {joined}.",
+            reason=PATH_CONFLICT_REASON,
+        )
+    logger.warning("Zadanie %s współdzieli ścieżki z aktywnym zadaniem: %s. Izolacja worktree odblokowana.", ticket, joined)
 
 
 LAUNCH_IN_PROGRESS_REASON = "launch_in_progress"
@@ -194,10 +213,6 @@ def _launch_agent_locked(
         raise TaskBlockedError(f"Zadanie {ticket} jest zablokowane przez niezamknięte zadania: {', '.join(blocked_by) or 'poprzednicy'}.")
     ensure_ai_switch_allows_launch(ai_runtime_root)
 
-    conflicts = task_data.get("path_conflicts_with", [])
-    if conflicts:
-        logger.warning("Zadanie %s współdzieli ścieżki z aktywnym zadaniem: %s. Izolacja worktree odblokowana.", ticket, ", ".join(conflicts))
-
     title = task_data.get("title", ticket)
     allowed_paths = task_data.get("allowed_paths", [])
     task_role = role or task_data.get("role") or extract_task_role(task_file.read_text(encoding="utf-8"), allowed_paths) or "ui-developer"
@@ -208,6 +223,8 @@ def _launch_agent_locked(
     max_agents: int | None = None
     if should_use_herdr and not dry_run and herdr_focus_task_tab(ticket, _expected_worktree(repo, ticket, use_worktree)):
         return _already_running_result(repo, ticket, effective_role)
+    # AGP-074: fokus działającej karty niczego nie tworzy, więc kolizję sprawdzamy dopiero przed limitem i worktree.
+    ensure_no_sequential_path_conflict(repo, ticket, task_data.get("path_conflicts_with", []))
     if should_use_herdr and not dry_run:
         # AGP-034/AGP-059: jedno sprawdzenie limitu repozytorium bazowego wobec jego kart, ZANIM powstanie gałąź i worktree.
         max_agents = get_repo_agent_limit(repo)

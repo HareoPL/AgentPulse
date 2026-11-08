@@ -459,3 +459,56 @@ def test_agp071_launch_trust_warning_toast(app_js: str) -> None:
     guard = re.search(r"if\s*\(\s*data\.trust_warning\s*\)\s*\{\s*(?://[^\n]*\s*)?showToast\(`[^`]*\$\{data\.trust_warning\}`,\s*'warning'\)", body)
     assert guard, "brak dymku ostrzeżenia dla data.trust_warning"
     assert body.find("data.trust_warning") < body.find("beginAwaitingLaunchStatus(repoName, ticket)")
+
+
+# --- AGP-074: kolizja ścieżek przy „Realizuj zadanie” ---------------------------------------------------------
+
+SEQUENTIAL_BLOCK_TITLE = "`Tryb sekwencyjny: zadanie zmienia te same pliki co ${others} (w trakcie). Start po zakończeniu ${others}.`"
+WORKTREE_CONFIRM = "`${task.ticket} zmienia te same pliki co ${conflicts.join(', ')} (w trakcie). Konflikt wyjdzie przy scalaniu. Uruchomić mimo to?`"
+
+
+def test_agp074_f_sequential_conflict_disables_launch_buttons(app_js: str) -> None:
+    """(f) `sequential` + kolizja ⇒ przycisk na liście i w oknie szczegółów `disabled` z dymkiem ze specyfikacji."""
+    block = _function_body(app_js, "sequentialConflictBlockTitle")
+    assert SEQUENTIAL_BLOCK_TITLE in block
+    assert re.search(r"conflicts\.length\s*===\s*0\s*\|\|\s*repoExecutionMode\(task\.repoName\)\s*!==\s*'sequential'\)\s*return\s*'';", block)
+    mode = _function_body(app_js, "repoExecutionMode")
+    assert "repo.execution_mode === 'worktree' ? 'worktree' : 'sequential'" in mode, "brak pola ⇒ sequential jak na serwerze"
+
+    row = _function_body(app_js, "renderTaskRowHtml")
+    assert re.search(r"else if \(conflictBlock\) \{\s*disabledAttr = `disabled title=\"\$\{escapeHtml\(conflictBlock\)\}\"`;", row)
+    declaration = row.find("const conflictBlock = sequentialConflictBlockTitle(task);")
+    assert -1 < declaration < row.find("const launchAttr"), "przycisk listy musi liczyć blokadę kolizji przed launchAttr"
+
+    modal = _function_body(app_js, "updateModalViewByStatus")
+    assert re.search(r"else if \(modalConflictBlock\) \{\s*btnLaunchAgent\.disabled = true;\s*btnLaunchAgent\.title = modalConflictBlock;", modal)
+    restore = _function_body(app_js, "restoreModalLaunchButton")
+    assert "sequentialConflictBlockTitle(currentTask)" in restore
+    assert "repo.execution_mode" in _function_body(app_js, "renderTasksAccordion"), "zmiana trybu musi przebudować listę"
+
+
+def test_agp074_g_worktree_conflict_confirms_before_fetch(app_js: str) -> None:
+    """(g) `worktree` + kolizja ⇒ `confirm`; anulowanie kończy funkcję przed „busy” i `fetch`."""
+    confirm_fn = _function_body(app_js, "confirmPathConflictLaunch")
+    assert f"return confirm({WORKTREE_CONFIRM});" in confirm_fn
+    assert re.search(r"conflicts\.length\s*===\s*0\s*\|\|\s*repoExecutionMode\(task\.repoName\)\s*!==\s*'worktree'\)\s*return true;", confirm_fn)
+
+    body = _function_body(app_js, "launchAgentForTask")
+    guard = body.find("if (!confirmPathConflictLaunch(task)) return;")
+    assert guard != -1, "brak potwierdzenia kolizji w launchAgentForTask"
+    for later in ("launchingTickets.add(key)", "setLaunchButtonsBusy(repoName, ticket, true)", "fetch(url"):
+        assert guard < body.find(later), f"{later} przed pytaniem o potwierdzenie"
+    assert "launchAgentForTask(currentTask.repoName, currentTask.ticket)" in _function_body(app_js, "launchAgentFromModal")
+
+
+def test_agp074_h_one_conflict_pill_for_list_and_modal(app_js: str) -> None:
+    """(h) lista i okno szczegółów budują pigułkę kolizji jedną funkcją z dymkiem zależnym od trybu."""
+    assert "buildPathConflictPill(task)" in _function_body(app_js, "renderTaskRowHtml")
+    assert "buildPathConflictPill(currentTask)" in _function_body(app_js, "openTaskModal")
+    start, end = _function_span(app_js, "buildPathConflictPill")
+    outside = app_js[:start] + app_js[end:]
+    assert "pill-conflict" not in outside, "pigułka kolizji składana poza buildPathConflictPill"
+    assert "PATH_CONFLICT_PILL_TITLES[repoExecutionMode(task.repoName)]" in app_js[start:end]
+    assert "worktree: 'Te same pliki co zadanie w trakcie — start możliwy w osobnym worktree, konflikt przy scalaniu.'" in app_js
+    assert "sequential: 'Te same pliki co zadanie w trakcie — start zablokowany do jego zakończenia.'" in app_js
+    assert "path_conflict: 'kolizja ścieżek'" in app_js

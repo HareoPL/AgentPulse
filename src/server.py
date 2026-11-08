@@ -45,6 +45,7 @@ if sys.stderr and hasattr(sys.stderr, "reconfigure"):
         pass
 
 from src.__version__ import __version__
+from src.agent_limits import effective_repo_config, execution_mode_from_config, load_control
 from src.ai_switch import ACTIVE_OVERLAY_STATES, PENDING_REASON, AiSwitchService
 from src.daemon import (
     TaskDaemon,
@@ -1171,8 +1172,11 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             # Generowanie danych odpowiedzi: status, timestamp, version, summary, repositories
             payload = build_pulse_payload(conn, version=__version__)
 
+            # AGP-074: tryb repozytorium z tej samej reguły co limit i blokada kolizji w launcherze
+            control = load_control()
             # Wzbogacenie zadań o rolę agenta z pamięci skanu (odczyt pliku tylko przy zimnej pamięci)
             for r in payload.get("repositories", []):
+                r["execution_mode"] = execution_mode_from_config(effective_repo_config(control, r.get("name", "")))
                 repo_dir = Path(r.get("path", ""))
                 cached_tasks = peek_cached_tasks(repo_dir) if r.get("path") else None
                 roles_by_ticket = {ct["ticket"]: ct["role"] for ct in cached_tasks if "role" in ct} if cached_tasks else {}

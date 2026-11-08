@@ -4,6 +4,28 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.5.0 / pulse-api 1.13.0 — 2026-11-08 (AGP-074)
+
+### Dodano
+- Pole `execution_mode` (`worktree` | `sequential`) każdego repozytorium w `GET /api/pulse` (kontrakt `pulse-api` 1.13.0).
+  Wartość pochodzi z tej samej reguły co limit „Max agentów” (`effective_repo_config`, brak wpisu w
+  `.apcfg/daemon_control.json` ⇒ `sequential`); ETag liczy się z treści, więc zmiana trybu odświeża GUI (`AGP-074`).
+- Powód 409 `path_conflict` w odpowiedzi `POST …/launch-agent` i etykieta „kolizja ścieżek” w komunikacie GUI (`AGP-074`).
+
+### Zmieniono
+- Repozytorium w trybie `sequential`: „Realizuj zadanie” dla zadania, które zmienia te same pliki co zadanie w trakcie,
+  jest odrzucane (`TaskBlockedError(reason="path_conflict")`, HTTP 409) przed utworzeniem gałęzi, worktree i karty Herdr.
+  Komunikat wymienia kolidujące zadania. W GUI przycisk jest wyłączony na liście i w oknie szczegółów, a dymek brzmi
+  „Tryb sekwencyjny: zadanie zmienia te same pliki co <T> (w trakcie). Start po zakończeniu <T>.” (`AGP-074`).
+- Repozytorium w trybie `worktree`: serwer bez zmian (ostrzeżenie w logu i start, reguła AGP-025), ale kliknięcie
+  „Realizuj zadanie” przy kolizji najpierw pyta: „<TICKET> zmienia te same pliki co <T> (w trakcie). Konflikt wyjdzie
+  przy scalaniu. Uruchomić mimo to?”. „Anuluj” nie wysyła żądania ani nie przełącza przycisku w stan „busy”. Zadanie bez
+  kolizji startuje bez pytania (`AGP-074`).
+- Pigułka „⚠️ Kolizja” na liście i w oknie szczegółów powstaje jedną funkcją, z dymkiem zależnym od trybu:
+  `worktree` — „Te same pliki co zadanie w trakcie — start możliwy w osobnym worktree, konflikt przy scalaniu.”,
+  `sequential` — „Te same pliki co zadanie w trakcie — start zablokowany do jego zakończenia.” (`AGP-074`).
+- Demon bez zmian: nadal pomija zadania z kolizją (`AGP-074`).
+
 ## AgentPulse Core 0.4.0 / pulse-api 1.12.0 — 2026-11-08 (AGP-071)
 
 ### Dodano

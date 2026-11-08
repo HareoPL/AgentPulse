@@ -29,6 +29,7 @@ logger = logging.getLogger("agentpulse.agent_limits")
 
 CONTROL_FILENAME = "daemon_control.json"
 SEQUENTIAL_MODE = "sequential"
+WORKTREE_MODE = "worktree"
 # Kopia `src.daemon.DEFAULT_REPO_CONFIG`: import demona tworzyłby cykl `daemon` → `launcher` → `agent_limits`.
 # Zgodność obu reguł pilnuje test parzystości (j) w `tests/test_agent_limits.py`.
 DEFAULT_REPO_CONFIG: dict[str, Any] = {
@@ -58,9 +59,14 @@ def effective_repo_config(ctrl: dict[str, Any], repo_name: str) -> dict[str, Any
     return cfg
 
 
+def execution_mode_from_config(cfg: dict[str, Any]) -> str:
+    """Tryb repozytorium dla limitu i blokady kolizji (AGP-074): `sequential` albo `worktree` (każda inna wartość)."""
+    return SEQUENTIAL_MODE if str(cfg.get("execution_mode", SEQUENTIAL_MODE)).lower() == SEQUENTIAL_MODE else WORKTREE_MODE
+
+
 def agent_limit_from_config(cfg: dict[str, Any]) -> int:
     """Limit równoległych agentów z konfiguracji repozytorium: `sequential` ⇒ 1, inaczej `max(1, max_concurrent_agents)`."""
-    if str(cfg.get("execution_mode", SEQUENTIAL_MODE)).lower() == SEQUENTIAL_MODE:
+    if execution_mode_from_config(cfg) == SEQUENTIAL_MODE:
         return 1
     try:
         return max(1, int(cfg.get("max_concurrent_agents", 1)))
@@ -89,6 +95,12 @@ def get_repo_agent_limit(repo: Path | str) -> int:
     """Limit „Max agentów” repozytorium bazowego (`repo` może być katalogiem worktree)."""
     base = resolve_base_repo(repo)
     return agent_limit_from_config(effective_repo_config(load_control(), base.name))
+
+
+def get_repo_execution_mode(repo: Path | str) -> str:
+    """Tryb repozytorium bazowego z tego samego źródła co limit (`effective_repo_config`, AGP-074)."""
+    base = resolve_base_repo(repo)
+    return execution_mode_from_config(effective_repo_config(load_control(), base.name))
 
 
 def _fence_ticket(worker: dict[str, Any]) -> str:
