@@ -239,7 +239,7 @@
       </div>
     </div>
 
-    <!-- Modal Pełnoekranowego Podglądu Płotu Zadania (AGP-024) -->
+    <!-- Modal Pełnoekranowego Podglądu Płotu Zadania (AGP-024, AGP-065) -->
     <div id="task-preview-modal" class="modal-backdrop hidden" onclick="handleTaskPreviewBackdropClick(event)">
       <div class="modal-card modal-card-fullscreen">
         <div class="modal-header">
@@ -249,10 +249,15 @@
             <span class="preview-repo-badge" id="task-preview-repo-badge">—</span>
             <code class="preview-file-path" id="task-preview-file-path">docs/tasks/AGP-NNN.md</code>
           </div>
+          <div class="preview-mode-switch" id="task-preview-mode-switch">
+            <button type="button" id="btn-task-preview-rendered" class="btn btn-sm btn-mode-toggle active" onclick="setTaskPreviewMode('rendered')">📄 Sformatowany</button>
+            <button type="button" id="btn-task-preview-raw" class="btn btn-sm btn-mode-toggle" onclick="setTaskPreviewMode('raw')">📝 Źródło (.md)</button>
+          </div>
           <button class="btn-close" onclick="closeTaskPreviewModal()" title="Zamknij (Esc)">&times;</button>
         </div>
         <div class="modal-body modal-body-scrollable">
           <div id="task-preview-loading" class="empty-state">Ładowanie treści zadania...</div>
+          <div id="task-preview-rendered" class="markdown-body"></div>
           <pre id="task-preview-content" class="task-preview-content-box hidden"></pre>
         </div>
         <div class="modal-footer preview-modal-footer">
@@ -262,9 +267,9 @@
       </div>
     </div>
 
-    <!-- Modal Skrzynki Pomysłów Second Brain (AGP-021) -->
+    <!-- Modal Skrzynki Pomysłów Second Brain (AGP-021, AGP-065) -->
     <div id="planner-modal" class="modal-backdrop hidden" onclick="handlePlannerBackdropClick(event)">
-      <div class="modal-card modal-card-wide">
+      <div class="modal-card modal-card-fullscreen">
         <div class="modal-header">
           <div class="modal-title-group">
             <span class="pill pill-role">💡 Quick Capture</span>
@@ -291,13 +296,34 @@
             <form id="planner-form" onsubmit="submitIdeaForm(event)">
               <input type="hidden" id="idea-edit-id" value="">
               <input type="hidden" id="planner-tool-select" value="agy">
-              <div class="form-group">
-                <label for="idea-title-input">Tytuł pomysłu <span class="required">*</span></label>
-                <input type="text" id="idea-title-input" class="form-control" required placeholder="Krótki tytuł pomysłu (np. Podgląd oferty w modalu)...">
+              <div class="form-row-compact">
+                <div class="form-group flex-title">
+                  <label for="idea-title-input">Tytuł pomysłu <span class="required">*</span></label>
+                  <input type="text" id="idea-title-input" class="form-control" required placeholder="Krótki tytuł pomysłu (np. Podgląd oferty w modalu)...">
+                </div>
+                <div class="form-group flex-status">
+                  <label for="idea-status-select">Status:</label>
+                  <select id="idea-status-select" class="form-select-sm">
+                    <option value="NOWY_DO_ANALIZY">NOWY_DO_ANALIZY</option>
+                    <option value="ZAPLANOWANY">ZAPLANOWANY</option>
+                    <option value="ZREALIZOWANY">ZREALIZOWANY</option>
+                  </select>
+                </div>
+                <div class="form-group flex-tickets">
+                  <label for="idea-tickets-input">Tickety (np. AGP-065):</label>
+                  <input type="text" id="idea-tickets-input" class="form-control" placeholder="AGP-NNN...">
+                </div>
               </div>
-              <div class="form-group">
-                <label for="planner-feature-desc">Opis / szkic koncepcji <span class="required">*</span></label>
-                <textarea id="planner-feature-desc" class="form-control" rows="5" required placeholder="Opisz czego potrzebujesz, jaki problem zauważyłeś lub co ma robić nowa funkcja..."></textarea>
+              <div class="idea-desc-section">
+                <div class="idea-desc-header">
+                  <label for="planner-feature-desc">Opis / szkic koncepcji <span class="required">*</span></label>
+                  <div class="preview-mode-switch" id="idea-desc-mode-switch">
+                    <button type="button" id="btn-idea-desc-edit" class="btn btn-sm btn-mode-toggle active" onclick="setIdeaDescMode('edit')">✏️ Edycja (.md)</button>
+                    <button type="button" id="btn-idea-desc-preview" class="btn btn-sm btn-mode-toggle" onclick="setIdeaDescMode('preview')">👁 Podgląd Markdown</button>
+                  </div>
+                </div>
+                <textarea id="planner-feature-desc" class="form-control idea-desc-textarea" rows="12" required placeholder="Opisz czego potrzebujesz, jaki problem zauważyłeś lub co ma robić nowa funkcja..."></textarea>
+                <div id="idea-desc-preview" class="markdown-body idea-desc-preview-box hidden"></div>
               </div>
               <div class="planner-options-grid">
                 <div class="form-group-sm">
@@ -349,14 +375,40 @@
                 <h4>Zapisane szkice w <code>work/<span id="ideas-current-repo-label">—</span>/inbox</code></h4>
                 <span class="ideas-count-badge" id="ideas-count-badge">0 pomysłów</span>
               </div>
-              <!-- Pasek filtrów statusów pomysłów (AGP-024) -->
+              <!-- Pasek filtrów statusów pomysłów (AGP-024, AGP-065) -->
               <div class="ideas-filter-bar" id="ideas-filter-bar">
-                <button type="button" class="filter-pill-sm active" id="filter-idea-active" data-idea-filter="ACTIVE" onclick="setIdeaStatusFilter('ACTIVE')">Wszystkie aktywne</button>
-                <button type="button" class="filter-pill-sm" id="filter-idea-new" data-idea-filter="NEW" onclick="setIdeaStatusFilter('NEW')">💡 Nowe</button>
+                <button type="button" class="filter-pill-sm active" id="filter-idea-active" data-idea-filter="ACTIVE" onclick="setIdeaStatusFilter('ACTIVE')">🔥 Aktywne</button>
+                <button type="button" class="filter-pill-sm" id="filter-idea-new" data-idea-filter="NEW" onclick="setIdeaStatusFilter('NEW')">🆕 Nowe</button>
                 <button type="button" class="filter-pill-sm" id="filter-idea-planned" data-idea-filter="PLANNED" onclick="setIdeaStatusFilter('PLANNED')">📋 Zaplanowane</button>
                 <button type="button" class="filter-pill-sm" id="filter-idea-done" data-idea-filter="DONE" onclick="setIdeaStatusFilter('DONE')">✓ Zrealizowane</button>
+                <button type="button" class="filter-pill-sm" id="filter-idea-all" data-idea-filter="ALL" onclick="setIdeaStatusFilter('ALL')">Wszystkie</button>
               </div>
             </div>
+
+            <!-- Podgląd Markdown wybranego pomysłu (AGP-065) -->
+            <div id="idea-view-container" class="idea-view-container hidden">
+              <div class="idea-view-header">
+                <button type="button" id="btn-back-to-ideas" class="btn btn-sm btn-secondary" onclick="closeIdeaDetailView()">← Wróć do listy</button>
+                <div class="idea-view-title-group">
+                  <h4 id="idea-view-title">Tytuł pomysłu</h4>
+                  <span class="pill" id="idea-view-status-badge">NOWY</span>
+                  <div id="idea-view-tickets-container" class="idea-view-tickets"></div>
+                </div>
+                <div class="idea-view-actions">
+                  <div class="preview-mode-switch" id="idea-view-mode-switch">
+                    <button type="button" id="btn-idea-view-rendered" class="btn btn-sm btn-mode-toggle active" onclick="setIdeaViewMode('rendered')">📄 Sformatowany</button>
+                    <button type="button" id="btn-idea-view-raw" class="btn btn-sm btn-mode-toggle" onclick="setIdeaViewMode('raw')">📝 Źródło (.md)</button>
+                  </div>
+                  <button type="button" id="btn-idea-view-status-toggle" class="btn btn-sm btn-action-done" onclick="toggleCurrentIdeaStatus()">✓ Zrealizuj</button>
+                  <button type="button" id="btn-idea-view-edit" class="btn btn-sm btn-action-edit" onclick="editCurrentIdea()">✏️ Edytuj</button>
+                </div>
+              </div>
+              <div class="idea-view-body modal-body-scrollable">
+                <div id="idea-view-rendered" class="markdown-body"></div>
+                <pre id="idea-view-raw" class="task-preview-content-box hidden"></pre>
+              </div>
+            </div>
+
             <div id="ideas-list-container" class="ideas-list-container">
               <div class="empty-state">Wybierz projekt, aby zobaczyć zapisane pomysły...</div>
             </div>
@@ -386,7 +438,7 @@
             <form id="daemon-settings-form" onsubmit="saveDaemonSettings(event)">
               <div class="settings-section">
                 <div class="section-subtitle">Tryb Dyspozytora Zadań DAG</div>
-                
+
                 <div class="form-group">
                   <label>
                     Tryb pracy demona
@@ -421,7 +473,7 @@
 
               <div class="settings-section">
                 <div class="section-subtitle">Częstotliwość Próbkowania</div>
-                
+
                 <div class="form-group">
                   <label for="daemon-poll-interval">
                     Interwał próbkowania stanu zadań (sekundy)
@@ -437,7 +489,7 @@
               <div class="settings-section">
                 <div class="section-subtitle">Limity Współbieżności i Tryb per Repozytorium</div>
                 <p class="settings-hint">Skonfiguruj limity równoległych agentów oraz tryb pracy (sekwencyjny na głównym repozytorium lub równoległy w odizolowanych <code>git worktree</code>):</p>
-                
+
                 <div id="daemon-repos-config-list" class="daemon-repos-list">
                   <!-- Generowane dynamicznie w app.js -->
                 </div>
@@ -455,10 +507,10 @@
           <!-- Zakładka 2: Agenci i Narzędzia -->
           <div id="settings-tab-pane-general" class="settings-tab-pane hidden">
             <form id="settings-form" onsubmit="saveGlobalSettings(event)">
-              
+
               <div class="settings-section">
                 <div class="section-subtitle">Domyślne Narzędzie i Modele AI</div>
-              
+
               <div class="form-group">
                 <label for="global-tool-select">
                   Główne narzędzie CLI
@@ -494,7 +546,7 @@
 
             <div class="settings-section">
               <div class="section-subtitle">Tryb Pracy i Poziom Myślenia Agenta</div>
-              
+
               <div class="form-group">
                 <label for="global-mode-select">
                   Tryb wykonania agenta (<code id="global-mode-flag">--mode</code>)
@@ -525,7 +577,7 @@
 
             <div class="settings-section">
               <div class="section-subtitle">Opcje Zaawansowane i Flagi CLI</div>
-              
+
               <div class="checkbox-group">
                 <label class="checkbox-label" data-tooltip="Tryb interaktywny (-i zamiast -p): pozwala agentowi na pętlę naprawczą i interaktywną konwersację z człowiekiem w oknie konsoli terminala.">
                   <input type="checkbox" id="global-interactive-checkbox" checked>
@@ -579,6 +631,10 @@
     </div>
   </footer>
 
+  <script src="vendor/marked/marked.min.js"></script>
+  <script src="vendor/dompurify/purify.min.js"></script>
+  <script src="vendor/mermaid/mermaid.min.js"></script>
+  <script src="markdown_preview.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

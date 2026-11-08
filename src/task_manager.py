@@ -58,7 +58,9 @@ from src.ideas import (
     delete_idea,
     get_ideas_dir,
     list_ideas,
+    mark_linked_ideas_completed,
     save_idea,
+    update_idea_status,
 )
 from src.io_utils import (
     atomic_write_json,
@@ -420,6 +422,10 @@ def signoff_task(
                 )
             except Exception as e:
                 logger.warning("Nie udało się scommitować zmian w Second Brain: %s", e)
+        try:
+            mark_linked_ideas_completed(main_repo.name, ticket, repo_path=main_repo, second_brain_dir=sb_base)
+        except Exception as e_sb_ideas:
+            logger.warning("Błąd aktualizacji powiązanych pomysłów w Second Brain dla %s: %s", ticket, e_sb_ideas)
         sb_ms = (time.perf_counter() - t_step) * 1000.0
         logger.debug("Odbiór krok [Second Brain] %s: %.1f ms", ticket, sb_ms)
         _release_worktree_trust(task_worktree_path)
@@ -564,6 +570,10 @@ def signoff_task(
             )
         except Exception as e:
             logger.warning("Nie udało się scommitować zmian w Second Brain: %s", e)
+    try:
+        mark_linked_ideas_completed(repo.name, ticket, repo_path=repo, second_brain_dir=sb_base)
+    except Exception as e_sb_ideas:
+        logger.warning("Błąd aktualizacji powiązanych pomysłów w Second Brain dla %s: %s", ticket, e_sb_ideas)
     sb_ms = (time.perf_counter() - t_step) * 1000.0
     logger.debug("Odbiór krok [Second Brain] %s: %.1f ms", ticket, sb_ms)
     invalidate_scan_cache(repo)

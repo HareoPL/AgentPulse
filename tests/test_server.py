@@ -1845,3 +1845,86 @@ def test_j_pulse_with_warm_cache_does_not_read_fence_files(
         cold_payload = json.loads(resp.read().decode("utf-8"))
     assert len(fence_reads) >= 1
     assert cold_payload["repositories"][0]["tasks"][0]["role"] == warm_role
+
+
+def test_server_task_assets_endpoint_security_and_headers(test_server):
+    """Weryfikuje AGP-065: endpoint GET /api/tasks/{repo_id}/assets?path=... (200, 403, 404, 415) oraz nagłówki CSP i nosniff."""
+    repo = test_server["repo_path"]
+    images_dir = repo / "docs" / "tasks" / "img"
+    images_dir.mkdir(parents=True, exist_ok=True)
+    png_path = images_dir / "diagram.png"
+    png_path.write_bytes(b"\x89PNG\r\n\x1a\nfake-png-data")
+    svg_path = images_dir / "arch.svg"
+    svg_path.write_text("<svg><circle r='10'/></svg>", encoding="utf-8")
+
+    # 1. Poprawne pobranie .png
+    png_url = f"{test_server['url']}/api/tasks/AgentPulse/assets?path=docs/tasks/img/diagram.png"
+    req_png = urllib.request.Request(png_url, method="GET")
+    with urllib.request.urlopen(req_png) as resp:
+        assert resp.status == 200
+        assert resp.headers.get("Content-Type") == "image/png"
+        assert "default-src 'none'" in resp.headers.get("Content-Security-Policy", "")
+        assert resp.headers.get("X-Content-Type-Options") == "nosniff"
+        data = resp.read()
+        assert data.startswith(b"\x89PNG")
+
+    # 2. Poprawne pobranie .svg
+    svg_url = f"{test_server['url']}/api/tasks/AgentPulse/assets?path=docs/tasks/img/arch.svg"
+    with urllib.request.urlopen(urllib.request.Request(svg_url, method="GET")) as resp:
+        assert resp.status == 200
+        assert resp.headers.get("Content-Type") == "image/svg+xml"
+        assert "<svg>" in resp.read().decode("utf-8")
+
+    # 3. Odrzucenie path traversal (403)
+    bad_traversal = f"{test_server['url']}/api/tasks/AgentPulse/assets?path=../../etc/passwd"
+    with pytest.raises(urllib.error.HTTPError) as exc_403:
+        urllib.request.urlopen(urllib.request.Request(bad_traversal, method="GET"))
+    assert exc_403.value.code == 403
+
+    # 4. Odrzucenie niedozwolonego rozszerzenia (415)
+    py_file = repo / "docs" / "tasks" / "hack.py"
+    py_file.write_text("print(1)", encoding="utf-8")
+    bad_ext = f"{test_server['url']}/api/tasks/AgentPulse/assets?path=docs/tasks/hack.py"
+    with pytest.raises(urllib.error.HTTPError) as exc_415:
+        urllib.request.urlopen(urllib.request.Request(bad_ext, method="GET"))
+    assert exc_415.value.code == 415
+
+    # 5. Brakujący plik (404)
+    missing = f"{test_server['url']}/api/tasks/AgentPulse/assets?path=docs/tasks/img/brak.png"
+    with pytest.raises(urllib.error.HTTPError) as exc_404:
+        urllib.request.urlopen(urllib.request.Request(missing, method="GET"))
+    assert exc_404.value.code == 404
+
+
+def test_server_update_idea_status_endpoint(test_server, tmp_path, monkeypatch):
+    """Weryfikuje AGP-065: endpoint POST /api/ideas/{repo_id}/{idea_id}/status."""
+    fake_sb = tmp_path / "second-brain"
+    fake_sb.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("SECOND_BRAIN_DIR", str(fake_sb))
+
+    # 1. Zapis nowego pomysłu
+    save_url = f"{test_server['url']}/api/ideas/AgentPulse"
+    payload = json.dumps({"title": "Pomysł ze statusem", "content": "Opis pomysłu"}).encode("utf-8")
+    req_save = urllib.request.Request(save_url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req_save) as resp:
+        created = json.loads(resp.read().decode("utf-8"))
+        idea_id = created["idea"]["id"]
+
+    # 2. Aktualizacja statusu przez dedykowany endpoint
+    status_url = f"{test_server['url']}/api/ideas/AgentPulse/{idea_id}/status"
+    update_payload = json.dumps({"status": "ZREALIZOWANY", "tickets": ["AGP-065"]}).encode("utf-8")
+    req_status = urllib.request.Request(status_url, data=update_payload, headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req_status) as resp:
+        assert resp.status == 200
+        res = json.loads(resp.read().decode("utf-8"))
+        assert res["status"] == "ok"
+        assert res["idea"]["status"] == "ZREALIZOWANY (AGP-065)"
+        assert res["idea"]["status_category"] == "DONE"
+        assert res["idea"]["linked_tickets"] == ["AGP-065"]
+
+    # 3. Path traversal na nazwie pliku pomysłu zwraca 403 lub 400
+    bad_status_url = f"{test_server['url']}/api/ideas/AgentPulse/..%2fbad.md/status"
+    with pytest.raises(urllib.error.HTTPError) as exc_trav:
+        urllib.request.urlopen(urllib.request.Request(bad_status_url, data=update_payload, headers={"Content-Type": "application/json"}, method="POST"))
+    assert exc_trav.value.code in (400, 403)
+

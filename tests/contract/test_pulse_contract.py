@@ -720,3 +720,22 @@ def test_pipeline_roles_and_verification_states_contract_parity(contract, schema
         ))
     assert produced <= status_enum
     assert {"IN_VERIFICATION", "QA_FAILED", "READY_FOR_REVIEW", "IN_PROGRESS", "FENCED", "NEED_FENCE", "CLOSED"} <= produced
+
+
+def test_agp_065_assets_and_ideas_endpoints_contract_parity(contract):
+    """AGP-065: parzystość endpointów GET /api/tasks/{repo_id}/assets oraz POST /api/ideas/{repo_id}/{idea_id}/status."""
+    endpoints = contract.get("additional_endpoints", [])
+    paths_and_methods = {(e["path"], e["method"]): e for e in endpoints}
+
+    assets_key = ("/api/tasks/{repo_id}/assets", "GET")
+    idea_status_key = ("/api/ideas/{repo_id}/{idea_id}/status", "POST")
+    ideas_get_key = ("/api/ideas/{repo_id}", "GET")
+
+    assert assets_key in paths_and_methods, f"Brak definicji endpointu {assets_key} w kontrakcie"
+    assert idea_status_key in paths_and_methods, f"Brak definicji endpointu {idea_status_key} w kontrakcie"
+    assert ideas_get_key in paths_and_methods, f"Brak definicji endpointu {ideas_get_key} w kontrakcie"
+
+    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    assert "/api/tasks/([^/]+)/assets" in server_source, "src/server.py nie obsługuje /api/tasks/{repo_id}/assets"
+    assert "/api/ideas/([^/]+)/([^/]+)/status" in server_source, "src/server.py nie obsługuje /api/ideas/.../status"
+

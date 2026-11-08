@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "updated": "2026-11-08",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -545,12 +545,29 @@
       }
     },
     {
-      "path": "/api/ideas/{repo_id}",
+      "path": "/api/tasks/{repo_id}/assets",
       "method": "GET",
-      "description": "Lista zapisanych szkiców pomysłów w skrzynce work/<repo_id>/inbox",
+      "description": "Pobieranie plików graficznych (obrazy, diagramy) powiązanych z zadaniami z repozytorium lub skrzynki Second Brain (AGP-065)",
+      "request": {
+        "query_parameters": ["path"]
+      },
       "response": {
         "status_code": 200,
-        "content_type": "application/json"
+        "content_type": "image/*",
+        "security_headers": [
+          "Content-Security-Policy",
+          "X-Content-Type-Options"
+        ]
+      }
+    },
+    {
+      "path": "/api/ideas/{repo_id}",
+      "method": "GET",
+      "description": "Lista zapisanych szkiców pomysłów w skrzynce work/<repo_id>/inbox ze statusami i powiązanymi ticketami (AGP-065)",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "fields": ["id", "title", "date", "status", "status_category", "linked_tickets", "has_planner_analysis", "content", "file_path", "prompt"]
       }
     },
     {
@@ -560,7 +577,21 @@
       "request": {
         "content_type": "application/json",
         "required_fields": ["title", "content"],
-        "optional_fields": ["idea_id"]
+        "optional_fields": ["idea_id", "status", "tickets"]
+      },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json"
+      }
+    },
+    {
+      "path": "/api/ideas/{repo_id}/{idea_id}/status",
+      "method": "POST",
+      "description": "Aktualizacja statusu pomysłu i powiązanych ticketów w skrzynce work/<repo_id>/inbox (AGP-065)",
+      "request": {
+        "content_type": "application/json",
+        "required_fields": ["status"],
+        "optional_fields": ["tickets"]
       },
       "response": {
         "status_code": 200,

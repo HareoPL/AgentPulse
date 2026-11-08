@@ -4,6 +4,16 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-08 (AGP-065)
+
+### Dodano
+- Renderowanie Markdownu w pełnoekranowym oknie podglądu zadania `#task-preview-modal` i w Skrzynce Pomysłów: obsługa GitHub Flavored Markdown (GFM), tabel, bloków kodu, alertów GFM (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`) oraz diagramów Mermaid (`web/markdown_preview.js`) bez zewnętrznych zależności sieciowych (D-01) z użyciem lokalnych bibliotek w `web/vendor/` (`marked.min.js`, `purify.min.js`, `mermaid.min.js`) i obowiązkową sanityzacją `DOMPurify.sanitize` (`AGP-065`).
+- Bezpieczny endpoint obrazów i zasobów zadań `GET /api/tasks/{repo_id}/assets?path=...` (`src/task_assets.py`, `src/server.py`) serwujący wyłącznie bezpieczne formaty graficzne (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`) z katalogu repozytorium oraz ze skrzynki Second Brain (`secound-brain`/`second-brain`/`sb`), z ochroną przed path traversal (`403`), wymuszeniem nagłówków `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'` oraz `X-Content-Type-Options: nosniff` (`AGP-065`).
+- Domyślny tryb sformatowanego Markdownu w pełnoekranowym oknie podglądu zadania `#task-preview-modal` z natychmiastowym przełącznikiem do widoku surowego `.md` (`btn-task-preview-rendered` / `btn-task-preview-raw`) (`AGP-065`).
+- Pełnoszerokościowy układ okna Skrzynki Pomysłów Quick Capture `#planner-modal` (`96vw × 92vh`) z dominującym polem opisu `#planner-feature-desc` (`flex: 1`), przełącznikiem edycji i podglądu na żywo (`setIdeaDescMode`), dedykowanym widokiem szczegółów pomysłu `#idea-view-container` oraz niezależnymi suwakami bez ucinania treści (`AGP-065`).
+- Kanoniczne parsowanie statusów pomysłów (`src/ideas.py`) z priorytetem `DONE > PLANNED > NEW`, izolacją metadanych nagłówka przed pierwszym `## ` od treści opisu i sekcji `## Analiza Planisty`, automatyczną synchronizacją ze statusem zadań w `list_ideas` oraz natychmiastowym zamykaniem zrealizowanych pomysłów po `signoff_task` (`src/task_manager.py`) (`AGP-065`).
+- Endpoint aktualizacji statusu pomysłu `POST /api/ideas/{repo_id}/{idea_id}/status` oraz szybkie akcje `✓ Zrealizuj` (dla nowych i zaplanowanych) i `↩️ Przywróć` (dla zrealizowanych) na liście pomysłów w GUI wraz z dynamicznymi licznikami kategorii na pasku filtrów (`AGP-065`).
+
 ## Niewydane — 2026-11-08 (AGP-064)
 
 ### Naprawiono

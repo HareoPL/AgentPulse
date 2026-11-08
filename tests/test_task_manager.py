@@ -714,7 +714,8 @@ def test_launch_agent_cli_command_flags_for_agy_and_claude(tmp_path: Path, monke
     assert cmd_claude[4] != "-i"
     assert "AGP-062" in cmd_claude[4]
 
-    # 3. agy pod PowerShell (brak wt)
+    # 3. agy pod PowerShell (brak wt na Windows)
+    monkeypatch.setattr("sys.platform", "win32")
     monkeypatch.setattr(shutil, "which", lambda cmd: "agy.exe" if "agy" in cmd else None)
     res_ps_agy = launch_agent_cli(tmp_path, "AGP-062", dry_run=True)
     cmd_ps = " ".join(res_ps_agy["command"])

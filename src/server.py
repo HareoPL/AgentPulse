@@ -22,6 +22,7 @@ import sqlite3
 import sys
 import threading
 import time
+import urllib.parse
 from http.server import HTTPServer, SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -65,6 +66,13 @@ from src.scanner import (
     scan_tasks,
     scan_worktrees,
 )
+from src.second_brain_sync import resolve_second_brain_dir
+from src.task_assets import (
+    AssetMediaTypeError,
+    AssetNotFoundError,
+    AssetSecurityError,
+    get_asset_bytes_and_headers,
+)
 from src.task_manager import (
     RebaseConflictError,
     SignoffError,
@@ -77,6 +85,7 @@ from src.task_manager import (
     parse_task_file,
     save_idea,
     signoff_task,
+    update_idea_status,
 )
 from src.terminal_bridge import (
     HerdrTaskTerminalPort,
@@ -351,6 +360,9 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
     def _handle_tasks(self, method: str, parsed_path: str) -> bool:
         """Dedykowany handler domenowy dla endpointów zadań (/api/tasks/...)."""
         if method == "GET":
+            if m := re.match(r"^/api/tasks/([^/]+)/assets/?$", parsed_path):
+                self._handle_get_task_asset(m.group(1))
+                return True
             if m := re.match(r"^/api/tasks/([^/]+)/([^/]+)/?$", parsed_path):
                 self._handle_get_task(m.group(1), m.group(2))
                 return True
@@ -370,6 +382,9 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 self._handle_list_ideas(m.group(1))
                 return True
         elif method == "POST":
+            if m := re.match(r"^/api/ideas/([^/]+)/([^/]+)/status/?$", parsed_path):
+                self._handle_update_idea_status(m.group(1), m.group(2))
+                return True
             if m := re.match(r"^/api/ideas/([^/]+)/?$", parsed_path):
                 self._handle_save_idea(m.group(1))
                 return True
@@ -713,6 +728,15 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         if repo_id in ("default", "self", self.repo_root.name, "AgentPulse"):
             return self.repo_root
 
+        # Obsługa skrzynki Second Brain dla szkiców pomysłów (AGP-065)
+        if repo_id.lower() in ("secound-brain", "second-brain", "second_brain", "sb"):
+            try:
+                sb_dir = resolve_second_brain_dir()
+                if sb_dir and sb_dir.is_dir():
+                    return sb_dir
+            except Exception:
+                pass
+
         # 3. Sprawdzenie podfolderu w repo_root
         sub = self.repo_root / repo_id
         if sub.is_dir():
@@ -787,6 +811,43 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                     task_data["file_path"] = f"docs/tasks/{task_file.name}"
             self._send_json(200, task_data)
         except Exception as e:
+            self._send_json(500, {"status": "error", "message": str(e)})
+
+    def _handle_get_task_asset(self, repo_id: str) -> None:
+        """Obsługuje GET /api/tasks/{repo_id}/assets?path=<sciezka_wzgledem_repo> (AGP-065)."""
+        repo_path = self._resolve_repo_path(repo_id)
+        if not repo_path:
+            self._send_json(404, {"status": "error", "message": f"Repozytorium '{repo_id}' nie zostało znalezione."})
+            return
+
+        query_part = self.path.split("?", 1)[1] if "?" in self.path else ""
+        rel_path = ""
+        for param in query_part.split("&"):
+            if param.startswith("path="):
+                rel_path = urllib.parse.unquote(param.split("=", 1)[1])
+                break
+
+        if not rel_path:
+            self._send_json(400, {"status": "error", "message": "Wymagany parametr 'path'."})
+            return
+
+        try:
+            data, headers = get_asset_bytes_and_headers(repo_path, rel_path)
+            self.send_response(200)
+            for k, v in headers.items():
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(data)))
+            self._send_cors_headers()
+            self.end_headers()
+            self.wfile.write(data)
+        except (AssetSecurityError, PermissionError) as e:
+            self._send_json(403, {"status": "error", "message": str(e)})
+        except (AssetMediaTypeError, ValueError) as e:
+            self._send_json(415, {"status": "error", "message": str(e)})
+        except (AssetNotFoundError, FileNotFoundError) as e:
+            self._send_json(404, {"status": "error", "message": str(e)})
+        except Exception as e:
+            logger.exception("Błąd serwowania assetu %s dla %s: %s", rel_path, repo_id, e)
             self._send_json(500, {"status": "error", "message": str(e)})
 
     def _rescan_repo_now(self, repo_path: Path) -> bool:
@@ -1014,7 +1075,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             return
         repo_name = repo_path.name
         try:
-            ideas = list_ideas(repo_name)
+            ideas = list_ideas(repo_name, repo_path=repo_path)
             self._send_json(200, {"status": "ok", "repo": repo_name, "ideas": ideas})
         except Exception as e:
             logger.exception("Błąd listowania pomysłów dla %s: %s", repo_name, e)
@@ -1032,18 +1093,45 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         content = body.get("content", "")
         idea_id = body.get("idea_id", None)
         status = body.get("status", None)
+        tickets = body.get("tickets", None)
 
         if not (title.strip() and content.strip()):
             self._send_json(400, {"status": "error", "message": "Wymagany jest tytuł i treść pomysłu."})
             return
 
         try:
-            saved = save_idea(repo_name, title=title, content=content, idea_id=idea_id, status=status)
+            saved = save_idea(repo_name, title=title, content=content, idea_id=idea_id, status=status, tickets=tickets)
             self._send_json(200, {"status": "ok", "repo": repo_name, "idea": saved})
         except ValueError as e:
             self._send_json(400, {"status": "error", "message": str(e)})
         except Exception as e:
             logger.exception("Błąd zapisu pomysłu dla %s: %s", repo_name, e)
+            self._send_json(500, {"status": "error", "message": str(e)})
+
+    def _handle_update_idea_status(self, repo_id: str, idea_id: str) -> None:
+        """Obsługuje POST /api/ideas/{repo_id}/{idea_id}/status (AGP-065)."""
+        repo_path = self._resolve_repo_path(repo_id)
+        if not repo_path:
+            self._send_json(404, {"status": "error", "message": f"Repozytorium '{repo_id}' nie zostało znalezione."})
+            return
+        repo_name = repo_path.name
+        body = self._read_json_body()
+        status = body.get("status", "")
+        tickets = body.get("tickets", None)
+        if not status:
+            self._send_json(400, {"status": "error", "message": "Pole 'status' jest wymagane."})
+            return
+        try:
+            updated = update_idea_status(repo_name, idea_id, status=status, tickets=tickets)
+            self._send_json(200, {"status": "ok", "repo": repo_name, "idea": updated})
+        except PermissionError as e:
+            self._send_json(403, {"status": "error", "message": str(e)})
+        except ValueError as e:
+            self._send_json(400, {"status": "error", "message": str(e)})
+        except FileNotFoundError as e:
+            self._send_json(404, {"status": "error", "message": str(e)})
+        except Exception as e:
+            logger.exception("Błąd aktualizacji statusu pomysłu %s dla %s: %s", idea_id, repo_name, e)
             self._send_json(500, {"status": "error", "message": str(e)})
 
     def _handle_delete_idea(self, repo_id: str, idea_id: str) -> None:

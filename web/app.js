@@ -717,9 +717,44 @@ function buildTasksAccordionHtml(repositories) {
   }).join('');
 }
 
+let currentTaskPreviewContent = '';
+let currentTaskPreviewRepo = '';
+let currentTaskPreviewMode = 'rendered';
+
+function setTaskPreviewMode(mode) {
+  currentTaskPreviewMode = mode;
+  const renderedEl = document.getElementById('task-preview-rendered');
+  const contentEl = document.getElementById('task-preview-content');
+  const btnRendered = document.getElementById('btn-task-preview-rendered');
+  const btnRaw = document.getElementById('btn-task-preview-raw');
+
+  if (mode === 'raw') {
+    if (btnRaw) btnRaw.classList.add('active');
+    if (btnRendered) btnRendered.classList.remove('active');
+    if (renderedEl) renderedEl.classList.add('hidden');
+    if (contentEl) contentEl.classList.remove('hidden');
+  } else {
+    if (btnRendered) btnRendered.classList.add('active');
+    if (btnRaw) btnRaw.classList.remove('active');
+    if (contentEl) contentEl.classList.add('hidden');
+    if (renderedEl) {
+      renderedEl.classList.remove('hidden');
+      if (window.renderMarkdownToElement && currentTaskPreviewContent) {
+        window.renderMarkdownToElement(renderedEl, currentTaskPreviewContent, {
+          repoId: currentTaskPreviewRepo,
+          baseDir: 'docs/tasks',
+        });
+      }
+    }
+  }
+}
+
 async function openTaskPreviewModal(repoName, ticket) {
   const modal = document.getElementById('task-preview-modal');
   if (!modal) return;
+
+  currentTaskPreviewContent = '';
+  currentTaskPreviewRepo = repoName;
 
   setText('task-preview-ticket-badge', ticket);
   setText('task-preview-modal-title', ticket);
@@ -728,12 +763,18 @@ async function openTaskPreviewModal(repoName, ticket) {
 
   const loadingEl = document.getElementById('task-preview-loading');
   const contentEl = document.getElementById('task-preview-content');
+  const renderedEl = document.getElementById('task-preview-rendered');
   if (loadingEl) loadingEl.classList.remove('hidden');
   if (contentEl) {
     contentEl.classList.add('hidden');
     contentEl.textContent = '';
   }
+  if (renderedEl) {
+    renderedEl.classList.remove('hidden');
+    renderedEl.innerHTML = '';
+  }
 
+  setTaskPreviewMode('rendered');
   modal.classList.remove('hidden');
 
   try {
@@ -749,15 +790,25 @@ async function openTaskPreviewModal(repoName, ticket) {
     if (details.file_path) {
       setText('task-preview-file-path', details.file_path);
     }
+    currentTaskPreviewContent = details.content || 'Brak treści w pliku zadania.';
     if (contentEl) {
-      contentEl.textContent = details.content || 'Brak treści w pliku zadania.';
-      contentEl.classList.remove('hidden');
+      contentEl.textContent = currentTaskPreviewContent;
     }
+    if (renderedEl && window.renderMarkdownToElement) {
+      window.renderMarkdownToElement(renderedEl, currentTaskPreviewContent, {
+        repoId: repoName,
+        baseDir: 'docs/tasks',
+      });
+    }
+    setTaskPreviewMode(currentTaskPreviewMode);
   } catch (err) {
     console.error('Błąd pobierania podglądu zadania:', err);
+    currentTaskPreviewContent = `Błąd pobierania pliku zadania: ${err.message}`;
     if (contentEl) {
-      contentEl.textContent = `Błąd pobierania pliku zadania: ${err.message}`;
-      contentEl.classList.remove('hidden');
+      contentEl.textContent = currentTaskPreviewContent;
+    }
+    if (renderedEl) {
+      renderedEl.innerHTML = `<div class="empty-state">${escapeHtml(currentTaskPreviewContent)}</div>`;
     }
   } finally {
     if (loadingEl) loadingEl.classList.add('hidden');
@@ -1759,6 +1810,36 @@ function openIdeasModal(defaultRepoName) {
   return openPlannerModal(defaultRepoName);
 }
 
+function setIdeaDescMode(mode) {
+  const descEl = document.getElementById('planner-feature-desc');
+  const previewEl = document.getElementById('idea-desc-preview');
+  const btnEdit = document.getElementById('btn-idea-desc-edit');
+  const btnPreview = document.getElementById('btn-idea-desc-preview');
+  const repoSelect = document.getElementById('planner-repo-select');
+  const repoName = repoSelect ? repoSelect.value.trim() : 'AgentPulse';
+
+  if (mode === 'preview') {
+    if (btnPreview) btnPreview.classList.add('active');
+    if (btnEdit) btnEdit.classList.remove('active');
+    if (descEl) descEl.classList.add('hidden');
+    if (previewEl) {
+      previewEl.classList.remove('hidden');
+      const text = descEl ? descEl.value : '';
+      if (window.renderMarkdownToElement) {
+        window.renderMarkdownToElement(previewEl, text, {
+          repoId: repoName,
+          baseDir: `work/${repoName}/inbox`,
+        });
+      }
+    }
+  } else {
+    if (btnEdit) btnEdit.classList.add('active');
+    if (btnPreview) btnPreview.classList.remove('active');
+    if (previewEl) previewEl.classList.add('hidden');
+    if (descEl) descEl.classList.remove('hidden');
+  }
+}
+
 function toggleNewIdeaForm(show) {
   const formContainer = document.getElementById('idea-form-container');
   const listSection = document.getElementById('ideas-list-section');
@@ -1768,6 +1849,7 @@ function toggleNewIdeaForm(show) {
   const shouldShow = (typeof show === 'boolean') ? show : formContainer.classList.contains('hidden');
 
   if (shouldShow) {
+    closeIdeaDetailView();
     formContainer.classList.remove('hidden');
     if (listSection) listSection.classList.add('hidden');
     if (toggleBtn) toggleBtn.textContent = '📋 Pokaż listę szkiców';
@@ -1796,8 +1878,13 @@ function clearPlannerDraft() {
   if (title) title.value = '';
   const desc = document.getElementById('planner-feature-desc');
   if (desc) desc.value = '';
+  const statusSelect = document.getElementById('idea-status-select');
+  if (statusSelect) statusSelect.value = 'NOWY_DO_ANALIZY';
+  const ticketsInput = document.getElementById('idea-tickets-input');
+  if (ticketsInput) ticketsInput.value = '';
   const editId = document.getElementById('idea-edit-id');
   if (editId) editId.value = '';
+  setIdeaDescMode('edit');
   try {
     localStorage.removeItem('agentpulse_planner_draft');
   } catch (e) {}
@@ -1806,6 +1893,7 @@ function clearPlannerDraft() {
 function closePlannerModal() {
   const modal = document.getElementById('planner-modal');
   if (modal) modal.classList.add('hidden');
+  closeIdeaDetailView();
 }
 
 function closeIdeasModal() {
@@ -1836,23 +1924,30 @@ function formatIdeaCount(count) {
 }
 
 function matchesIdeaFilter(idea, filter) {
-  const status = (idea.status || '').toUpperCase();
-  const isDone = status.includes('ZREALIZOWAN');
-  const isPlanned = status.includes('ZAPLANOWAN');
-  const isNew = status.includes('NOWY') || (!isDone && !isPlanned);
+  let cat = idea.status_category;
+  if (!cat) {
+    const status = (idea.status || '').toUpperCase();
+    if (status.includes('ZREALIZOWAN') || status.includes('ZAMKNI') || status.includes('DONE')) {
+      cat = 'DONE';
+    } else if (status.includes('ZAPLANOWAN') || (idea.linked_tickets && idea.linked_tickets.length > 0)) {
+      cat = 'PLANNED';
+    } else {
+      cat = 'NEW';
+    }
+  }
+  cat = cat.toUpperCase();
 
   if (filter === 'ACTIVE') {
-    // Domyślny filtr: pomysły ZREALIZOWANY są zawsze domyślnie ukryte
-    return !isDone;
+    return cat !== 'DONE';
   }
   if (filter === 'NEW') {
-    return isNew && !isDone;
+    return cat === 'NEW';
   }
   if (filter === 'PLANNED') {
-    return isPlanned;
+    return cat === 'PLANNED';
   }
   if (filter === 'DONE') {
-    return isDone;
+    return cat === 'DONE';
   }
   return true;
 }
@@ -1872,6 +1967,154 @@ function setIdeaStatusFilter(filterKey) {
   renderIdeasList(cachedIdeasForCurrentRepo || []);
 }
 
+let currentViewedIdea = null;
+
+function openIdeaDetailView(ideaOrId) {
+  let idea = typeof ideaOrId === 'string'
+    ? (cachedIdeasForCurrentRepo || []).find(i => i.id === ideaOrId)
+    : ideaOrId;
+
+  if (!idea) return;
+  currentViewedIdea = idea;
+
+  const select = document.getElementById('planner-repo-select');
+  const repoName = select ? select.value.trim() : 'AgentPulse';
+
+  const viewContainer = document.getElementById('idea-view-container');
+  const listContainer = document.getElementById('ideas-list-container');
+  const filterBar = document.getElementById('ideas-filter-bar');
+
+  if (listContainer) listContainer.classList.add('hidden');
+  if (filterBar) filterBar.classList.add('hidden');
+  if (viewContainer) viewContainer.classList.remove('hidden');
+
+  setText('idea-view-title', idea.title || 'Pomysł');
+
+  const badgeEl = document.getElementById('idea-view-status-badge');
+  if (badgeEl) {
+    const rawStatus = idea.status || 'NOWY_DO_ANALIZY';
+    badgeEl.textContent = rawStatus;
+    const cat = (idea.status_category || 'NEW').toUpperCase();
+    let badgeClass = 'pill pill-yellow';
+    if (cat === 'DONE') badgeClass = 'pill pill-green';
+    else if (cat === 'PLANNED') badgeClass = 'pill pill-purple';
+    badgeEl.className = badgeClass;
+  }
+
+  const ticketsContainer = document.getElementById('idea-view-tickets-container');
+  if (ticketsContainer) {
+    if (idea.linked_tickets && idea.linked_tickets.length > 0) {
+      ticketsContainer.innerHTML = idea.linked_tickets.map(t =>
+        `<button type="button" class="ticket-badge-btn" onclick="openTaskPreviewModal('${escapeHtml(repoName)}', '${escapeHtml(t)}')" title="Podgląd zadania ${escapeHtml(t)}">${escapeHtml(t)}</button>`
+      ).join(' ');
+      ticketsContainer.classList.remove('hidden');
+    } else {
+      ticketsContainer.innerHTML = '';
+      ticketsContainer.classList.add('hidden');
+    }
+  }
+
+  const toggleBtn = document.getElementById('btn-idea-view-status-toggle');
+  if (toggleBtn) {
+    if (idea.status_category === 'DONE') {
+      toggleBtn.textContent = '↩️ Przywróć';
+      toggleBtn.className = 'btn btn-sm btn-action-restore';
+    } else {
+      toggleBtn.textContent = '✓ Zrealizuj';
+      toggleBtn.className = 'btn btn-sm btn-action-done';
+    }
+  }
+
+  const rawEl = document.getElementById('idea-view-raw');
+  const renderedEl = document.getElementById('idea-view-rendered');
+  if (rawEl) rawEl.textContent = idea.content || '';
+  if (renderedEl && window.renderMarkdownToElement) {
+    window.renderMarkdownToElement(renderedEl, idea.content || '', {
+      repoId: repoName,
+      baseDir: `work/${repoName}/inbox`,
+    });
+  }
+
+  setIdeaViewMode('rendered');
+}
+
+function closeIdeaDetailView() {
+  const viewContainer = document.getElementById('idea-view-container');
+  const listContainer = document.getElementById('ideas-list-container');
+  const filterBar = document.getElementById('ideas-filter-bar');
+
+  if (viewContainer) viewContainer.classList.add('hidden');
+  if (listContainer) listContainer.classList.remove('hidden');
+  if (filterBar) filterBar.classList.remove('hidden');
+  currentViewedIdea = null;
+}
+
+function setIdeaViewMode(mode) {
+  const renderedEl = document.getElementById('idea-view-rendered');
+  const rawEl = document.getElementById('idea-view-raw');
+  const btnRendered = document.getElementById('btn-idea-view-rendered');
+  const btnRaw = document.getElementById('btn-idea-view-raw');
+
+  if (mode === 'raw') {
+    if (btnRaw) btnRaw.classList.add('active');
+    if (btnRendered) btnRendered.classList.remove('active');
+    if (renderedEl) renderedEl.classList.add('hidden');
+    if (rawEl) rawEl.classList.remove('hidden');
+  } else {
+    if (btnRendered) btnRendered.classList.add('active');
+    if (btnRaw) btnRaw.classList.remove('active');
+    if (rawEl) rawEl.classList.add('hidden');
+    if (renderedEl) renderedEl.classList.remove('hidden');
+  }
+}
+
+function toggleCurrentIdeaStatus() {
+  if (!currentViewedIdea) return;
+  const select = document.getElementById('planner-repo-select');
+  const repoName = select ? select.value.trim() : 'AgentPulse';
+  const newStatus = (currentViewedIdea.status_category === 'DONE') ? 'NOWY_DO_ANALIZY' : 'ZREALIZOWANY';
+  changeIdeaStatus(repoName, currentViewedIdea.id, newStatus);
+}
+
+function editCurrentIdea() {
+  if (!currentViewedIdea) return;
+  const id = currentViewedIdea.id;
+  closeIdeaDetailView();
+  editIdea(id);
+}
+
+async function changeIdeaStatus(repoName, ideaId, newStatus, tickets = null) {
+  try {
+    const payload = { status: newStatus };
+    if (tickets) payload.tickets = tickets;
+
+    const res = await fetch(`/api/ideas/${encodeURIComponent(repoName)}/${encodeURIComponent(ideaId)}/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: jsonStringify(payload),
+    });
+
+    const data = await res.json();
+    if (!res.ok || data.status !== 'ok') {
+      throw new Error(data.message || `HTTP ${res.status}`);
+    }
+
+    showToast(`Zaktualizowano status pomysłu: ${newStatus}`, 'success', 3000);
+    await loadIdeasForSelectedRepo();
+
+    if (currentViewedIdea && currentViewedIdea.id === ideaId) {
+      if (data.idea) {
+        openIdeaDetailView(data.idea);
+      } else {
+        closeIdeaDetailView();
+      }
+    }
+  } catch (err) {
+    console.error('Błąd zmiany statusu pomysłu:', err);
+    showToast(`Błąd zmiany statusu: ${err.message}`, 'error', 5000);
+  }
+}
+
 function renderIdeasList(ideas) {
   const countBadge = document.getElementById('ideas-count-badge');
   const container = document.getElementById('ideas-list-container');
@@ -1879,6 +2122,24 @@ function renderIdeasList(ideas) {
 
   const select = document.getElementById('planner-repo-select');
   const repoName = select ? select.value.trim() : 'AgentPulse';
+
+  const countActive = (ideas || []).filter(i => matchesIdeaFilter(i, 'ACTIVE')).length;
+  const countNew = (ideas || []).filter(i => matchesIdeaFilter(i, 'NEW')).length;
+  const countPlanned = (ideas || []).filter(i => matchesIdeaFilter(i, 'PLANNED')).length;
+  const countDone = (ideas || []).filter(i => matchesIdeaFilter(i, 'DONE')).length;
+  const countAll = (ideas || []).length;
+
+  const btnActive = document.getElementById('filter-idea-active');
+  const btnNew = document.getElementById('filter-idea-new');
+  const btnPlanned = document.getElementById('filter-idea-planned');
+  const btnDone = document.getElementById('filter-idea-done');
+  const btnAll = document.getElementById('filter-idea-all');
+
+  if (btnActive) btnActive.textContent = `🔥 Aktywne (${countActive})`;
+  if (btnNew) btnNew.textContent = `🆕 Nowe (${countNew})`;
+  if (btnPlanned) btnPlanned.textContent = `📋 Zaplanowane (${countPlanned})`;
+  if (btnDone) btnDone.textContent = `✓ Zrealizowane (${countDone})`;
+  if (btnAll) btnAll.textContent = `Wszystkie (${countAll})`;
 
   if (!ideas || ideas.length === 0) {
     if (countBadge) countBadge.textContent = '0 pomysłów';
@@ -1889,8 +2150,8 @@ function renderIdeasList(ideas) {
   const visibleIdeas = ideas.filter(idea => matchesIdeaFilter(idea, currentIdeaFilter));
 
   if (countBadge) {
-    if (currentIdeaFilter === 'ACTIVE' && visibleIdeas.length !== ideas.length) {
-      countBadge.textContent = `${visibleIdeas.length} z ${ideas.length} pomysłów`;
+    if (currentIdeaFilter === 'ACTIVE' && countActive !== countAll) {
+      countBadge.textContent = `${countActive} z ${countAll} pomysłów`;
     } else {
       countBadge.textContent = `${visibleIdeas.length} ${formatIdeaCount(visibleIdeas.length)}`;
     }
@@ -1908,29 +2169,49 @@ function renderIdeasList(ideas) {
   container.innerHTML = '';
   visibleIdeas.forEach(idea => {
     const rawStatus = idea.status || 'NOWY_DO_ANALIZY';
-    const upperStatus = rawStatus.toUpperCase();
+    const cat = (idea.status_category || 'NEW').toUpperCase();
     let statusClass = 'idea-status-default';
-    if (upperStatus.includes('ZREALIZOWAN')) {
+    if (cat === 'DONE') {
       statusClass = 'idea-status-done';
-    } else if (upperStatus.includes('ZAPLANOWAN')) {
+    } else if (cat === 'PLANNED') {
       statusClass = 'idea-status-planned';
-    } else if (upperStatus.includes('NOWY')) {
+    } else if (cat === 'NEW') {
       statusClass = 'idea-status-new';
     }
 
     const row = document.createElement('div');
     row.className = 'idea-card idea-row';
-    row.title = idea.content;
+    row.title = idea.content || '';
+
+    let ticketsHtml = '';
+    if (idea.linked_tickets && idea.linked_tickets.length > 0) {
+      ticketsHtml = idea.linked_tickets.map(t =>
+        `<button type="button" class="ticket-badge-btn" onclick="event.stopPropagation(); openTaskPreviewModal('${escapeHtml(repoName)}', '${escapeHtml(t)}')" title="Podgląd zadania ${escapeHtml(t)}">${escapeHtml(t)}</button>`
+      ).join(' ');
+    }
+
+    const analysisHtml = idea.has_planner_analysis
+      ? `<span class="badge-analysis" title="Pomysł zawiera sekcję '## Analiza Planisty'">🔍 Po analizie</span>`
+      : '';
+
+    const isDone = (cat === 'DONE');
+    const actionBtnHtml = isDone
+      ? `<button type="button" class="btn-action-restore" title="Przywróć do analizy" onclick="event.stopPropagation(); changeIdeaStatus('${escapeHtml(repoName)}', '${escapeHtml(idea.id)}', 'NOWY_DO_ANALIZY')">↩️ Przywróć</button>`
+      : `<button type="button" class="btn-action-done" title="Oznacz jako zrealizowany" onclick="event.stopPropagation(); changeIdeaStatus('${escapeHtml(repoName)}', '${escapeHtml(idea.id)}', 'ZREALIZOWANY')">✓ Zrealizuj</button>`;
+
     row.innerHTML = `
-      <div class="idea-row-main" onclick="editIdea('${escapeHtml(idea.id)}')" title="Kliknij, aby edytować pomysł">
+      <div class="idea-row-main" onclick="openIdeaDetailView('${escapeHtml(idea.id)}')" title="Kliknij, aby otworzyć podgląd pomysłu">
         <span class="idea-row-date">${escapeHtml(idea.date)}</span>
         <span class="idea-status-badge ${statusClass}">${escapeHtml(rawStatus)}</span>
+        ${analysisHtml}
+        ${ticketsHtml}
         <span class="idea-row-title">${escapeHtml(idea.title)}</span>
       </div>
       <div class="idea-row-actions">
-        <button type="button" class="btn-idea-copy" title="Skopiuj gotowy prompt do czatu Second Brain" onclick="copyIdeaPrompt('${escapeHtml(idea.id)}')">📋 Kopiuj prompt</button>
-        <button type="button" class="btn-idea-edit" title="Edytuj pomysł" onclick="editIdea('${escapeHtml(idea.id)}')">✏️ Edytuj</button>
-        <button type="button" class="btn-idea-delete" title="Usuń pomysł ze skrzynki" onclick="deleteIdea('${escapeHtml(idea.id)}')">🗑️ Usuń</button>
+        ${actionBtnHtml}
+        <button type="button" class="btn-idea-copy" title="Skopiuj gotowy prompt do czatu Second Brain" onclick="event.stopPropagation(); copyIdeaPrompt('${escapeHtml(idea.id)}')">📋 Kopiuj prompt</button>
+        <button type="button" class="btn-idea-edit" title="Edytuj pomysł" onclick="event.stopPropagation(); editIdea('${escapeHtml(idea.id)}')">✏️ Edytuj</button>
+        <button type="button" class="btn-idea-delete" title="Usuń pomysł ze skrzynki" onclick="event.stopPropagation(); deleteIdea('${escapeHtml(idea.id)}')">🗑️ Usuń</button>
       </div>
     `;
     row._ideaData = idea;
@@ -1948,6 +2229,7 @@ async function loadIdeasForSelectedRepo() {
   const container = document.getElementById('ideas-list-container');
   if (!container) return;
 
+  closeIdeaDetailView();
   container.innerHTML = '<div class="empty-state">Ładowanie pomysłów z Second Brain...</div>';
 
   try {
@@ -1972,6 +2254,8 @@ async function submitIdeaForm(event) {
   const repoSelect = document.getElementById('planner-repo-select');
   const titleInput = document.getElementById('idea-title-input');
   const descEl = document.getElementById('planner-feature-desc');
+  const statusSelect = document.getElementById('idea-status-select');
+  const ticketsInput = document.getElementById('idea-tickets-input');
   const editIdInput = document.getElementById('idea-edit-id');
   const btn = document.getElementById('btn-submit-planner');
   const feedback = document.getElementById('planner-feedback');
@@ -1980,6 +2264,9 @@ async function submitIdeaForm(event) {
   const title = titleInput ? titleInput.value.trim() : '';
   const content = descEl ? descEl.value.trim() : '';
   const ideaId = editIdInput ? editIdInput.value.trim() : '';
+  const status = statusSelect ? statusSelect.value : undefined;
+  const ticketsRaw = ticketsInput ? ticketsInput.value.trim() : '';
+  const tickets = ticketsRaw ? ticketsRaw.split(/[,\s]+/).map(t => t.trim()).filter(Boolean) : undefined;
 
   if (!title || !content) {
     if (feedback) {
@@ -1997,14 +2284,18 @@ async function submitIdeaForm(event) {
   }
 
   try {
+    const payload = {
+      title,
+      content,
+      idea_id: ideaId || null,
+    };
+    if (status) payload.status = status;
+    if (tickets) payload.tickets = tickets;
+
     const res = await fetch(`/api/ideas/${encodeURIComponent(repoName)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: jsonStringify({
-        title,
-        content,
-        idea_id: ideaId || null,
-      }),
+      body: jsonStringify(payload),
     });
 
     const data = await res.json();
@@ -2052,10 +2343,16 @@ function editIdea(ideaId) {
     }
   });
 
+  if (!targetIdea && cachedIdeasForCurrentRepo) {
+    targetIdea = cachedIdeasForCurrentRepo.find(i => i.id === ideaId);
+  }
+
   if (!targetIdea) return;
 
   const titleInput = document.getElementById('idea-title-input');
   const descEl = document.getElementById('planner-feature-desc');
+  const statusSelect = document.getElementById('idea-status-select');
+  const ticketsInput = document.getElementById('idea-tickets-input');
   const editIdInput = document.getElementById('idea-edit-id');
   const formTitle = document.getElementById('idea-form-title');
   const submitBtn = document.getElementById('btn-submit-planner');
@@ -2063,9 +2360,17 @@ function editIdea(ideaId) {
   if (titleInput) titleInput.value = targetIdea.title;
   if (descEl) descEl.value = targetIdea.content;
   if (editIdInput) editIdInput.value = targetIdea.id;
+  if (statusSelect) {
+    statusSelect.value = targetIdea.status_category === 'DONE' ? 'ZREALIZOWANY' : (targetIdea.status_category === 'PLANNED' ? 'ZAPLANOWANY' : 'NOWY_DO_ANALIZY');
+  }
+  if (ticketsInput) {
+    ticketsInput.value = (targetIdea.linked_tickets && targetIdea.linked_tickets.length > 0) ? targetIdea.linked_tickets.join(', ') : '';
+  }
   if (formTitle) formTitle.textContent = `Edycja pomysłu: ${targetIdea.title}`;
   if (submitBtn) submitBtn.textContent = '💾 Zapisz zmiany';
 
+  closeIdeaDetailView();
+  setIdeaDescMode('edit');
   toggleNewIdeaForm(true);
   if (titleInput) titleInput.focus();
 }

@@ -261,7 +261,7 @@ def test_f_supervisor_preview_keeps_closed_modal_guard(terminal_html: str) -> No
 
 
 # g) higiena białych znaków
-@pytest.mark.parametrize("file_name", ["app.js", "terminal.html", "styles.css"])
+@pytest.mark.parametrize("file_name", ["app.js", "terminal.html", "styles.css", "markdown_preview.js", "index.html"])
 def test_g_no_trailing_whitespace(file_name: str) -> None:
     lines = _read(file_name).split("\n")
     bad = [number for number, line in enumerate(lines, start=1) if line != line.rstrip()]
@@ -387,3 +387,67 @@ def test_i_ready_for_review_toast_only_on_transition(app_js: str) -> None:
     remember = apply_body.find("knownTaskStatuses = statuses")
     assert -1 < notify < remember, "porównanie z poprzednim pulsem przed zapamiętaniem nowego"
     assert re.search(r"let\s+knownTaskStatuses\s*=\s*null\s*;", app_js)
+
+
+# ==============================================================================
+# AGP-065: Renderowanie Markdownu (GFM, tabele, mermaid), bezpieczne zasoby i statusy pomysłów
+# ==============================================================================
+
+
+def test_agp_065_vendor_libraries_offline_and_no_cdn() -> None:
+    """Weryfikuje D-01: obecność lokalnych bibliotek w web/vendor/ i brak zewnętrznych URL-i CDN."""
+    vendor_marked = WEB / "vendor" / "marked" / "marked.min.js"
+    vendor_purify = WEB / "vendor" / "dompurify" / "purify.min.js"
+    vendor_mermaid = WEB / "vendor" / "mermaid" / "mermaid.min.js"
+
+    assert vendor_marked.is_file(), "brak lokalnego pliku marked.min.js"
+    assert vendor_purify.is_file(), "brak lokalnego pliku purify.min.js"
+    assert vendor_mermaid.is_file(), "brak lokalnego pliku mermaid.min.js"
+
+    for fname in ["index.html", "app.js", "markdown_preview.js", "styles.css"]:
+        content = _read(fname)
+        for cdn in ["unpkg.com", "jsdelivr.net", "cdnjs.cloudflare.com", "cdn."]:
+            assert cdn not in content, f"{fname} zawiera zewnętrzny CDN: {cdn}"
+
+
+def test_agp_065_dompurify_sanitization_in_markdown_preview() -> None:
+    """Weryfikuje, że renderer w web/markdown_preview.js wywołuje DOMPurify.sanitize."""
+    mp = _read("markdown_preview.js")
+    assert "DOMPurify.sanitize(" in mp, "markdown_preview.js musi wywoływać DOMPurify.sanitize"
+    assert "renderMarkdownToElement" in mp
+    assert "renderMarkdownHtml" in mp
+    assert "rewriteAssetUrl" in mp
+
+
+def test_agp_065_task_preview_default_rendered_and_mode_toggle(app_js: str) -> None:
+    """Weryfikuje domyślny tryb sformatowany w openTaskPreviewModal i obecność przełącznika źródeł."""
+    body = _function_body(app_js, "openTaskPreviewModal")
+    assert "setTaskPreviewMode('rendered')" in body or 'setTaskPreviewMode("rendered")' in body
+    assert "renderMarkdownToElement" in body
+
+    toggle_body = _function_body(app_js, "setTaskPreviewMode")
+    assert "task-preview-rendered" in toggle_body
+    assert "task-preview-content" in toggle_body
+    assert "btn-task-preview-rendered" in toggle_body
+    assert "btn-task-preview-raw" in toggle_body
+
+
+def test_agp_065_css_full_width_and_scrollbars(styles_css: str) -> None:
+    """Weryfikuje reguły CSS pełnej szerokości (96vw), suwaków i elastyczności opisu."""
+    assert "96vw" in styles_css
+    assert "92vh" in styles_css
+    assert re.search(r"\.modal-card-fullscreen\s*\{[^}]*width:\s*96vw", styles_css)
+    assert re.search(r"#planner-feature-desc\s*\{[^}]*flex:\s*1", styles_css)
+    assert re.search(r"#idea-desc-preview\s*\{[^}]*flex:\s*1", styles_css)
+
+
+def test_agp_065_idea_status_actions_and_filter(app_js: str) -> None:
+    """Weryfikuje obecność akcji Zrealizuj/Przywróć oraz oparcie filtrowania o status_category."""
+    filter_body = _function_body(app_js, "matchesIdeaFilter")
+    assert "status_category" in filter_body
+
+    assert "changeIdeaStatus(" in app_js
+    assert "btn-action-done" in app_js
+    assert "btn-action-restore" in app_js
+    assert "setIdeaDescMode" in app_js
+    assert "openIdeaDetailView" in app_js
