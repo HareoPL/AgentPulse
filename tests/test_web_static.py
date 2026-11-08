@@ -451,3 +451,11 @@ def test_agp_065_idea_status_actions_and_filter(app_js: str) -> None:
     assert "btn-action-restore" in app_js
     assert "setIdeaDescMode" in app_js
     assert "openIdeaDetailView" in app_js
+
+
+def test_agp071_launch_trust_warning_toast(app_js: str) -> None:
+    """AGP-071: `trust_warning` z odpowiedzi launch-agent daje dymek ostrzeżenia (bez blokowania sukcesu)."""
+    body = _function_body(app_js, "launchAgentForTask")
+    guard = re.search(r"if\s*\(\s*data\.trust_warning\s*\)\s*\{\s*(?://[^\n]*\s*)?showToast\(`[^`]*\$\{data\.trust_warning\}`,\s*'warning'\)", body)
+    assert guard, "brak dymku ostrzeżenia dla data.trust_warning"
+    assert body.find("data.trust_warning") < body.find("beginAwaitingLaunchStatus(repoName, ticket)")

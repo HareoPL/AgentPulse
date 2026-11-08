@@ -1,4 +1,4 @@
-"""Zaufanie folderu `claude` dla worktree zadań oraz sprzątanie śladów agenta po odbiorze (AGP-039).
+"""Zaufanie folderu `claude` dla worktree zadań oraz sprzątanie śladów agenta po odbiorze (AGP-039, AGP-071).
 
 `claude` trzyma zaufanie per ścieżka w `$HOME/.claude.json` (`projects["<ścieżka>"].hasTrustDialogAccepted`).
 Moduł dopisuje wpis wyłącznie dla katalogu worktree zadania monitorowanego repozytorium, którego korzeń
@@ -122,6 +122,30 @@ def _is_trusted(projects: dict[str, Any], path: Path | str) -> bool:
     return isinstance(entry, dict) and entry.get(TRUST_KEY) is True
 
 
+def task_worktree_refusal(worktree: Path | str, repo: Path | str, ticket: str) -> str | None:
+    """Powód odmowy zaufania (None = to worktree zadania `ticket` repozytorium `repo` w `.worktrees/`).
+
+    Wspólny warunek AGP-039 / AGP-071 dla `claude` i `agy`.
+    """
+    wt = Path(worktree).resolve()
+    if not is_task_worktree_path(wt):
+        return "ścieżka spoza katalogu .worktrees/."
+    try:
+        resolved = resolve_task_worktree(repo, ticket, repair=False)
+    except RuntimeError as e:
+        return f"worktree zadania {ticket} nierozpoznany ({e})."
+    if resolved is None or _norm(resolved) != _norm(wt):
+        return f"to nie jest worktree zadania {ticket} repozytorium {repo}."
+    return None
+
+
+def is_root_trusted(repo: Path | str, config: Path | None = None) -> bool:
+    """True, gdy korzeń `repo` ma `hasTrustDialogAccepted` w konfiguracji `claude` (odczyt bez zmian)."""
+    data = _read_config(config or claude_config_path())
+    projects = data.get("projects") if data else None
+    return isinstance(projects, dict) and _is_trusted(projects, Path(repo).resolve())
+
+
 def trust_worktree(worktree: Path | str, repo: Path | str, ticket: str, config: Path | None = None) -> bool:
     """Dopisuje zaufanie dla worktree zadania; True tylko, gdy wpis został zapisany.
 
@@ -130,22 +154,15 @@ def trust_worktree(worktree: Path | str, repo: Path | str, ticket: str, config: 
     """
     cfg = config or claude_config_path()
     wt = Path(worktree).resolve()
-    if not is_task_worktree_path(wt):
-        logger.warning("Odmowa zaufania dla %s: ścieżka spoza katalogu .worktrees/.", wt)
-        return False
-    try:
-        resolved = resolve_task_worktree(repo, ticket, repair=False)
-    except RuntimeError as e:
-        logger.warning("Odmowa zaufania dla %s: worktree zadania %s nierozpoznany (%s).", wt, ticket, e)
-        return False
-    if resolved is None or _norm(resolved) != _norm(wt):
-        logger.warning("Odmowa zaufania dla %s: to nie jest worktree zadania %s repozytorium %s.", wt, ticket, repo)
+    refusal = task_worktree_refusal(wt, repo, ticket)
+    if refusal:
+        logger.warning("Odmowa zaufania dla %s: %s", wt, refusal)
         return False
     root = Path(repo).resolve()
 
     def change(projects: dict[str, Any]) -> bool:
         if not _is_trusted(projects, root):
-            logger.info("Korzeń %s nie jest zaufany w %s — worktree %s bez zaufania.", root, cfg, wt)
+            logger.warning("Korzeń %s nie jest zaufany w %s — worktree %s bez zaufania.", root, cfg, wt)
             return False
         if _is_trusted(projects, wt):
             return False

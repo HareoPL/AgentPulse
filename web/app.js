@@ -2577,6 +2577,10 @@ async function launchAgentForTask(repoName, ticket) {
     const message = data.already_running ? `✓ Agent ${ticket} już działa` : `✓ Agent ${ticket} uruchomiony w karcie Herdr`;
     showToast(message, 'success', TOAST_SUCCESS_MS, toast);
     showLaunchAgentFeedback(ticket, `✓ ${data.message || message}`, false);
+    if (data.trust_warning) {
+      // AGP-071: korzeń repozytorium niezaufany w agy/claude — agent zapyta o zaufanie folderu.
+      showToast(`⚠️ ${ticket}: ${data.trust_warning}`, 'warning');
+    }
     beginAwaitingLaunchStatus(repoName, ticket);
   } catch (err) {
     console.error('Błąd uruchamiania agenta:', err);

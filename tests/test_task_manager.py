@@ -2605,3 +2605,32 @@ def test_signoff_uses_warm_cache_logs_steps_and_invalidates_cache(
     assert peek_cached_tasks(repo) is None, "Po odbiorze pamięć skanu main_repo musi zostać unieważniona"
     for step_tag in ("[rebase]", "[merge]", "[zamknięcie karty]", "[worktree remove]", "[Second Brain]"):
         assert step_tag in caplog.text
+
+
+# AGP-071 (e): odbiór i sprzątanie worktree usuwają plik sesji agy; trwały settings.json nietknięty
+@pytest.mark.parametrize("action", ["signoff", "cleanup"])
+def test_release_removes_agy_session_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str) -> None:
+    import json
+
+    from src.agent_trust import trust_task_dir
+    from src.task_manager import cleanup_task_worktree
+
+    ticket = "AGP-206" if action == "signoff" else "AGP-207"
+    repo, wt = _worktree_task_repo(tmp_path, ticket)
+    settings = tmp_path / "home" / ".gemini" / "antigravity-cli" / "settings.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({"trustedWorkspaces": [repo.resolve().as_posix()]}) + "\n", encoding="utf-8")
+    before = settings.read_bytes()
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("AGENTPULSE_WORKSPACE_ROOT", str(tmp_path))
+    session = trust_task_dir("agy", wt, repo, ticket).settings_file
+    assert session is not None and session.is_file()
+
+    if action == "signoff":
+        assert _signoff(repo, ticket, tmp_path / "sb", _RecordingTerminal([]))["status"] == "ok"
+    else:
+        assert cleanup_task_worktree(repo, ticket, terminal=_RecordingTerminal([]))["status"] == "ok"
+
+    assert not wt.exists()
+    assert not session.exists()
+    assert settings.read_bytes() == before

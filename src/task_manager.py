@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 # Re-eksporty z modułów domenowych (Fasada kompatybilności wstecznej)
-from src.claude_trust import untrust_worktree
+from src.agent_trust import release_task_dir
 from src.fence_parser import (
     ensure_backlog_in_task_fence,
     format_odbiór_section,
@@ -111,9 +111,9 @@ def _close_terminal(terminal: TerminalPort | None, ticket: str, worktree_path: P
 
 
 def _release_worktree_trust(worktree_path: Path) -> None:
-    """Usuwa wpis zaufania `claude` dla worktree zadania (AGP-039); błąd nie przerywa odbioru."""
+    """Usuwa wpis zaufania `claude` i plik sesji `agy` worktree zadania (AGP-039, AGP-071); błąd nie przerywa odbioru."""
     try:
-        untrust_worktree(worktree_path)
+        release_task_dir(worktree_path)
     except Exception as e:
         logger.warning("Nie udało się usunąć wpisu zaufania dla %s: %s", worktree_path, e)
 

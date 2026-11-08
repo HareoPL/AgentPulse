@@ -19,7 +19,8 @@ from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from src.ai_switch import PENDING_REASON
-from src.claude_trust import DEFAULT_SESSIONS_RETENTION_DAYS, purge_agent_sessions, sweep_orphan_trust
+from src import agent_trust
+from src.claude_trust import DEFAULT_SESSIONS_RETENTION_DAYS, purge_agent_sessions
 from src.fence_parser import ACTIVE_STATUSES
 from src.git_ops import create_worktree_for_task, is_repo_clean
 from src.io_utils import atomic_read_json, atomic_write_json
@@ -47,10 +48,11 @@ OrphanSweep = Callable[[list[Path], set[str], int], dict[str, Any]]
 
 
 def sweep_orphans(target_repos: list[Path], closed_tickets: set[str], retention_days: int) -> dict[str, Any]:
-    """Zamyka karty workerów zadań CLOSED / bez worktree, usuwa osierocone wpisy zaufania i stare sesje agenta."""
+    """Zamyka karty workerów zadań CLOSED / bez worktree, usuwa osierocone wpisy zaufania, pliki sesji agy i stare sesje."""
     closed_upper = {t.upper() for t in closed_tickets}
     tabs = sweep_orphan_worker_tabs(lambda ticket: ticket.upper() in closed_upper)
-    trust = sweep_orphan_trust()
+    swept = agent_trust.sweep_orphans()
+    trust = swept["claude"] + swept["agy"]
     sessions: list[str] = []
     for root in sorted({r.parent / ".worktrees" for r in target_repos}):
         sessions.extend(purge_agent_sessions(root, retention_days))

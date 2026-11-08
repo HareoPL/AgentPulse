@@ -314,3 +314,74 @@ def test_http_409_launch_in_progress_matches_contract(test_server: dict[str, Any
     jsonschema.validate(body, ERROR_SCHEMA)
     assert herdr["calls"] == []
     assert find_task_branch(test_server["repo_path"], "AGP-001") is None
+
+
+# --- AGP-071: zaufanie agy przez `--settings` i `trust_warning` ---------------------------------------------
+SUCCESS_SCHEMA = {**SCHEMA["$defs"]["launch_agent_success"], "$defs": SCHEMA["$defs"]}
+
+
+@pytest.fixture
+def agy_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
+    """`HOME` i przestrzeń robocza w `tmp_path`: trwały `settings.json` agy i katalog plików sesji."""
+    home = tmp_path / "home"
+    settings = home / ".gemini" / "antigravity-cli" / "settings.json"
+    settings.parent.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("AGENTPULSE_WORKSPACE_ROOT", str(tmp_path))
+    return {"settings": settings, "sessions": tmp_path.resolve() / ".apcfg" / "agent_trust" / "agy"}
+
+
+def _trust_agy(settings: Path, trusted: list[str]) -> bytes:
+    settings.write_text(json.dumps({"trustedWorkspaces": trusted}, indent=2) + "\n", encoding="utf-8")
+    return settings.read_bytes()
+
+
+def test_agy_trusted_root_launch_passes_session_settings(tmp_path: Path, herdr: dict[str, Any], agy_home: dict[str, Path]) -> None:
+    repo = _make_repo(tmp_path)
+    before = _trust_agy(agy_home["settings"], [repo.resolve().as_posix()])
+    session = agy_home["sessions"] / f"{repo.name}-{TICKET}.json"
+
+    result = launch_agent_cli(repo, TICKET, ai_tool="agy")
+
+    assert result["trust_warning"] is None
+    jsonschema.validate(result, SUCCESS_SCHEMA)
+    assert f"--settings {session.as_posix()}" in herdr["calls"][0]["command"]
+    assert json.loads(session.read_text(encoding="utf-8")) == {"trustedWorkspaces": [_worktree(repo).resolve().as_posix()]}
+    assert agy_home["settings"].read_bytes() == before
+
+
+def test_agy_untrusted_root_launch_warns_without_settings(tmp_path: Path, herdr: dict[str, Any], agy_home: dict[str, Path]) -> None:
+    repo = _make_repo(tmp_path)
+    _trust_agy(agy_home["settings"], [f"{tmp_path.resolve().as_posix()}/*"])
+
+    result = launch_agent_cli(repo, TICKET, ai_tool="agy")
+
+    assert result["status"] == "ok"
+    assert result["trust_warning"].startswith(f"Korzeń {repo.resolve().as_posix()} nie jest zaufany w agy")
+    jsonschema.validate(result, SUCCESS_SCHEMA)
+    assert "--settings" not in herdr["calls"][0]["command"]
+    assert not agy_home["sessions"].exists()
+
+
+def test_claude_launch_never_gets_settings_flag(tmp_path: Path, herdr: dict[str, Any], agy_home: dict[str, Path]) -> None:
+    repo = _make_repo(tmp_path)
+    _trust_agy(agy_home["settings"], [repo.resolve().as_posix()])
+
+    result = launch_agent_cli(repo, TICKET, ai_tool="claude")
+
+    assert "--settings" not in herdr["calls"][0]["command"]
+    assert "nie jest zaufany w claude" in result["trust_warning"]
+    assert not agy_home["sessions"].exists()
+
+
+def test_rollback_removes_agy_session_file(tmp_path: Path, herdr: dict[str, Any], agy_home: dict[str, Path]) -> None:
+    repo = _make_repo(tmp_path)
+    before = _trust_agy(agy_home["settings"], [repo.resolve().as_posix()])
+    herdr["opened"] = False
+
+    with pytest.raises(TerminalUnavailableError):
+        launch_agent_cli(repo, TICKET, ai_tool="agy")
+
+    assert "--settings" in herdr["calls"][0]["command"]
+    assert not (agy_home["sessions"] / f"{repo.name}-{TICKET}.json").exists()
+    assert agy_home["settings"].read_bytes() == before

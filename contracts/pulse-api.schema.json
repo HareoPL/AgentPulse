@@ -399,7 +399,8 @@
         "already_running": { "type": "boolean" },
         "herdr_pane": { "type": "boolean" },
         "tmux_pane": { "type": "boolean" },
-        "message": { "type": "string" }
+        "message": { "type": "string" },
+        "trust_warning": { "type": ["string", "null"], "description": "AGP-071: agent zapyta o zaufanie folderu; null ⇒ brak ostrzeżenia" }
       }
     },
     "task_terminal_release": {

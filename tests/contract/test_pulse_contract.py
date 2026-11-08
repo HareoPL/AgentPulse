@@ -739,3 +739,21 @@ def test_agp_065_assets_and_ideas_endpoints_contract_parity(contract):
     assert "/api/tasks/([^/]+)/assets" in server_source, "src/server.py nie obsługuje /api/tasks/{repo_id}/assets"
     assert "/api/ideas/([^/]+)/([^/]+)/status" in server_source, "src/server.py nie obsługuje /api/ideas/.../status"
 
+
+
+def test_launch_agent_trust_warning_contract_parity(contract, schema):
+    """AGP-071: pole `trust_warning` (string | null) w odpowiedzi launch-agent — kontrakt, producent i GUI."""
+    endpoints = {e["path"]: e for e in contract.get("additional_endpoints", [])}
+    launch = endpoints["/api/tasks/{repo_id}/{ticket}/launch-agent"]["response"]
+    assert "trust_warning" in launch["success_fields"]
+    assert schema["$defs"]["launch_agent_success"]["properties"]["trust_warning"]["type"] == ["string", "null"]
+    validator = _defs_validator(schema, "launch_agent_success")
+    base = {"status": "ok", "ticket": "AGP-071", "already_running": False, "message": "x"}
+    for warning in (None, "Korzeń /workspace/x nie jest zaufany w agy — agent zapyta o zaufanie folderu."):
+        jsonschema.validate(instance={**base, "trust_warning": warning}, schema=validator)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance={**base, "trust_warning": 1}, schema=validator)
+
+    producer = (pathlib.Path(__file__).resolve().parents[2] / "src" / "launcher.py").read_text(encoding="utf-8")
+    assert '"trust_warning": trust.warning' in producer
+    assert "data.trust_warning" in CONSUMER_PATH.read_text(encoding="utf-8")

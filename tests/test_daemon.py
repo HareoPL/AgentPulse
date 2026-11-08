@@ -585,3 +585,15 @@ def test_g_daemon_get_status_before_first_cycle_does_not_scan(
     assert status["last_cycle_duration_ms"] is None
     assert status["global_pause"] is True
     assert dummy_repo.name in status["repositories"]
+
+
+def test_agp071_sweep_orphans_reports_claude_and_agy_traces(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """AGP-071 (f): cykl sierot demona zamiata przez fasadę wpisy claude i pliki sesji agy."""
+    import src.daemon as daemon_mod
+
+    monkeypatch.setattr(daemon_mod, "sweep_orphan_worker_tabs", lambda predicate: [])
+    monkeypatch.setattr(daemon_mod.agent_trust, "sweep_orphans", lambda: {"claude": ["/w/.worktrees/R-AGP-1"], "agy": ["R-AGP-2.json"]})
+
+    result = daemon_mod.sweep_orphans([tmp_path / "Repo"], set(), 0)
+
+    assert result["trust_removed"] == ["/w/.worktrees/R-AGP-1", "R-AGP-2.json"]

@@ -1,6 +1,7 @@
-"""Wzorzec Builder poleceń CLI agentów (agy / claude) i terminala (AGP-032, AGP-040)."""
+"""Wzorzec Builder poleceń CLI agentów (agy / claude) i terminala (AGP-032, AGP-040, AGP-071)."""
 from __future__ import annotations
 
+import logging
 import os
 import shlex
 import shutil
@@ -8,7 +9,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from src.agy_trust import is_safe_cli_path
 from src.cli_tool import build_tool_flags, prompt_args
+
+logger = logging.getLogger("agentpulse.agent_command")
+
+SETTINGS_FLAG = "--settings"
 
 
 class AgentCommandBuilder:
@@ -18,7 +24,7 @@ class AgentCommandBuilder:
         self.tool = (tool or "agy").strip().lower()
         self.model: str | None = None; self.effort: str | None = None; self.mode: str | None = None
         self.sandbox: bool = False; self.skip_permissions: bool = False; self.interactive: bool = True
-        self.prompt: str = ""; self.work_dir: Path | None = None
+        self.prompt: str = ""; self.work_dir: Path | None = None; self.settings_file: str | None = None
 
     def with_model(self, model: str | None) -> AgentCommandBuilder:
         if model: self.model = model.strip()
@@ -47,9 +53,25 @@ class AgentCommandBuilder:
     def with_work_dir(self, work_dir: Path | str | None) -> AgentCommandBuilder:
         self.work_dir = Path(work_dir).resolve() if work_dir else None; return self
 
+    def with_settings_file(self, settings_file: Path | str | None) -> AgentCommandBuilder:
+        """Plik ustawień sesji `agy` (`--settings <plik>`, AGP-071); ignorowany dla innych narzędzi."""
+        if not settings_file:
+            self.settings_file = None
+            return self
+        path = Path(settings_file).as_posix()
+        if not is_safe_cli_path(path):  # AGP-020: linia powłoki bez cytowania i bez JSON-a
+            logger.warning("Pominięto %s %s: ścieżka ze spacją lub cudzysłowem.", SETTINGS_FLAG, path)
+            self.settings_file = None
+            return self
+        self.settings_file = path
+        return self
+
     def build_flags(self) -> list[str]:
-        """Flagi zgodne ze składnią narzędzia (AGP-032): agy `--mode/--sandbox`, claude `--permission-mode`."""
-        return build_tool_flags(self.tool, self.model, self.effort, self.mode, self.sandbox, self.skip_permissions)
+        """Flagi zgodne ze składnią narzędzia (AGP-032): agy `--mode/--sandbox [--settings]`, claude `--permission-mode`."""
+        flags = build_tool_flags(self.tool, self.model, self.effort, self.mode, self.sandbox, self.skip_permissions)
+        if self.tool == "agy" and self.settings_file:
+            flags += [SETTINGS_FLAG, self.settings_file]
+        return flags
 
     def _shell_line(self, quote: Any) -> str:
         """Linia polecenia CLI dla powłoki; cytowany jest wyłącznie prompt (ostatni argument)."""

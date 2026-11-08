@@ -4,6 +4,43 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.4.0 / pulse-api 1.12.0 — 2026-11-08 (AGP-071)
+
+### Dodano
+- „Realizuj zadanie” i demon w trybie `auto` uruchamiają `agy` w nowym worktree zadania bez pytania „Do you trust
+  the contents of this project?”. Przy starcie powstaje plik ustawień sesji
+  `.apcfg/agent_trust/agy/<repo>-<TICKET>.json` = `{"trustedWorkspaces": ["<worktree>"]}` (zapis atomowy), a polecenie
+  dostaje `agy --settings <plik>` (bez JSON-a w linii poleceń, ścieżka ze spacją lub cudzysłowem jest odrzucana).
+  Plik powstaje tylko dla worktree zadania w `.worktrees/`, zwróconego przez `resolve_task_worktree`, gdy korzeń
+  repozytorium jest zaufany w zapisanych ustawieniach `agy` (`src/agy_trust.py`) (`AGP-071`).
+- Fasada `src/agent_trust.py` (`trust_task_dir`, `release_task_dir`, `sweep_orphans`) dla `claude` i `agy`; `launcher`,
+  `task_manager` i `daemon` wołają tylko ją. Plik sesji `agy` jest usuwany przy odbiorze, sprzątaniu worktree
+  i wycofaniu startu (AGP-034), a cykl sierot demona zamiata pliki sesji bez istniejącego worktree (D-10) (`AGP-071`).
+- Pole `trust_warning` (string | null) w odpowiedzi `POST …/launch-agent` (kontrakt `pulse-api` 1.12.0): gdy korzeń
+  repozytorium nie jest zaufany w `agy` albo `claude` (także w trybie `sequential` na korzeniu) lub katalog nie jest
+  worktree zadania, start nie jest blokowany, log ma poziom `WARNING`, a GUI pokazuje dymek ostrzeżenia, np.
+  „Korzeń /workspace/stacja/stacja_fw nie jest zaufany w agy — agent zapyta o zaufanie folderu. Zaufaj repozytorium raz,
+  uruchamiając agy w jego katalogu.” (`AGP-071`).
+
+### Zmieniono
+- `claude`: niezaufany korzeń przy starcie zadania loguje `WARNING` zamiast `INFO` i daje `trust_warning`; mechanizm
+  `hasTrustDialogAccepted` z AGP-039 bez zmian (`AGP-071`).
+- AgentPulse nigdy nie zapisuje trwałego `$HOME/.gemini/antigravity-cli/settings.json` (`AGP-071`).
+
+### Pomiar (krok 0, Docker Appliance, 2026-11-08)
+- Wersja: `agy` 1.5.2.
+- `agy` bez `--settings` w nowym `/workspace/.worktrees/<katalog>` pyta o zaufanie; z `--settings <plik>`
+  `{"trustedWorkspaces": ["<nowy katalog>"]}` startuje od razu bez pytania.
+- `settings.json` po wszystkich sesjach pomiarowych niezmieniony (ta sama suma SHA-256).
+- Lista z sesji **zastępuje** zapisaną: `/workspace/AgentPulse` (zaufany w `settings.json`) pyta o zaufanie, gdy sesja
+  podaje tylko inną ścieżkę. Pozostałe klucze `settings.json` (np. `agentMode`) działają dalej.
+- Semantyka wpisów: wyłącznie dokładna ścieżka. `/workspace/*` nie obejmuje `/workspace/<katalog>` ani
+  `/workspace/.<katalog>`, `/workspace/x/*` nie obejmuje `/workspace/x/sub`, a zaufany `/workspace/AgentPulse` nie obejmuje
+  `/workspace/AgentPulse/src`. Zaufanie korzenia sprawdzane jest więc dokładnym porównaniem ścieżki.
+- Polecenie z `build_worker_cli_command` (`agy --mode accept-edits --settings <plik>`) uruchomione w kafelku tmux
+  w nowym katalogu startuje bez pytania. Nie uruchomiono w prawdziwej karcie Herdr ani pełnego „Realizuj zadanie” /
+  demona `auto` z GUI — to zostaje do pomiaru Właściciela.
+
 ## Niewydane — 2026-11-08 (AGP-065)
 
 ### Dodano

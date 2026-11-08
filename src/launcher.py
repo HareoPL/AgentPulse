@@ -1,4 +1,4 @@
-"""Start Agenta Wykonawczego: blokada startu, izolacja w git worktree i terminal agenta (AGP-025, AGP-039).
+"""Start Agenta Wykonawczego: blokada startu, izolacja w git worktree i terminal agenta (AGP-025, AGP-039, AGP-071).
 
 Fasada (AGP-040): reeksportuje `AgentCommandBuilder` (`src.agent_command`), katalog modeli (`src.model_catalog`),
 `build_agent_prompt` (`src.prompts`) i `launch_planner_cli` (`src.planner_launch`) — dotychczasowe importy
@@ -18,7 +18,7 @@ from typing import Any
 from src.agent_command import AgentCommandBuilder
 from src.agent_limits import agent_limit_message, get_repo_agent_limit, list_repo_workers
 from src.ai_switch import PENDING_REASON, launch_block_message
-from src.claude_trust import trust_worktree, untrust_worktree
+from src.agent_trust import TrustResult, release_task_dir, trust_task_dir
 from src.cli_tool import resolve_cli_tool
 from src.fence_parser import parse_task_file
 from src.git_ops import detect_base_branch, prepare_branch, prepare_worktree, rollback_task_workspace, snapshot_task_workspace
@@ -226,12 +226,11 @@ def _launch_agent_locked(
 
     req_tool = (ai_tool or "").strip().lower()
     cli_tool = resolve_cli_tool(req_tool)
-    if cli_tool == "claude" and worktree_path is not None and not dry_run:
-        trust_worktree(worktree_path, repo, ticket)
+    trust = trust_task_dir(cli_tool, worktree_path, repo, ticket) if not dry_run else TrustResult(tool=cli_tool)
     canon = "GEMINI.md" if (cli_tool == "agy" and (target_dir / "GEMINI.md").is_file()) else ("CLAUDE.md" if (target_dir / "CLAUDE.md").is_file() else "GEMINI.md")
 
     prompt_text = build_agent_prompt(ticket, target_branch, effective_role, agent_file, canon, allowed_paths)
-    builder = AgentCommandBuilder(cli_tool).with_model(model).with_effort(effort).with_mode(mode).with_sandbox(sandbox).with_skip_permissions(skip_permissions).with_interactive(interactive).with_prompt(prompt_text).with_work_dir(target_dir)
+    builder = AgentCommandBuilder(cli_tool).with_model(model).with_effort(effort).with_mode(mode).with_sandbox(sandbox).with_skip_permissions(skip_permissions).with_interactive(interactive).with_prompt(prompt_text).with_work_dir(target_dir).with_settings_file(trust.settings_file)
 
     cmd = builder.build_terminal_command()
     should_use_tmux = use_tmux is True or (
@@ -272,6 +271,7 @@ def _launch_agent_locked(
         "tmux_pane": opened_via == "tmux",
         "already_running": False,
         "message": msg,
+        "trust_warning": trust.warning,
     }
 
 
@@ -296,10 +296,10 @@ def _already_running_result(repo: Path, ticket: str, role: str) -> dict[str, Any
 
 
 def _release_worker_traces(ticket: str, worktree_path: Path, use_herdr: bool) -> None:
-    """Wycofanie pustego worktree (AGP-034) zamyka kartę, jeśli powstała, i usuwa wpis zaufania (AGP-039)."""
+    """Wycofanie pustego worktree (AGP-034) zamyka kartę, jeśli powstała, i usuwa ślady zaufania (AGP-039, AGP-071)."""
     if use_herdr and not herdr_close_task_tab(ticket, worktree_path):
         logger.warning("Nie udało się zamknąć karty Herdr wycofanego zadania %s.", ticket)
-    untrust_worktree(worktree_path)
+    release_task_dir(worktree_path)
 
 
 def _open_agent_terminal(

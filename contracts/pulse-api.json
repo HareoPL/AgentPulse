@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "updated": "2026-11-08",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -502,7 +502,8 @@
         "success_condition": "status ok wyłącznie wtedy, gdy terminal agenta naprawdę powstał (karta Herdr, kafelek tmux lub okno terminala) — AGP-034",
         "success_schema_ref": "#/$defs/launch_agent_success",
         "success_fields": {
-          "already_running": "boolean — karta zadania już działała, przełączono fokus bez nowego startu (AGP-039)"
+          "already_running": "boolean — karta zadania już działała, przełączono fokus bez nowego startu (AGP-039)",
+          "trust_warning": "string | null — agent zapyta o zaufanie folderu (np. korzeń repozytorium niezaufany w agy/claude); start nie jest blokowany, GUI pokazuje dymek ostrzeżenia (AGP-071)"
         },
         "error_schema_ref": "#/$defs/launch_agent_error_response",
         "error_responses": {
