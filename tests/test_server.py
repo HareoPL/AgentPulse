@@ -2151,3 +2151,35 @@ def test_agp066_resolve_target_repositories_sees_nested_repositories_without_cac
     assert resolve_target_repositories(discover=[str(ws)], default_root=ws) == [(ws / "prod" / "prod_fw").resolve()]
     (ws / "prod" / "prod_ui" / ".git").mkdir(parents=True)
     assert resolve_target_repositories(discover=[str(ws)], default_root=ws)[-1] == (ws / "prod" / "prod_ui").resolve()
+
+
+# AGP-066 (pkt 4): repozytorium zeskanowane, a potem usunięte z dysku znika z /api/pulse (wiersz SQLite zostaje)
+def test_agp066_pulse_skips_repository_whose_directory_was_removed(test_server, tmp_path: Path) -> None:
+    import shutil
+
+    from src.scanner import scan_and_save
+
+    nested = tmp_path / "ws" / "prod" / "prod_fw"
+    (nested / ".git").mkdir(parents=True)
+    conn = open_db(tmp_path / "test_server.db")
+    scan_and_save(nested, conn)
+    conn.close()
+
+    def pulse() -> dict[str, Any]:
+        with urllib.request.urlopen(f"{test_server['url']}/api/pulse") as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    before = pulse()
+    assert {r["name"] for r in before["repositories"]} == {"AgentPulse", "prod_fw"}
+    assert before["summary"]["total_repositories"] == 2
+
+    shutil.rmtree(tmp_path / "ws")
+    after = pulse()
+
+    validate_pulse_response(after)
+    assert [r["name"] for r in after["repositories"]] == ["AgentPulse"]
+    assert after["summary"]["total_repositories"] == 1
+    assert after["summary"]["clean_repositories"] == sum(1 for r in after["repositories"] if r["clean"])
+    conn = open_db(tmp_path / "test_server.db")
+    assert conn.execute("SELECT COUNT(*) FROM repositories WHERE name = 'prod_fw';").fetchone()[0] == 1
+    conn.close()

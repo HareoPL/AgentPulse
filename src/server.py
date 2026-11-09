@@ -216,6 +216,30 @@ def resolve_target_repositories(
     return monitored_repos(repos=repos, discover=discover, config=config, default_root=default_root, max_age_s=0)
 
 
+def drop_missing_repositories(payload: dict[str, Any]) -> list[str]:
+    """Usuwa z odpowiedzi `/api/pulse` repozytoria, których `path` nie jest już katalogiem (AGP-066).
+
+    Wiersz w SQLite zostaje (klucz `repositories.name` bez zmian); `summary` liczone z bazy jest przeliczane
+    z pozostałych repozytoriów, żeby liczniki i `status` nie obejmowały usuniętego katalogu. Zwraca nazwy pominiętych.
+    """
+    repos = payload.get("repositories", [])
+    kept = [r for r in repos if r.get("path") and Path(r["path"]).is_dir()]
+    dropped = [str(r.get("name", "")) for r in repos if r not in kept]
+    if not dropped:
+        return []
+    payload["repositories"] = kept
+    summary = payload.get("summary")
+    if isinstance(summary, dict):
+        summary["total_repositories"] = len(kept)
+        summary["clean_repositories"] = sum(1 for r in kept if r.get("clean"))
+        summary["missing_oracles"] = sum(int((r.get("trailers_summary") or {}).get("missing_trailers") or 0) for r in kept)
+        summary["open_deviations"] = sum(int(c.get("deviations_count") or 0) for r in kept for c in r.get("contracts", []))
+        if payload.get("status") in ("ok", "warning"):
+            payload["status"] = "warning" if summary["missing_oracles"] > 0 or summary["open_deviations"] > 0 else "ok"
+    logger.debug("Pominięto w /api/pulse repozytoria bez katalogu: %s", ", ".join(dropped))
+    return dropped
+
+
 class BackgroundScanner(threading.Thread):
     """Wątek cyklicznego skanowania zarejestrowanych repozytoriów w tle."""
 
@@ -1156,6 +1180,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
 
             # Generowanie danych odpowiedzi: status, timestamp, version, summary, repositories
             payload = build_pulse_payload(conn, version=__version__)
+            drop_missing_repositories(payload)
 
             # AGP-074: tryb repozytorium z tej samej reguły co limit i blokada kolizji w launcherze
             control = load_control()

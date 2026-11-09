@@ -27,6 +27,12 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 - `resolve_target_repositories` deleguje do `workspace_repos.monitored_repos`; reguły i kolejność źródeł bez zmian
   (`--repos`, `repositories` tylko z `.git`, `--discover`, `discover_directories`, fallback — AGP-036) (`AGP-066`).
 
+### Naprawiono
+- Repozytorium usunięte z dysku znika z `GET /api/pulse` w następnym żądaniu: odpowiedź pomija repozytoria, których
+  `path` nie jest już katalogiem, a `summary` (`total_repositories`, `clean_repositories`, `missing_oracles`,
+  `open_deviations`) i `status` są przeliczane z pozostałych. Wiersz w SQLite zostaje (klucz `repositories.name`
+  i kontrakt `pulse-api` bez zmian); po przywróceniu katalogu repozytorium wraca (`AGP-066`).
+
 ## AgentPulse Core 0.7.2 — 2026-11-09 (AGP-056)
 
 ### Naprawiono
