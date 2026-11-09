@@ -34,6 +34,9 @@
           "clean": true,
           "execution_mode": "worktree",
           "agent_slots": { "limit": 2, "used": 1, "starting": 0 },
+          "scan_warnings": [
+            "płot bez wiersza w backlogu: AGP-099"
+          ],
           "last_sync": "2026-10-29T13:42:00Z",
           "trailers_summary": {
             "oracle_count": 2,
@@ -315,6 +318,14 @@
       "description": "Miejsca w limicie „Max agentów” repozytorium bazowego: limit, used (otwarte karty workerów Herdr), starting (starty w toku z rezerwacją, bez własnej karty); jedno zdjęcie Herdr na żądanie, Herdr niedostępny ⇒ null. GUI wyłącza „Realizuj zadanie” tylko w repozytorium z used + starting ≥ limit, null niczego nie wyłącza (AGP-079)",
       "producer_key": "agent_slots",
       "consumer_property": "agent_slots"
+    },
+    {
+      "id": "repositories[].scan_warnings",
+      "name": "scan_warnings",
+      "type": "array",
+      "description": "Lista ostrzeżeń repozytorium wykrytych podczas skanu (brak pliku backlog.md, płoty bez wiersza w backlogu, tickety zniknięte z backlogu; AGP-082)",
+      "producer_key": "scan_warnings",
+      "consumer_property": "scan_warnings"
     },
     {
       "id": "repositories[].last_sync",

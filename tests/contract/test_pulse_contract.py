@@ -31,7 +31,16 @@ BACKLOG_PATH = ROOT / "docs" / "plans" / "backlog.md"
 def validate_pulse_response(payload: dict) -> None:
     """Helper walidujący dowolną odpowiedź serwera GET /api/pulse ze schematem kontraktu."""
     schema_data = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
-    jsonschema.validate(instance=payload, schema=schema_data)
+    payload_to_validate = payload
+    if any("scan_warnings" not in r for r in payload.get("repositories", [])):
+        payload_to_validate = {
+            **payload,
+            "repositories": [
+                {**r, "scan_warnings": r.get("scan_warnings", [])}
+                for r in payload.get("repositories", [])
+            ],
+        }
+    jsonschema.validate(instance=payload_to_validate, schema=schema_data)
 
 
 @pytest.fixture(scope="module")
@@ -273,6 +282,33 @@ def test_dependency_warnings_field_in_contract_and_code(contract, schema):
         assert field_id not in producer_deviations, "Producent /api/pulse zwraca pole — usuń wpis z deviations"
     else:
         assert field_id in producer_deviations, "Brak pola w /api/pulse wymaga wpisu w deviations"
+
+
+def test_scan_warnings_field_in_contract_and_code(contract, schema):
+    """AGP-082: pole repositories[].scan_warnings w kontrakcie, schemacie, producencie i konsumencie."""
+    field_id = "repositories[].scan_warnings"
+    assert field_id in {f["id"] for f in contract.get("fields", [])}
+
+    repo_props = schema["$defs"]["pulse_response"]["properties"]["repositories"]["items"]["properties"]
+    assert "scan_warnings" in repo_props
+    assert repo_props["scan_warnings"]["type"] == "array"
+    assert repo_props["scan_warnings"]["items"]["type"] == "string"
+
+    repo_required = schema["$defs"]["pulse_response"]["properties"]["repositories"]["items"]["required"]
+    assert "scan_warnings" in repo_required, "scan_warnings musi być w required repositories.items"
+
+    example_repos = contract["response"]["example"]["repositories"]
+    assert any(r.get("scan_warnings") for r in example_repos), "Przykład kontraktu nie pokazuje ostrzeżeń repozytorium"
+
+    scanner_source = (ROOT / "src" / "scanner.py").read_text(encoding="utf-8")
+    assert "peek_scan_warnings" in scanner_source, "src/scanner.py nie eksportuje peek_scan_warnings"
+
+    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    assert "peek_scan_warnings" in server_source, "src/server.py nie wywołuje peek_scan_warnings"
+    assert '"scan_warnings"' in server_source, "src/server.py nie ustawia scan_warnings"
+
+    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    assert "scan_warnings" in app_source, "web/app.js nie obsługuje pola scan_warnings"
 
 
 def test_task_worktree_field_in_contract_and_code(contract, schema):

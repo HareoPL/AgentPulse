@@ -146,6 +146,34 @@ def test_server_get_pulse_payload_schema_conformance(test_server):
     repo = data["repositories"][0]
     assert repo["name"] == "AgentPulse"
     assert repo["clean"] is True
+    assert "scan_warnings" in repo
+    assert isinstance(repo["scan_warnings"], list)
+
+
+def test_server_pulse_scan_warnings_agp082(test_server):
+    """AGP-082 (g): /api/pulse z scan_warnings zgodny z kontraktem, pole obecne także gdy puste i niepuste."""
+    from src.scanner import _scan_warnings
+
+    url = f"{test_server['url']}/api/pulse"
+    with urllib.request.urlopen(url) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+
+    validate_pulse_response(data)
+    repo = data["repositories"][0]
+    assert "scan_warnings" in repo
+    assert repo["scan_warnings"] == []
+
+    # Symulacja ostrzeżeń w pamięci skanera dla monitorowanego repo
+    repo_path = Path(repo["path"]).resolve()
+    _scan_warnings[repo_path] = ["płot bez wiersza w backlogu: AGP-999"]
+    try:
+        with urllib.request.urlopen(url) as resp2:
+            data2 = json.loads(resp2.read().decode("utf-8"))
+        validate_pulse_response(data2)
+        repo2 = data2["repositories"][0]
+        assert repo2["scan_warnings"] == ["płot bez wiersza w backlogu: AGP-999"]
+    finally:
+        _scan_warnings.pop(repo_path, None)
 
 
 def test_server_get_pulse_trailing_slash(test_server):

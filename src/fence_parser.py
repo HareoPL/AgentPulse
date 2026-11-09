@@ -212,24 +212,75 @@ def extract_allowed_paths(lines: Sequence[str]) -> list[str]:
     return allowed_paths
 
 
-_RECEIPT_PATTERNS: dict[str, str] = {
-    "zmieniono": r"^-\s*zmieniono:\s*(.*)$",
-    "zmierzono": r"^-\s*zmierzono:\s*(.*)$",
-    "nie_uruchomiono": r"^-\s*nie\s*uruchomiono:\s*(.*)$",
-    "co_by_to_obaliło": r"^-\s*co\s*by\s*to\s*obaliło:\s*(.*)$",
-}
+_RECEIPT_HEADER_RE = re.compile(r"^## Odbiór\b[^\r\n]*", re.MULTILINE)
+_SECTION_HEADER_RE = re.compile(r"^##\s+", re.MULTILINE)
+
+_FIELD_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("zmieniono", re.compile(r"^-\s*zmieniono:\s*(.*)$", re.IGNORECASE)),
+    ("zmierzono", re.compile(r"^-\s*zmierzono:\s*(.*)$", re.IGNORECASE)),
+    ("nie_uruchomiono", re.compile(r"^-\s*nie[\s_]*uruchomiono:\s*(.*)$", re.IGNORECASE)),
+    ("co_by_to_obaliło", re.compile(r"^-\s*co[\s_]*by[\s_]*to[\s_]*obali[łl]o:\s*(.*)$", re.IGNORECASE)),
+)
 
 
-def _extract_receipt(text: str) -> dict[str, str]:
-    """Ekstrahuje pola sekcji `## Odbiór` (wypełnianej wyłącznie przez człowieka)."""
-    receipt = dict.fromkeys(_RECEIPT_PATTERNS, "")
-    m_odbior = re.search(r"## Odbiór\s*(?:\([^)]+\))?\s*\r?\n((?:[ \t]*- [^\r\n]+\r?\n?)+)", text, re.MULTILINE)
-    for line in m_odbior.group(1).splitlines() if m_odbior else []:
-        for key, pattern in _RECEIPT_PATTERNS.items():
-            if m := re.match(pattern, line.strip(), re.IGNORECASE):
-                receipt[key] = m.group(1).strip()
-                break
+def find_receipt_bounds(text: str) -> tuple[int, int] | None:
+    """Zwraca (start, end) granic sekcji ## Odbiór w tekście płotu albo None (AGP-082)."""
+    m_header = _RECEIPT_HEADER_RE.search(text)
+    if not m_header:
+        return None
+    start = m_header.start()
+    after_header = m_header.end()
+    m_next = _SECTION_HEADER_RE.search(text, pos=after_header)
+    end = m_next.start() if m_next else len(text)
+    return start, end
+
+
+def extract_receipt(text: str) -> dict[str, str]:
+    """Ekstrahuje pola sekcji `## Odbiór` z płotu zadania (pełna obsługa pól wielowierszowych wg AGP-082)."""
+    receipt: dict[str, str] = {
+        "zmieniono": "",
+        "zmierzono": "",
+        "nie_uruchomiono": "",
+        "co_by_to_obaliło": "",
+    }
+    bounds = find_receipt_bounds(text)
+    if not bounds:
+        return receipt
+
+    m_header = _RECEIPT_HEADER_RE.search(text)
+    assert m_header is not None
+    body_text = text[m_header.end():bounds[1]]
+    cleaned_body = re.sub(r"<!--.*?-->", "", body_text, flags=re.DOTALL)
+
+    field_lines: dict[str, list[str]] = {k: [] for k in receipt}
+    current_field: str | None = None
+
+    for raw_line in cleaned_body.splitlines():
+        stripped = raw_line.strip()
+        matched_field: str | None = None
+        first_val = ""
+        if stripped.startswith("-"):
+            for field_key, pat in _FIELD_PATTERNS:
+                m = pat.match(stripped)
+                if m:
+                    matched_field = field_key
+                    first_val = m.group(1).strip()
+                    break
+
+        if matched_field:
+            current_field = matched_field
+            if first_val:
+                field_lines[current_field].append(first_val)
+        elif current_field is not None:
+            field_lines[current_field].append(raw_line.lstrip())
+
+    for k, lines in field_lines.items():
+        receipt[k] = "\n".join(lines).strip()
+
     return receipt
+
+
+_extract_receipt = extract_receipt
 
 
 def _is_closed_in_backlog(root: Path, ticket: str) -> bool:
@@ -384,11 +435,16 @@ def write_task_signoff(
     text = task_path.read_text(encoding="utf-8")
     new_section = format_odbiór_section(zmieniono, zmierzono, nie_uruchomiono, co_by_to_obaliło)
 
-    odbiór_pattern = re.compile(r"## Odbiór\s*(?:\([^)]+\))?\s*\n(?:[ \t]*- [^\n]*\n*)*", re.MULTILINE)
-    if odbiór_pattern.search(text):
-        updated_text = odbiór_pattern.sub(lambda _: new_section, text)
+    bounds = find_receipt_bounds(text)
+    if bounds:
+        start, end = bounds
+        rest = text[end:].lstrip("\r\n")
+        if rest:
+            updated_text = text[:start].rstrip() + "\n\n" + new_section.rstrip() + "\n\n" + rest
+        else:
+            updated_text = text[:start].rstrip() + "\n\n" + new_section.rstrip() + "\n"
     else:
-        updated_text = text.rstrip() + "\n\n" + new_section
+        updated_text = text.rstrip() + "\n\n" + new_section.rstrip() + "\n"
 
     atomic_write_text(task_path, updated_text)
     ensure_backlog_in_task_fence(task_path)

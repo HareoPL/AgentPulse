@@ -24,6 +24,7 @@ from src.fence_parser import (  # noqa: F401  extract_task_role re-eksportowany 
     ACTIVE_STATUSES,
     compute_task_status,
     extract_allowed_paths,
+    extract_receipt,
     extract_task_role,
     extract_verification_events,
     parse_task_roles,
@@ -36,6 +37,12 @@ from src.task_dependencies import parse_dependencies, unknown_dependency_warning
 
 logger = logging.getLogger("agentpulse.scanner")
 DEFAULT_HISTORY_MAX_COMMITS = 2000
+
+# AGP-082: stan ostrzeżeń repozytoriów z ostatniego skanu
+_scan_warnings: dict[Path, list[str]] = {}
+_known_backlog_tickets: dict[Path, set[str]] = {}
+_disappeared_backlog_tickets: dict[Path, set[str]] = {}
+_last_logged_warnings: dict[Path, list[str]] = {}
 
 
 def scan_git_status(repo_path: Path) -> tuple[str, bool]:
@@ -426,6 +433,7 @@ def _scan_tasks_uncached(repo_path: Path) -> list[dict[str, Any]]:
     tasks_dir = repo_path / "docs" / "tasks"
     tasks_files = sorted(tasks_dir.glob("*.md")) if tasks_dir.is_dir() else []
 
+    fence_tickets: set[str] = set()
     for task_file in tasks_files:
         if task_file.name == "TEMPLATE.md":
             continue
@@ -438,6 +446,7 @@ def _scan_tasks_uncached(repo_path: Path) -> list[dict[str, Any]]:
         header = lines[0]
         m_ticket = re.search(r"(AGP-\d+|[A-Z][A-Z0-9]+-\d+)", header)
         ticket = m_ticket.group(1) if m_ticket else task_file.stem
+        fence_tickets.add(ticket)
 
         title = header
         if "—" in header:
@@ -455,22 +464,9 @@ def _scan_tasks_uncached(repo_path: Path) -> list[dict[str, Any]]:
         ):
             is_closed = True
         else:
-            odbiór_match = re.search(
-                r"## Odbiór\s*(?:\([^)]+\))?\s*\r?\n((?:[ \t]*- [^\r\n]+\r?\n?)+)",
-                text,
-                re.MULTILINE,
-            )
-            if odbiór_match:
-                zmieniono_val = ""
-                zmierzono_val = ""
-                for l in odbiór_match.group(1).splitlines():
-                    l_strip = l.strip()
-                    if m := re.match(r"^-\s*zmieniono:\s*(.*)$", l_strip, re.IGNORECASE):
-                        zmieniono_val = m.group(1).strip()
-                    elif m := re.match(r"^-\s*zmierzono:\s*(.*)$", l_strip, re.IGNORECASE):
-                        zmierzono_val = m.group(1).strip()
-                if len(zmieniono_val) >= 5 and len(zmierzono_val) >= 5:
-                    is_closed = True
+            receipt = extract_receipt(text)
+            if len(receipt["zmieniono"]) >= 5 and len(receipt["zmierzono"]) >= 5:
+                is_closed = True
 
         roles = parse_task_roles(text)
         primary_role = extract_task_role(text, allowed_paths)
@@ -531,6 +527,39 @@ def _scan_tasks_uncached(repo_path: Path) -> list[dict[str, Any]]:
                 "worktree_path": worktrees.get(b_ticket, None),
             }
         )
+
+    # AGP-082: Ostrzeżenia repozytorium liczone przy skanie
+    repo_key = repo_path.resolve()
+    current_backlog_tickets = set(backlog_tasks.keys())
+    warnings: list[str] = []
+
+    if not backlog_path.is_file():
+        if fence_tickets:
+            warnings.append("brak docs/plans/backlog.md")
+    else:
+        fences_without_backlog = sorted(fence_tickets - current_backlog_tickets)
+        if fences_without_backlog:
+            warnings.append(f"płot bez wiersza w backlogu: {', '.join(fences_without_backlog)}")
+
+        has_prev = repo_key in _known_backlog_tickets
+        if has_prev:
+            prev = _known_backlog_tickets[repo_key]
+            newly_disappeared = prev - current_backlog_tickets
+            disappeared = (_disappeared_backlog_tickets.get(repo_key, set()) | newly_disappeared) - current_backlog_tickets
+            _disappeared_backlog_tickets[repo_key] = disappeared
+        else:
+            _disappeared_backlog_tickets[repo_key] = set()
+            disappeared = set()
+
+        _known_backlog_tickets[repo_key] = set(current_backlog_tickets)
+        if disappeared:
+            warnings.append(f"z backlogu zniknęły wiersze: {', '.join(sorted(disappeared))}")
+
+    _scan_warnings[repo_key] = warnings
+    if warnings != _last_logged_warnings.get(repo_key):
+        for w in warnings:
+            logger.warning("[%s] %s", repo_path.name, w)
+        _last_logged_warnings[repo_key] = list(warnings)
     fences_ms = (time.perf_counter() - t_fences0) * 1000.0
     logger.debug("Skan krok [parsowanie płotów] %s: %.1f ms (zadań=%d)", repo_path.name, fences_ms, len(tasks))
 
@@ -582,6 +611,23 @@ def _scan_tasks_uncached(repo_path: Path) -> list[dict[str, Any]]:
 def scan_tasks(repo_path: Path) -> list[dict[str, Any]]:
     """Ekstrahuje płoty zadań z docs/tasks/*.md oraz wiersze z docs/plans/backlog.md z wykorzystaniem pamięci skanu."""
     return get_cached_tasks(Path(repo_path), _scan_tasks_uncached)
+
+
+def peek_scan_warnings(repo_path: Path | str) -> list[str]:
+    """Zwraca ostrzeżenia repozytorium z ostatniego skanu (AGP-082)."""
+    try:
+        p = Path(repo_path).resolve()
+        return list(_scan_warnings.get(p, []))
+    except Exception:
+        return []
+
+
+def _clear_scan_warnings() -> None:
+    """Czyści stan ostrzeżeń skanera (wyłącznie dla izolacji testów jednostkowych)."""
+    _scan_warnings.clear()
+    _known_backlog_tickets.clear()
+    _disappeared_backlog_tickets.clear()
+    _last_logged_warnings.clear()
 
 
 def scan_contracts(repo_path: Path) -> list[dict[str, Any]]:

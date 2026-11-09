@@ -721,3 +721,15 @@ def test_agp055_h_supervisor_reset_button_confirms_before_request(app_js: str) -
     request = reset.find("fetch('/api/herdr/supervisor/reset', { method: 'POST'")
     assert -1 < guard < request, "potwierdzenie musi poprzedzać żądanie resetu"
     assert "Historia rozmowy z Zarządcą zostanie utracona" in app_js
+
+
+def test_agp082_h_scan_warnings_in_repositories_table(app_js: str) -> None:
+    """AGP-082 (h): znacznik ⚠ tylko dla niepustego scan_warnings z dymkiem; scan_warnings w sygnaturze renderRepositories."""
+    body_render = _function_body(app_js, "renderRepositories")
+    assert "repo.scan_warnings" in body_render, "sygnatura renderRepositories musi uwzględniać repo.scan_warnings"
+
+    body_build = _function_body(app_js, "buildRepositoriesHtml")
+    assert "repo.scan_warnings" in body_build, "buildRepositoriesHtml musi czytać repo.scan_warnings"
+    assert "repo-scan-warning" in body_build, "znacznik ostrzeżeń musi posiadać klasę repo-scan-warning"
+    assert "⚠" in body_build, "znacznik ostrzeżeń musi używać symbolu ⚠"
+    assert 'title="' in body_build, "dymek ostrzeżeń musi być zaimplementowany przez atrybut title"

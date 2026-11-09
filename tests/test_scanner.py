@@ -16,10 +16,12 @@ import pytest
 
 from src.db import build_pulse_payload, init_schema, open_db
 from src.scanner import (
+    _clear_scan_warnings,
     detect_task_cycles,
     discover_repositories,
     extract_task_dependencies,
     paths_overlap,
+    peek_scan_warnings,
     scan_and_save,
     scan_contracts,
     scan_git_status,
@@ -865,3 +867,103 @@ def test_h_scanner_git_reads_go_through_run_git_read(monkeypatch, tmp_path: Path
     assert subcommands == ["rev-parse", "status", "worktree", "branch", "log", "log", "log", "log", "log"]
     source = Path(scanner_mod.__file__).read_text(encoding="utf-8")
     assert "subprocess" not in source, "skaner nie uruchamia gita poza src/git_runner.py"
+
+
+def test_f_scan_warnings_backlog_lifecycle(caplog: pytest.LogCaptureFixture, tmp_path: Path):
+    """AGP-082 (f): ostrzeżenia repozytorium o backlogu i płotach oraz ich cykl życia w kolejnych skanach."""
+    import logging
+    from src.scan_cache import invalidate
+
+    _clear_scan_warnings()
+
+    # 1. Płot bez wiersza w backlogu (TEMPLATE.md pomijany)
+    repo1 = tmp_path / "repo1"
+    (repo1 / "docs" / "plans").mkdir(parents=True, exist_ok=True)
+    (repo1 / "docs" / "tasks").mkdir(parents=True, exist_ok=True)
+    (repo1 / "docs" / "plans" / "backlog.md").write_text(
+        "# Backlog\n| Ticket | Temat |\n|---|---|\n| `AGP-101` | Zadanie 101 |\n", encoding="utf-8"
+    )
+    (repo1 / "docs" / "tasks" / "AGP-101.md").write_text("# AGP-101 — Z101\n## Cel\nC\n## Dozwolone ścieżki\n- a\n", encoding="utf-8")
+    (repo1 / "docs" / "tasks" / "AGP-102.md").write_text("# AGP-102 — Z102\n## Cel\nC\n## Dozwolone ścieżki\n- b\n", encoding="utf-8")
+    (repo1 / "docs" / "tasks" / "TEMPLATE.md").write_text("# AGP-NNN — Szablon\n## Cel\nC\n", encoding="utf-8")
+
+    scan_tasks(repo1)
+    w1 = peek_scan_warnings(repo1)
+    assert w1 == ["płot bez wiersza w backlogu: AGP-102"]
+
+    # 2. Brak pliku backlogu => jedno ostrzeżenie „brak docs/plans/backlog.md” zamiast listy płotów
+    repo2 = tmp_path / "repo2"
+    (repo2 / "docs" / "tasks").mkdir(parents=True, exist_ok=True)
+    (repo2 / "docs" / "tasks" / "AGP-201.md").write_text("# AGP-201 — Z201\n## Cel\nC\n## Dozwolone ścieżki\n- a\n", encoding="utf-8")
+    (repo2 / "docs" / "tasks" / "AGP-202.md").write_text("# AGP-202 — Z202\n## Cel\nC\n## Dozwolone ścieżki\n- b\n", encoding="utf-8")
+
+    scan_tasks(repo2)
+    w2 = peek_scan_warnings(repo2)
+    assert w2 == ["brak docs/plans/backlog.md"]
+
+    # 3. Cykl życia zniknięcia i powrotu wierszy w kolejnych skanach
+    repo3 = tmp_path / "repo3"
+    (repo3 / "docs" / "plans").mkdir(parents=True, exist_ok=True)
+    (repo3 / "docs" / "tasks").mkdir(parents=True, exist_ok=True)
+    for t in ("AGP-301", "AGP-302", "AGP-303"):
+        (repo3 / "docs" / "tasks" / f"{t}.md").write_text(f"# {t} — Tytul\n## Cel\nC\n## Dozwolone ścieżki\n- a\n", encoding="utf-8")
+
+    # Skan 1: pełny backlog
+    (repo3 / "docs" / "plans" / "backlog.md").write_text(
+        "# Backlog\n| Ticket | Temat |\n|---|---|\n"
+        "| `AGP-301` | Zadanie 301 |\n"
+        "| `AGP-302` | Zadanie 302 |\n"
+        "| `AGP-303` | Zadanie 303 |\n",
+        encoding="utf-8",
+    )
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        scan_tasks(repo3)
+    assert peek_scan_warnings(repo3) == []
+    assert not any(rec.levelno == logging.WARNING for rec in caplog.records)
+
+    # Skan 2: backlog obcięty do AGP-301 (zniknęły AGP-302 i AGP-303)
+    (repo3 / "docs" / "plans" / "backlog.md").write_text(
+        "# Backlog\n| Ticket | Temat |\n|---|---|\n"
+        "| `AGP-301` | Zadanie 301 |\n",
+        encoding="utf-8",
+    )
+    invalidate(repo3)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        scan_tasks(repo3)
+
+    w3_2 = peek_scan_warnings(repo3)
+    assert "płot bez wiersza w backlogu: AGP-302, AGP-303" in w3_2
+    assert "z backlogu zniknęły wiersze: AGP-302, AGP-303" in w3_2
+    # WARNING w logu przy zmianie treści
+    assert any(rec.levelno == logging.WARNING and "z backlogu zniknęły wiersze" in rec.getMessage() for rec in caplog.records)
+
+    # Ponowny skan bez zmian w ostrzeżeniach nie generuje kolejnego wpisu WARNING w logu
+    caplog.clear()
+    invalidate(repo3)
+    with caplog.at_level(logging.WARNING):
+        scan_tasks(repo3)
+    assert not any(rec.levelno == logging.WARNING and "z backlogu zniknęły wiersze" in rec.getMessage() for rec in caplog.records)
+
+    # Skan 3: po innej zmianie (dodany nowy płot AGP-304) => ostrzeżenie o znikniętych wierszach nadal obecne
+    (repo3 / "docs" / "tasks" / "AGP-304.md").write_text("# AGP-304 — Tytul\n## Cel\nC\n## Dozwolone ścieżki\n- d\n", encoding="utf-8")
+    invalidate(repo3)
+    scan_tasks(repo3)
+    w3_3 = peek_scan_warnings(repo3)
+    assert "z backlogu zniknęły wiersze: AGP-302, AGP-303" in w3_3
+    assert "płot bez wiersza w backlogu: AGP-302, AGP-303, AGP-304" in w3_3
+
+    # Skan 4: po przywróceniu wierszy w backlogu => ostrzeżenie o zniknięciu wierszy znika
+    (repo3 / "docs" / "plans" / "backlog.md").write_text(
+        "# Backlog\n| Ticket | Temat |\n|---|---|\n"
+        "| `AGP-301` | Zadanie 301 |\n"
+        "| `AGP-302` | Zadanie 302 |\n"
+        "| `AGP-303` | Zadanie 303 |\n"
+        "| `AGP-304` | Zadanie 304 |\n",
+        encoding="utf-8",
+    )
+    invalidate(repo3)
+    scan_tasks(repo3)
+    w3_4 = peek_scan_warnings(repo3)
+    assert w3_4 == []

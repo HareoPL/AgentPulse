@@ -27,11 +27,13 @@ from src.fence_parser import (
     EVENT_FAIL,
     EVENT_PASS,
     EVENT_READY,
+    extract_receipt,
     extract_verification_events,
     parse_task_file,
     parse_task_roles,
     resolve_verifier_kind,
     summarize_verification,
+    write_task_signoff,
 )
 from src.scan_cache import invalidate
 from src.scanner import extract_task_role as scanner_extract_task_role
@@ -274,3 +276,227 @@ def test_verification_events_and_rounds_from_trailers() -> None:
     assert summarize_verification([EVENT_PASS]) == (None, 0), "Werdykt bez rundy weryfikacji jest pomijany"
     assert summarize_verification([EVENT_READY, EVENT_READY]) == ("IN_VERIFICATION", 1)
     assert summarize_verification([EVENT_READY, EVENT_FAIL, EVENT_READY, EVENT_PASS]) == ("READY_FOR_REVIEW", 2)
+
+
+FIXTURES_RECEIPTS = Path(__file__).resolve().parent / "fixtures" / "receipts"
+
+
+def test_agp082_a_receipt_sb001_multiline_unindented_and_empty_backlog(tmp_path: Path) -> None:
+    """AGP-082 (a): płot SB-001 (kontynuacja bez wcięcia) i pusty backlog => CLOSED; receipt['zmieniono'] zawiera wszystkie linie."""
+    sb001_fixture = FIXTURES_RECEIPTS / "SB-001.md"
+    assert sb001_fixture.is_file(), f"Brak pliku fixture: {sb001_fixture}"
+    text = sb001_fixture.read_text(encoding="utf-8")
+
+    receipt = extract_receipt(text)
+    assert len(receipt["zmieniono"]) >= 5
+    assert len(receipt["zmierzono"]) >= 5
+    assert "Skopiowano i wdrożono bramki" in receipt["zmieniono"]
+    assert "Zaktualizowano CLAUDE.md i GEMINI.md" in receipt["zmieniono"]
+    assert "Przeprowadzono pomiar na klonie testowym" in receipt["zmierzono"]
+
+    repo = _init_repo(tmp_path / "repo_sb001")
+    plans_dir = repo / "docs" / "plans"
+    plans_dir.mkdir(parents=True, exist_ok=True)
+    (plans_dir / "backlog.md").write_text("# Backlog\n| Ticket | Temat |\n|---|---|\n", encoding="utf-8")
+
+    tasks_dir = repo / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    task_file = tasks_dir / "SB-001.md"
+    task_file.write_text(text, encoding="utf-8")
+
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "docs: dodanie plotu SB-001")
+
+    parsed = parse_task_file(task_file, repo_path=repo)
+    assert parsed["status"] == "CLOSED"
+    assert "Skopiowano i wdrożono bramki" in parsed["receipt"]["zmieniono"]
+
+    scanned = scan_tasks(repo)
+    task_sb = next(t for t in scanned if t["ticket"] == "SB-001")
+    assert task_sb["status"] == "CLOSED"
+
+
+def test_agp082_b_receipt_sb016_multiline_indented(tmp_path: Path) -> None:
+    """AGP-082 (b): płot SB-016 (kontynuacja z wcięciem 2 spacji) => CLOSED, pełne pola."""
+    sb016_fixture = FIXTURES_RECEIPTS / "SB-016.md"
+    assert sb016_fixture.is_file(), f"Brak pliku fixture: {sb016_fixture}"
+    text = sb016_fixture.read_text(encoding="utf-8")
+
+    receipt = extract_receipt(text)
+    assert len(receipt["zmieniono"]) >= 5
+    assert len(receipt["zmierzono"]) >= 5
+    assert "i w 4 notatkach `01_Projects/`" in receipt["zmieniono"]
+    assert "generatory bez zmian (uzasadnienie w CHANGELOG)." in receipt["zmieniono"]
+    assert "`grep -cE` wzorca statusu = 1" in receipt["zmierzono"]
+
+    repo = _init_repo(tmp_path / "repo_sb016")
+    plans_dir = repo / "docs" / "plans"
+    plans_dir.mkdir(parents=True, exist_ok=True)
+    (plans_dir / "backlog.md").write_text("# Backlog\n| Ticket | Temat |\n|---|---|\n", encoding="utf-8")
+
+    tasks_dir = repo / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    task_file = tasks_dir / "SB-016.md"
+    task_file.write_text(text, encoding="utf-8")
+
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "docs: dodanie plotu SB-016")
+
+    parsed = parse_task_file(task_file, repo_path=repo)
+    assert parsed["status"] == "CLOSED"
+    assert "i w 4 notatkach `01_Projects/`" in parsed["receipt"]["zmieniono"]
+
+    scanned = scan_tasks(repo)
+    task_sb = next(t for t in scanned if t["ticket"] == "SB-016")
+    assert task_sb["status"] == "CLOSED"
+
+
+def test_agp082_c_receipt_edge_cases_and_no_regression() -> None:
+    """AGP-082 (c): bez regresji i przypadki brzegowe: pusty szablon, komentarz HTML, jednowierszowe, lista zagnieżdżona, sekcja ## za Odbiorem, inna kolejność, wzmianka w środku zdania."""
+    # 1. Pusty Odbiór z szablonu => nie zamknięte
+    empty_tmpl = (
+        "## Odbiór (po zmianie, pisze człowiek)\n"
+        "- zmieniono:\n"
+        "- zmierzono:\n"
+        "- nie uruchomiono:\n"
+        "- co by to obaliło:\n"
+    )
+    r_empty = extract_receipt(empty_tmpl)
+    assert r_empty["zmieniono"] == ""
+    assert r_empty["zmierzono"] == ""
+    assert not (len(r_empty["zmieniono"]) >= 5 and len(r_empty["zmierzono"]) >= 5)
+
+    # 2. Komentarz HTML (>= 5 znaków) w pustym szablonie => nie zamknięte
+    html_comment_tmpl = (
+        "## Odbiór (po zmianie, pisze człowiek)\n"
+        "- zmieniono: <!-- bardzo długi komentarz HTML w szablonie -->\n"
+        "- zmierzono: <!-- inny długi komentarz -->\n"
+        "- nie uruchomiono:\n"
+        "- co by to obaliło:\n"
+    )
+    r_comment = extract_receipt(html_comment_tmpl)
+    assert r_comment["zmieniono"] == ""
+    assert r_comment["zmierzono"] == ""
+    assert not (len(r_comment["zmieniono"]) >= 5 and len(r_comment["zmierzono"]) >= 5)
+
+    # 3. Pole jednowierszowe => jak dziś
+    single_line_tmpl = (
+        "## Odbiór (po zmianie, pisze człowiek)\n"
+        "- zmieniono: zaimplementowano funkcję X\n"
+        "- zmierzono: testy jednostkowe 100% pass\n"
+        "- nie uruchomiono: testów manualnych\n"
+        "- co by to obaliło: błąd w rebase\n"
+    )
+    r_single = extract_receipt(single_line_tmpl)
+    assert r_single["zmieniono"] == "zaimplementowano funkcję X"
+    assert r_single["zmierzono"] == "testy jednostkowe 100% pass"
+    assert len(r_single["zmieniono"]) >= 5 and len(r_single["zmierzono"]) >= 5
+
+    # 4. Zagnieżdżona lista w polu => kontynuacja bez wiodącego wcięcia
+    nested_list_tmpl = (
+        "## Odbiór (po zmianie, pisze człowiek)\n"
+        "- zmieniono: lista zmian:\n"
+        "  - plik: src/foo.py\n"
+        "  - plik: src/bar.py\n"
+        "- zmierzono: zmierzono pomiarem A\n"
+        "- nie uruchomiono: nic\n"
+        "- co by to obaliło: nic\n"
+    )
+    r_nested = extract_receipt(nested_list_tmpl)
+    assert r_nested["zmieniono"] == "lista zmian:\n- plik: src/foo.py\n- plik: src/bar.py"
+    assert r_nested["zmierzono"] == "zmierzono pomiarem A"
+
+    # 5. Sekcja ## za Odbiorem => poza polami Odbioru
+    next_section_tmpl = (
+        "## Odbiór (po zmianie, pisze człowiek)\n"
+        "- zmieniono: zmiana kodu\n"
+        "- zmierzono: testy kodu\n"
+        "- nie uruchomiono: brak\n"
+        "- co by to obaliło: nic\n\n"
+        "## Kolejna sekcja\n"
+        "- zmieniono: to nie powinno trafić do odbioru\n"
+    )
+    r_next = extract_receipt(next_section_tmpl)
+    assert r_next["co_by_to_obaliło"] == "nic"
+    assert "Kolejna sekcja" not in r_next["co_by_to_obaliło"]
+    assert "to nie powinno" not in r_next["zmieniono"]
+
+    # 6. Pola w innej kolejności => poprawnie zmapowane
+    reordered_tmpl = (
+        "## Odbiór (po zmianie, pisze człowiek)\n"
+        "- co by to obaliło: błąd krytyczny\n"
+        "- nie uruchomiono: brak\n"
+        "- zmierzono: pomiar wyroczni 100%\n"
+        "- zmieniono: refaktoryzacja parsera\n"
+    )
+    r_reordered = extract_receipt(reordered_tmpl)
+    assert r_reordered["zmieniono"] == "refaktoryzacja parsera"
+    assert r_reordered["zmierzono"] == "pomiar wyroczni 100%"
+    assert r_reordered["nie_uruchomiono"] == "brak"
+    assert r_reordered["co_by_to_obaliło"] == "błąd krytyczny"
+
+    # 7. Wzmianka „## Odbiór” w środku zdania => ignorowana
+    mention_tmpl = (
+        "# AGP-001 — Test\n\n"
+        "## Cel\n"
+        "Szablon zawiera pusty `## Odbiór (po zmianie, pisze człowiek)` w treści.\n\n"
+        "## Dozwolone ścieżki\n"
+        "- `src/`\n\n"
+        "## Odbiór (po zmianie, pisze człowiek)\n"
+        "- zmieniono: prawdziwa zmiana\n"
+        "- zmierzono: prawdziwy pomiar\n"
+        "- nie uruchomiono: brak\n"
+        "- co by to obaliło: brak\n"
+    )
+    r_mention = extract_receipt(mention_tmpl)
+    assert r_mention["zmieniono"] == "prawdziwa zmiana"
+    assert r_mention["zmierzono"] == "prawdziwy pomiar"
+
+
+def test_agp082_d_write_task_signoff_multiline_and_repeat(tmp_path: Path) -> None:
+    """AGP-082 (d): write_task_signoff na płocie z wielowierszowym zmieniono => dokładnie jedna sekcja, treść poza sekcją bez zmian, ponowny zapis stabilny."""
+    task_file = tmp_path / "AGP-082-test.md"
+    task_file.write_text(
+        "# AGP-082 — Test signoff\n\n"
+        "## Cel\n"
+        "Weryfikacja zapisu Odbioru.\n\n"
+        "## Dozwolone ścieżki\n"
+        "- `src/fence_parser.py`\n\n"
+        "## Odbiór (po zmianie, pisze człowiek)\n"
+        "- zmieniono: pierwsza linia zmiany\n"
+        "  druga linia zmiany bez wcięcia w parserze\n"
+        "  trzecia linia zmiany\n"
+        "- zmierzono: stary pomiar\n"
+        "- nie uruchomiono: stary brak\n"
+        "- co by to obaliło: stary błąd\n\n"
+        "## Sekcja końcowa\n"
+        "Treść końcowa nienaruszona.\n",
+        encoding="utf-8",
+    )
+
+    write_task_signoff(
+        task_path=task_file,
+        zmieniono="nowa zmiana 1\nnowa zmiana 2",
+        zmierzono="nowy pomiar",
+        nie_uruchomiono="brak",
+        co_by_to_obaliło="obalenie",
+    )
+    content1 = task_file.read_text(encoding="utf-8")
+    assert content1.count("## Odbiór") == 1
+    assert "nowa zmiana 1\nnowa zmiana 2" in content1
+    assert "## Sekcja końcowa\nTreść końcowa nienaruszona." in content1
+    assert "druga linia zmiany" not in content1
+    assert "stary pomiar" not in content1
+
+    write_task_signoff(
+        task_path=task_file,
+        zmieniono="kolejna zmiana linia A\nkolejna zmiana linia B",
+        zmierzono="kolejny pomiar",
+        nie_uruchomiono="brak 2",
+        co_by_to_obaliło="obalenie 2",
+    )
+    content2 = task_file.read_text(encoding="utf-8")
+    assert content2.count("## Odbiór") == 1
+    assert "kolejna zmiana linia A\nkolejna zmiana linia B" in content2
+    assert "nowa zmiana 1" not in content2
+    assert "## Sekcja końcowa\nTreść końcowa nienaruszona." in content2

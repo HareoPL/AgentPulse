@@ -2457,6 +2457,102 @@ def test_signoff_task_recovery_mode_agp026(tmp_path: Path):
             subprocess.run(["git", "worktree", "remove", "--force", str(wt_dir)], cwd=str(tmp_path), capture_output=True)
 
 
+def test_signoff_task_recovery_mode_multiline_receipt_agp082(tmp_path: Path):
+    """AGP-082 (e): odbiór zadania, którego płot w worktree ma już wielowierszowy Odbiór => ścieżka Recovery kończy się sukcesem."""
+    _init_git_repo(tmp_path)
+
+    plans_dir = tmp_path / "docs" / "plans"
+    plans_dir.mkdir(parents=True, exist_ok=True)
+    backlog_path = plans_dir / "backlog.md"
+    backlog_path.write_text(
+        "# Backlog\n"
+        "| Ticket | Temat | Zakres | Kryterium |\n"
+        "|---|---|---|---|\n"
+        "| `AGP-098` | Zadanie recovery multiline | src/ | Kryterium |\n",
+        encoding="utf-8",
+    )
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    task_file = tasks_dir / "AGP-098.md"
+    task_file.write_text(
+        "# AGP-098 — Zadanie recovery multiline\n\n"
+        "## Cel\nCel\n\n"
+        "## Dozwolone ścieżki\n- `src/`\n\n"
+        "## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: setup repo"], cwd=str(tmp_path), check=True)
+
+    worktrees_parent = tmp_path.parent / ".worktrees"
+    worktrees_parent.mkdir(parents=True, exist_ok=True)
+    wt_dir = worktrees_parent / f"{tmp_path.name}-AGP-098"
+
+    subprocess.run(
+        ["git", "worktree", "add", "-b", "feat/AGP-098-recovery-multiline", str(wt_dir), "main"],
+        cwd=str(tmp_path),
+        check=True,
+    )
+
+    try:
+        src_wt = wt_dir / "src"
+        src_wt.mkdir(parents=True, exist_ok=True)
+        (src_wt / "feature.py").write_text("print('recovery multiline feat')", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=str(wt_dir), check=True)
+        subprocess.run(["git", "commit", "-m", "feat: implementacja AGP-098\n\nRefs: AGP-098\nWyrocznia: test"], cwd=str(wt_dir), check=True)
+
+        # W worktree płot ma wielowierszową sekcję Odbiór (kontynuacja bez wcięcia jak w SB-001)
+        (wt_dir / "docs" / "tasks" / "AGP-098.md").write_text(
+            "# AGP-098 — Zadanie recovery multiline\n\n"
+            "## Cel\nCel\n\n"
+            "## Dozwolone ścieżki\n- `src/`\n\n"
+            "## Odbiór (po zmianie, pisze człowiek)\n"
+            "- zmieniono: zaimplementowano funkcję recovery multiline\n"
+            "druga linia opisu zmiany bez wcięcia\n"
+            "trzecia linia opisu zmiany\n"
+            "- zmierzono: testy przeszły pomyślnie z wynikiem 100%\n"
+            "- nie uruchomiono: testów manualnych\n"
+            "- co by to obaliło: błąd w rebase\n",
+            encoding="utf-8",
+        )
+        (wt_dir / "docs" / "plans" / "backlog.md").write_text(
+            "# Backlog\n"
+            "| Ticket | Temat | Zakres | Kryterium |\n"
+            "|---|---|---|---|\n"
+            "| `AGP-098` | Zadanie recovery multiline | src/ | **ZAMKNIĘTY 2026-11-09** (commit abc1234) |\n",
+            encoding="utf-8",
+        )
+        subprocess.run(["git", "add", "."], cwd=str(wt_dir), check=True)
+        subprocess.run(["git", "commit", "-m", "docs(tasks): odbior wlasciciela i zamkniecie zadania AGP-098\n\nRefs: AGP-098\nWyrocznia: odbior wlasciciela"], cwd=str(wt_dir), check=True)
+
+        # Na gałęzi main baza odjeżdża
+        (tmp_path / "main_change.txt").write_text("update in main", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+        subprocess.run(["git", "commit", "-m", "chore: commit w main"], cwd=str(tmp_path), check=True)
+
+        # Wywołanie signoff_task wchodzi w Recovery Mode dzięki poprawnemu odczytowi wielowierszowego odbioru
+        res = signoff_task(
+            repo_path=tmp_path,
+            ticket="AGP-098",
+            zmieniono="zaimplementowano funkcję recovery multiline\ndruga linia\ntrzecia linia",
+            zmierzono="testy przeszły pomyślnie z wynikiem 100%",
+            nie_uruchomiono="testów manualnych",
+            co_by_to_obaliło="błąd w rebase",
+        )
+
+        assert res["status"] == "ok"
+        assert res["ticket"] == "AGP-098"
+        assert res["branch"] == "main"
+        assert not wt_dir.exists()
+        assert (tmp_path / "src" / "feature.py").is_file()
+        assert "print('recovery multiline feat')" in (tmp_path / "src" / "feature.py").read_text(encoding="utf-8")
+        assert "ZAMKNIĘTY" in (tmp_path / "docs" / "plans" / "backlog.md").read_text(encoding="utf-8")
+    finally:
+        if wt_dir.exists():
+            subprocess.run(["git", "worktree", "remove", "--force", str(wt_dir)], cwd=str(tmp_path), capture_output=True)
+
+
 def test_agent_command_builder_posix_uses_shell_instead_of_powershell(monkeypatch, tmp_path: Path):
     """AGP-030: w kontenerze Linux (brak wt.exe) terminal startuje przez `$SHELL -c`, nie powershell.exe."""
     import shutil

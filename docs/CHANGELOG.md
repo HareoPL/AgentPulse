@@ -4,12 +4,36 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
-## AgentPulse Core 0.12.0 — 2026-11-09 (AGP-081)
+## AgentPulse Core 0.12.0 — 2026-11-09 (AGP-082)
 
 ### Dodano
 - Krok „0. PRE-FLIGHT PŁOTU (przed pierwszą zmianą pliku)” w sekcji `INSTRUKCJE ROLI I ZASADY:` promptu agenta wykonawczego (`build_agent_prompt` w `src/prompts.py`). Agent wykonawczy porównuje cały płot zadania z kodem gałęzi przed pierwszym diffem i zatrzymuje się bez zmian w plikach z pytaniem do Właściciela w przypadku wykrycia sprzeczności: (a) brak pliku w „Dozwolonych ścieżkach”, (b) zakaz w „Decyzjach…” sprzeczny z celem lub wyrocznią, (c) „Stan obecny” rozbieżny z kodem, (d) nieotwarte zadanie z „Wymaga”. Brak rozbieżności kwitowany jednym zdaniem „Pre-flight: płot spójny”. Zaktualizowano zdjęcia migawkowe `agent_with_paths` oraz `agent_without_paths` (`AGP-081`).
+- Ostrzeżenia repozytorium `scan_warnings` wyliczane podczas skanu zadań (`src/scanner.py`) i zwracane w `GET /api/pulse`
+  (`src/server.py`): wykrywanie braku pliku `docs/plans/backlog.md` przy obecnych płotach, płotów bez wpisu w backlogu oraz
+  ticketów, które zniknęły z backlogu w trakcie działania procesu (ostrzeżenie trwa do przywrócenia wierszy lub restartu).
+  Każde ostrzeżenie trafia do logu jako `WARNING` raz na zmianę treści (`AGP-082`).
+- Wskaźnik ostrzeżenia ⚠ przy nazwie monitorowanego repozytorium w tabeli GUI z dymkiem zawierającym treść `scan_warnings`;
+  pole włączone do sygnatury `renderRepositories` w `web/app.js` (`AGP-082`).
+- Kontrakt `pulse-api` 1.17.0: pole `repositories[].scan_warnings` (typ `array` of `string`) w kontrakcie `contracts/pulse-api.json`
+  oraz schemacie `contracts/pulse-api.schema.json` w sekcji `required` (`AGP-082`).
+
+### Naprawiono
+- Pełny odczyt i zapis wielowierszowej sekcji `## Odbiór` w płotach zadań (`src/fence_parser.py`): jeden kanoniczny parser
+  używany przez skaner (`src/scanner.py`), `parse_task_file` i `write_task_signoff`. Sekcja zaczyna się nagłówkiem `^## Odbiór`
+  i kończy przed kolejnym `^## ` lub na końcu pliku (komentarze HTML są usuwane przed analizą). Nowe pole to linia zaczynająca
+  się od `- ` i jednego z czterech kluczy, a kolejne linie (w tym zagnieżdżone listy) są dołączane jako kontynuacja bez wiodącego
+  wcięcia. Zadania z wielowierszowym odbiorem (np. SB-001, SB-016) są poprawnie rozpoznawane jako zamknięte także przy pustym
+  lub uszkodzonym backlogu, a ich ponowny odbiór w worktree przechodzi ścieżką Recovery Mode (`AGP-082`).
+- `write_task_signoff` zastępuje sekcję Odbiór w granicach wyznaczonych przez parser (od `^## Odbiór` do kolejnego `^## `
+  lub EOF), eliminując pozostawianie osieroconych lub powielonych linii przy wielokrotnym zapisie (`AGP-082`).
 
 ## AgentPulse Core 0.11.0 — 2026-11-09 (AGP-055)
+
+### Dodano
+- Przycisk „♻️ Resetuj sesję Zarządcy” w Ustawieniach obok stanu przełączenia AI, z potwierdzeniem „Historia rozmowy
+  z Zarządcą zostanie utracona”. Wywołuje `POST /api/herdr/supervisor/reset`: nowa karta `supervisor` w przestrzeni
+  `Supervisor` z bieżącym CLI powstaje przed zamknięciem starej; karty workerów pracują dalej, więc reset nie czeka na
+  ich zakończenie. Błąd Herdr ⇒ 503 z treścią w komunikacie (`AGP-055`).
 
 ### Zmieniono
 - Zmiana effort lub trybu agenta w Ustawieniach restartuje Agenta Zarządcę tą samą bezpieczną ścieżką co zmiana
@@ -20,12 +44,6 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 - `active` / `requested` w `GET /api/ai-switch` niosą też `effort` i `mode`; plik `.apcfg/ai_runtime.json` sprzed tej
   wersji (tylko narzędzie i model) uzupełnia brakujące pola z bieżącej konfiguracji, bez zbędnego restartu.
   Kontrakt `pulse-api` 1.17.0 (`AGP-055`).
-
-### Dodano
-- Przycisk „♻️ Resetuj sesję Zarządcy” w Ustawieniach obok stanu przełączenia AI, z potwierdzeniem „Historia rozmowy
-  z Zarządcą zostanie utracona”. Wywołuje `POST /api/herdr/supervisor/reset`: nowa karta `supervisor` w przestrzeni
-  `Supervisor` z bieżącym CLI powstaje przed zamknięciem starej; karty workerów pracują dalej, więc reset nie czeka na
-  ich zakończenie. Błąd Herdr ⇒ 503 z treścią w komunikacie (`AGP-055`).
 
 ### Naprawiono
 - Karta `supervisor` nie zostaje gołą powłoką po nieudanym wznowieniu sesji przez Herdr (np. `claude --resume <id>` →
@@ -38,6 +56,14 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
 ## AgentPulse Core 0.10.0 — 2026-11-09 (AGP-080)
 
+### Dodano
+- Okno szczegółów zadania „W realizacji”, którego karty nie ma wśród agentów `/api/terminal/agents`, ma przycisk
+  „🔁 Uruchom agenta ponownie” z potwierdzeniem; start idzie tym samym `POST …/launch-agent` i z tymi samymi ustawieniami
+  co „Realizuj zadanie”. Zadanie z działającym agentem (albo przy nieudanym odczycie listy agentów) przycisku nie ma (`AGP-080`).
+
+### Zmieniono
+- `/api/terminal/agents` nie zwraca kart zadań z samą bezczynną powłoką — to nie są agenci; kontrakt bez zmian (`AGP-080`).
+
 ### Naprawiono
 - „Realizuj zadanie” jako pierwszy start po uruchomieniu kontenera (bez wcześniej otwartego terminala w przeglądarce)
   kończy się kartą z działającym agentem. Wcześniej pierwsza w procesie synchronizacja kart otwierała dla świeżego
@@ -49,14 +75,6 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   uchodzi już za działającego agenta: ponowny start wysyła polecenie agenta do tej karty (bez drugiej karty) zamiast
   zwracać `already_running`. Karta z działającym `claude` / `agy`, z innym programem na pierwszym planie albo z nieznanym
   stanem procesów — tylko fokus i `already_running: true` jak dotąd. Worktree nie jest ruszany (`AGP-080`).
-
-### Dodano
-- Okno szczegółów zadania „W realizacji”, którego karty nie ma wśród agentów `/api/terminal/agents`, ma przycisk
-  „🔁 Uruchom agenta ponownie” z potwierdzeniem; start idzie tym samym `POST …/launch-agent` i z tymi samymi ustawieniami
-  co „Realizuj zadanie”. Zadanie z działającym agentem (albo przy nieudanym odczycie listy agentów) przycisku nie ma (`AGP-080`).
-
-### Zmieniono
-- `/api/terminal/agents` nie zwraca kart zadań z samą bezczynną powłoką — to nie są agenci; kontrakt bez zmian (`AGP-080`).
 
 ## AgentPulse Core 0.9.0 — 2026-11-09 (AGP-076)
 

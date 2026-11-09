@@ -145,7 +145,8 @@
               "last_sync",
               "trailers_summary",
               "tasks",
-              "contracts"
+              "contracts",
+              "scan_warnings"
             ],
             "properties": {
               "name": { "type": "string", "minLength": 1 },
@@ -167,6 +168,11 @@
                   "starting": { "type": "integer", "minimum": 0 }
                 },
                 "additionalProperties": false
+              },
+              "scan_warnings": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "AGP-082: lista ostrzeżeń repozytorium wykrytych podczas skanu (brak backlogu, płoty bez wiersza, zniknięte wiersze)"
               },
               "last_sync": {
                 "type": "string",

@@ -62,6 +62,7 @@ from src.launcher import TerminalUnavailableError, discover_available_models
 from src.scan_cache import invalidate as invalidate_scan_cache, peek_cached_tasks
 from src.scanner import (
     extract_task_role,
+    peek_scan_warnings,
     scan_and_save,
     scan_multiple_repositories,
     scan_tasks,
@@ -1209,6 +1210,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 r["execution_mode"] = execution_mode_from_config(effective_repo_config(control, r.get("name", "")))
                 r["agent_slots"] = agent_slots(r["path"], control, slot_workers)
                 repo_dir = Path(r.get("path", ""))
+                r["scan_warnings"] = peek_scan_warnings(repo_dir) if r.get("path") else []
                 cached_tasks = peek_cached_tasks(repo_dir) if r.get("path") else None
                 roles_by_ticket = {ct["ticket"]: ct["role"] for ct in cached_tasks if "role" in ct} if cached_tasks else {}
                 pipeline_by_ticket = {ct["ticket"]: ct for ct in cached_tasks} if cached_tasks else {}

@@ -491,7 +491,7 @@ function renderRepositories(repositories) {
   if (!tbody) return;
 
   const signature = JSON.stringify(repositories.map(repo => [
-    repo.name, repo.path, repo.branch, repo.clean, repo.trailers_summary, repo.last_sync,
+    repo.name, repo.path, repo.branch, repo.clean, repo.trailers_summary, repo.last_sync, repo.scan_warnings,
   ]));
   renderIfChanged(tbody, signature, () => buildRepositoriesHtml(repositories));
 }
@@ -505,6 +505,11 @@ function buildRepositoriesHtml(repositories) {
     const cleanBadge = repo.clean
       ? '<span class="pill pill-clean">✓ Czyste</span>'
       : '<span class="pill pill-dirty">✗ Zmiany robocze</span>';
+
+    const hasWarnings = Array.isArray(repo.scan_warnings) && repo.scan_warnings.length > 0;
+    const warningBadge = hasWarnings
+      ? ` <span class="repo-scan-warning" title="${escapeHtml(repo.scan_warnings.join('\n'))}" aria-label="Ostrzeżenia repozytorium" style="color: var(--accent-amber, #f59e0b); cursor: help;">⚠</span>`
+      : '';
 
     const trailers = repo.trailers_summary || {};
     const trailersHtml = `
@@ -521,7 +526,7 @@ function buildRepositoriesHtml(repositories) {
     return `
       <tr>
         <td>
-          <strong>${escapeHtml(repo.name)}</strong>
+          <strong>${escapeHtml(repo.name)}</strong>${warningBadge}
           <div style="font-size: 0.75rem; color: var(--text-muted);">${escapeHtml(repo.path)}</div>
         </td>
         <td><span class="pill pill-branch">⎇ ${escapeHtml(repo.branch)}</span></td>
