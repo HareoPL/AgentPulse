@@ -192,8 +192,16 @@ def _apply_launcher_cross_repo_overlay(repo: Path, task_data: dict[str, Any]) ->
 
     base = repo.resolve()
     monitored: set[Path] = {base}
-    for ws in (base.parent, base.parent.parent, get_workspace_root()):
-        if ws.is_dir():
+    ws_root = get_workspace_root().resolve()
+    candidates: list[Path] = [base.parent]
+    if ws_root != base.parent:
+        candidates.append(ws_root)
+    # Dla układu zagnieżdżonego <ws>/<produkt>/<repo>: base.parent to produkt, base.parent.parent to ws
+    if base.parent != ws_root and base.parent.parent != ws_root.parent and base.parent.parent != base.parent:
+        candidates.append(base.parent.parent)
+
+    for ws in candidates:
+        if ws.is_dir() and ws != ws.parent:
             monitored.update(workspace_monitored_repos(ws))
     try:
         from src.apcfg import resolve_apcfg_path
@@ -201,7 +209,7 @@ def _apply_launcher_cross_repo_overlay(repo: Path, task_data: dict[str, Any]) ->
         monitored.update(monitored_repos(config=get_merged_config(resolve_apcfg_path(base, "agentpulse.json")), default_root=base))
     except Exception:
         pass
-    tasks_by_repo = {r.name: scan_tasks(r) for r in sorted(monitored) if r.is_dir()}
+    tasks_by_repo = {r.name: scan_tasks(r) for r in sorted(monitored) if r.is_dir() and r != r.parent}
     repo_tasks = tasks_by_repo.setdefault(base.name, [])
     ticket = task_data.get("ticket", "")
     if not any(t.get("ticket") == ticket for t in repo_tasks):

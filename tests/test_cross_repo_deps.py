@@ -352,3 +352,32 @@ def test_f_three_consumers_see_same_cross_repo_block_and_unblock(tmp_path: Path)
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_launcher_overlay_does_not_scan_root_or_fail_on_permission_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """AGP-084: launcher overlay nie skanuje root '/' i nie rzuca PermissionError na niedostępnych folderach."""
+    from src.launcher import _apply_launcher_cross_repo_overlay
+    from src import workspace_repos
+
+    repo = tmp_path / "DirectRepo"
+    (repo / ".git").mkdir(parents=True)
+    (repo / "docs" / "tasks").mkdir(parents=True)
+    (repo / "docs" / "tasks" / "DR-001.md").write_text(
+        "# DR-001\n\n> **Rola:** python-backend-developer\n> **Wymaga:** brak\n\n## Cel\nTest\n",
+        encoding="utf-8",
+    )
+
+    scanned_roots: list[Path] = []
+    real_scan = workspace_repos._scan_workspace
+
+    def spy_scan(root: Path) -> list[Path]:
+        scanned_roots.append(root)
+        return real_scan(root)
+
+    monkeypatch.setattr(workspace_repos, "_scan_workspace", spy_scan)
+    task_data = {"ticket": "DR-001"}
+
+    _apply_launcher_cross_repo_overlay(repo, task_data)
+
+    assert task_data.get("ticket") == "DR-001"
+    assert not any(r == r.parent for r in scanned_roots), "Skaner nie może nigdy otrzymać katalogu głównego systemu plików"

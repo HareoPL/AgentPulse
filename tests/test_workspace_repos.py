@@ -194,3 +194,33 @@ def test_agp076_is_git_repository_states(ws: Path, tmp_path: Path) -> None:
     assert workspace_repos.is_git_repository(ws) is False
     assert workspace_repos.is_git_repository(tmp_path / "brak") is False
     assert workspace_repos.is_git_repository("") is None
+
+
+def test_agp084_scan_workspace_skips_filesystem_root(caplog: pytest.LogCaptureFixture) -> None:
+    """AGP-084: skanowanie roota systemu operacyjnego jest natychmiast pomijane z ostrzeżeniem."""
+    root_path = Path("/").resolve()
+    assert workspace_repos._scan_workspace(root_path) == []
+    assert any("Pominięto skanowanie katalogu głównego" in r.message for r in caplog.records)
+    assert workspace_repos.workspace_monitored_repos(root_path) == []
+
+
+def test_agp084_scan_workspace_handles_permission_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """AGP-084: błędy uprawnień (PermissionError / OSError) na podkatalogach są pomijane bez przerywania skanu."""
+    root = tmp_path / "test_ws"
+    good_repo = root / "GoodRepo"
+    (good_repo / ".git").mkdir(parents=True)
+    restricted = root / "restricted_dir"
+    restricted.mkdir(parents=True)
+
+    orig_stat = Path.stat
+
+    def restricted_stat(self: Path, *args, **kwargs):
+        if "restricted_dir" in str(self):
+            raise PermissionError(13, "Permission denied: restricted_dir")
+        return orig_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", restricted_stat)
+    found = workspace_repos._scan_workspace(root)
+
+    assert good_repo.resolve() in found
+    assert any("Pominięto niedostępny podkatalog" in r.message for r in caplog.records)

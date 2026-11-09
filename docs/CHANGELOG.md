@@ -4,6 +4,12 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.13.1 — 2026-11-09 (AGP-084)
+
+### Naprawiono
+- Odporność `_apply_launcher_cross_repo_overlay` na katalog główny systemu operacyjnego (`src/launcher.py`): lista kandydackich przestrzeni roboczych wyklucza katalog główny (`ws == ws.parent`), a `base.parent.parent` jest sprawdzane tylko dla struktur zagnieżdżonych (`base.parent != get_workspace_root()`). Zapobiega to przekazywaniu `/` do skanera przestrzeni przy starcie zadań w repozytoriach leżących bezpośrednio w `/workspace` (`AGP-084`).
+- Defensywne skanowanie przestrzeni roboczej w `_scan_workspace` (`src/workspace_repos.py`): natychmiastowe pominięcie skanowania, gdy `root == root.parent`, oraz zabezpieczenie sprawdzania podkatalogów blokiem `try ... except OSError`, co zapobiega awarii serwera (`HTTP 500 Permission denied: '/root/.git'`) na katalogach o uprawnieniach administracyjnych (`700` dla roota w kontenerze) (`AGP-084`).
+
 ## AgentPulse Core 0.13.0 — 2026-11-09 (AGP-067)
 
 ### Dodano

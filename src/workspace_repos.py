@@ -111,18 +111,25 @@ def monitored_repos(
 def _scan_workspace(root: Path) -> list[Path]:
     """Repozytoria `<root>/<repo>` i `<root>/<produkt>/<repo>`; sam `root` i katalogi z kropką są pomijane."""
     found: set[Path] = set()
+    if root == root.parent:
+        logger.warning("Pominięto skanowanie katalogu głównego systemu plików: %s", root)
+        return []
     try:
         children = sorted(root.iterdir())
     except OSError as e:
         logger.warning("Nie odczytano katalogu przestrzeni roboczej %s: %s", root, e)
         return []
     for child in children:
-        if not child.is_dir() or child.name.startswith("."):
+        try:
+            if not child.is_dir() or child.name.startswith("."):
+                continue
+            if (child / ".git").exists():
+                found.add(child.resolve())
+            else:
+                found.update(discover_repositories(child, max_depth=1))
+        except OSError as e:
+            logger.warning("Pominięto niedostępny podkatalog przestrzeni roboczej %s: %s", child, e)
             continue
-        if (child / ".git").exists():
-            found.add(child.resolve())
-        else:
-            found.update(discover_repositories(child, max_depth=1))
     result = sorted(found)
     log_workspace_warnings(result)
     return result
@@ -131,7 +138,7 @@ def _scan_workspace(root: Path) -> list[Path]:
 def workspace_monitored_repos(workspace: Path | str, max_age_s: float = DEFAULT_MAX_AGE_S) -> list[Path]:
     """Monitorowane repozytoria przestrzeni roboczej `workspace` (głębokość 1 i 2) — dla Herdr i limitów agentów."""
     root = Path(workspace).resolve()
-    if not root.is_dir():
+    if not root.is_dir() or root == root.parent:
         return []
     return _cached(("workspace", str(root)), max_age_s, lambda: _scan_workspace(root))
 
