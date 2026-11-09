@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "updated": "2026-11-09",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -68,6 +68,7 @@
               "depends_on": [],
               "is_blocked": false,
               "blocked_by": [],
+              "blocked_by_repo": {},
               "path_conflicts_with": [],
               "worktree_path": null
             },
@@ -88,6 +89,7 @@
               ],
               "is_blocked": false,
               "blocked_by": [],
+              "blocked_by_repo": {},
               "path_conflicts_with": [],
               "worktree_path": null
             },
@@ -110,6 +112,7 @@
               ],
               "is_blocked": false,
               "blocked_by": [],
+              "blocked_by_repo": {},
               "path_conflicts_with": [],
               "worktree_path": null
             },
@@ -133,6 +136,7 @@
               ],
               "is_blocked": false,
               "blocked_by": [],
+              "blocked_by_repo": {},
               "path_conflicts_with": [],
               "worktree_path": "C:/.Code/0_AI_Workspace/.worktrees/AgentPulse-AGP-026"
             },
@@ -158,6 +162,7 @@
               ],
               "is_blocked": false,
               "blocked_by": [],
+              "blocked_by_repo": {},
               "path_conflicts_with": [],
               "worktree_path": "C:/.Code/0_AI_Workspace/.worktrees/AgentPulse-AGP-028"
             }
@@ -430,6 +435,14 @@
       "description": "Lista identyfikatorów ticketów, które aktualnie blokują realizację tego zadania",
       "producer_key": "blocked_by",
       "consumer_property": "blocked_by"
+    },
+    {
+      "id": "repositories[].tasks[].blocked_by_repo",
+      "name": "blocked_by_repo",
+      "type": "object",
+      "description": "Słownik identyfikatorów ticketów blokujących zadanie, które znajdują się w innych monitorowanych repozytoriach, mapowany na nazwę repozytorium blokady (np. {'ASM-007': 'mcp_srv'}); pusty obiekt {} przy braku blokad z zewnątrz",
+      "producer_key": "blocked_by_repo",
+      "consumer_property": "blocked_by_repo"
     },
     {
       "id": "repositories[].tasks[].path_conflicts_with",

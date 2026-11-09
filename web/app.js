@@ -680,7 +680,12 @@ function renderTaskRowHtml(task) {
     const limitBlock = agentLimitBlockTitle(task.repoName);
     let disabledAttr = '';
     if (isBlocked) {
-      disabledAttr = 'disabled title="Zadanie zablokowane przez: ' + escapeHtml((task.blocked_by || []).join(', ')) + '"';
+      const blockedByRepo = task.blocked_by_repo || {};
+      const blockedDesc = (task.blocked_by || []).map(b => {
+        const repo = blockedByRepo[b];
+        return repo ? `${b} (${repo})` : b;
+      }).join(', ');
+      disabledAttr = 'disabled title="Zadanie zablokowane przez: ' + escapeHtml(blockedDesc || (task.blocked_by || []).join(', ')) + '"';
     } else if (conflictBlock) {
       disabledAttr = `disabled title="${escapeHtml(conflictBlock)}"`;
     } else if (limitBlock) {
@@ -705,7 +710,16 @@ function renderTaskRowHtml(task) {
   const depWarning = buildDependencyWarningBadge(task.dependency_warnings);
   if (task.depends_on && task.depends_on.length > 0) {
     if (task.is_blocked) {
-      depsBadge = `<div class="task-deps-badge"><span class="pill pill-blocked" title="Zablokowane przez: ${escapeHtml((task.blocked_by || []).join(', '))}">🔒 Wymaga: ${escapeHtml(task.depends_on.join(', '))}</span>${depWarning}</div>`;
+      const blockedByRepo = task.blocked_by_repo || {};
+      const formatDep = t => {
+        const repo = blockedByRepo[t];
+        return repo ? `${escapeHtml(t)} <span title="${escapeHtml(repo)}">↗ ${escapeHtml(repo)}</span>` : escapeHtml(t);
+      };
+      const blockedDesc = (task.blocked_by || []).map(b => {
+        const repo = blockedByRepo[b];
+        return repo ? `${b} (${repo})` : b;
+      }).join(', ');
+      depsBadge = `<div class="task-deps-badge"><span class="pill pill-blocked" title="Zablokowane przez: ${escapeHtml(blockedDesc || (task.blocked_by || []).join(', '))}">🔒 Wymaga: ${task.depends_on.map(formatDep).join(', ')}</span>${depWarning}</div>`;
     } else {
       depsBadge = `<div class="task-deps-badge"><span class="pill pill-dep" title="Wszystkie wymagane zadania zamknięte">✓ Wymaga: ${escapeHtml(task.depends_on.join(', '))}</span>${depWarning}</div>`;
     }
@@ -1065,6 +1079,7 @@ async function openTaskModal(repoName, ticket) {
       if (details.dependency_warnings !== undefined) currentTask.dependency_warnings = details.dependency_warnings;
       if (details.is_blocked !== undefined) currentTask.is_blocked = details.is_blocked;
       if (details.blocked_by !== undefined) currentTask.blocked_by = details.blocked_by;
+      if (details.blocked_by_repo !== undefined) currentTask.blocked_by_repo = details.blocked_by_repo;
       if (details.path_conflicts_with !== undefined) currentTask.path_conflicts_with = details.path_conflicts_with;
     }
   } catch (err) {
@@ -1076,7 +1091,16 @@ async function openTaskModal(repoName, ticket) {
     const modalDepWarning = buildDependencyWarningBadge(currentTask.dependency_warnings);
     if (currentTask.depends_on && currentTask.depends_on.length > 0) {
       if (currentTask.is_blocked) {
-        depsEl.innerHTML = `<span class="pill pill-blocked">🔒 Wymaga: ${escapeHtml(currentTask.depends_on.join(', '))} (blokuje: ${escapeHtml((currentTask.blocked_by || []).join(', '))})</span>${modalDepWarning}`;
+        const blockedByRepo = currentTask.blocked_by_repo || {};
+        const formatDep = t => {
+          const repo = blockedByRepo[t];
+          return repo ? `${escapeHtml(t)} <span title="${escapeHtml(repo)}">↗ ${escapeHtml(repo)}</span>` : escapeHtml(t);
+        };
+        const blockedDesc = (currentTask.blocked_by || []).map(b => {
+          const repo = blockedByRepo[b];
+          return repo ? `${b} (${repo})` : b;
+        }).join(', ');
+        depsEl.innerHTML = `<span class="pill pill-blocked">🔒 Wymaga: ${currentTask.depends_on.map(formatDep).join(', ')} (blokuje: ${escapeHtml(blockedDesc || (currentTask.blocked_by || []).join(', '))})</span>${modalDepWarning}`;
       } else {
         depsEl.innerHTML = `<span class="pill pill-dep">✓ Wymaga: ${escapeHtml(currentTask.depends_on.join(', '))}</span>${modalDepWarning}`;
       }
@@ -1150,7 +1174,12 @@ function updateModalViewByStatus(status) {
         const modalLimitBlock = currentTask ? agentLimitBlockTitle(currentTask.repoName) : '';
         if (currentTask && currentTask.is_blocked) {
           btnLaunchAgent.disabled = true;
-          btnLaunchAgent.title = `Zadanie zablokowane przez: ${(currentTask.blocked_by || []).join(', ')}`;
+          const blockedByRepo = currentTask.blocked_by_repo || {};
+          const blockedDesc = (currentTask.blocked_by || []).map(b => {
+            const repo = blockedByRepo[b];
+            return repo ? `${b} (${repo})` : b;
+          }).join(', ');
+          btnLaunchAgent.title = `Zadanie zablokowane przez: ${blockedDesc || (currentTask.blocked_by || []).join(', ')}`;
         } else if (modalConflictBlock) {
           btnLaunchAgent.disabled = true;
           btnLaunchAgent.title = modalConflictBlock;
@@ -1192,7 +1221,12 @@ function updateModalViewByStatus(status) {
     } else if (status === 'FENCED') {
       if (currentTask && currentTask.is_blocked) {
         feedback.className = 'feedback-msg alert-warning';
-        feedback.textContent = `🔒 Zadanie jest zablokowane przez niezamknięte zadania: ${(currentTask.blocked_by || []).join(', ')}. Wymagane wcześniejsze zamknięcie poprzedników.`;
+        const blockedByRepo = currentTask.blocked_by_repo || {};
+        const blockedDesc = (currentTask.blocked_by || []).map(b => {
+          const repo = blockedByRepo[b];
+          return repo ? `${b} (${repo})` : b;
+        }).join(', ');
+        feedback.textContent = `🔒 Zadanie jest zablokowane przez niezamknięte zadania: ${blockedDesc || (currentTask.blocked_by || []).join(', ')}. Wymagane wcześniejsze zamknięcie poprzedników.`;
       } else if (currentTask && taskPathConflicts(currentTask).length > 0) {
         feedback.className = 'feedback-msg alert-warning';
         feedback.textContent = `⚠️ ${sequentialConflictBlockTitle(currentTask) || PATH_CONFLICT_PILL_TITLES.worktree}`;

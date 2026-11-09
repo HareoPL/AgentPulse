@@ -25,6 +25,7 @@ from src.fence_parser import ACTIVE_STATUSES
 from src.git_ops import is_repo_clean
 from src.io_utils import atomic_read_json, atomic_write_json
 from src.launcher import TaskBlockedError, launch_agent_cli
+from src.cross_repo_deps import apply_cross_repo_overlay
 from src.scan_cache import invalidate as invalidate_scan_cache
 from src.scanner import paths_overlap, scan_tasks
 from src.terminal_bridge import sweep_orphan_worker_tabs
@@ -304,7 +305,14 @@ class TaskDaemon(threading.Thread):
         total_max_concurrent = 0
         closed_tickets: set[str] = set()
 
-        for repo_path in self.refresh_repos():
+        repos = self.refresh_repos()
+        tasks_by_repo: dict[str, list[dict[str, Any]]] = {}
+        for repo_path in repos:
+            tasks_by_repo[repo_path.name] = scan_tasks(repo_path)
+
+        apply_cross_repo_overlay(tasks_by_repo)
+
+        for repo_path in repos:
             repo_name = repo_path.name
             repo_cfg = self._get_repo_config(cfg, repo_name)
             is_enabled = bool(repo_cfg.get("enabled", True))
@@ -313,7 +321,7 @@ class TaskDaemon(threading.Thread):
 
             total_max_concurrent += max_concurrent
 
-            tasks = scan_tasks(repo_path)
+            tasks = tasks_by_repo.get(repo_name, [])
             closed_tickets.update(str(t["ticket"]) for t in tasks if t.get("status") == "CLOSED" and t.get("ticket"))
             active_tasks = [t for t in tasks if t.get("status") in ACTIVE_STATUSES]
             num_active = len(active_tasks)

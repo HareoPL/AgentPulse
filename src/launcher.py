@@ -17,13 +17,8 @@ from typing import Any
 
 from src.agent_command import AgentCommandBuilder
 from src.agent_limits import (
-    LAUNCH_SLOTS,
-    SEQUENTIAL_MODE,
-    SlotReservation,
-    agent_limit_message,
-    get_repo_agent_limit,
-    get_repo_execution_mode,
-    list_repo_workers,
+    LAUNCH_SLOTS, SEQUENTIAL_MODE, SlotReservation, agent_limit_message,
+    get_repo_agent_limit, get_repo_execution_mode, list_repo_workers,
 )
 from src.ai_switch import PENDING_REASON, launch_block_message
 from src.agent_trust import TrustResult, release_task_dir, trust_task_dir
@@ -34,17 +29,10 @@ from src.git_runner import GIT_LOCKED_REASON, GitLockedError
 from src.herdr_ops import get_workspace_root, is_herdr_available
 from src.herdr_workers import herdr_close_task_tab, herdr_focus_task_tab, herdr_open_worker
 from src.model_catalog import (  # noqa: F401  reeksport fasady (AGP-040)
-    ANTHROPIC_API_VERSION,
-    ANTHROPIC_MODELS_URL,
-    CLAUDE_MODEL_ALIASES,
-    DEFAULT_AGY_MODELS,
-    DEFAULT_CLAUDE_MODELS,
-    MODELS_API_TIMEOUT_S,
-    _fetch_agy_cli_models,
-    discover_available_models,
-    fetch_anthropic_api_models,
-    fetch_available_models,
-    merge_models,
+    ANTHROPIC_API_VERSION, ANTHROPIC_MODELS_URL, CLAUDE_MODEL_ALIASES,
+    DEFAULT_AGY_MODELS, DEFAULT_CLAUDE_MODELS, MODELS_API_TIMEOUT_S,
+    _fetch_agy_cli_models, discover_available_models, fetch_anthropic_api_models,
+    fetch_available_models, merge_models,
 )
 from src.planner_launch import launch_planner_cli  # noqa: F401  reeksport fasady (AGP-040)
 from src.prompts import build_agent_prompt
@@ -196,6 +184,33 @@ def launch_agent_cli(
             LAUNCH_GUARD.release(key)
 
 
+def _apply_launcher_cross_repo_overlay(repo: Path, task_data: dict[str, Any]) -> None:
+    """AGP-067: nakładka zależności między monitorowanymi repozytoriami przed decyzją o starcie."""
+    from src.cross_repo_deps import resolve_cross_repo
+    from src.scanner import scan_tasks
+    from src.workspace_repos import monitored_repos, workspace_monitored_repos
+
+    base = repo.resolve()
+    monitored: set[Path] = {base}
+    for ws in (base.parent, base.parent.parent, get_workspace_root()):
+        if ws.is_dir():
+            monitored.update(workspace_monitored_repos(ws))
+    try:
+        from src.apcfg import resolve_apcfg_path
+        from src.server import get_merged_config
+        monitored.update(monitored_repos(config=get_merged_config(resolve_apcfg_path(base, "agentpulse.json")), default_root=base))
+    except Exception:
+        pass
+    tasks_by_repo = {r.name: scan_tasks(r) for r in sorted(monitored) if r.is_dir()}
+    repo_tasks = tasks_by_repo.setdefault(base.name, [])
+    ticket = task_data.get("ticket", "")
+    if not any(t.get("ticket") == ticket for t in repo_tasks):
+        repo_tasks.append(task_data)
+    ov = resolve_cross_repo(tasks_by_repo).get((base.name, ticket))
+    if ov:
+        task_data.update(ov)
+
+
 def _launch_agent_locked(
     repo: Path, ticket: str, role: str, ai_tool: str, model: str, mode: str, effort: str, interactive: bool,
     sandbox: bool, skip_permissions: bool, second_brain_dir: Path | str | None, dry_run: bool,
@@ -215,11 +230,17 @@ def _launch_agent_locked(
     task_data = parse_task_file(task_file, repo_path=repo)
     if task_data.get("status") == "CLOSED":
         raise RuntimeError(f"Zadanie {ticket} posiada już status CLOSED. Nie można uruchomić agenta.")
+    _apply_launcher_cross_repo_overlay(repo, task_data)
     if task_data.get("has_dependency_cycle"):
         raise TaskBlockedError(f"Zadanie {ticket} posiada cykl w grafie zależności. Nie można uruchomić agenta.", reason="dependency_cycle")
     if task_data.get("is_blocked"):
         blocked_by = task_data.get("blocked_by", [])
-        raise TaskBlockedError(f"Zadanie {ticket} jest zablokowane przez niezamknięte zadania: {', '.join(blocked_by) or 'poprzednicy'}.")
+        blocked_by_repo = task_data.get("blocked_by_repo", {})
+        formatted_blockers = [
+            f"{b} ({blocked_by_repo[b]})" if b in blocked_by_repo else b
+            for b in blocked_by
+        ]
+        raise TaskBlockedError(f"Zadanie {ticket} jest zablokowane przez niezamknięte zadania: {', '.join(formatted_blockers) or 'poprzednicy'}.")
     ensure_ai_switch_allows_launch(ai_runtime_root)
 
     title = task_data.get("title", ticket)

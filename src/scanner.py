@@ -580,6 +580,7 @@ def _scan_tasks_uncached(repo_path: Path) -> list[dict[str, Any]]:
         ]
         t["has_dependency_cycle"] = has_cycle
         t["is_blocked"] = bool(blocked_by) or has_cycle
+        t["blocked_by_repo"] = {}
 
         # Zadania o statusie CLOSED są bezwzględnie wykluczone z badania kolizji (AGP-025)
         if t.get("status") == "CLOSED":

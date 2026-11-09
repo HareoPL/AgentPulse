@@ -733,3 +733,15 @@ def test_agp082_h_scan_warnings_in_repositories_table(app_js: str) -> None:
     assert "repo-scan-warning" in body_build, "znacznik ostrzeżeń musi posiadać klasę repo-scan-warning"
     assert "⚠" in body_build, "znacznik ostrzeżeń musi używać symbolu ⚠"
     assert 'title="' in body_build, "dymek ostrzeżeń musi być zaimplementowany przez atrybut title"
+
+
+def test_agp067_blocked_by_repo_rendering_in_task_row_and_modal(app_js: str) -> None:
+    """AGP-067: renderowanie ↗ dla blocked_by_repo na karcie zadania (renderTaskRowHtml) oraz w modalu."""
+    row_body = _function_body(app_js, "renderTaskRowHtml")
+    assert "task.blocked_by_repo" in row_body
+    assert "↗" in row_body
+    assert 'title="' in row_body
+
+    modal_body = _function_body(app_js, "openTaskModal")
+    assert "currentTask.blocked_by_repo" in modal_body
+    assert "↗" in modal_body

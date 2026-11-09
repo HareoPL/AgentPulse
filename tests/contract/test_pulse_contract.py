@@ -303,6 +303,28 @@ def test_scan_warnings_field_in_contract_and_code(contract, schema):
     scanner_source = (ROOT / "src" / "scanner.py").read_text(encoding="utf-8")
     assert "peek_scan_warnings" in scanner_source, "src/scanner.py nie eksportuje peek_scan_warnings"
 
+
+def test_blocked_by_repo_field_in_contract_and_code(contract, schema):
+    """AGP-067: pole blocked_by_repo w kontrakcie, schemacie, producencie i konsumencie."""
+    field_id = "repositories[].tasks[].blocked_by_repo"
+    assert field_id in {f["id"] for f in contract.get("fields", [])}
+
+    task_props = schema["$defs"]["pulse_response"]["properties"]["repositories"]["items"]["properties"]["tasks"]["items"]["properties"]
+    assert "blocked_by_repo" in task_props
+    assert task_props["blocked_by_repo"]["type"] == "object"
+
+    example_tasks = [t for r in contract["response"]["example"]["repositories"] for t in r.get("tasks", [])]
+    assert all("blocked_by_repo" in t for t in example_tasks), "Każde zadanie w przykładzie kontraktu musi zawierać pole blocked_by_repo"
+
+    cross_repo_source = (ROOT / "src" / "cross_repo_deps.py").read_text(encoding="utf-8")
+    assert "blocked_by_repo" in cross_repo_source
+
+    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    assert "blocked_by_repo" in server_source
+
+    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    assert "blocked_by_repo" in app_source
+
     server_source = PRODUCER_PATH.read_text(encoding="utf-8")
     assert "peek_scan_warnings" in server_source, "src/server.py nie wywołuje peek_scan_warnings"
     assert '"scan_warnings"' in server_source, "src/server.py nie ustawia scan_warnings"

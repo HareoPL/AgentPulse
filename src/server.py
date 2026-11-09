@@ -46,6 +46,7 @@ if sys.stderr and hasattr(sys.stderr, "reconfigure"):
 
 from src.__version__ import __version__
 from src.agent_limits import agent_slots, effective_repo_config, execution_mode_from_config, load_control, slot_workers_snapshot
+from src.cross_repo_deps import apply_cross_repo_overlay, resolve_cross_repo
 from src.ai_switch import ACTIVE_OVERLAY_STATES, PENDING_REASON, AiSwitchService
 from src.daemon import (
     TaskDaemon,
@@ -833,6 +834,21 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         try:
             task_data = parse_task_file(task_file, repo_path=repo_path)
             task_data["repo"] = repo_path.name
+            # AGP-067: nakładka zależności między repozytoriami
+            try:
+                monitored = self._monitored_repos()
+                cross_tasks: dict[str, list[dict[str, Any]]] = {
+                    r.name: scan_tasks(r) for r in monitored if r.is_dir()
+                }
+                repo_tasks = cross_tasks.setdefault(repo_path.name, [])
+                if not any(t.get("ticket") == ticket for t in repo_tasks):
+                    repo_tasks.append(task_data)
+                overlay = resolve_cross_repo(cross_tasks)
+                ov = overlay.get((repo_path.name, ticket))
+                if ov:
+                    task_data.update(ov)
+            except Exception as exc:
+                logger.warning("Nie udało się wyznaczyć nakładki cross-repo dla %s: %s", ticket, exc)
             if "file_path" not in task_data:
                 try:
                     task_data["file_path"] = str(task_file.relative_to(repo_path)).replace("\\", "/")
@@ -1230,6 +1246,13 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                                 )
                             else:
                                 t["role"] = "architect-planner"
+
+            # AGP-067: nakładka zależności między repozytoriami (nadpisuje is_blocked, blocked_by, has_dependency_cycle, dependency_warnings i dokłada blocked_by_repo)
+            tasks_by_repo = {r.get("name", ""): r.get("tasks", []) for r in payload.get("repositories", [])}
+            apply_cross_repo_overlay(tasks_by_repo)
+            for r in payload.get("repositories", []):
+                for t in r.get("tasks", []):
+                    t.setdefault("blocked_by_repo", {})
 
             all_tasks = [t for r in payload.get("repositories", []) for t in r.get("tasks", [])]
             if "summary" in payload:

@@ -4,6 +4,15 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.13.0 — 2026-11-09 (AGP-067)
+
+### Dodano
+- Czysty moduł `src/cross_repo_deps.py` (bez I/O) implementujący funkcję `resolve_cross_repo(tasks_by_repo)` oraz pomocnik `apply_cross_repo_overlay(tasks_by_repo)`. Wyznacza globalną nakładkę zależności między wszystkimi monitorowanymi repozytoriami: globalną mapę ticketów, blokady `blocked_by`, mapę blokad z obcych repozytoriów `blocked_by_repo` (`{ticket: repo}`), detekcję cykli przez granice repozytoriów `has_dependency_cycle` oraz ostrzeżenia `dependency_warnings` (nieznany ticket w monitorowanych repozytoriach lub niejednoznaczny ticket występujący w wielu repozytoriach) (`AGP-067`).
+- Jedno źródło prawdy dla blokad między repozytoriami w trzech konsumentach: w `/api/pulse` (`src/server.py`), w cyklu orkiestracji demona (`src/daemon.py`) oraz przy uruchamianiu agenta przez launcher (`src/launcher.py`). Zmiana statusu na `CLOSED` w jednym repozytorium automatycznie odblokowuje zadania w innych repozytoriach bez unieważniania lokalnej pamięci skanu (`AGP-067`).
+- Kontrakt `pulse-api` 1.18.0: pole zadania `blocked_by_repo` (obiekt `{ticket: nazwa_repozytorium}`, `{}` przy braku) w kontrakcie `contracts/pulse-api.json` oraz schemacie `contracts/pulse-api.schema.json` (`AGP-067`).
+- Wizualizacja blokad między repozytoriami w GUI (`web/app.js`): odznaka blokady z innego repozytorium prezentowana jako `🔒 Wymaga: TICKET ↗ <repo>` z nazwą repozytorium w dymku na karcie zadania, w modalu szczegółów oraz w komunikatach blokady przycisków (`AGP-067`).
+- Komunikat błędu blokady 409 w launcherze (`src/launcher.py`) podaje nazwę repozytorium blokującego (`AGP-067`).
+
 ## AgentPulse Core 0.12.0 — 2026-11-09 (AGP-082)
 
 ### Dodano
