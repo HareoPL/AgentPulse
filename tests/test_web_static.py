@@ -529,7 +529,8 @@ def test_k_git_error_messages_and_identity_fields() -> None:
     body = _function_body(app, "describeSignoffError")
     assert "git_locked" in body and "GIT_LOCKED_MESSAGE" in body and "GIT_IDENTITY_HINT" in body
     assert "'Repozytorium zajęte przez inny proces git — spróbuj ponownie za chwilę'" in app
-    assert "'Ustaw imię i e-mail do commitów w Ustawieniach'" in app
+    assert "const GIT_IDENTITY_HINT = 'Ustaw nazwę i e-mail do commitów w Ustawieniach → Git / Tożsamość.';" in app
+    assert "Ustaw imię" not in app
     assert "rebase_failed:" in app and "git_locked:" in app
     assert "throw new Error(describeSignoffError(data, res.status))" in app
 

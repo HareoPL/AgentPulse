@@ -484,6 +484,7 @@ def test_e_rebase_without_identity_raises_rebase_failed_not_conflict(tmp_path: P
     assert not isinstance(err, RebaseConflictError)
     assert err.reason == "rebase_failed"
     assert "Please tell me who you are" in str(err) or "identity unknown" in str(err).lower(), "treść gita w komunikacie"
+    assert IDENTITY_HINT == "Ustaw nazwę i e-mail do commitów w Ustawieniach → Git / Tożsamość."
     assert IDENTITY_HINT in str(err)
     assert "do zatwierdzenia przez człowieka" not in str(err) and "plikach kodu" not in str(err)
     assert not is_rebase_in_progress(repo)

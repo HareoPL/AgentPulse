@@ -4,6 +4,13 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.7.1 — 2026-11-09 (AGP-056)
+
+### Zmieniono
+- Wskazówka przy braku tożsamości gita (komunikat `rebase_failed`, błąd odbioru w GUI, blokada „Zapisz odbiór”)
+  brzmi teraz „Ustaw nazwę i e-mail do commitów w Ustawieniach → Git / Tożsamość.” — zgodnie z etykietą
+  „Nazwa do commitów” i nazwą zakładki (`AGP-056`).
+
 ## AgentPulse Core 0.7.0 / pulse-api 1.15.0 — 2026-11-09 (AGP-056, poprawka po pomiarze Właściciela)
 
 ### Dodano

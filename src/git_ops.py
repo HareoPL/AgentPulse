@@ -34,7 +34,7 @@ from src.io_utils import (
 logger = logging.getLogger("agentpulse.git_ops")
 
 REBASE_FAILED_REASON = "rebase_failed"
-IDENTITY_HINT = "Ustaw imię i e-mail do commitów w Ustawieniach."
+IDENTITY_HINT = "Ustaw nazwę i e-mail do commitów w Ustawieniach → Git / Tożsamość."
 AUTO_RESOLVABLE_PATHS = frozenset({"docs/CHANGELOG.md", "docs/plans/backlog.md"})
 _IDENTITY_ERROR_RE = re.compile(r"Please tell me who you are|identity unknown|unable to auto-detect email", re.IGNORECASE)
 

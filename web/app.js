@@ -214,7 +214,7 @@ const SIGNOFF_REASON_LABELS = {
 };
 // AGP-056: komunikaty dla błędów gita, które nie są konfliktem.
 const GIT_LOCKED_MESSAGE = 'Repozytorium zajęte przez inny proces git — spróbuj ponownie za chwilę';
-const GIT_IDENTITY_HINT = 'Ustaw imię i e-mail do commitów w Ustawieniach';
+const GIT_IDENTITY_HINT = 'Ustaw nazwę i e-mail do commitów w Ustawieniach → Git / Tożsamość.';
 const GIT_IDENTITY_ERROR_RE = /Please tell me who you are|identity unknown|unable to auto-detect email/i;
 
 /** AGP-036 / AGP-056: tekst błędu odbioru (`signoff_error_response`) z przyczyną i wskazówką. */
@@ -225,7 +225,7 @@ function describeSignoffError(data, httpStatus) {
   }
   const label = SIGNOFF_REASON_LABELS[data.reason] ? ` [${SIGNOFF_REASON_LABELS[data.reason]}]` : '';
   const needsHint = GIT_IDENTITY_ERROR_RE.test(message) && !message.includes(GIT_IDENTITY_HINT);
-  return `${message}${label}${needsHint ? ` ${GIT_IDENTITY_HINT}.` : ''}`;
+  return `${message}${label}${needsHint ? ` ${GIT_IDENTITY_HINT}` : ''}`;
 }
 
 // AGP-035: globalne przełączenie AI (active / requested, oczekiwanie na zakończenie workerów w Herdr).
@@ -1406,7 +1406,7 @@ function applySignoffIdentityGuard(isReadyForReview) {
   const missing = isReadyForReview ? missingGitIdentityKeys() : [];
   const box = document.getElementById('signoff-identity-warning');
   const submitBtn = document.getElementById('btn-submit-signoff');
-  const reason = missing.length ? `Odbiór zablokowany: brak tożsamości gita (${missing.join(', ')}). ${GIT_IDENTITY_HINT} → Git / Tożsamość.` : '';
+  const reason = missing.length ? `Odbiór zablokowany: brak tożsamości gita (${missing.join(', ')}). ${GIT_IDENTITY_HINT}` : '';
   setText('signoff-identity-warning-text', reason ? `⚠️ ${reason}` : '');
   if (box) box.classList.toggle('hidden', !reason);
   if (submitBtn) {
