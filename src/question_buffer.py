@@ -1,4 +1,4 @@
-"""Asynchroniczny, bezblokujący bufor pytań agentów (Question Buffer) z grupowaniem per worker (AGP-029).
+"""Asynchroniczny, bezblokujący bufor pytań agentów (Question Buffer) z grupowaniem per worker (AGP-029, AGP-043).
 
 Zapewnia nieblokującą obsługę pytań wielu równoległych agentów w runtime Herdr:
 - Pytania rozwiązane przez Planistę (Second Brain) trafiają do historii z cytatem.
@@ -7,51 +7,71 @@ Zapewnia nieblokującą obsługę pytań wielu równoległych agentów w runtime
   a stan `CONSULTING` jest wewnętrzny (nie trafia do zestawienia GUI) (AGP-058).
 - Odcisk ostatniego pytania per karta: ten sam, wciąż widoczny tekst nie rejestruje się ponownie, dopóki karta
   nie wyjdzie ze stanu `blocked` (`release_workers_except`) albo nie pokaże innego pytania (AGP-058).
+- Trwałość danych w SQLite WAL poprzez integrację z QuestionStore (AGP-043, D-02, D-15).
 """
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 import uuid
-from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any
+
+from src.io_utils import resolve_apcfg_path
+from src.question_store import (
+    STATE_ACTIVE_STATES,
+    STATE_CONSULTING,
+    STATE_PENDING_HUMAN,
+    STATE_PENDING_PLANNER,
+    STATE_RESOLVED_BY_HUMAN,
+    STATE_RESOLVED_BY_PLANNER,
+    QuestionItem,
+    QuestionStore,
+    QuestionStoreProtocol,
+)
 
 logger = logging.getLogger("agentpulse.question_buffer")
 
-STATE_PENDING_PLANNER = "PENDING_PLANNER"
-STATE_CONSULTING = "CONSULTING"
-STATE_RESOLVED_BY_PLANNER = "RESOLVED_BY_PLANNER"
-STATE_PENDING_HUMAN = "PENDING_HUMAN"
-STATE_RESOLVED_BY_HUMAN = "RESOLVED_BY_HUMAN"
-_ACTIVE_STATES = (STATE_PENDING_PLANNER, STATE_CONSULTING, STATE_PENDING_HUMAN)
-
-
-@dataclass
-class QuestionItem:
-    """Reprezentacja pojedynczego pytania zgłoszonego przez pracującego workera."""
-    id: str
-    ticket: str
-    worker_name: str
-    question: str
-    raw_output: str = ""
-    state: str = STATE_PENDING_PLANNER
-    planner_answer: str | None = None
-    human_answer: str | None = None
-    created_at: float = field(default_factory=time.time)
-    updated_at: float = field(default_factory=time.time)
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+_ACTIVE_STATES = STATE_ACTIVE_STATES
 
 
 class QuestionBuffer:
-    """Wątkowo-bezpieczny bufor i dyspozytor pytań dla orkiestratora Herdr."""
+    """Wątkowo-bezpieczny bufor i fasada pytań z trwałą retencją SQLite WAL."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        store: QuestionStoreProtocol | None = None,
+        db_path: str | Path | None = None,
+    ) -> None:
         self._lock = threading.Lock()
         self._items: dict[str, QuestionItem] = {}
         self._last_question_by_worker: dict[str, str] = {}
+        if store is not None:
+            self._store: QuestionStoreProtocol = store
+        elif db_path is not None:
+            self._store = QuestionStore(db_path=db_path)
+        elif "PYTEST_CURRENT_TEST" in os.environ:
+            self._store = QuestionStore(db_path=":memory:")
+        else:
+            self._store = QuestionStore(db_path=resolve_apcfg_path(None, "agentpulse.db"))
+        self._load_from_store()
+
+    @property
+    def store(self) -> QuestionStoreProtocol:
+        """Zwraca powiązany magazyn pytań."""
+        return self._store
+
+    def _load_from_store(self) -> None:
+        """Inicjalizuje stan w pamięci na podstawie trwałego magazynu SQLite WAL."""
+        with self._lock:
+            try:
+                for item in self._store.list_questions():
+                    self._items[item.id] = item
+                    self._last_question_by_worker[item.worker_name] = item.question
+            except Exception as e:
+                logger.error("Błąd ładowania pytań z QuestionStore: %s", e)
 
     def add_or_update(
         self,
@@ -61,12 +81,7 @@ class QuestionBuffer:
         raw_output: str = "",
         initial_state: str = STATE_PENDING_PLANNER,
     ) -> QuestionItem:
-        """Dodaje nowe pytanie albo zwraca istniejące o tej samej treści.
-
-        Istniejące = aktywne pytanie tego ticketu albo ostatnie pytanie tej karty (dowolny stan), gdy karta od
-        tamtej pory nie wyszła ze stanu `blocked`. Wywołujący rozpoznaje powtórkę po stanie innym niż
-        `PENDING_PLANNER`.
-        """
+        """Dodaje nowe pytanie albo zwraca istniejące o tej samej treści."""
         text = question.strip()
         with self._lock:
             existing = self._find_existing(ticket, worker_name, text)
@@ -74,6 +89,7 @@ class QuestionBuffer:
                 existing.updated_at = time.time()
                 if raw_output:
                     existing.raw_output = raw_output
+                self._store.save_question(existing)
                 return existing
 
             q_id = f"q-{ticket}-{uuid.uuid4().hex[:6]}"
@@ -90,6 +106,7 @@ class QuestionBuffer:
             )
             self._items[q_id] = item
             self._last_question_by_worker[worker_name] = text
+            self._store.save_question(item)
             logger.info("Zarejestrowano nowe pytanie %s od workera %s (%s): %s", q_id, worker_name, ticket, question[:80])
             return item
 
@@ -114,6 +131,7 @@ class QuestionBuffer:
                 return False
             item.state = STATE_CONSULTING
             item.updated_at = time.time()
+            self._store.save_question(item)
             return True
 
     def release_workers_except(self, blocked_workers: set[str]) -> None:
@@ -123,8 +141,14 @@ class QuestionBuffer:
                 del self._last_question_by_worker[worker]
 
     def get_item(self, question_id: str) -> QuestionItem | None:
+        """Pobiera pytanie z pamięci podręcznej bufora lub bezpośrednio z magazynu."""
         with self._lock:
-            return self._items.get(question_id)
+            item = self._items.get(question_id)
+            if item is None:
+                item = self._store.get_question(question_id)
+                if item is not None:
+                    self._items[question_id] = item
+            return item
 
     def mark_resolved_by_planner(self, question_id: str, answer: str) -> bool:
         """Oznacza pytanie jako rozwiązane autonomicznie przez Planistę z Second Brain."""
@@ -135,6 +159,7 @@ class QuestionBuffer:
             item.state = STATE_RESOLVED_BY_PLANNER
             item.planner_answer = answer
             item.updated_at = time.time()
+            self._store.update_answer(question_id, answer, by="PLANNER")
             logger.info("Pytanie %s rozwiązane autonomicznie przez Planistę: %s", question_id, answer[:80])
             return True
 
@@ -148,6 +173,7 @@ class QuestionBuffer:
             if reason:
                 item.planner_answer = f"[Eskalacja]: {reason}"
             item.updated_at = time.time()
+            self._store.update_answer(question_id, reason, by="ESCALATE")
             logger.info("Pytanie %s eskalowane do człowieka (powód: %s)", question_id, reason[:80] or "brak wiedzy w Second Brain")
             return True
 
@@ -156,10 +182,14 @@ class QuestionBuffer:
         with self._lock:
             item = self._items.get(question_id)
             if not item:
-                return False
+                item = self._store.get_question(question_id)
+                if not item:
+                    return False
+                self._items[question_id] = item
             item.state = STATE_RESOLVED_BY_HUMAN
             item.human_answer = answer
             item.updated_at = time.time()
+            self._store.update_answer(question_id, answer, by="HUMAN")
             logger.info("Pytanie %s rozwiązane przez człowieka: %s", question_id, answer[:80])
             return True
 
@@ -169,7 +199,6 @@ class QuestionBuffer:
             resolved_planner: list[dict[str, Any]] = []
             pending_human: dict[str, list[dict[str, Any]]] = {}
 
-            # Sortowanie chronologiczne
             sorted_items = sorted(self._items.values(), key=lambda x: x.created_at)
 
             for item in sorted_items:
@@ -181,27 +210,45 @@ class QuestionBuffer:
                     pending_human[item.ticket].append(item.to_dict())
 
             return {
-                "resolved_by_planner": resolved_planner[-20:],  # Ostatnie 20
+                "resolved_by_planner": resolved_planner[-20:],
                 "pending_human": pending_human,
                 "total_pending_human_count": sum(len(qs) for qs in pending_human.values()),
                 "total_resolved_count": len(resolved_planner),
             }
 
     def clear(self) -> None:
-        """Czyści zawartość bufora (przydatne w testach jednostkowych)."""
+        """Czyści zawartość bufora oraz trwałego magazynu (przydatne w testach jednostkowych)."""
         with self._lock:
             self._items.clear()
             self._last_question_by_worker.clear()
+            self._store.clear()
+
 
 _GLOBAL_BUFFER: QuestionBuffer | None = None
 _BUFFER_INIT_LOCK = threading.Lock()
 
 
-def get_question_buffer() -> QuestionBuffer:
+def get_question_buffer(
+    db_path: str | Path | None = None,
+    store: QuestionStoreProtocol | None = None,
+) -> QuestionBuffer:
     """Zwraca globalną instancję singletona bufora pytań."""
     global _GLOBAL_BUFFER
-    if _GLOBAL_BUFFER is None:
-        with _BUFFER_INIT_LOCK:
-            if _GLOBAL_BUFFER is None:
-                _GLOBAL_BUFFER = QuestionBuffer()
-    return _GLOBAL_BUFFER
+    with _BUFFER_INIT_LOCK:
+        if _GLOBAL_BUFFER is None:
+            _GLOBAL_BUFFER = QuestionBuffer(store=store, db_path=db_path)
+        elif store is not None:
+            _GLOBAL_BUFFER = QuestionBuffer(store=store)
+        elif db_path is not None:
+            current_store = getattr(_GLOBAL_BUFFER, "_store", None)
+            current_db = getattr(current_store, "db_path", None)
+            if current_db is not None and str(current_db) != str(db_path):
+                _GLOBAL_BUFFER = QuestionBuffer(db_path=db_path)
+        return _GLOBAL_BUFFER
+
+
+def reset_global_question_buffer() -> None:
+    """Resetuje globalną instancję bufora pytań (dla testów jednostkowych)."""
+    global _GLOBAL_BUFFER
+    with _BUFFER_INIT_LOCK:
+        _GLOBAL_BUFFER = None

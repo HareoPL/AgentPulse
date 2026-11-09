@@ -532,7 +532,8 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                     process_pending_questions_cycle(hc)
                 except Exception as e:
                     logger.debug("Błąd cyklu pytań Herdr: %s", e)
-                buf = get_question_buffer()
+                db_path = getattr(self, "db_path", None)
+                buf = get_question_buffer(db_path=db_path) if db_path else get_question_buffer()
                 summary = buf.get_grouped_summary()
                 summary["status"] = "ok"
                 summary["herdr_available"] = is_herdr_available()
@@ -643,7 +644,8 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 from src.herdr_client import HerdrClient
                 from src.question_buffer import get_question_buffer
 
-                buf = get_question_buffer()
+                db_path = getattr(self, "db_path", None)
+                buf = get_question_buffer(db_path=db_path) if db_path else get_question_buffer()
                 if q_id:
                     buf.mark_resolved_by_human(q_id, answer)
 

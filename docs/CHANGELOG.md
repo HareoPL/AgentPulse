@@ -4,6 +4,17 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.13.3 — 2026-11-09 (AGP-043)
+
+### Dodano
+- Trwały magazyn pytań agentów `QuestionStore` w nowym module `src/question_store.py` (standard Second Brain, SQLite WAL `PRAGMA journal_mode = WAL`, `busy_timeout = 5000`, `synchronous = NORMAL`, D-02, D-15): tabela `questions` przechowująca stan, treść pytania, wyjście `raw_output`, odpowiedzi Planisty i Człowieka oraz znaczniki czasu, wraz z protokołem strukturalnym `QuestionStoreProtocol` (DIP) (`AGP-043`).
+- Zestaw testów jednostkowych `tests/test_question_store.py` weryfikujący operacje CRUD, retencję pytań po restarcie bazy na dysku, zachowanie trybu WAL i busy_timeout oraz współbieżność zapisu z wielu wątków (`AGP-043`).
+
+### Zmieniono
+- Adaptacja bufora `QuestionBuffer` (`src/question_buffer.py`) jako fasady synchronizującej stan w pamięci z trwałym magazynem `QuestionStore`: automatyczna inicjalizacja z bazy SQLite WAL (`.apcfg/agentpulse.db` w środowisku produkcyjnym, `:memory:` w testach jednostkowych), dwustronna trwałość dla operacji `add_or_update`, `claim_for_consultation`, `mark_resolved_by_planner`, `mark_escalated_to_human`, `mark_resolved_by_human` oraz `clear` (`AGP-043`).
+- Integracja endpointów REST `GET /api/herdr/questions` i `POST /api/herdr/questions/answer` w `src/server.py` z bazą danych wskazaną w konfiguracji serwera (`self.db_path`), zapewniająca pełną retencję pytań i odpowiedzi po restarcie serwera lub kontenera Appliance (`AGP-043`).
+- Testy integracyjne w `tests/test_question_buffer.py` oraz `tests/test_server.py` potwierdzające zachowanie stanu pytań po resecie pamięci bufora i restarcie serwera (`AGP-043`).
+
 ## AgentPulse Core 0.13.2 — 2026-11-09 (AGP-083)
 
 ### Dodano

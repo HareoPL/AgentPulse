@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 
 from src.question_buffer import (
     STATE_CONSULTING,
@@ -11,6 +12,7 @@ from src.question_buffer import (
     STATE_RESOLVED_BY_PLANNER,
     QuestionBuffer,
 )
+from src.question_store import QuestionStore
 
 
 def test_question_buffer_add_and_deduplicate() -> None:
@@ -164,3 +166,39 @@ def test_other_question_on_card_resets_fingerprint() -> None:
 
     q3 = buf.add_or_update(ticket="AGP-058", worker_name="AGP-058", question="Pytanie A?")
     assert q3.id not in (q1.id, q2.id)
+
+
+def test_question_buffer_persistence_across_restart(tmp_path: Path) -> None:
+    """Weryfikuje retencję pytań w QuestionBuffer po restarcie z bazą na dysku (AGP-043, D-02)."""
+    db_file = tmp_path / "buffer_restart.db"
+
+    # Instancja przed restartem
+    buf1 = QuestionBuffer(db_path=db_file)
+    q1 = buf1.add_or_update(ticket="AGP-043", worker_name="Worker-A", question="Czy bufor jest trwały?")
+    buf1.mark_escalated_to_human(q1.id, reason="Wymaga weryfikacji D-02")
+
+    q2 = buf1.add_or_update(ticket="AGP-043", worker_name="Worker-B", question="Drugie pytanie?")
+    buf1.mark_resolved_by_planner(q2.id, answer="Tak, w SQLite WAL")
+
+    # Symulacja restartu serwera/kontenera (nowa instancja wskazująca na tę samą bazę)
+    buf2 = QuestionBuffer(db_path=db_file)
+    assert buf2.get_item(q1.id) is not None
+    assert buf2.get_item(q2.id) is not None
+
+    summary = buf2.get_grouped_summary()
+    assert summary["total_pending_human_count"] == 1
+    assert summary["total_resolved_count"] == 1
+    assert "AGP-043" in summary["pending_human"]
+    assert summary["pending_human"]["AGP-043"][0]["id"] == q1.id
+    assert summary["resolved_by_planner"][0]["id"] == q2.id
+
+
+def test_question_buffer_store_injection(tmp_path: Path) -> None:
+    """Weryfikuje wstrzyknięcie dedykowanego QuestionStore do QuestionBuffer (DIP)."""
+    custom_store = QuestionStore(tmp_path / "custom.db")
+    buf = QuestionBuffer(store=custom_store)
+    assert buf.store is custom_store
+
+    q = buf.add_or_update(ticket="AGP-043", worker_name="Worker-C", question="Wstrzyknięty magazyn?")
+    assert custom_store.get_question(q.id) is not None
+    custom_store.close()

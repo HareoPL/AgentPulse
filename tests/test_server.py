@@ -2318,3 +2318,61 @@ def test_agp076_pulse_hides_directory_without_git_before_prune(test_server, tmp_
     conn = open_db(tmp_path / "test_server.db")
     assert conn.execute("SELECT COUNT(*) FROM repositories WHERE name = 'workspace';").fetchone()[0] == 1
     conn.close()
+
+
+def test_server_herdr_questions_rest_persistence(test_server: dict[str, Any], tmp_path: Path) -> None:
+    """Weryfikuje trwałość pytań i odpowiedzi REST w bazie SQLite WAL serwera (AGP-043, D-02, D-15)."""
+    from src.question_buffer import get_question_buffer, reset_global_question_buffer
+
+    db_file = tmp_path / "test_server.db"
+    buf = get_question_buffer(db_path=db_file)
+    q = buf.add_or_update(
+        ticket="AGP-043",
+        worker_name="Worker-Rest",
+        question="Czy REST API zapisuje pytania w SQLite WAL?",
+        initial_state="PENDING_HUMAN",
+    )
+
+    # 1. GET /api/herdr/questions odczytuje pytanie
+    req_get = urllib.request.Request(f"{test_server['url']}/api/herdr/questions")
+    with urllib.request.urlopen(req_get, timeout=3.0) as resp:
+        assert resp.status == 200
+        data = json.loads(resp.read().decode("utf-8"))
+        assert data["status"] == "ok"
+        assert "AGP-043" in data["pending_human"]
+        assert data["pending_human"]["AGP-043"][0]["id"] == q.id
+        assert data["pending_human"]["AGP-043"][0]["question"] == "Czy REST API zapisuje pytania w SQLite WAL?"
+
+    # 2. POST /api/herdr/questions/answer udziela odpowiedzi człowieka
+    ans_body = json.dumps({
+        "ticket": "AGP-043",
+        "question_id": q.id,
+        "answer": "Tak, QuestionStore utrwala pytania w agentpulse.db",
+    }).encode("utf-8")
+    req_post = urllib.request.Request(
+        f"{test_server['url']}/api/herdr/questions/answer",
+        data=ans_body,
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req_post, timeout=3.0) as resp_post:
+        assert resp_post.status == 200
+        post_data = json.loads(resp_post.read().decode("utf-8"))
+        assert post_data["ticket"] == "AGP-043"
+        assert post_data["question_id"] == q.id
+
+    # 3. Weryfikacja bezpośrednio w bazie SQLite na dysku
+    conn = open_db(db_file)
+    row = conn.execute("SELECT state, human_answer FROM questions WHERE id = ?;", (q.id,)).fetchone()
+    conn.close()
+    assert row is not None
+    assert row["state"] == "RESOLVED_BY_HUMAN"
+    assert row["human_answer"] == "Tak, QuestionStore utrwala pytania w agentpulse.db"
+
+    # 4. Reset bufora w pamięci i ponowny odczyt przez serwer potwierdza retencję po restarcie
+    reset_global_question_buffer()
+    with urllib.request.urlopen(req_get, timeout=3.0) as resp_after:
+        assert resp_after.status == 200
+        data_after = json.loads(resp_after.read().decode("utf-8"))
+        # Pytanie zostało rozwiązane, więc nie ma go już w pending_human
+        assert "AGP-043" not in data_after.get("pending_human", {})
+        assert data_after["total_pending_human_count"] == 0
