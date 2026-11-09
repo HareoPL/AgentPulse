@@ -781,3 +781,28 @@ def test_repository_execution_mode_and_path_conflict_contract_parity(contract, s
     assert 'PATH_CONFLICT_REASON = "path_conflict"' in launcher
     consumer = CONSUMER_PATH.read_text(encoding="utf-8")
     assert "repo.execution_mode" in consumer and "path_conflict:" in consumer
+
+
+def test_repository_agent_slots_and_git_locked_launch_contract_parity(contract, schema):
+    """AGP-079: `repositories[].agent_slots` (obiekt albo null) i powód 409 `git_locked` startu — kontrakt, producent i GUI."""
+    slots = schema["$defs"]["pulse_response"]["properties"]["repositories"]["items"]["properties"]["agent_slots"]
+    assert slots["type"] == ["object", "null"] and slots["required"] == ["limit", "used", "starting"]
+    assert "repositories[].agent_slots" in {f["id"] for f in contract["fields"]}
+    example = contract["response"]["example"]
+    validate_pulse_response(example)
+    assert example["repositories"][0]["agent_slots"] == {"limit": 2, "used": 1, "starting": 0}
+    validate_pulse_response({**example, "repositories": [{**example["repositories"][0], "agent_slots": None}]})
+    for bad_slots in ({"limit": 2, "used": 1}, {"limit": 0, "used": 0, "starting": 0}, {"limit": 2, "used": -1, "starting": 0}, {"limit": 2, "used": 0, "starting": 0, "x": 1}):
+        with pytest.raises(jsonschema.ValidationError):
+            validate_pulse_response({**example, "repositories": [{**example["repositories"][0], "agent_slots": bad_slots}]})
+
+    endpoints = {e["path"]: e for e in contract.get("additional_endpoints", [])}
+    errors = endpoints["/api/tasks/{repo_id}/{ticket}/launch-agent"]["response"]["error_responses"]
+    assert "git_locked" in errors["409"]["reasons"]
+    assert "git_locked" in schema["$defs"]["launch_agent_error_response"]["properties"]["reason"]["enum"]
+
+    assert 'r["agent_slots"] = agent_slots(' in PRODUCER_PATH.read_text(encoding="utf-8")
+    launcher = (ROOT / "src" / "launcher.py").read_text(encoding="utf-8")
+    assert "reason=GIT_LOCKED_REASON" in launcher
+    consumer = CONSUMER_PATH.read_text(encoding="utf-8")
+    assert "repo.agent_slots" in consumer and "git_locked:" in consumer

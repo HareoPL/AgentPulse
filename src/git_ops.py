@@ -232,8 +232,31 @@ def cleanup_worktree(repo_path: Path | str, ticket: str) -> dict[str, Any]:
     return {"status": "ok", "ticket": ticket, "message": f"Drzewo robocze dla zadania {ticket} zostało pomyślnie usunięte."}
 
 
+def _list_branches(repo: Path) -> list[str]:
+    """Lokalne gałęzie (`git branch --list`) odczytem bez blokady indeksu (AGP-079)."""
+    res = run_git_read(repo, ["branch", "--list"])
+    return [re.sub(r"^[*+\s]+", "", line).strip() for line in (res.stdout or "").splitlines() if line.strip()]
+
+
+def _discard_partial_worktree(repo: Path, worktree_path: Path, branch: str, branch_existed: bool) -> None:
+    """Po `git_locked` usuwa to, co zdążyło powstać: katalog worktree i nową gałąź (AGP-079); `*.lock` nietknięte."""
+    try:
+        if worktree_path.exists():
+            run_git_write(repo, ["worktree", "remove", "--force", str(worktree_path)])
+            shutil.rmtree(worktree_path, ignore_errors=True)
+        safe_prune_worktrees(repo)
+        if not branch_existed and branch in _list_branches(repo):
+            run_git_write(repo, ["branch", "-D", branch])
+    except GitLockedError as exc:
+        logger.warning("Nie udało się wycofać częściowego worktree %s (repozytorium zajęte): %s", worktree_path, exc.git_text)
+
+
 def prepare_worktree(repo: Path, ticket: str, title: str, base_branch: str, dry_run: bool = False) -> tuple[Path, str]:
-    """Przygotowuje odizolowane drzewo robocze git worktree dla wskazanego zadania."""
+    """Przygotowuje odizolowane drzewo robocze git worktree dla wskazanego zadania.
+
+    AGP-079: gałąź i worktree powstają przez kolejkę `run_git_write`; po wyczerpaniu ponowień na `*.lock`
+    częściowy stan jest wycofywany, a `GitLockedError` idzie do wywołującego (launcher ⇒ 409 `git_locked`).
+    """
     worktrees_parent = repo.parent / ".worktrees"
     worktree_path = worktrees_parent / f"{repo.name}-{ticket}"
     worktrees_parent.mkdir(parents=True, exist_ok=True)
@@ -251,13 +274,15 @@ def prepare_worktree(repo: Path, ticket: str, title: str, base_branch: str, dry_
     if not active and not dry_run:
         if worktree_path.exists():
             shutil.rmtree(worktree_path, ignore_errors=True)
-        res_br = subprocess.run(["git", "-C", str(repo), "branch", "--list"], capture_output=True, text=True, check=False)
-        branches = [re.sub(r"^[*+\s]+", "", l).strip() for l in (res_br.stdout or "").splitlines() if l.strip()]
-        cmd = ["git", "-C", str(repo), "worktree", "add", str(worktree_path), target_branch] if target_branch in branches else ["git", "-C", str(repo), "worktree", "add", "-b", target_branch, str(worktree_path), base_branch]
-        res_wt = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        branch_existed = target_branch in _list_branches(repo)
+        args = ["worktree", "add", str(worktree_path), target_branch] if branch_existed else ["worktree", "add", "-b", target_branch, str(worktree_path), base_branch]
+        try:
+            res_wt = run_git_write(repo, args)
+        except GitLockedError:
+            _discard_partial_worktree(repo, worktree_path, target_branch, branch_existed)
+            raise
         if res_wt.returncode != 0:
-            err = (res_wt.stderr or res_wt.stdout or "").strip()
-            raise RuntimeError(f"Błąd tworzenia worktree '{worktree_path}': {err}")
+            raise RuntimeError(f"Błąd tworzenia worktree '{worktree_path}': {git_output(res_wt)}")
         configure_worktree_hooks(worktree_path)
 
     return worktree_path, target_branch
@@ -277,25 +302,26 @@ def create_worktree_for_task(
 
 
 def prepare_branch(repo: Path, ticket: str, title: str, base_branch: str, dry_run: bool = False) -> str:
-    """Weryfikuje czystość repozytorium i przełącza na gałąź zadania w trybie bez worktree."""
+    """Weryfikuje czystość repozytorium i przełącza na gałąź zadania w trybie bez worktree.
+
+    AGP-079: `checkout` przez kolejkę `run_git_write`, odczyty przez `run_git_read`; `GitLockedError` idzie wyżej
+    (git przy blokadzie indeksu nie tworzy gałęzi ani nie przełącza HEAD).
+    """
     if not is_tree_clean(repo):
         raise RuntimeError(f"Drzewo robocze repozytorium '{repo.name}' nie jest czyste (uncommitted changes). Zacommituj lub wycofaj zmiany.")
     target_branch = find_task_branch(repo, ticket) or f"feat/{ticket}-{slugify(title)}"
-    res_curr = subprocess.run(["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=False)
+    res_curr = run_git_read(repo, ["rev-parse", "--abbrev-ref", "HEAD"])
     current_branch = (res_curr.stdout or "").strip() if res_curr.returncode == 0 else ""
 
     if current_branch != target_branch and not dry_run:
-        res_br = subprocess.run(["git", "-C", str(repo), "branch", "--list"], capture_output=True, text=True, check=False)
-        branches = [re.sub(r"^[*+\s]+", "", l).strip() for l in (res_br.stdout or "").splitlines() if l.strip()]
-        if target_branch in branches:
-            res_co = subprocess.run(["git", "-C", str(repo), "checkout", target_branch], capture_output=True, text=True, check=False)
+        if target_branch in _list_branches(repo):
+            res_co = run_git_write(repo, ["checkout", target_branch])
             if res_co.returncode != 0:
-                raise RuntimeError(f"Błąd 'git checkout {target_branch}': {(res_co.stderr or res_co.stdout or '').strip()}")
+                raise RuntimeError(f"Błąd 'git checkout {target_branch}': {git_output(res_co)}")
         else:
-            cmd = ["git", "-C", str(repo), "checkout", "-b", target_branch, base_branch]
-            res_co = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            res_co = run_git_write(repo, ["checkout", "-b", target_branch, base_branch])
             if res_co.returncode != 0:
-                raise RuntimeError(f"Błąd tworzenia gałęzi {target_branch} z {base_branch}: {(res_co.stderr or res_co.stdout or '').strip()}")
+                raise RuntimeError(f"Błąd tworzenia gałęzi {target_branch} z {base_branch}: {git_output(res_co)}")
     return target_branch
 
 

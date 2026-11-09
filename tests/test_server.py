@@ -1986,6 +1986,51 @@ def test_agp074_pulse_has_execution_mode_per_repository(test_server, control_ws:
     assert etags[0] != etags[1], "zmiana trybu musi zmienić ETag liczony z treści (AGP-064)"
 
 
+# --- AGP-079: agent_slots w /api/pulse (karty Herdr + starty w toku); Herdr niedostępny ⇒ null --------------
+def test_agp079_g_pulse_agent_slots_match_contract(test_server, control_ws: Path, monkeypatch: pytest.MonkeyPatch):
+    import src.agent_limits as limits_mod
+
+    repo = test_server["repo_path"]
+    # Limit z nazwy katalogu repozytorium bazowego — ta sama reguła co `get_repo_agent_limit` w launcherze.
+    (control_ws / ".apcfg" / "daemon_control.json").write_text(
+        json.dumps({"repositories": {repo.name: {"execution_mode": "worktree", "max_concurrent_agents": 2}}}), encoding="utf-8"
+    )
+    snapshots: list[int] = []
+
+    def one_snapshot() -> list[dict[str, Any]]:
+        snapshots.append(1)
+        return [{"label": "AGP-090", "ticket": "AGP-090", "space": repo.name, "worktree": ""}]
+
+    monkeypatch.setattr(limits_mod.herdr_ops, "is_herdr_available", lambda: True)
+    monkeypatch.setattr(limits_mod, "snapshot_workers", one_snapshot)
+    monkeypatch.setattr(limits_mod, "LAUNCH_SLOTS", limits_mod.LaunchSlots())
+    reservation = limits_mod.LAUNCH_SLOTS.try_reserve(repo, "AGP-091", 2, lambda: []).reservation
+    assert reservation is not None
+
+    def pulse() -> dict[str, Any]:
+        with urllib.request.urlopen(f"{test_server['url']}/api/pulse") as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    try:
+        data = pulse()
+    finally:
+        limits_mod.LAUNCH_SLOTS.release(reservation)
+    validate_pulse_response(data)
+    assert [r["agent_slots"] for r in data["repositories"]] == [{"limit": 2, "used": 1, "starting": 1}]
+    assert snapshots == [1], "jedno zdjęcie Herdr na żądanie"
+
+    monkeypatch.setattr(limits_mod.herdr_ops, "is_herdr_available", lambda: False)
+    data = pulse()
+    validate_pulse_response(data)
+    assert [r["agent_slots"] for r in data["repositories"]] == [None]
+    assert snapshots == [1]
+
+    bad = json.loads(json.dumps(data))
+    bad["repositories"][0]["agent_slots"] = {"limit": 0, "used": 1, "starting": 0}
+    with pytest.raises(Exception):
+        validate_pulse_response(bad)
+
+
 # --- AGP-056: tożsamość gita w Ustawieniach i uczciwe powody błędów odbioru ---
 
 def _post_json(url: str, body: dict) -> tuple[int, dict]:

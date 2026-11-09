@@ -18,6 +18,10 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -181,9 +185,120 @@ def list_repo_workers(repo: Path | str, exclude_ticket: str | None = None, clien
     return repo_workers(snapshot_workers(client), repo, exclude_ticket)
 
 
-def agent_limit_message(repo_name: str, labels: list[str], limit: int) -> str:
-    """Treść 409 `agent_limit` (kontrakt `pulse-api`: zmienia się tylko `message`)."""
+def agent_limit_message(repo_name: str, labels: list[str], limit: int, starting: list[str] | None = None) -> str:
+    """Treść 409 `agent_limit` (kontrakt `pulse-api`: zmienia się tylko `message`); `starting` — starty w toku (AGP-079)."""
+    pending = list(starting or [])
+    usage = f"{len(labels) + len(pending)}/{limit}"
+    if pending:
+        usage += f", w tym {len(pending)} uruchamiane: {', '.join(pending)}"
     return (
-        f"Osiągnięto limit równoległych agentów ({len(labels)}/{limit}) dla {repo_name}: {', '.join(labels)} — "
+        f"Osiągnięto limit równoległych agentów ({usage}) dla {repo_name}: {', '.join([*labels, *pending])} — "
         "zamknij kartę agenta tego repozytorium w Herdr albo zwiększ „Max agentów” (tryb worktree) w ustawieniach Demona."
     )
+
+
+# AGP-079: rezerwacja starsza niż tyle sekund przestaje się liczyć (start zawieszony albo wątek zginął bez `finally`).
+RESERVATION_TTL_S = 120.0
+
+
+@dataclass(frozen=True)
+class SlotReservation:
+    """Miejsce zajęte w limicie repozytorium bazowego na czas startu jednego zadania."""
+
+    repo_key: str
+    ticket: str
+    started_at: float
+
+
+@dataclass(frozen=True)
+class SlotCheck:
+    """Wynik próby rezerwacji: `reservation` None ⇒ brak miejsca (`cards` + `starting` ≥ `limit`)."""
+
+    reservation: SlotReservation | None
+    limit: int
+    cards: list[str] = field(default_factory=list)
+    starting: list[str] = field(default_factory=list)
+
+
+class LaunchSlots:
+    """Rezerwacje miejsc w limicie „Max agentów” na czas startu (AGP-079), jedna instancja na proces.
+
+    `zajęte = karty Herdr (bez tego zadania) + rezerwacje innych zadań tego repozytorium bazowego`. Zdjęcie kart
+    jest robione pod blokadą, więc sprawdzenie i zajęcie miejsca są jedną operacją także wobec startu, który
+    właśnie zwolnił rezerwację po powstaniu swojej karty.
+    """
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic, ttl_s: float = RESERVATION_TTL_S) -> None:
+        self._clock = clock
+        self._ttl_s = ttl_s
+        self._guard = threading.Lock()
+        self._active: dict[tuple[str, str], SlotReservation] = {}
+
+    @staticmethod
+    def repo_key(repo: Path | str) -> str:
+        return str(resolve_base_repo(repo)).lower()
+
+    def _drop_expired(self, now: float) -> None:
+        for key, res in list(self._active.items()):
+            age = now - res.started_at
+            if age > self._ttl_s:
+                logger.warning("Rezerwacja miejsca startu %s wygasła po %.0f s (limit %.0f s) — przestaje się liczyć.", res.ticket, age, self._ttl_s)
+                del self._active[key]
+
+    def starting(self, repo: Path | str, exclude_ticket: str | None = None) -> list[str]:
+        """Tickety startów w toku repozytorium bazowego `repo` (bez wygasłych i bez `exclude_ticket`)."""
+        key = self.repo_key(repo)
+        excl = (exclude_ticket or "").strip().upper()
+        with self._guard:
+            self._drop_expired(self._clock())
+            return sorted(r.ticket for (k, t), r in self._active.items() if k == key and t != excl)
+
+    def try_reserve(self, repo: Path | str, ticket: str, limit: int, list_cards: Callable[[], list[str]]) -> SlotCheck:
+        """Atomowo: zdjęcie kart, policzenie rezerwacji innych zadań i zajęcie miejsca, gdy jest wolne."""
+        key = self.repo_key(repo)
+        tkt = ticket.strip().upper()
+        with self._guard:
+            now = self._clock()
+            self._drop_expired(now)
+            cards = list(list_cards())
+            starting = sorted(r.ticket for (k, t), r in self._active.items() if k == key and t != tkt)
+            if len(cards) + len(starting) >= limit:
+                return SlotCheck(None, limit, cards, starting)
+            reservation = SlotReservation(key, tkt, now)
+            self._active[(key, tkt)] = reservation
+            return SlotCheck(reservation, limit, cards, starting)
+
+    def release(self, reservation: SlotReservation) -> None:
+        """Zwalnia rezerwację (sukces, 409, 503, wyjątek); wygasła albo zastąpiona — bez skutku."""
+        with self._guard:
+            if self._active.get((reservation.repo_key, reservation.ticket)) is reservation:
+                del self._active[(reservation.repo_key, reservation.ticket)]
+
+
+LAUNCH_SLOTS = LaunchSlots()
+
+
+def slot_workers_snapshot() -> list[dict[str, Any]] | None:
+    """Jedno zdjęcie kart Herdr na żądanie `/api/pulse` (AGP-079); Herdr niedostępny albo błąd ⇒ None."""
+    if not herdr_ops.is_herdr_available():
+        return None
+    try:
+        return snapshot_workers()
+    except Exception as exc:  # noqa: BLE001  Herdr poza procesem: każdy błąd zdjęcia ⇒ GUI niczego nie wyłącza
+        logger.warning("Nie udało się pobrać kart Herdr dla agent_slots: %s", exc)
+        return None
+
+
+def agent_slots(
+    repo: Path | str, control: dict[str, Any], workers: list[dict[str, Any]] | None, slots: LaunchSlots | None = None
+) -> dict[str, int] | None:
+    """Pole `repositories[].agent_slots` (AGP-079): `limit`, `used` (karty), `starting` (rezerwacje bez własnej karty)."""
+    if workers is None:
+        return None
+    slots = slots if slots is not None else LAUNCH_SLOTS
+    base = resolve_base_repo(repo)
+    labels = repo_workers(workers, base)
+    with_card = {label.upper() for label in labels}
+    starting = [t for t in slots.starting(base) if t not in with_card]
+    limit = agent_limit_from_config(effective_repo_config(control, base.name))
+    return {"limit": limit, "used": len(labels), "starting": len(starting)}

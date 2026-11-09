@@ -629,3 +629,59 @@ def test_agp066_daemon_provider_failure_keeps_last_list(dummy_repo: Path, tmp_pa
 
     daemon = TaskDaemon(target_repos=[dummy_repo], control_file=tmp_path / "c.json", repos_provider=broken)
     assert daemon.refresh_repos() == [dummy_repo.resolve()]
+
+
+# --- AGP-079: demon nie tworzy worktree przed launcherem; `agent_limit` ⇒ INFO i czekanie ------------------------
+def _agp079_daemon(dummy_repo: Path, tmp_path: Path, launcher: Any) -> TaskDaemon:
+    control_file = tmp_path / "daemon_control.json"
+    save_daemon_control(
+        {"mode": "auto", "global_pause": False, "repositories": {dummy_repo.name: {"enabled": True, "execution_mode": "worktree", "max_concurrent_agents": 2}}},
+        control_file,
+    )
+    (dummy_repo / "docs" / "tasks" / "AGP-111.md").write_text(
+        "# AGP-111 — Limit\n\n> **Rola:** fw-core-developer\n> **Wymaga:** brak\n\n## Cel\nA\n\n## Dozwolone ścieżki\n- `src/a.py`\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=str(dummy_repo), check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "docs(tasks): AGP-111"], cwd=str(dummy_repo), check=True)
+    return TaskDaemon(target_repos=[dummy_repo], control_file=control_file, launcher_func=launcher, git_clean_checker=lambda _: True, dry_run=False)
+
+
+def _agp079_workspace_exists(repo: Path) -> bool:
+    branches = subprocess.run(["git", "-C", str(repo), "branch", "--list"], capture_output=True, text=True, check=True).stdout
+    worktrees = subprocess.run(["git", "-C", str(repo), "worktree", "list"], capture_output=True, text=True, check=True).stdout
+    return "AGP-111" in branches or "AGP-111" in worktrees or (repo.parent / ".worktrees" / f"{repo.name}-AGP-111").exists()
+
+
+# (f) launcher dostaje zadanie, zanim demon cokolwiek utworzy w gicie
+def test_agp079_f_daemon_does_not_create_worktree_before_launcher(dummy_repo: Path, tmp_path: Path) -> None:
+    seen: list[bool] = []
+
+    def launcher(**kwargs: Any) -> dict[str, Any]:
+        seen.append(_agp079_workspace_exists(kwargs["repo_path"]))
+        return {"status": "ok", "ticket": kwargs["ticket"]}
+
+    _agp079_daemon(dummy_repo, tmp_path, launcher).tick()
+    assert seen == [False]
+
+
+# (f) `agent_limit` z launchera ⇒ INFO, worktree i gałąź nie powstają, zadanie czeka do następnego cyklu
+def test_agp079_f_agent_limit_from_launcher_leaves_no_worktree(dummy_repo: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    from src.launcher import TaskBlockedError
+
+    calls: list[str] = []
+
+    def launcher(**kwargs: Any) -> dict[str, Any]:
+        calls.append(kwargs["ticket"])
+        raise TaskBlockedError("Osiągnięto limit równoległych agentów (2/2, w tym 1 uruchamiane: AGP-112)", reason="agent_limit")
+
+    daemon = _agp079_daemon(dummy_repo, tmp_path, launcher)
+    with caplog.at_level("INFO", logger="agentpulse.daemon"):
+        status = daemon.tick()
+        daemon.tick()
+
+    assert calls == ["AGP-111", "AGP-111"], "zadanie czeka i wraca w następnym cyklu"
+    assert not _agp079_workspace_exists(dummy_repo)
+    assert status["dispatched_tasks"] == []
+    blocked = [r for r in caplog.records if "agent_limit" in r.getMessage()]
+    assert blocked and all(r.levelname == "INFO" for r in blocked)

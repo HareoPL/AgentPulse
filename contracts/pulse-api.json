@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.15.0",
+  "version": "1.16.0",
   "updated": "2026-11-09",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -33,6 +33,7 @@
           "branch": "main",
           "clean": true,
           "execution_mode": "worktree",
+          "agent_slots": { "limit": 2, "used": 1, "starting": 0 },
           "last_sync": "2026-10-29T13:42:00Z",
           "trailers_summary": {
             "oracle_count": 2,
@@ -308,6 +309,14 @@
       "consumer_property": "execution_mode"
     },
     {
+      "id": "repositories[].agent_slots",
+      "name": "agent_slots",
+      "type": "object",
+      "description": "Miejsca w limicie „Max agentów” repozytorium bazowego: limit, used (otwarte karty workerów Herdr), starting (starty w toku z rezerwacją, bez własnej karty); jedno zdjęcie Herdr na żądanie, Herdr niedostępny ⇒ null. GUI wyłącza „Realizuj zadanie” tylko w repozytorium z used + starting ≥ limit, null niczego nie wyłącza (AGP-079)",
+      "producer_key": "agent_slots",
+      "consumer_property": "agent_slots"
+    },
+    {
       "id": "repositories[].last_sync",
       "name": "last_sync",
       "type": "string",
@@ -517,8 +526,8 @@
         "error_schema_ref": "#/$defs/launch_agent_error_response",
         "error_responses": {
           "409": {
-            "description": "Zadanie nie może wystartować; gałąź i worktree nie są tworzone (ai_switch_pending: trwa zmiana AI, czekamy na zakończenie kart workerów w Herdr — AGP-035; launch_in_progress: start tego zadania już trwa — AGP-039; path_conflict: kolizja ścieżek z zadaniem w trakcie w repozytorium w trybie sequential, message wymienia kolidujące zadania — AGP-074)",
-            "reasons": ["agent_limit", "dependency_blocked", "dependency_cycle", "ai_switch_pending", "launch_in_progress", "path_conflict"],
+            "description": "Zadanie nie może wystartować; gałąź i worktree nie są tworzone (ai_switch_pending: trwa zmiana AI, czekamy na zakończenie kart workerów w Herdr — AGP-035; launch_in_progress: start tego zadania już trwa — AGP-039; path_conflict: kolizja ścieżek z zadaniem w trakcie w repozytorium w trybie sequential, message wymienia kolidujące zadania — AGP-074; agent_limit: karty Herdr i starty w toku (rezerwacje) repozytorium bazowego osiągnęły limit, message podaje „w tym N uruchamiane” — AGP-079; git_locked: gałąź lub worktree nie powstały, bo repozytorium zajmuje inny proces git po wyczerpaniu ponowień kolejki git, bez częściowej gałęzi i worktree — AGP-079)",
+            "reasons": ["agent_limit", "dependency_blocked", "dependency_cycle", "ai_switch_pending", "launch_in_progress", "path_conflict", "git_locked"],
             "example": {
               "status": "error",
               "is_blocked": true,

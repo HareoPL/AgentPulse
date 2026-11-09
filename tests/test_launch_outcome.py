@@ -18,6 +18,7 @@ import pytest
 
 import src.launcher as launcher_mod
 import src.terminal_bridge as bridge_mod
+from src.agent_limits import LaunchSlots
 from src.git_ops import find_task_branch, resolve_base_repo
 from src.launcher import TaskBlockedError, TerminalUnavailableError, launch_agent_cli
 from tests.test_server import test_server  # noqa: F401  fixture serwera HTTP z repozytorium AGP-001
@@ -54,6 +55,7 @@ def _worktree(repo: Path, ticket: str = TICKET) -> Path:
 def herdr(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Atrapa Herdr widziana przez launcher: limit, liczba aktywnych kart i wynik otwarcia karty."""
     state: dict[str, Any] = {"limit": 3, "active": 0, "opened": True, "calls": []}
+    monkeypatch.setattr(launcher_mod, "LAUNCH_SLOTS", LaunchSlots())  # AGP-079: świeże rezerwacje w każdym teście
     monkeypatch.setattr(launcher_mod, "is_herdr_available", lambda: True)
     monkeypatch.setattr(launcher_mod, "is_tmux_available", lambda: False)
     monkeypatch.setattr(launcher_mod, "get_repo_agent_limit", lambda repo=None: state["limit"])
@@ -459,3 +461,124 @@ def test_c_sequential_without_conflict_launches(conflict_ws: Path, herdr: dict[s
 
     assert result["status"] == "ok"
     assert len(herdr["calls"]) == 1
+
+
+# --- AGP-079: rezerwacja miejsca w limicie przed gałęzią i worktree; kolejka git ------------------------------
+SECOND_TICKET = "AGP-902"
+
+
+def _add_fence(repo: Path, ticket: str) -> None:
+    (repo / "docs" / "tasks" / f"{ticket}.md").write_text(
+        f"# {ticket} — Drugi\n\n> **Rola:** python-backend-developer\n\n## Cel\nTest\n\n## Dozwolone ścieżki\n- `src/y\\.py`\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", f"docs(tasks): {ticket}\n\nRefs: AGP-001")
+
+
+def _has_workspace(repo: Path, ticket: str) -> bool:
+    """Wyrocznia: `git branch --list` i `git worktree list` repozytorium."""
+    return ticket in _git(repo, "branch", "--list") or ticket in _git(repo, "worktree", "list")
+
+
+# (a) limit 1, 0 kart, dwa równoległe starty różnych zadań ⇒ jeden przechodzi, drugi od razu 409 „w tym 1 uruchamiane”
+def test_agp079_a_parallel_different_tickets_second_gets_agent_limit(
+    tmp_path: Path, herdr: dict[str, Any], launch_spy: dict[str, Any]
+) -> None:
+    repo = _make_repo(tmp_path)
+    _add_fence(repo, SECOND_TICKET)
+    herdr.update(limit=1, active=0)
+    blocked_seen = threading.Event()
+    # Zwycięzca czeka w prepare_worktree (po rezerwacji), aż drugi start dostanie 409 — starty nakładają się w czasie.
+    launch_spy["gate"] = lambda: blocked_seen.wait(timeout=SYNC_TIMEOUT_S)
+
+    threads, results = _run_parallel([(repo, TICKET), (repo, SECOND_TICKET)], on_blocked=blocked_seen)
+    for th in threads:
+        th.join(timeout=SYNC_TIMEOUT_S)
+
+    errors = [r for r in results if isinstance(r, TaskBlockedError)]
+    oks = [r for r in results if isinstance(r, dict)]
+    assert len(errors) == 1 and len(oks) == 1, results
+    assert errors[0].reason == "agent_limit"
+    loser = SECOND_TICKET if oks[0]["ticket"] == TICKET else TICKET
+    winner = oks[0]["ticket"]
+    assert f"(1/1, w tym 1 uruchamiane: {winner})" in str(errors[0]) and "AgentPulse" in str(errors[0])
+    assert launch_spy["prepared"] == [winner], "przegrany nie dochodzi do prepare_worktree"
+    assert not _has_workspace(repo, loser)
+    assert _has_workspace(repo, winner)
+
+
+def _second_launch_passes(repo: Path) -> None:
+    result = launch_agent_cli(repo, SECOND_TICKET, ai_tool="agy")
+    assert result["status"] == "ok"
+
+
+# (b) rezerwacja zwolniona po sukcesie, 409, 503 i wyjątku — kolejny start innego zadania przechodzi (limit 1)
+@pytest.mark.parametrize("outcome", ["success", "agent_limit", "terminal_unavailable", "exception"])
+def test_agp079_b_reservation_released_on_every_outcome(
+    tmp_path: Path, herdr: dict[str, Any], monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    repo = _make_repo(tmp_path)
+    _add_fence(repo, SECOND_TICKET)
+    herdr["limit"] = 1
+    real_prepare = launcher_mod.prepare_worktree
+    if outcome == "agent_limit":
+        herdr["active"] = 1
+    if outcome == "terminal_unavailable":
+        herdr["opened"] = False
+    if outcome == "exception":
+        def broken_prepare(*args: Any, **kwargs: Any) -> Any:
+            raise OSError("dysk pełny")
+        monkeypatch.setattr(launcher_mod, "prepare_worktree", broken_prepare)
+
+    expected: dict[str, type[BaseException]] = {"agent_limit": TaskBlockedError, "terminal_unavailable": TerminalUnavailableError, "exception": OSError}
+    if outcome == "success":
+        launch_agent_cli(repo, TICKET, ai_tool="agy")
+        herdr["active"] = 0  # karta pierwszego zadania „zamknięta” — liczy się tylko rezerwacja
+    else:
+        with pytest.raises(expected[outcome]):
+            launch_agent_cli(repo, TICKET, ai_tool="agy")
+    assert launcher_mod.LAUNCH_SLOTS.starting(repo) == []
+
+    herdr.update(active=0, opened=True)
+    monkeypatch.setattr(launcher_mod, "prepare_worktree", real_prepare)
+    _second_launch_passes(repo)
+
+
+# (d) ten sam ticket w trakcie startu ⇒ launch_in_progress (nie agent_limit), także przy limicie 1
+def test_agp079_d_same_ticket_in_progress_reports_launch_in_progress(
+    tmp_path: Path, herdr: dict[str, Any], launch_spy: dict[str, Any]
+) -> None:
+    repo = _make_repo(tmp_path)
+    herdr["limit"] = 1
+    blocked_seen = threading.Event()
+    launch_spy["gate"] = lambda: blocked_seen.wait(timeout=SYNC_TIMEOUT_S)
+
+    threads, results = _run_parallel([(repo, TICKET), (repo, TICKET)], on_blocked=blocked_seen)
+    for th in threads:
+        th.join(timeout=SYNC_TIMEOUT_S)
+
+    errors = [r for r in results if isinstance(r, TaskBlockedError)]
+    assert len(errors) == 1 and errors[0].reason == "launch_in_progress"
+
+
+# (e) launcher: wyczerpane ponowienia na `index.lock` ⇒ 409 `git_locked`, bez gałęzi i worktree, blokada nietknięta
+def test_agp079_e_git_locked_branch_mode_is_task_blocked(tmp_path: Path, herdr: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    import src.git_runner as git_runner
+
+    repo = _make_repo(tmp_path)
+    monkeypatch.setattr(git_runner, "_sleep", lambda delay: None)
+    lock = repo / ".git" / "index.lock"
+    lock.write_text("cudzy proces", encoding="utf-8")
+
+    with pytest.raises(TaskBlockedError) as exc:
+        launch_agent_cli(repo, TICKET, ai_tool="agy", use_worktree=False)
+
+    assert exc.value.reason == "git_locked" and "index.lock" in str(exc.value)
+    assert lock.read_text(encoding="utf-8") == "cudzy proces"
+    lock.unlink()
+    assert not _has_workspace(repo, TICKET)
+    assert _git(repo, "rev-parse", "--abbrev-ref", "HEAD") == "main"
+    assert herdr["calls"] == []
+    assert launcher_mod.LAUNCH_SLOTS.starting(repo) == []
+    jsonschema.validate({"status": "error", "reason": exc.value.reason, "message": str(exc.value)}, ERROR_SCHEMA)

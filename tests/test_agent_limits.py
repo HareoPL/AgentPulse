@@ -339,3 +339,71 @@ def test_m_execution_mode_follows_limit_rule(ws: Path, entry: dict[str, Any] | N
 
     assert get_repo_execution_mode(ws / AP) == mode == get_repo_execution_mode(wt)
     assert get_repo_agent_limit(ws / AP) == limit
+
+
+# --- AGP-079: rezerwacje miejsc w limicie (LaunchSlots), treść 409 i pole agent_slots -------------------------
+from src.agent_limits import RESERVATION_TTL_S, LaunchSlots, agent_limit_message, agent_slots  # noqa: E402
+
+
+class FakeClock:
+    """Wstrzykiwany zegar monotoniczny rezerwacji (bez realnego czekania)."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_agp079_reservation_counts_other_tickets_of_same_base_repo(tmp_path: Path) -> None:
+    ap, mr = tmp_path / AP, tmp_path / MR
+    ap.mkdir()
+    mr.mkdir()
+    slots = LaunchSlots(clock=FakeClock())
+    first = slots.try_reserve(ap, "AGP-901", 2, lambda: [])
+    assert first.reservation is not None
+    assert slots.try_reserve(mr, "MR-001", 1, lambda: []).reservation is not None, "rezerwacja innego repozytorium nie liczy się"
+    second = slots.try_reserve(ap, "AGP-902", 2, lambda: ["AGP-900"])
+    assert second.reservation is None and second.cards == ["AGP-900"] and second.starting == ["AGP-901"]
+
+    slots.release(first.reservation)
+    assert slots.try_reserve(ap, "AGP-902", 2, lambda: ["AGP-900"]).reservation is not None
+
+
+# (c) rezerwacja starsza niż 120 s (wstrzyknięty zegar) nie blokuje i daje WARNING z ticketem i wiekiem
+def test_agp079_c_expired_reservation_does_not_block_and_warns(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    repo = tmp_path / AP
+    repo.mkdir()
+    clock = FakeClock()
+    slots = LaunchSlots(clock=clock)
+    assert RESERVATION_TTL_S == 120.0
+    assert slots.try_reserve(repo, "AGP-901", 1, lambda: []).reservation is not None
+
+    clock.now += RESERVATION_TTL_S
+    assert slots.try_reserve(repo, "AGP-902", 1, lambda: []).reservation is None, "równo 120 s — jeszcze się liczy"
+
+    clock.now += 1.0
+    with caplog.at_level(logging.WARNING, logger="agentpulse.agent_limits"):
+        check = slots.try_reserve(repo, "AGP-902", 1, lambda: [])
+    assert check.reservation is not None and check.starting == []
+    assert any("AGP-901" in r.getMessage() and "121 s" in r.getMessage() for r in caplog.records if r.levelno == logging.WARNING)
+
+
+def test_agp079_agent_limit_message_mentions_starting_launches() -> None:
+    assert "(1/1) dla AgentPulse: AGP-900 —" in agent_limit_message(AP, ["AGP-900"], 1)
+    msg = agent_limit_message(AP, ["AGP-080"], 2, ["AGP-081"])
+    assert "(2/2, w tym 1 uruchamiane: AGP-081) dla AgentPulse: AGP-080, AGP-081 —" in msg
+
+
+def test_agp079_agent_slots_counts_cards_and_reservations(ws: Path) -> None:
+    repo = ws / AP
+    (ws / ".apcfg").mkdir(exist_ok=True)
+    control = {"repositories": {AP: {"execution_mode": "worktree", "max_concurrent_agents": 3}}}
+    slots = LaunchSlots(clock=FakeClock())
+    workers = [{"label": "AGP-901", "ticket": "AGP-901", "space": AP, "worktree": ""}, {"label": "git-0001", "space": AP}]
+    assert slots.try_reserve(repo, "AGP-902", 3, lambda: []).reservation is not None
+    assert slots.try_reserve(repo, "AGP-901", 3, lambda: []).reservation is not None  # karta już jest — liczy się raz
+
+    assert agent_slots(repo, control, workers, slots) == {"limit": 3, "used": 1, "starting": 1}
+    assert agent_slots(repo, {}, [], slots) == {"limit": 1, "used": 0, "starting": 2}
+    assert agent_slots(repo, control, None, slots) is None, "Herdr niedostępny ⇒ null"

@@ -4,6 +4,27 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.9.0 — 2026-11-09 (AGP-079)
+
+### Dodano
+- Rezerwacja miejsca w limicie „Max agentów” przy „Realizuj zadanie” i starcie z demona: start od razu zajmuje miejsce
+  w limicie repozytorium bazowego (karty Herdr bez tego zadania + starty innych zadań w toku), zanim powstanie gałąź
+  i worktree. Brak miejsca ⇒ natychmiast 409 `agent_limit` z treścią „limit 2/2, w tym 1 uruchamiane: …” zamiast
+  mylącego 503 „Herdr nie utworzył karty” po zbędnej pracy gita. Rezerwacja jest zwalniana przy każdym wyniku (sukces,
+  409, 503, wyjątek), a starsza niż 120 s przestaje się liczyć z `WARNING` (`AGP-079`).
+- Pole `repositories[].agent_slots` w `/api/pulse` (`limit`, `used` — karty, `starting` — starty w toku; jedno zdjęcie
+  Herdr na żądanie, Herdr niedostępny ⇒ `null`); kontrakt `pulse-api` 1.16.0 (`AGP-079`).
+- GUI wyłącza przyciski „Realizuj zadanie” (lista i okno szczegółów) tylko w repozytorium z `used + starting >= limit`,
+  z dymkiem tej samej treści co 409; inne repozytoria bez zmian, `null` niczego nie wyłącza (`AGP-079`).
+
+### Zmieniono
+- Gałąź i worktree zadania (`prepare_worktree`, `prepare_branch`) powstają przez kolejkę git (`run_git_write`, odczyty
+  `run_git_read`). Stała blokada `*.lock` innego procesu po wyczerpaniu ponowień ⇒ 409 `git_locked` przy starcie, bez
+  częściowej gałęzi i worktree; blokada nigdy nie jest usuwana. Kontrakt: `git_locked` dopisany do powodów 409
+  `launch-agent` (`AGP-079`).
+- Demon nie tworzy już worktree przed launcherem (wcześniej powstawał przed jakimkolwiek sprawdzeniem limitu);
+  `agent_limit` z launchera jest logowany jako `INFO`, a zadanie czeka do następnego cyklu (`AGP-079`).
+
 ## AgentPulse Core 0.8.0 — 2026-11-09 (AGP-066)
 
 ### Dodano

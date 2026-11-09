@@ -157,6 +157,17 @@
                 "enum": ["worktree", "sequential"],
                 "description": "AGP-074: tryb repozytorium z effective_repo_config (brak wpisu ⇒ sequential); sequential blokuje start przy kolizji ścieżek"
               },
+              "agent_slots": {
+                "type": ["object", "null"],
+                "description": "AGP-079: miejsca w limicie „Max agentów” repozytorium bazowego z jednego zdjęcia Herdr na żądanie; used = karty workerów, starting = starty w toku (rezerwacje); null ⇒ Herdr niedostępny, GUI niczego nie wyłącza",
+                "required": ["limit", "used", "starting"],
+                "properties": {
+                  "limit": { "type": "integer", "minimum": 1 },
+                  "used": { "type": "integer", "minimum": 0 },
+                  "starting": { "type": "integer", "minimum": 0 }
+                },
+                "additionalProperties": false
+              },
               "last_sync": {
                 "type": "string",
                 "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
@@ -391,7 +402,7 @@
       "required": ["status", "reason", "message"],
       "properties": {
         "status": { "type": "string", "const": "error" },
-        "reason": { "type": "string", "enum": ["agent_limit", "dependency_blocked", "dependency_cycle", "terminal_unavailable", "ai_switch_pending", "launch_in_progress", "path_conflict"] },
+        "reason": { "type": "string", "enum": ["agent_limit", "dependency_blocked", "dependency_cycle", "terminal_unavailable", "ai_switch_pending", "launch_in_progress", "path_conflict", "git_locked"] },
         "message": { "type": "string" },
         "is_blocked": { "type": "boolean" },
         "ticket": { "type": "string" },

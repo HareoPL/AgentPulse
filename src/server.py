@@ -45,7 +45,7 @@ if sys.stderr and hasattr(sys.stderr, "reconfigure"):
         pass
 
 from src.__version__ import __version__
-from src.agent_limits import effective_repo_config, execution_mode_from_config, load_control
+from src.agent_limits import agent_slots, effective_repo_config, execution_mode_from_config, load_control, slot_workers_snapshot
 from src.ai_switch import ACTIVE_OVERLAY_STATES, PENDING_REASON, AiSwitchService
 from src.daemon import (
     TaskDaemon,
@@ -1184,9 +1184,12 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
 
             # AGP-074: tryb repozytorium z tej samej reguły co limit i blokada kolizji w launcherze
             control = load_control()
+            # AGP-079: jedno zdjęcie kart Herdr na żądanie dla `agent_slots` (Herdr niedostępny ⇒ null)
+            slot_workers = slot_workers_snapshot()
             # Wzbogacenie zadań o rolę agenta z pamięci skanu (odczyt pliku tylko przy zimnej pamięci)
             for r in payload.get("repositories", []):
                 r["execution_mode"] = execution_mode_from_config(effective_repo_config(control, r.get("name", "")))
+                r["agent_slots"] = agent_slots(r["path"], control, slot_workers)
                 repo_dir = Path(r.get("path", ""))
                 cached_tasks = peek_cached_tasks(repo_dir) if r.get("path") else None
                 roles_by_ticket = {ct["ticket"]: ct["role"] for ct in cached_tasks if "role" in ct} if cached_tasks else {}

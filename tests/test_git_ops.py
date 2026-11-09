@@ -512,3 +512,107 @@ def test_f_code_conflict_still_raises_rebase_conflict_with_files(tmp_path: Path)
 
     assert exc_info.value.conflicted_files == ["main.py"]
     assert not is_rebase_in_progress(repo)
+
+
+# --- AGP-079: gałąź i worktree startu zadania przez kolejkę git (`run_git_write`) ------------------------------
+import src.git_ops as git_ops_mod  # noqa: E402
+import src.git_runner as git_runner_mod  # noqa: E402
+from src.git_runner import GitLockedError  # noqa: E402
+
+AGP079_TICKET = "AGP-905"
+LOCK_STDERR = "fatal: Unable to create '/x/.git/index.lock': File exists."
+
+
+def _agp079_repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "AgentPulse"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+    _init_repo(repo)
+    (repo / "a.txt").write_text("a\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+    return repo
+
+
+def _branches(repo: Path) -> str:
+    return subprocess.run(["git", "-C", str(repo), "branch", "--list"], capture_output=True, text=True, check=True).stdout
+
+
+def _worktree_list(repo: Path) -> str:
+    return subprocess.run(["git", "-C", str(repo), "worktree", "list"], capture_output=True, text=True, check=True).stdout
+
+
+def _spy_writes(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    writes: list[list[str]] = []
+    real = git_ops_mod.run_git_write
+
+    def spy(repo, args, extra_env=None):  # type: ignore[no-untyped-def]
+        writes.append(list(args))
+        return real(repo, args, extra_env)
+
+    monkeypatch.setattr(git_ops_mod, "run_git_write", spy)
+    return writes
+
+
+# (e) prepare_worktree / prepare_branch zapisują przez run_git_write
+def test_agp079_e_prepare_worktree_and_branch_write_through_queue(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _agp079_repo(tmp_path)
+    writes = _spy_writes(monkeypatch)
+
+    wt, branch = git_ops_mod.prepare_worktree(repo, AGP079_TICKET, "Kolejka git", "main")
+    assert (wt / ".git").is_file() and branch == f"feat/{AGP079_TICKET}-kolejka-git"
+    assert ["worktree", "add", "-b", branch, str(wt), "main"] in writes
+
+    other = "AGP-906"
+    writes.clear()
+    branch2 = git_ops_mod.prepare_branch(repo, other, "Galaz", "main")
+    assert ["checkout", "-b", branch2, "main"] in writes
+    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "main"], check=True)
+    writes.clear()
+    assert git_ops_mod.prepare_branch(repo, other, "Galaz", "main") == branch2
+    assert ["checkout", branch2] in writes
+
+
+# (e) atrapa index.lock ⇒ ponowienia, po wyczerpaniu git_locked; częściowa gałąź z `worktree add -b` wycofana
+def test_agp079_e_worktree_add_lock_retries_then_git_locked_without_partial_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _agp079_repo(tmp_path)
+    waited: list[float] = []
+    monkeypatch.setattr(git_runner_mod, "_sleep", waited.append)
+    real_run = git_runner_mod._run
+    attempts: list[int] = []
+
+    def locked_worktree_add(repo_arg, args, env):  # type: ignore[no-untyped-def]
+        if list(args[:2]) == ["worktree", "add"]:
+            attempts.append(1)
+            # Częściowy stan: gałąź zdążyła powstać, zanim git trafił na blokadę.
+            real_run(repo_arg, ["branch", "-f", args[3], args[5]], env)
+            return subprocess.CompletedProcess(["git", *args], 128, "", LOCK_STDERR)
+        return real_run(repo_arg, args, env)
+
+    monkeypatch.setattr(git_runner_mod, "_run", locked_worktree_add)
+
+    with pytest.raises(GitLockedError) as exc_info:
+        git_ops_mod.prepare_worktree(repo, AGP079_TICKET, "Kolejka git", "main")
+
+    assert exc_info.value.reason == "git_locked"
+    assert len(attempts) == len(git_runner_mod.LOCK_RETRY_DELAYS_S) + 1, "ponowienia kolejki AGP-056"
+    assert waited == list(git_runner_mod.LOCK_RETRY_DELAYS_S)
+    assert AGP079_TICKET not in _branches(repo)
+    assert AGP079_TICKET not in _worktree_list(repo)
+    assert not (repo.parent / ".worktrees" / f"AgentPulse-{AGP079_TICKET}").exists()
+
+
+# (e) prawdziwy index.lock w trybie gałęzi ⇒ git_locked, HEAD i gałęzie bez zmian, blokada nietknięta
+def test_agp079_e_prepare_branch_real_index_lock_raises_git_locked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _agp079_repo(tmp_path)
+    monkeypatch.setattr(git_runner_mod, "_sleep", lambda delay: None)
+    lock = repo / ".git" / "index.lock"
+    lock.write_text("cudzy proces", encoding="utf-8")
+
+    with pytest.raises(GitLockedError):
+        git_ops_mod.prepare_branch(repo, AGP079_TICKET, "Kolejka git", "main")
+
+    assert lock.read_text(encoding="utf-8") == "cudzy proces"
+    assert AGP079_TICKET not in _branches(repo)
+    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    assert head == "main"

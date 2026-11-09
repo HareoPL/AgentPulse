@@ -653,3 +653,28 @@ def test_q_signoff_button_never_reenabled_past_identity_guard() -> None:
     assert "submitBtn.disabled = true" in restore
     assert re.findall(r"btn-submit-signoff'\)", app).__len__() == 3, "brak nowych miejsc sterujących przyciskiem"
     assert "applySignoffIdentityGuard(isReadyForReview)" in _function_body(app, "updateModalViewByStatus")
+
+
+# --- AGP-079: przyciski „Realizuj zadanie” wyłączone tylko w repozytorium na limicie --------------------------
+AGENT_LIMIT_TITLE_HEAD = "`Osiągnięto limit równoległych agentów (${slots.used + slots.starting}/${slots.limit}${starting}) dla ${repoName} — `"
+
+
+def test_agp079_h_agent_limit_disables_only_repository_on_limit(app_js: str) -> None:
+    """(h) `used + starting >= limit` ⇒ `disabled` z dymkiem treści 409; `agent_slots` null ⇒ nic; inne repozytoria bez zmian."""
+    block = _function_body(app_js, "agentLimitBlockTitle")
+    assert "(loadedRepositories || []).find(r => r.name === repoName)" in block, "sloty z repozytorium zadania, nie globalnie"
+    assert re.search(r"if \(!slots \|\| slots\.used \+ slots\.starting < slots\.limit\) return '';", block), "null i wolne miejsce ⇒ ''"
+    assert AGENT_LIMIT_TITLE_HEAD in block
+    assert "`, w tym ${slots.starting} uruchamiane`" in block
+
+    row = _function_body(app_js, "renderTaskRowHtml")
+    assert "const limitBlock = agentLimitBlockTitle(task.repoName);" in row
+    assert re.search(r"else if \(limitBlock\) \{\s*disabledAttr = `disabled title=\"\$\{escapeHtml\(limitBlock\)\}\"`;", row)
+    assert row.find("const limitBlock") < row.find("const launchAttr")
+
+    modal = _function_body(app_js, "updateModalViewByStatus")
+    assert "agentLimitBlockTitle(currentTask.repoName)" in modal
+    assert re.search(r"else if \(modalLimitBlock\) \{\s*btnLaunchAgent\.disabled = true;\s*btnLaunchAgent\.title = modalLimitBlock;", modal)
+    assert "agentLimitBlockTitle(repoName)" in _function_body(app_js, "restoreModalLaunchButton")
+    assert "repo.agent_slots" in _function_body(app_js, "renderTasksAccordion"), "zmiana miejsc musi przebudować listę"
+    assert "git_locked: 'repozytorium zajęte'" in app_js

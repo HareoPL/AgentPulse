@@ -22,7 +22,7 @@ from src.ai_switch import PENDING_REASON
 from src import agent_trust
 from src.claude_trust import DEFAULT_SESSIONS_RETENTION_DAYS, purge_agent_sessions
 from src.fence_parser import ACTIVE_STATUSES
-from src.git_ops import create_worktree_for_task, is_repo_clean
+from src.git_ops import is_repo_clean
 from src.io_utils import atomic_read_json, atomic_write_json
 from src.launcher import TaskBlockedError, launch_agent_cli
 from src.scan_cache import invalidate as invalidate_scan_cache
@@ -204,13 +204,12 @@ class TaskDaemon(threading.Thread):
         task: dict[str, Any],
         use_worktree: bool = True,
     ) -> dict[str, Any]:
-        """Wyprowadza drzewo robocze i uruchamia agenta CLI dla wybranego zadania."""
+        """Uruchamia agenta CLI dla wybranego zadania; drzewo robocze tworzy launcher po rezerwacji limitu (AGP-079)."""
         ticket = task["ticket"]
         block = self.ai_switch.launch_block_message() if self.ai_switch is not None else None
         if block:
             raise TaskBlockedError(block, reason=PENDING_REASON)
         role = task.get("role", "")
-        title = task.get("title", ticket)
         logger.info(
             "Demon [%s]: Uruchamianie agenta dla zadania %s (rola: %s, worktree: %s)...",
             repo_path.name,
@@ -219,12 +218,8 @@ class TaskDaemon(threading.Thread):
             use_worktree,
         )
 
-        if use_worktree:
-            try:
-                create_worktree_for_task(repo_path, ticket, title, dry_run=self.dry_run)
-            except Exception as e:
-                logger.warning("Demon: Błąd create_worktree_for_task dla %s: %s", ticket, e)
-
+        # AGP-079: gałąź i worktree tworzy launcher dopiero po rezerwacji miejsca w limicie (kolejność AGP-034);
+        # `agent_limit` z launchera ⇒ `_try_dispatch` loguje INFO i zadanie czeka do następnego cyklu.
         ai_cfg = self._get_ai_config()
         launch_res = self.launcher_func(
             repo_path=repo_path,

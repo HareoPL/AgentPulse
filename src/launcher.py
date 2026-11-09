@@ -1,4 +1,4 @@
-"""Start Agenta Wykonawczego: blokada startu, izolacja w git worktree i terminal agenta (AGP-025, AGP-039, AGP-071, AGP-074).
+"""Start Agenta Wykonawczego: blokada startu, rezerwacja limitu, git worktree i terminal agenta (AGP-025, AGP-039, AGP-071, AGP-074, AGP-079).
 
 Fasada (AGP-040): reeksportuje `AgentCommandBuilder` (`src.agent_command`), katalog modeli (`src.model_catalog`),
 `build_agent_prompt` (`src.prompts`) i `launch_planner_cli` (`src.planner_launch`) — dotychczasowe importy
@@ -16,12 +16,21 @@ from pathlib import Path
 from typing import Any
 
 from src.agent_command import AgentCommandBuilder
-from src.agent_limits import SEQUENTIAL_MODE, agent_limit_message, get_repo_agent_limit, get_repo_execution_mode, list_repo_workers
+from src.agent_limits import (
+    LAUNCH_SLOTS,
+    SEQUENTIAL_MODE,
+    SlotReservation,
+    agent_limit_message,
+    get_repo_agent_limit,
+    get_repo_execution_mode,
+    list_repo_workers,
+)
 from src.ai_switch import PENDING_REASON, launch_block_message
 from src.agent_trust import TrustResult, release_task_dir, trust_task_dir
 from src.cli_tool import resolve_cli_tool
 from src.fence_parser import parse_task_file
-from src.git_ops import detect_base_branch, prepare_branch, prepare_worktree, rollback_task_workspace, snapshot_task_workspace
+from src.git_ops import detect_base_branch, find_task_branch, prepare_branch, prepare_worktree, rollback_task_workspace, snapshot_task_workspace
+from src.git_runner import GIT_LOCKED_REASON, GitLockedError
 from src.herdr_ops import get_workspace_root, is_herdr_available
 from src.herdr_workers import herdr_close_task_tab, herdr_focus_task_tab, herdr_open_worker
 from src.model_catalog import (  # noqa: F401  reeksport fasady (AGP-040)
@@ -220,26 +229,57 @@ def _launch_agent_locked(
     base_branch = detect_base_branch(repo)
 
     should_use_herdr = is_herdr_available()
-    max_agents: int | None = None
     if should_use_herdr and not dry_run and herdr_focus_task_tab(ticket, _expected_worktree(repo, ticket, use_worktree)):
         return _already_running_result(repo, ticket, effective_role)
     # AGP-074: fokus działającej karty niczego nie tworzy, więc kolizję sprawdzamy dopiero przed limitem i worktree.
     ensure_no_sequential_path_conflict(repo, ticket, task_data.get("path_conflicts_with", []))
+    reservation: SlotReservation | None = None
+    max_agents: int | None = None
     if should_use_herdr and not dry_run:
-        # AGP-034/AGP-059: jedno sprawdzenie limitu repozytorium bazowego wobec jego kart, ZANIM powstanie gałąź i worktree.
+        # AGP-034/AGP-059/AGP-079: limit repozytorium bazowego wobec kart i startów w toku, ZANIM powstanie gałąź i worktree.
         max_agents = get_repo_agent_limit(repo)
-        repo_labels = list_repo_workers(repo, exclude_ticket=ticket)
-        if len(repo_labels) >= max_agents:
-            raise TaskBlockedError(agent_limit_message(repo.name, repo_labels, max_agents), reason="agent_limit")
+        reservation = reserve_launch_slot(repo, ticket, max_agents)
+    try:
+        return _launch_reserved(
+            repo, ticket, title, allowed_paths, effective_role, agent_file, base_branch, ai_tool, model, mode, effort,
+            interactive, sandbox, skip_permissions, dry_run, use_worktree, use_tmux, should_use_herdr, max_agents,
+        )
+    finally:
+        if reservation is not None:
+            LAUNCH_SLOTS.release(reservation)
 
+
+def reserve_launch_slot(repo: Path, ticket: str, max_agents: int) -> SlotReservation:
+    """Zajmuje miejsce w limicie repozytorium bazowego albo rzuca 409 `agent_limit` z liczbą startów w toku (AGP-079)."""
+    check = LAUNCH_SLOTS.try_reserve(repo, ticket, max_agents, lambda: list_repo_workers(repo, exclude_ticket=ticket))
+    if check.reservation is None:
+        raise TaskBlockedError(agent_limit_message(repo.name, check.cards, max_agents, check.starting), reason="agent_limit")
+    return check.reservation
+
+
+def _prepare_workspace(
+    repo: Path, ticket: str, title: str, base_branch: str, snapshot: dict[str, Any], use_worktree: bool, dry_run: bool
+) -> tuple[Path, Path | None, str]:
+    """Gałąź i worktree przez kolejkę git (AGP-079); `git_locked` ⇒ wycofanie i HTTP 409 bez częściowego stanu."""
+    try:
+        if use_worktree is not False:
+            target_dir, target_branch = prepare_worktree(repo, ticket, title, base_branch, dry_run=dry_run)
+            return target_dir, target_dir, target_branch
+        return repo, None, prepare_branch(repo, ticket, title, base_branch, dry_run=dry_run)
+    except GitLockedError as e:
+        if snapshot:
+            rollback_task_workspace(repo, ticket, snapshot, find_task_branch(repo, ticket) or "", base_branch)
+        raise TaskBlockedError(str(e), reason=GIT_LOCKED_REASON) from e
+
+
+def _launch_reserved(
+    repo: Path, ticket: str, title: str, allowed_paths: list[str], effective_role: str, agent_file: str, base_branch: str,
+    ai_tool: str, model: str, mode: str, effort: str, interactive: bool, sandbox: bool, skip_permissions: bool,
+    dry_run: bool, use_worktree: bool, use_tmux: bool | None, should_use_herdr: bool, max_agents: int | None,
+) -> dict[str, Any]:
+    """Gałąź, worktree i terminal agenta po zajęciu miejsca w limicie (AGP-079)."""
     snapshot = snapshot_task_workspace(repo, ticket) if not dry_run else {}
-    should_worktree = use_worktree is not False
-    if should_worktree:
-        target_dir, target_branch = prepare_worktree(repo, ticket, title, base_branch, dry_run=dry_run)
-        worktree_path: Path | None = target_dir
-    else:
-        worktree_path, target_dir = None, repo
-        target_branch = prepare_branch(repo, ticket, title, base_branch, dry_run=dry_run)
+    target_dir, worktree_path, target_branch = _prepare_workspace(repo, ticket, title, base_branch, snapshot, use_worktree, dry_run)
 
     req_tool = (ai_tool or "").strip().lower()
     cli_tool = resolve_cli_tool(req_tool)

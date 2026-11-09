@@ -581,6 +581,7 @@ const LAUNCH_REASON_LABELS = {
   ai_switch_pending: 'zmiana AI',
   launch_in_progress: 'start już trwa',
   path_conflict: 'kolizja ścieżek',
+  git_locked: 'repozytorium zajęte',
 };
 // AGP-074: dymek pigułki kolizji ścieżek zależny od trybu repozytorium (`execution_mode` z /api/pulse).
 const PATH_CONFLICT_PILL_TITLES = {
@@ -614,6 +615,16 @@ function sequentialConflictBlockTitle(task) {
   return `Tryb sekwencyjny: zadanie zmienia te same pliki co ${others} (w trakcie). Start po zakończeniu ${others}.`;
 }
 
+/** AGP-079: dymek wyłączonego „Realizuj” w repozytorium na limicie (`used + starting >= limit`); `agent_slots` null ⇒ ''. */
+function agentLimitBlockTitle(repoName) {
+  const repo = (loadedRepositories || []).find(r => r.name === repoName);
+  const slots = repo ? repo.agent_slots : null;
+  if (!slots || slots.used + slots.starting < slots.limit) return '';
+  const starting = slots.starting > 0 ? `, w tym ${slots.starting} uruchamiane` : '';
+  return `Osiągnięto limit równoległych agentów (${slots.used + slots.starting}/${slots.limit}${starting}) dla ${repoName} — `
+    + 'zamknij kartę agenta tego repozytorium w Herdr albo zwiększ „Max agentów” (tryb worktree) w ustawieniach Demona.';
+}
+
 /** Tryb `worktree` z kolizją: świadoma decyzja przed startem; bez kolizji — `true` bez pytania. */
 function confirmPathConflictLaunch(task) {
   const conflicts = taskPathConflicts(task);
@@ -641,11 +652,14 @@ function renderTaskRowHtml(task) {
     statusBadge = '<span class="pill pill-fenced">🛡️ ZAPŁOTOWANE</span>';
     const isBlocked = Boolean(task.is_blocked);
     const conflictBlock = sequentialConflictBlockTitle(task);
+    const limitBlock = agentLimitBlockTitle(task.repoName);
     let disabledAttr = '';
     if (isBlocked) {
       disabledAttr = 'disabled title="Zadanie zablokowane przez: ' + escapeHtml((task.blocked_by || []).join(', ')) + '"';
     } else if (conflictBlock) {
       disabledAttr = `disabled title="${escapeHtml(conflictBlock)}"`;
+    } else if (limitBlock) {
+      disabledAttr = `disabled title="${escapeHtml(limitBlock)}"`;
     }
     const taskKey = launchKey(task.repoName, task.ticket);
     const isLaunching = launchingTickets.has(taskKey);
@@ -713,7 +727,7 @@ function renderTasksAccordion(repositories) {
     expanded: [...expandedRepos].sort(),
     launching: [...launchingTickets].sort(),
     awaiting: [...awaitingLaunchStatus.keys()].sort(),
-    repos: repos.map(repo => [repo.name, repo.branch, repo.execution_mode, repo.tasks || []]),
+    repos: repos.map(repo => [repo.name, repo.branch, repo.execution_mode, repo.agent_slots || null, repo.tasks || []]),
   });
   renderIfChanged(container, signature, () => buildTasksAccordionHtml(repos));
 }
@@ -1108,12 +1122,16 @@ function updateModalViewByStatus(status) {
       if (btnLaunchAgent) {
         btnLaunchAgent.classList.remove('hidden');
         const modalConflictBlock = currentTask ? sequentialConflictBlockTitle(currentTask) : '';
+        const modalLimitBlock = currentTask ? agentLimitBlockTitle(currentTask.repoName) : '';
         if (currentTask && currentTask.is_blocked) {
           btnLaunchAgent.disabled = true;
           btnLaunchAgent.title = `Zadanie zablokowane przez: ${(currentTask.blocked_by || []).join(', ')}`;
         } else if (modalConflictBlock) {
           btnLaunchAgent.disabled = true;
           btnLaunchAgent.title = modalConflictBlock;
+        } else if (modalLimitBlock) {
+          btnLaunchAgent.disabled = true;
+          btnLaunchAgent.title = modalLimitBlock;
         } else {
           btnLaunchAgent.disabled = false;
           btnLaunchAgent.title = '';
@@ -2730,7 +2748,7 @@ function restoreModalLaunchButton(repoName, ticket, status) {
   const modalBtn = document.getElementById('btn-modal-launch-agent');
   if (!modalBtn || !currentTask || currentTask.ticket !== ticket || currentTask.repoName !== repoName) return;
   modalBtn.textContent = LAUNCH_IDLE_LABEL;
-  modalBtn.disabled = status !== 'FENCED' || Boolean(sequentialConflictBlockTitle(currentTask));
+  modalBtn.disabled = status !== 'FENCED' || Boolean(sequentialConflictBlockTitle(currentTask)) || Boolean(agentLimitBlockTitle(repoName));
   modalBtn.removeAttribute('aria-busy');
 }
 
