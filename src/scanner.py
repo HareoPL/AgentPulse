@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 import logging
 import re
-import subprocess
 import sys
 import time
 from datetime import datetime, timezone
@@ -31,6 +30,7 @@ from src.fence_parser import (  # noqa: F401  extract_task_role re-eksportowany 
     resolve_verifier_kind,
     summarize_verification,
 )
+from src.git_runner import run_git_read
 from src.scan_cache import get_cached_tasks
 from src.task_dependencies import parse_dependencies, unknown_dependency_warnings
 
@@ -44,14 +44,7 @@ def scan_git_status(repo_path: Path) -> tuple[str, bool]:
     clean = True
 
     try:
-        res_branch = subprocess.run(
-            ["git", "-C", str(repo_path), "rev-parse", "--abbrev-ref", "HEAD"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
+        res_branch = run_git_read(repo_path, ["rev-parse", "--abbrev-ref", "HEAD"])
         if res_branch.returncode == 0 and res_branch.stdout and res_branch.stdout.strip():
             branch = res_branch.stdout.strip()
     except Exception:
@@ -63,14 +56,7 @@ def scan_git_status(repo_path: Path) -> tuple[str, bool]:
                 branch = content.replace("ref: refs/heads/", "")
 
     try:
-        res_status = subprocess.run(
-            ["git", "-C", str(repo_path), "status", "--porcelain"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
+        res_status = run_git_read(repo_path, ["status", "--porcelain"])
         if res_status.returncode == 0 and res_status.stdout is not None:
             clean = len(res_status.stdout.strip()) == 0
     except Exception:
@@ -88,14 +74,7 @@ def scan_worktrees(repo_path: Path) -> dict[str, str]:
     worktrees: dict[str, str] = {}
     main_repo_resolved = Path(repo_path).resolve()
     try:
-        res = subprocess.run(
-            ["git", "-C", str(repo_path), "worktree", "list", "--porcelain"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
+        res = run_git_read(repo_path, ["worktree", "list", "--porcelain"])
         if res.returncode != 0 or not res.stdout:
             return worktrees
 
@@ -142,14 +121,7 @@ def scan_task_branches(repo_path: Path) -> set[str]:
     """Ekstrahuje identyfikatory ticketów z istniejących gałęzi zadaniowych w repozytorium."""
     tickets: set[str] = set()
     try:
-        res = subprocess.run(
-            ["git", "-C", str(repo_path), "branch", "--list"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
+        res = run_git_read(repo_path, ["branch", "--list"])
         if res.returncode == 0 and res.stdout:
             for line in res.stdout.splitlines():
                 b = re.sub(r"^[*+\s]+", "", line).strip()
@@ -170,14 +142,7 @@ def scan_trailers(repo_path: Path, max_commits: int = 50) -> dict[str, int]:
 
     try:
         # Format: SHA \0 SUBJECT \0 BODY \x1e
-        res = subprocess.run(
-            ["git", "-C", str(repo_path), "log", f"-n{max_commits}", "--pretty=format:%H%x00%s%x00%b%x1e"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
+        res = run_git_read(repo_path, ["log", f"-n{max_commits}", "--pretty=format:%H%x00%s%x00%b%x1e"])
         if res.returncode == 0 and res.stdout:
             commits = res.stdout.split("\x1e")
             for c in commits:
@@ -318,12 +283,9 @@ def scan_commit_ticket_map(
     `Etap:` / `Weryfikacja:` / `Recenzent:` (AGP-028); commit werdyktu może być pusty (`--allow-empty`).
     """
     ticket_map: dict[str, dict[str, Any]] = {}
-    cmd = [
-        "git", "-C", str(repo_path), "log", "--all", f"-n{max_commits}",
-        "--name-only", "--pretty=format:%x1e%H%x00%B%x00",
-    ]
+    args = ["log", "--all", f"-n{max_commits}", "--name-only", "--pretty=format:%x1e%H%x00%B%x00"]
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+        res = run_git_read(repo_path, args)
         if res.returncode == 0 and res.stdout:
             for entry in res.stdout.split("\x1e"):
                 parts = entry.strip().split("\x00") if entry.strip() else []
@@ -364,24 +326,9 @@ def scan_implementation_tickets(repo_path: Path, max_commits: int = 200) -> set[
 def has_implementation_commits(repo_path: Path, ticket: str, max_commits: int = 200) -> bool:
     """Sprawdza, czy w historii Git istnieją commity dla ticketu modyfikujące pliki poza płotem i backlogiem."""
     try:
-        res = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(repo_path),
-                "log",
-                "--all",
-                f"-n{max_commits}",
-                f"--grep=Refs:.*{ticket}",
-                "-E",
-                "--name-only",
-                "--pretty=format:%x1e%H%x00%B%x00",
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
+        res = run_git_read(
+            repo_path,
+            ["log", "--all", f"-n{max_commits}", f"--grep=Refs:.*{ticket}", "-E", "--name-only", "--pretty=format:%x1e%H%x00%B%x00"],
         )
         if res.returncode == 0 and res.stdout:
             entries = res.stdout.split("\x1e")
@@ -406,24 +353,7 @@ def scan_committed_tickets(repo_path: Path, max_commits: int = 200) -> set[str]:
     """Ekstrahuje unikalne identyfikatory ticketów ze stopek Refs: w historii Git ze wszystkich gałęzi."""
     tickets: set[str] = set()
     try:
-        res = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(repo_path),
-                "log",
-                "--all",
-                f"-n{max_commits}",
-                "-i",
-                "--grep=Refs:",
-                "--pretty=format:%B",
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
+        res = run_git_read(repo_path, ["log", "--all", f"-n{max_commits}", "-i", "--grep=Refs:", "--pretty=format:%B"])
         if res.returncode == 0 and res.stdout:
             for m in re.finditer(r"Refs:\s*([A-Za-z0-9_-]+)", res.stdout, re.IGNORECASE):
                 tickets.add(m.group(1).strip())
@@ -435,23 +365,7 @@ def scan_committed_tickets(repo_path: Path, max_commits: int = 200) -> set[str]:
 def has_ticket_commits(repo_path: Path, ticket: str, max_commits: int = 200) -> bool:
     """Sprawdza we wszystkich gałęziach Git, czy istnieje co najmniej jeden commit powiązany z ticketem."""
     try:
-        res = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(repo_path),
-                "log",
-                "--all",
-                f"-n{max_commits}",
-                f"--grep=Refs: {ticket}",
-                "--oneline",
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
+        res = run_git_read(repo_path, ["log", "--all", f"-n{max_commits}", f"--grep=Refs: {ticket}", "--oneline"])
         return bool(res.returncode == 0 and res.stdout and res.stdout.strip())
     except Exception:
         return False

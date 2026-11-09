@@ -507,3 +507,22 @@ def test_e_concurrent_threads_on_cold_cache_run_single_scan(
     for res in results[1:]:
         assert res == results[0]
     assert len(results[0]) == 5
+
+
+# (h) AGP-056: odcisk repozytorium czyta gita wyłącznie przez run_git_read (GIT_OPTIONAL_LOCKS=0)
+def test_h_fingerprint_git_reads_go_through_run_git_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import src.scan_cache as scan_cache_mod
+
+    _git(tmp_path, "init", "-q", "-b", "main")
+    calls: list[list[str]] = []
+
+    def counting_read(repo: Any, args: Any, extra_env: Any = None) -> subprocess.CompletedProcess[str]:
+        calls.append(list(args))
+        return subprocess.CompletedProcess(["git", *args], 0, stdout="x", stderr="")
+
+    monkeypatch.setattr(scan_cache_mod, "run_git_read", counting_read)
+    compute_repo_fingerprint(tmp_path)
+
+    assert calls and {c[0] for c in calls} <= {"for-each-ref", "worktree", "rev-parse"}
+    assert any(c[0] == "for-each-ref" for c in calls) and any(c[0] == "worktree" for c in calls)
+    assert "subprocess.run(" not in Path(scan_cache_mod.__file__).read_text(encoding="utf-8")

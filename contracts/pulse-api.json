@@ -2,8 +2,8 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.13.0",
-  "updated": "2026-11-08",
+  "version": "1.14.0",
+  "updated": "2026-11-09",
   "endpoint": "/api/pulse",
   "method": "GET",
   "producer": "src/server.py",
@@ -471,8 +471,8 @@
         "error_schema_ref": "#/$defs/signoff_error_response",
         "error_responses": {
           "409": {
-            "description": "Błąd odbioru inny niż konflikt rebase (AGP-036): is_conflict false, przyczyna w reason; GUI pokazuje ramkę konfliktu wyłącznie przy is_conflict true",
-            "reasons": ["worktree_path_mismatch", "dirty_main_tree", "already_closed", "branch_checkout_failed", "merge_failed", "signoff_failed"],
+            "description": "Błąd odbioru inny niż konflikt rebase (AGP-036): is_conflict false, przyczyna w reason; GUI pokazuje ramkę konfliktu wyłącznie przy is_conflict true i niepustej liście conflicted_files. AGP-056: rebase_failed — rebase zatrzymany bez skonfliktowanych plików (np. brak tożsamości gita), wycofany przez abort, message z treścią gita; git_locked — blokada .git/*.lock innego procesu po wyczerpaniu ponowień (AgentPulse nie usuwa index.lock)",
+            "reasons": ["worktree_path_mismatch", "dirty_main_tree", "already_closed", "branch_checkout_failed", "merge_failed", "signoff_failed", "rebase_failed", "git_locked"],
             "example": {
               "status": "error",
               "is_conflict": false,
@@ -620,10 +620,19 @@
     {
       "path": "/api/config",
       "method": "GET",
-      "description": "Odczyt globalnej konfiguracji AgentPulse z pliku agentpulse.json",
+      "description": "Odczyt globalnej konfiguracji AgentPulse z pliku agentpulse.json; AGP-056: pole git_identity (tylko do odczytu, poza config) z bieżącym git config --global user.name/user.email procesu, null gdy brak — GUI ostrzega o braku tożsamości",
       "response": {
         "status_code": 200,
-        "content_type": "application/json"
+        "content_type": "application/json",
+        "fields": {
+          "config": "#/$defs/config_object",
+          "git_identity": "#/$defs/git_identity"
+        },
+        "example": {
+          "status": "ok",
+          "config": { "default_ai_tool": "agy", "git_user_name": "Jan Testowy", "git_user_email": "jan.testowy@example.com" },
+          "git_identity": { "git_user_name": "Jan Testowy", "git_user_email": null }
+        }
       }
     },
     {
@@ -640,7 +649,9 @@
           "effort",
           "interactive",
           "sandbox",
-          "skip_permissions"
+          "skip_permissions",
+          "git_user_name",
+          "git_user_email"
         ]
       },
       "response": {

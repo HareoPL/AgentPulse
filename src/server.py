@@ -57,6 +57,7 @@ from src.db import build_pulse_payload, init_schema, open_db
 from src.fence_parser import ACTIVE_STATUSES, compute_task_status
 from src.cli_tool import SUPPORTED_TOOLS, resolve_cli_tool, tool_capabilities, validate_tool_settings
 from src.io_utils import atomic_write_json, resolve_apcfg_path  # noqa: F401  re-eksport zgodności wstecznej (AGP-032)
+from src.git_runner import GIT_IDENTITY_KEYS, read_global_git_identity, validate_git_identity
 from src.launcher import TerminalUnavailableError, discover_available_models
 from src.scan_cache import invalidate as invalidate_scan_cache, peek_cached_tasks
 from src.scanner import (
@@ -1257,7 +1258,8 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         """Obsługuje GET /api/config."""
         config_file = resolve_apcfg_path(self.repo_root, "agentpulse.json")
         cfg = get_merged_config(config_file)
-        self._send_json(200, {"status": "ok", "config": cfg})
+        # AGP-056: `git_identity` — bieżąca tożsamość gita procesu (tylko do odczytu, poza `config`, więc nie wraca w POST).
+        self._send_json(200, {"status": "ok", "config": cfg, "git_identity": read_global_git_identity(self.repo_root)})
 
     def _handle_save_config(self) -> None:
         """Obsługuje POST /api/config."""
@@ -1268,9 +1270,12 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             # AGP-037: tryb i effort muszą być obsługiwane przez narzędzie, które będzie wybrane po zapisie.
             effective = {**previous, **body}
             invalid = validate_tool_settings(str(effective.get("default_ai_tool") or ""), effective.get("agent_mode"), effective.get("effort"))
+            invalid = invalid or validate_git_identity(body)
             if invalid:
                 self._send_json(400, {"status": "error", "message": invalid})
                 return
+            # AGP-056: tożsamość zapisywana bez skrajnych spacji niezależnie od klienta API.
+            body = {k: (v.strip() if k in GIT_IDENTITY_KEYS and isinstance(v, str) else v) for k, v in body.items()}
             saved = save_config(body, config_path=config_file)
             # AGP-035: zmiana narzędzia/modelu ⇒ przełączenie całego systemu (od razu albo po zakończeniu workerów).
             switch = self._ai_switch_service().on_config_saved(previous, saved)

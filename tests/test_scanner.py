@@ -834,3 +834,34 @@ def test_scan_commit_ticket_map_and_step_debug_logs(tmp_path: Path, caplog):
         scan_tasks(tmp_path)
     for step_tag in ("[odcisk]", "[worktree]", "[git log]", "[parsowanie płotów]", "[DAG]"):
         assert step_tag in caplog.text
+
+
+# (h) AGP-056: każde czytające wywołanie gita skanera idzie przez run_git_read (GIT_OPTIONAL_LOCKS=0)
+def test_h_scanner_git_reads_go_through_run_git_read(monkeypatch, tmp_path: Path):
+    import src.scanner as scanner_mod
+
+    calls: list[list[str]] = []
+
+    def counting_read(repo, args, extra_env=None):
+        calls.append(list(args))
+        return subprocess.CompletedProcess(["git", *args], 0, stdout="", stderr="")
+
+    def forbidden_run(cmd, *args, **kwargs):
+        raise AssertionError(f"skaner wywołał subprocess.run z pominięciem run_git_read: {cmd}")
+
+    monkeypatch.setattr(scanner_mod, "run_git_read", counting_read)
+    monkeypatch.setattr(subprocess, "run", forbidden_run)
+
+    scanner_mod.scan_git_status(tmp_path)
+    scanner_mod.scan_worktrees(tmp_path)
+    scanner_mod.scan_task_branches(tmp_path)
+    scanner_mod.scan_trailers(tmp_path)
+    scanner_mod.scan_commit_ticket_map(tmp_path)
+    scanner_mod.has_implementation_commits(tmp_path, "AGP-001")
+    scanner_mod.scan_committed_tickets(tmp_path)
+    scanner_mod.has_ticket_commits(tmp_path, "AGP-001")
+
+    subcommands = [c[0] for c in calls]
+    assert subcommands == ["rev-parse", "status", "worktree", "branch", "log", "log", "log", "log", "log"]
+    source = Path(scanner_mod.__file__).read_text(encoding="utf-8")
+    assert "subprocess" not in source, "skaner nie uruchamia gita poza src/git_runner.py"

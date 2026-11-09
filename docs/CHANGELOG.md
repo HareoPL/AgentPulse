@@ -4,6 +4,40 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.6.0 / pulse-api 1.14.0 — 2026-11-09 (AGP-056)
+
+### Dodano
+- Moduł `src/git_runner.py` — jedno miejsce uruchamiania gita dla skanera i odbioru. Odczyty (`run_git_read`) mają
+  `GIT_OPTIONAL_LOCKS=0`, więc `git status` skanera nie odświeża indeksu i nie bierze `.git/index.lock`. Zapisy
+  (`run_git_write`) idą jedną kolejką na repozytorium w procesie AgentPulse (worktree dzielą kolejkę z repozytorium
+  głównym) i przy blokadzie innego procesu (`Unable to create '….lock'`) są ponawiane: 5 prób, odstępy 0,25 / 0,5 / 1 / 2 s
+  (łącznie 3,75 s). AgentPulse nigdy nie usuwa `index.lock` (`AGP-056`).
+- Powody `rebase_failed` i `git_locked` w `signoff_error_response` (kontrakt `pulse-api` 1.14.0) (`AGP-056`).
+- Pola „Imię do commitów” i „E-mail do commitów” w Ustawieniach (klucze `git_user_name` / `git_user_email`
+  w `agentpulse.json`, zapis przez `POST /api/config`, walidacja: tekst ≤ 200 znaków bez znaków sterujących, e-mail
+  z `@`). Dymek: wartości ustawia kontener przy starcie (`docker/entrypoint.sh`, AGP-038), więc zmiana działa po
+  restarcie kontenera (`AGP-056`).
+- `GET /api/config` zwraca pole `git_identity` (tylko do odczytu, poza `config`) z bieżącym
+  `git config --global user.name/user.email` procesu; gdy którejś wartości brak, Ustawienia pokazują ostrzeżenie
+  „Brak tożsamości gita (…) — odbiór zadania nie utworzy commita” (`AGP-056`).
+
+### Zmieniono
+- Odbiór (`signoff_task`: checkout, rebase, `merge --ff-only`, commit odbioru, sprzątanie worktree i gałęzi),
+  `rebase_onto_base` oraz commit synchronizacji Second Brain idą przez `run_git_write`; odbiór przy chwilowym
+  `index.lock` (skaner, demon, VS Code na hoście) kończy się sukcesem po ponowieniu. Po wyczerpaniu prób błąd
+  `git_locked` z treścią gita, a GUI: „Repozytorium zajęte przez inny proces git — spróbuj ponownie za chwilę” (`AGP-056`).
+- Wszystkie czytające wywołania gita w `src/scanner.py` i `src/scan_cache.py` idą przez `run_git_read` (`AGP-056`).
+- Pozostałe wywołania gita (start zadania, worktree przy starcie, wycofanie startu) bez zmian — przechodzą w AGP-054 (`AGP-056`).
+
+### Naprawiono
+- Rebase zatrzymany bez skonfliktowanych plików (np. brak `user.name` / `user.email` — `Committer identity unknown`)
+  nie jest już zgłaszany jako „konflikt w plikach (plikach kodu)”: `rebase --abort` i `SignoffError` z powodem
+  `rebase_failed` i treścią gita, przy braku tożsamości z dopiskiem „Ustaw imię i e-mail do commitów w Ustawieniach.”.
+  Rebase, który nie wystartował (błąd gita bez trwającego rebase), też daje `rebase_failed` zamiast cichego sukcesu.
+  Prawdziwy konflikt w pliku kodu nadal daje `RebaseConflictError` z listą plików (`AGP-056`).
+- GUI pokazuje ramkę „konflikt Git” wyłącznie przy `is_conflict` i niepustej liście `conflicted_files`; zastępcza
+  pozycja „docs/CHANGELOG.md (lub pliki kodu)” usunięta (`AGP-056`).
+
 ## AgentPulse Core 0.5.0 / pulse-api 1.13.0 — 2026-11-08 (AGP-074)
 
 ### Dodano

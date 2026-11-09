@@ -512,3 +512,34 @@ def test_agp074_h_one_conflict_pill_for_list_and_modal(app_js: str) -> None:
     assert "worktree: 'Te same pliki co zadanie w trakcie — start możliwy w osobnym worktree, konflikt przy scalaniu.'" in app_js
     assert "sequential: 'Te same pliki co zadanie w trakcie — start zablokowany do jego zakończenia.'" in app_js
     assert "path_conflict: 'kolizja ścieżek'" in app_js
+
+
+# --- AGP-056: ramka konfliktu tylko przy niepustej liście plików, komunikaty git_locked / rebase_failed ---
+
+# (j) brak zastępczego „docs/CHANGELOG.md (lub pliki kodu)”; ramka wymaga niepustej listy conflicted_files
+def test_j_conflict_frame_requires_conflicted_files() -> None:
+    app = _read("app.js")
+    assert "lub pliki kodu" not in app
+    assert "data.is_conflict === true && conflictedFiles.length > 0" in app
+
+
+# (k) czytelne komunikaty dla git_locked i rebase_failed oraz wskazówka o Ustawieniach przy braku tożsamości
+def test_k_git_error_messages_and_identity_fields() -> None:
+    app = _read("app.js")
+    body = _function_body(app, "describeSignoffError")
+    assert "git_locked" in body and "GIT_LOCKED_MESSAGE" in body and "GIT_IDENTITY_HINT" in body
+    assert "'Repozytorium zajęte przez inny proces git — spróbuj ponownie za chwilę'" in app
+    assert "'Ustaw imię i e-mail do commitów w Ustawieniach'" in app
+    assert "rebase_failed:" in app and "git_locked:" in app
+    assert "throw new Error(describeSignoffError(data, res.status))" in app
+
+    save = _function_body(app, "saveGlobalSettings")
+    assert "git_user_name: (getVal('global-git-user-name')" in save
+    assert "git_user_email: (getVal('global-git-user-email')" in save
+    assert "data.git_identity" in _function_body(app, "loadGlobalConfig")
+
+    html = _read("index.html")
+    for element_id in ("global-git-user-name", "global-git-user-email", "settings-git-identity-warning"):
+        assert f'id="{element_id}"' in html
+    assert "Imię do commitów" in html and "E-mail do commitów" in html
+    assert html.count("po restarcie kontenera") >= 2

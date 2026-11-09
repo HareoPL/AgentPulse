@@ -2642,3 +2642,102 @@ def test_release_removes_agy_session_file(tmp_path: Path, monkeypatch: pytest.Mo
     assert not wt.exists()
     assert not session.exists()
     assert settings.read_bytes() == before
+
+
+# --- AGP-056: odbiór bez fałszywych konfliktów i blokad index.lock ---
+
+def _repo_with_task_worktree(root: Path, ticket: str) -> tuple[Path, Path]:
+    """Repozytorium `root/repo` z worktree zadania w `root/.worktrees/repo-<ticket>` i rozjechanym `main`."""
+    repo = root / "repo"
+    _init_git_repo(repo)
+    subprocess.run(["git", "config", "core.hooksPath", "no-hooks"], cwd=str(repo), check=True)
+    wt = root / ".worktrees" / f"repo-{ticket}"
+    subprocess.run(["git", "worktree", "add", "-q", "-b", f"feat/{ticket}-odbior", str(wt)], cwd=str(repo), check=True)
+    (wt / "docs" / "tasks").mkdir(parents=True)
+    (wt / "docs" / "tasks" / f"{ticket}.md").write_text(
+        f"# {ticket} — Zadanie\n\n> **Wymaga:** brak\n\n## Dozwolone ścieżki\n- `src/x\\.py`\n\n"
+        "## Odbiór (po zmianie, pisze człowiek)\n- zmieniono:\n- zmierzono:\n- nie uruchomiono:\n- co by to obaliło:\n",
+        encoding="utf-8",
+    )
+    (wt / "x.py").write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(wt), check=True)
+    subprocess.run(["git", "commit", "-q", "-m", f"feat: {ticket}\n\nRefs: {ticket}"], cwd=str(wt), check=True)
+    (repo / "main.txt").write_text("main\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(repo), check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "docs: main w międzyczasie"], cwd=str(repo), check=True)
+    return repo, wt
+
+
+def _signoff_agp056(repo: Path, ticket: str, sb_dir: Path) -> dict:
+    return signoff_task(
+        repo_path=repo, ticket=ticket, zmieniono="z", zmierzono="m", nie_uruchomiono="n",
+        co_by_to_obaliło="o", second_brain_dir=sb_dir,
+    )
+
+
+# (g) odbiór przy chwilowym index.lock w głównym repozytorium (np. skaner/inny proces) kończy się sukcesem
+def test_g_signoff_succeeds_with_transient_index_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import src.git_runner as git_runner
+
+    repo, wt = _repo_with_task_worktree(tmp_path, "AGP-901")
+    lock = repo / ".git" / "index.lock"
+    lock.write_text("", encoding="utf-8")
+    waited: list[float] = []
+
+    def virtual_sleep(delay: float) -> None:
+        # Wirtualny zegar: cudzy proces zwalnia blokadę w trakcie pierwszego odstępu ponowienia
+        waited.append(delay)
+        if lock.exists():
+            lock.unlink()
+
+    monkeypatch.setattr(git_runner, "_sleep", virtual_sleep)
+    res = _signoff_agp056(repo, "AGP-901", tmp_path / "sb")
+
+    assert res["status"] == "ok" and res["branch"] == "main"
+    assert waited, "merge --ff-only musiał trafić na blokadę i ją przeczekać"
+    log = subprocess.run(["git", "log", "-1", "--pretty=%s"], cwd=str(repo), capture_output=True, text=True, check=True).stdout
+    assert "AGP-901" in log
+    assert not wt.exists()
+
+
+# (g) stała blokada ⇒ SignoffError git_locked z treścią gita; index.lock nietknięty
+def test_g_signoff_reports_git_locked_and_keeps_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import src.git_runner as git_runner
+    from src.task_manager import SignoffError
+
+    repo, wt = _repo_with_task_worktree(tmp_path, "AGP-902")
+    lock = repo / ".git" / "index.lock"
+    lock.write_text("cudzy", encoding="utf-8")
+    monkeypatch.setattr(git_runner, "_sleep", lambda _delay: None)
+
+    with pytest.raises(SignoffError) as exc_info:
+        _signoff_agp056(repo, "AGP-902", tmp_path / "sb")
+    assert exc_info.value.reason == "git_locked"
+    assert "index.lock" in str(exc_info.value)
+    assert lock.read_text(encoding="utf-8") == "cudzy"
+    assert wt.exists(), "przy nieudanym scaleniu worktree zostaje"
+
+
+# (e) odbiór bez tożsamości gita ⇒ rebase_failed (nie konflikt), worktree bez trwającego rebase
+def test_e_signoff_without_identity_reports_rebase_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from src.task_manager import RebaseConflictError, SignoffError, is_rebase_in_progress
+
+    repo, wt = _repo_with_task_worktree(tmp_path, "AGP-903")
+    for key in ("user.name", "user.email"):
+        subprocess.run(["git", "config", "--unset", key], cwd=str(repo), check=True)
+    subprocess.run(["git", "config", "user.useConfigOnly", "true"], cwd=str(repo), check=True)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for var in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL", "GIT_CONFIG_GLOBAL"):
+        monkeypatch.delenv(var, raising=False)
+
+    with pytest.raises(SignoffError) as exc_info:
+        _signoff_agp056(repo, "AGP-903", tmp_path / "sb")
+    assert not isinstance(exc_info.value, RebaseConflictError)
+    assert exc_info.value.reason == "rebase_failed"
+    assert "Ustaw imię i e-mail do commitów w Ustawieniach" in str(exc_info.value)
+    assert not is_rebase_in_progress(wt)
+    status = subprocess.run(["git", "status", "--porcelain"], cwd=str(wt), capture_output=True, text=True, check=True).stdout
+    assert status == ""

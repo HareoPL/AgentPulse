@@ -294,6 +294,8 @@
         "skip_permissions": { "type": "boolean" },
         "host": { "type": "string" },
         "port": { "type": "integer" },
+        "git_user_name": { "type": "string", "maxLength": 200, "description": "AGP-056: imię do commitów; docker/entrypoint.sh ustawia z niego git config --global user.name przy starcie kontenera" },
+        "git_user_email": { "type": "string", "maxLength": 200, "description": "AGP-056: e-mail do commitów; docker/entrypoint.sh ustawia z niego git config --global user.email przy starcie kontenera" },
         "extra_models": {
           "type": "object",
           "description": "AGP-031: dodatkowe modele per narzędzie CLI, scalane na końcu listy /api/models/available",
@@ -304,6 +306,16 @@
           "additionalProperties": false
         }
       }
+    },
+    "git_identity": {
+      "type": "object",
+      "description": "AGP-056: bieżąca tożsamość gita procesu AgentPulse (git config --global), tylko do odczytu; null = brak",
+      "required": ["git_user_name", "git_user_email"],
+      "properties": {
+        "git_user_name": { "type": ["string", "null"] },
+        "git_user_email": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
     },
     "model_list": {
       "type": "array",
@@ -450,7 +462,7 @@
       "properties": {
         "status": { "type": "string", "const": "error" },
         "is_conflict": { "type": "boolean", "const": false },
-        "reason": { "type": "string", "enum": ["worktree_path_mismatch", "dirty_main_tree", "already_closed", "branch_checkout_failed", "merge_failed", "signoff_failed"] },
+        "reason": { "type": "string", "enum": ["worktree_path_mismatch", "dirty_main_tree", "already_closed", "branch_checkout_failed", "merge_failed", "signoff_failed", "rebase_failed", "git_locked"] },
         "ticket": { "type": "string" },
         "message": { "type": "string" }
       },

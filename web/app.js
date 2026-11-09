@@ -208,7 +208,24 @@ const SIGNOFF_REASON_LABELS = {
   branch_checkout_failed: 'nie udało się przełączyć gałęzi',
   merge_failed: 'scalenie do main nie powiodło się',
   signoff_failed: 'odbiór nie powiódł się',
+  rebase_failed: 'rebase nie powiódł się (bez konfliktu w plikach)',
+  git_locked: 'repozytorium zajęte przez inny proces git',
 };
+// AGP-056: komunikaty dla błędów gita, które nie są konfliktem.
+const GIT_LOCKED_MESSAGE = 'Repozytorium zajęte przez inny proces git — spróbuj ponownie za chwilę';
+const GIT_IDENTITY_HINT = 'Ustaw imię i e-mail do commitów w Ustawieniach';
+const GIT_IDENTITY_ERROR_RE = /Please tell me who you are|identity unknown|unable to auto-detect email/i;
+
+/** AGP-036 / AGP-056: tekst błędu odbioru (`signoff_error_response`) z przyczyną i wskazówką. */
+function describeSignoffError(data, httpStatus) {
+  const message = data.message || `Błąd serwera (HTTP ${httpStatus})`;
+  if (data.reason === 'git_locked') {
+    return `${GIT_LOCKED_MESSAGE}. Szczegóły gita: ${message}`;
+  }
+  const label = SIGNOFF_REASON_LABELS[data.reason] ? ` [${SIGNOFF_REASON_LABELS[data.reason]}]` : '';
+  const needsHint = GIT_IDENTITY_ERROR_RE.test(message) && !message.includes(GIT_IDENTITY_HINT);
+  return `${message}${label}${needsHint ? ` ${GIT_IDENTITY_HINT}.` : ''}`;
+}
 
 // AGP-035: globalne przełączenie AI (active / requested, oczekiwanie na zakończenie workerów w Herdr).
 let aiSwitchState = null;
@@ -1196,28 +1213,21 @@ async function submitSignoff(event) {
     const conflictList = document.getElementById('signoff-conflict-list');
     if (conflictBox) conflictBox.classList.add('hidden');
 
-    // AGP-036: ramka konfliktu wyłącznie przy prawdziwym konflikcie rebase (`signoff_conflict_response`).
-    if (data.is_conflict === true || data.status === 'conflict') {
+    // AGP-036 / AGP-056: ramka konfliktu wyłącznie przy prawdziwym konflikcie rebase z niepustą listą plików.
+    const conflictedFiles = Array.isArray(data.conflicted_files) ? data.conflicted_files : [];
+    if (data.is_conflict === true && conflictedFiles.length > 0) {
       if (conflictBox) {
         if (conflictMsg) {
           conflictMsg.textContent = data.message || `Zadanie ${currentTask.ticket} ukończone, konflikt do zatwierdzenia przez człowieka.`;
         }
         if (conflictList) {
           conflictList.innerHTML = '';
-          const files = data.conflicted_files || [];
-          if (files.length > 0) {
-            files.forEach(f => {
-              const li = document.createElement('li');
-              li.className = 'conflict-file-item';
-              li.textContent = f;
-              conflictList.appendChild(li);
-            });
-          } else {
+          conflictedFiles.forEach(f => {
             const li = document.createElement('li');
             li.className = 'conflict-file-item';
-            li.textContent = 'docs/CHANGELOG.md (lub pliki kodu)';
+            li.textContent = f;
             conflictList.appendChild(li);
-          }
+          });
         }
         conflictBox.classList.remove('hidden');
       }
@@ -1234,8 +1244,7 @@ async function submitSignoff(event) {
 
     if (!res.ok || data.status !== 'ok') {
       // AGP-036: `signoff_error_response` — konkretna przyczyna zamiast „konfliktu Git”.
-      const reason = SIGNOFF_REASON_LABELS[data.reason] ? ` [${SIGNOFF_REASON_LABELS[data.reason]}]` : '';
-      throw new Error(`${data.message || `Błąd serwera (HTTP ${res.status})`}${reason}`);
+      throw new Error(describeSignoffError(data, res.status));
     }
 
     if (!data.commit_sha) {
@@ -1279,6 +1288,21 @@ async function submitSignoff(event) {
   }
 }
 
+// AGP-056: bieżąca tożsamość gita procesu z `GET /api/config` (`git_identity`, tylko do odczytu).
+let gitIdentity = null;
+
+function renderGitIdentityWarning() {
+  const box = document.getElementById('settings-git-identity-warning');
+  if (!box) return;
+  const missing = [];
+  if (gitIdentity && !gitIdentity.git_user_name) missing.push('user.name');
+  if (gitIdentity && !gitIdentity.git_user_email) missing.push('user.email');
+  box.textContent = missing.length
+    ? `⚠️ Brak tożsamości gita (${missing.join(', ')}) — odbiór zadania nie utworzy commita. Wpisz imię i e-mail do commitów, zapisz i zrestartuj kontener.`
+    : '';
+  box.classList.toggle('hidden', missing.length === 0);
+}
+
 async function loadGlobalConfig() {
   try {
     const res = await fetch('/api/config');
@@ -1286,6 +1310,7 @@ async function loadGlobalConfig() {
       const data = await res.json();
       if (data.status === 'ok' && data.config) {
         globalConfig = { ...globalConfig, ...data.config };
+        gitIdentity = data.git_identity || null;
         if (globalConfig.default_ai_tool) {
           localStorage.setItem('agentpulse_ai_tool', globalConfig.default_ai_tool);
         }
@@ -1310,6 +1335,9 @@ function openSettingsModal(initialTab = 'daemon') {
   setChecked('global-sandbox-checkbox', Boolean(globalConfig.sandbox));
   setChecked('global-skip-permissions-checkbox', Boolean(globalConfig.skip_permissions));
   setVal('global-scan-interval', globalConfig.scan_interval_seconds || 60);
+  setVal('global-git-user-name', globalConfig.git_user_name || '');
+  setVal('global-git-user-email', globalConfig.git_user_email || '');
+  renderGitIdentityWarning();
 
   // AGP-037: pola trybu/effort/piaskownicy wg możliwości zapisanego narzędzia; lista modeli tylko tego narzędzia.
   const modelSelect = document.getElementById('global-model-select');
@@ -1749,6 +1777,8 @@ async function saveGlobalSettings(event) {
     sandbox: isChecked('global-sandbox-checkbox'),
     skip_permissions: isChecked('global-skip-permissions-checkbox'),
     scan_interval_seconds: parseInt(getVal('global-scan-interval'), 10) || 60,
+    git_user_name: (getVal('global-git-user-name') || '').trim(),
+    git_user_email: (getVal('global-git-user-email') || '').trim(),
   };
 
   if (saveBtn) {

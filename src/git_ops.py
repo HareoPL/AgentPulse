@@ -5,17 +5,25 @@ Zgodny ze Standardem Architektury Second Brain (Python_Architecture_Standards.md
 - Dedykowany adapter SubprocessGitAdapter do operacji systemowych
 - Automatyczny rebase z semantycznym scalaniem docs/CHANGELOG.md (AGP-017)
 - Bezpieczny fallback przy konfliktach w kodzie (RebaseConflictError)
+- Ścieżka odbioru uruchamia gita przez `src.git_runner` (odczyt bez blokady indeksu, zapis w kolejce
+  z ponawianiem); rebase zatrzymany bez konfliktów ⇒ `SignoffError(rebase_failed)` (AGP-056)
 """
 from __future__ import annotations
 
 import logging
-import os
 import re
 import shutil
 import subprocess
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+from src.git_runner import (
+    GitLockedError,
+    SignoffError,
+    git_output,
+    run_git_read,
+    run_git_write,
+)
 from src.io_utils import (
     atomic_write_text,
     merge_changelog_contents,
@@ -25,11 +33,19 @@ from src.io_utils import (
 
 logger = logging.getLogger("agentpulse.git_ops")
 
+REBASE_FAILED_REASON = "rebase_failed"
+IDENTITY_HINT = "Ustaw imię i e-mail do commitów w Ustawieniach."
+AUTO_RESOLVABLE_PATHS = frozenset({"docs/CHANGELOG.md", "docs/plans/backlog.md"})
+_IDENTITY_ERROR_RE = re.compile(r"Please tell me who you are|identity unknown|unable to auto-detect email", re.IGNORECASE)
+
 __all__ = [
     "GitOpsPort",
     "SubprocessGitAdapter",
     "RebaseConflictError",
     "SignoffError",
+    "GitLockedError",
+    "REBASE_FAILED_REASON",
+    "IDENTITY_HINT",
     "WorktreePathMismatchError",
     "list_worktrees",
     "ensure_worktree_usable",
@@ -49,6 +65,7 @@ __all__ = [
     "merge_to_main_if_needed",
     "commit_task_signoff",
     "is_ancestor",
+    "head_short_sha",
     "get_conflicted_files",
     "is_rebase_in_progress",
     "abort_rebase",
@@ -132,7 +149,7 @@ def slugify(text: str, max_words: int = 4, max_len: int = 35) -> str:
 
 def is_tree_clean(repo_path: Path | str) -> bool:
     """Sprawdza, czy repozytorium nie zawiera niezacommitowanych zmian."""
-    res = subprocess.run(["git", "-C", str(repo_path), "status", "--porcelain"], capture_output=True, text=True, check=False)
+    res = run_git_read(repo_path, ["status", "--porcelain"])
     return res.returncode == 0 and not bool((res.stdout or "").strip())
 
 
@@ -143,7 +160,7 @@ def is_repo_clean(repo_path: Path | str) -> bool:
 
 def detect_base_branch(repo_path: Path | str) -> str:
     """Deterministycznie wykrywa gałąź bazową repozytorium (main lub master)."""
-    res = subprocess.run(["git", "-C", str(repo_path), "branch", "--list"], capture_output=True, text=True, check=False)
+    res = run_git_read(repo_path, ["branch", "--list"])
     if res.returncode == 0 and res.stdout:
         branches = [re.sub(r"^[*+\s]+", "", l).strip() for l in res.stdout.splitlines() if l.strip()]
         if "main" in branches:
@@ -155,7 +172,7 @@ def detect_base_branch(repo_path: Path | str) -> str:
 
 def find_task_branch(repo_path: Path | str, ticket: str) -> str | None:
     """Odnajduje lokalną gałąź zadaniową dla danego ticketu (np. feat/{ticket}-*, fix/{ticket}-*)."""
-    res = subprocess.run(["git", "-C", str(repo_path), "branch", "--list"], capture_output=True, text=True, check=False)
+    res = run_git_read(repo_path, ["branch", "--list"])
     if res.returncode != 0 or not res.stdout:
         return None
     branches = [re.sub(r"^[*+\s]+", "", l).strip() for l in res.stdout.splitlines() if l.strip()]
@@ -183,20 +200,20 @@ def cleanup_worktree(repo_path: Path | str, ticket: str) -> dict[str, Any]:
     repo = Path(repo_path).resolve()
     if (repo / ".git").is_file():
         try:
-            res_gcd = subprocess.run(["git", "-C", str(repo), "rev-parse", "--git-common-dir"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+            res_gcd = run_git_read(repo, ["rev-parse", "--git-common-dir"])
             if res_gcd.returncode == 0 and res_gcd.stdout:
                 gcd = Path(res_gcd.stdout.strip())
                 if not gcd.is_absolute():
                     gcd = (repo / gcd).resolve()
                 if gcd.name == ".git":
                     repo = gcd.parent
-        except Exception:
-            pass
+        except OSError as exc:
+            logger.debug("Nie udało się odczytać --git-common-dir dla %s: %s", repo, exc)
 
     worktrees_parent = repo.parent / ".worktrees"
     worktree_path = worktrees_parent / f"{repo.name}-{ticket}"
     ensure_worktree_usable(repo, worktree_path)  # AGP-036: metadane z innego środowiska -> `remove` zadziała po naprawie
-    subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(worktree_path)], capture_output=True, text=True, check=False)
+    run_git_write(repo, ["worktree", "remove", "--force", str(worktree_path)])
     if worktree_path.exists():
         try:
             shutil.rmtree(worktree_path, ignore_errors=True)
@@ -207,7 +224,7 @@ def cleanup_worktree(repo_path: Path | str, ticket: str) -> dict[str, Any]:
     still_exists = worktree_path.exists()
     task_branch = find_task_branch(repo, ticket)
     if not still_exists and task_branch:
-        subprocess.run(["git", "-C", str(repo), "branch", "-d", task_branch], capture_output=True, check=False)
+        run_git_write(repo, ["branch", "-d", task_branch])
 
     if still_exists:
         raise RuntimeError(f"Katalog worktree '{worktree_path.name}' nadal jest zablokowany. Zamknij terminal lub edytor.")
@@ -371,14 +388,6 @@ def ensure_worktree_usable(repo: Path | str, worktree: Path | str, repair: bool 
     return ok
 
 
-class SignoffError(RuntimeError):
-    """Błąd odbioru inny niż konflikt rebase; `reason` trafia do `signoff_error_response` (AGP-036)."""
-
-    def __init__(self, message: str, reason: str) -> None:
-        super().__init__(message)
-        self.reason = reason
-
-
 class WorktreePathMismatchError(SignoffError):
     """Worktree zadania istnieje, ale nie da się go naprawić w bieżącym środowisku (AGP-036)."""
 
@@ -439,7 +448,7 @@ def safe_prune_worktrees(repo: Path | str) -> None:
             local = repo_p.parent / ".worktrees" / Path(entry["path"]).name
             if (local / ".git").is_file():
                 ensure_worktree_usable(repo_p, local)
-    subprocess.run(["git", "-C", str(repo_p), "worktree", "prune"], capture_output=True, check=False)
+    run_git_write(repo_p, ["worktree", "prune"])
 
 
 def snapshot_task_workspace(repo: Path, ticket: str) -> dict[str, Any]:
@@ -487,7 +496,7 @@ def rollback_task_workspace(repo: Path, ticket: str, snapshot: dict[str, Any], t
 def merge_to_main_if_needed(repo_path: Path, branch_to_merge: str | None = None) -> dict[str, Any]:
     """Przełącza repozytorium na gałąź bazową (main/master) i wykonuje git merge --ff-only."""
     base_branch = detect_base_branch(repo_path)
-    res_branch = subprocess.run(["git", "-C", str(repo_path), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    res_branch = run_git_read(repo_path, ["rev-parse", "--abbrev-ref", "HEAD"])
     current_branch = (res_branch.stdout or "").strip() if res_branch.returncode == 0 else ""
     target_branch = branch_to_merge or current_branch
 
@@ -495,18 +504,18 @@ def merge_to_main_if_needed(repo_path: Path, branch_to_merge: str | None = None)
         target_branch.startswith(("feat/", "fix/", "refactor/", "perf/", "chore/")) or branch_to_merge is not None
     ):
         if current_branch != base_branch:
-            res_checkout = subprocess.run(["git", "-C", str(repo_path), "checkout", base_branch], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+            res_checkout = run_git_write(repo_path, ["checkout", base_branch])
             if res_checkout.returncode != 0:
-                err = (res_checkout.stderr or res_checkout.stdout or "").strip()
+                err = git_output(res_checkout)
                 raise RuntimeError(f"Błąd 'git checkout {base_branch}': {err}")
 
-        res_merge = subprocess.run(["git", "-C", str(repo_path), "merge", "--ff-only", target_branch], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+        res_merge = run_git_write(repo_path, ["merge", "--ff-only", target_branch])
         if res_merge.returncode != 0:
-            err = (res_merge.stderr or res_merge.stdout or "").strip()
-            subprocess.run(["git", "-C", str(repo_path), "checkout", target_branch], capture_output=True)
+            err = git_output(res_merge)
+            run_git_write(repo_path, ["checkout", target_branch])
             raise RuntimeError(f"Błąd 'git merge --ff-only {target_branch}': {err}")
 
-        subprocess.run(["git", "-C", str(repo_path), "branch", "-d", target_branch], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+        run_git_write(repo_path, ["branch", "-d", target_branch])
         return {"switched": True, "merged_branch": target_branch, "current_branch": base_branch}
 
     return {"switched": False, "merged_branch": None, "current_branch": current_branch or base_branch}
@@ -529,45 +538,39 @@ def commit_task_signoff(
         if (repo_path / backlog_rel).is_file():
             paths_to_add.append(backlog_rel.as_posix())
 
-    res_add = subprocess.run(["git", "-C", str(repo_path), "add"] + paths_to_add, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    res_add = run_git_write(repo_path, ["add", *paths_to_add])
     if res_add.returncode != 0:
-        err_msg = (res_add.stderr or res_add.stdout or "").strip()
+        err_msg = git_output(res_add)
         raise RuntimeError(f"Błąd 'git add': {err_msg}")
 
     commit_msg = f"docs(tasks): odbior wlasciciela i zamkniecie zadania {ticket}"
-    cmd = ["git", "-C", str(repo_path), "commit", "-m", commit_msg, "--trailer", f"Refs: {ticket}", "--trailer", "Wyrocznia: odbior wlasciciela"]
-    res_commit = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    commit_args = ["commit", "-m", commit_msg, "--trailer", f"Refs: {ticket}", "--trailer", "Wyrocznia: odbior wlasciciela"]
+    res_commit = run_git_write(repo_path, commit_args)
     stdout, stderr = res_commit.stdout or "", res_commit.stderr or ""
     if res_commit.returncode != 0:
         if "nothing to commit" not in stdout and "nothing to commit" not in stderr:
             raw_err = stderr.strip() or stdout.strip()
             raise RuntimeError(f"Bramka Gita odrzuciła commit odbioru zadania {ticket}:\n{raw_err}")
 
-    res_sha = subprocess.run(["git", "-C", str(repo_path), "rev-parse", "HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
+    return head_short_sha(repo_path)
+
+
+def head_short_sha(repo_path: Path | str) -> str:
+    """Skrócony SHA `HEAD`; brak `HEAD` ⇒ `RuntimeError` z treścią gita."""
+    res_sha = run_git_read(repo_path, ["rev-parse", "HEAD"])
+    if res_sha.returncode != 0:
+        raise RuntimeError(f"Błąd 'git rev-parse HEAD' w {repo_path}: {git_output(res_sha)}")
     return (res_sha.stdout or "").strip()[:7]
 
 
 def is_ancestor(repo_path: Path | str, ancestor: str, descendant: str) -> bool:
     """Sprawdza czy gałąź/commit `ancestor` jest przodkiem `descendant` (czy descendant zawiera commity ancestor)."""
-    res = subprocess.run(
-        ["git", "-C", str(repo_path), "merge-base", "--is-ancestor", ancestor, descendant],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return res.returncode == 0
+    return run_git_read(repo_path, ["merge-base", "--is-ancestor", ancestor, descendant]).returncode == 0
 
 
 def get_conflicted_files(repo_path: Path | str) -> list[str]:
     """Zwraca listę niescalonych plików w stanie konfliktu (diff-filter=U)."""
-    res = subprocess.run(
-        ["git", "-C", str(repo_path), "diff", "--name-only", "--diff-filter=U"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
+    res = run_git_read(repo_path, ["diff", "--name-only", "--diff-filter=U"])
     if res.returncode == 0 and res.stdout:
         return [l.strip().replace("\\", "/") for l in res.stdout.splitlines() if l.strip()]
     return []
@@ -576,14 +579,7 @@ def get_conflicted_files(repo_path: Path | str) -> list[str]:
 def is_rebase_in_progress(repo_path: Path | str) -> bool:
     """Sprawdza czy w repozytorium (lub worktree) trwa proces git rebase."""
     for indicator in ("rebase-merge", "rebase-apply"):
-        res = subprocess.run(
-            ["git", "-C", str(repo_path), "rev-parse", "--git-path", indicator],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
+        res = run_git_read(repo_path, ["rev-parse", "--git-path", indicator])
         if res.returncode == 0 and res.stdout.strip():
             p = Path(res.stdout.strip())
             if not p.is_absolute():
@@ -595,21 +591,23 @@ def is_rebase_in_progress(repo_path: Path | str) -> bool:
 
 def abort_rebase(repo_path: Path | str) -> None:
     """Bezpiecznie wycofuje trwający proces git rebase."""
-    subprocess.run(["git", "-C", str(repo_path), "rebase", "--abort"], capture_output=True, check=False)
+    res = run_git_write(repo_path, ["rebase", "--abort"])
+    if res.returncode != 0:
+        logger.warning("git rebase --abort w %s nie powiódł się: %s", repo_path, git_output(res))
 
 
 def resolve_changelog_conflict(repo_path: Path | str) -> bool:
     """Odczytuje wersje CHANGELOG.md z indeksu Git (:2 i :3), scala je semantycznie i dodaje do indeksu."""
     repo = Path(repo_path)
-    res_base = subprocess.run(["git", "-C", str(repo), "show", ":2:docs/CHANGELOG.md"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
-    res_task = subprocess.run(["git", "-C", str(repo), "show", ":3:docs/CHANGELOG.md"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    res_base = run_git_read(repo, ["show", ":2:docs/CHANGELOG.md"])
+    res_task = run_git_read(repo, ["show", ":3:docs/CHANGELOG.md"])
     if res_base.returncode != 0 or res_task.returncode != 0:
         logger.warning("Nie udało się odczytać etapów :2 lub :3 docs/CHANGELOG.md")
         return False
 
     merged_text = merge_changelog_contents(res_base.stdout, res_task.stdout)
     atomic_write_text(repo / "docs" / "CHANGELOG.md", merged_text)
-    res_add = subprocess.run(["git", "-C", str(repo), "add", "docs/CHANGELOG.md"], capture_output=True, text=True, check=False)
+    res_add = run_git_write(repo, ["add", "docs/CHANGELOG.md"])
     return res_add.returncode == 0
 
 
@@ -700,16 +698,48 @@ def merge_backlog_contents(base_text: str, task_text: str) -> str:
 def resolve_backlog_conflict(repo_path: Path | str) -> bool:
     """Odczytuje wersje docs/plans/backlog.md z indeksu Git (:2 i :3), scala je semantycznie i dodaje do indeksu."""
     repo = Path(repo_path)
-    res_base = subprocess.run(["git", "-C", str(repo), "show", ":2:docs/plans/backlog.md"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
-    res_task = subprocess.run(["git", "-C", str(repo), "show", ":3:docs/plans/backlog.md"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    res_base = run_git_read(repo, ["show", ":2:docs/plans/backlog.md"])
+    res_task = run_git_read(repo, ["show", ":3:docs/plans/backlog.md"])
     if res_base.returncode != 0 or res_task.returncode != 0:
         logger.warning("Nie udało się odczytać etapów :2 lub :3 docs/plans/backlog.md")
         return False
 
     merged_text = merge_backlog_contents(res_base.stdout, res_task.stdout)
     atomic_write_text(repo / "docs" / "plans" / "backlog.md", merged_text)
-    res_add = subprocess.run(["git", "-C", str(repo), "add", "docs/plans/backlog.md"], capture_output=True, text=True, check=False)
+    res_add = run_git_write(repo, ["add", "docs/plans/backlog.md"])
     return res_add.returncode == 0
+
+
+def _rebase_failed(repo: Path, task_branch: str, base_branch: str, ticket: str, git_text: str) -> SignoffError:
+    """Rebase zatrzymany bez skonfliktowanych plików (np. brak tożsamości gita) — uczciwy powód zamiast „konfliktu” (AGP-056)."""
+    who = f"Zadanie {ticket}: rebase" if ticket else "Rebase"
+    msg = f"{who} gałęzi '{task_branch}' na '{base_branch}' nie powiódł się (bez konfliktów w plikach): {git_text or 'brak komunikatu gita'}"
+    if _IDENTITY_ERROR_RE.search(git_text):
+        msg += f" {IDENTITY_HINT}"
+    logger.warning("Rebase w %s przerwany: %s", repo, git_text)
+    return SignoffError(msg, reason=REBASE_FAILED_REASON)
+
+
+def _conflict_message(ticket: str, where: str) -> str:
+    """Komunikat prawdziwego konfliktu rebase (niepusta lista plików)."""
+    if ticket:
+        return f"Zadanie {ticket} ukończone, konflikt w {where} do zatwierdzenia przez człowieka."
+    return f"Konflikt w {where} do zatwierdzenia przez człowieka."
+
+
+def _resolve_auto_conflicts(repo: Path, conflicts: list[str], ticket: str, resolved: list[str]) -> None:
+    """Scala semantycznie konflikty w CHANGELOG.md / backlog.md (AGP-017, AGP-026); porażka ⇒ abort i `RebaseConflictError`."""
+    for rel_path, resolver, label in (
+        ("docs/CHANGELOG.md", resolve_changelog_conflict, "CHANGELOG.md"),
+        ("docs/plans/backlog.md", resolve_backlog_conflict, "docs/plans/backlog.md"),
+    ):
+        if rel_path not in conflicts:
+            continue
+        if not resolver(repo):
+            abort_rebase(repo)
+            raise RebaseConflictError(_conflict_message(ticket, label), conflicted_files=conflicts, ticket=ticket)
+        if rel_path not in resolved:
+            resolved.append(rel_path)
 
 
 def rebase_onto_base(
@@ -718,12 +748,15 @@ def rebase_onto_base(
     task_branch: str | None = None,
     ticket: str = "",
 ) -> dict[str, Any]:
-    """Wykonuje automatyczny rebase gałęzi zadaniowej na bazową z semantycznym scalaniem CHANGELOG i backlog.md (AGP-017, AGP-026)."""
+    """Automatyczny rebase gałęzi zadaniowej na bazową z semantycznym scalaniem CHANGELOG i backlog.md (AGP-017, AGP-026).
+
+    `RebaseConflictError` wyłącznie przy niepustej liście skonfliktowanych plików; rebase zatrzymany albo
+    nieuruchomiony bez konfliktów ⇒ `abort_rebase` i `SignoffError(reason="rebase_failed")` z treścią gita (AGP-056).
+    """
     repo = Path(repo_path)
     current_task_branch = task_branch
     if not current_task_branch:
-        res_curr = subprocess.run(["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=False)
-        current_task_branch = (res_curr.stdout or "").strip()
+        current_task_branch = (run_git_read(repo, ["rev-parse", "--abbrev-ref", "HEAD"]).stdout or "").strip()
 
     if not current_task_branch or current_task_branch == base_branch:
         return {"rebased": False, "conflicts_resolved": []}
@@ -731,56 +764,35 @@ def rebase_onto_base(
     if is_ancestor(repo, base_branch, current_task_branch):
         return {"rebased": False, "conflicts_resolved": []}
 
-    res_rb = subprocess.run(["git", "-C", str(repo), "rebase", base_branch], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
-    if res_rb.returncode == 0 and not is_rebase_in_progress(repo):
-        return {"rebased": True, "conflicts_resolved": []}
+    res_rb = run_git_write(repo, ["rebase", base_branch])
+    if not is_rebase_in_progress(repo):
+        if res_rb.returncode == 0:
+            return {"rebased": True, "conflicts_resolved": []}
+        raise _rebase_failed(repo, current_task_branch, base_branch, ticket, git_output(res_rb))
 
     conflicts_resolved: list[str] = []
-    auto_resolvable = {"docs/CHANGELOG.md", "docs/plans/backlog.md"}
+    last_text = git_output(res_rb)
 
     while is_rebase_in_progress(repo):
-        conflicts = get_conflicted_files(repo)
-        norm_conflicts = [c.replace("\\", "/") for c in conflicts]
-        if norm_conflicts and set(norm_conflicts).issubset(auto_resolvable):
-            if "docs/CHANGELOG.md" in norm_conflicts:
-                ok = resolve_changelog_conflict(repo)
-                if not ok:
-                    abort_rebase(repo)
-                    msg = f"Zadanie {ticket} ukończone, konflikt w CHANGELOG.md do zatwierdzenia przez człowieka." if ticket else "Konflikt w CHANGELOG.md do zatwierdzenia przez człowieka."
-                    raise RebaseConflictError(msg, conflicted_files=conflicts, ticket=ticket)
-                if "docs/CHANGELOG.md" not in conflicts_resolved:
-                    conflicts_resolved.append("docs/CHANGELOG.md")
-
-            if "docs/plans/backlog.md" in norm_conflicts:
-                ok = resolve_backlog_conflict(repo)
-                if not ok:
-                    abort_rebase(repo)
-                    msg = f"Zadanie {ticket} ukończone, konflikt w docs/plans/backlog.md do zatwierdzenia przez człowieka." if ticket else "Konflikt w docs/plans/backlog.md do zatwierdzenia przez człowieka."
-                    raise RebaseConflictError(msg, conflicted_files=conflicts, ticket=ticket)
-                if "docs/plans/backlog.md" not in conflicts_resolved:
-                    conflicts_resolved.append("docs/plans/backlog.md")
-
-            env = {**os.environ, "GIT_EDITOR": "true"}
-            res_cont = subprocess.run(
-                ["git", "-C", str(repo), "-c", "core.editor=true", "rebase", "--continue"],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                env=env,
-                check=False,
-            )
-            if res_cont.returncode != 0:
-                out = (res_cont.stderr or "") + (res_cont.stdout or "")
-                if "git rebase --skip" in out or "did you forget to use 'git add'" in out:
-                    subprocess.run(["git", "-C", str(repo), "rebase", "--skip"], capture_output=True, check=False)
-                elif not is_rebase_in_progress(repo):
-                    err_msg = (res_cont.stderr or res_cont.stdout or "").strip()
-                    raise RuntimeError(f"Błąd 'git rebase --continue': {err_msg}")
-        else:
+        conflicts = [c.replace("\\", "/") for c in get_conflicted_files(repo)]
+        if not conflicts:
             abort_rebase(repo)
-            files_str = ", ".join(conflicts) if conflicts else "plikach kodu"
-            msg = f"Zadanie {ticket} ukończone, konflikt w plikach ({files_str}) do zatwierdzenia przez człowieka." if ticket else f"Konflikt w plikach ({files_str}) do zatwierdzenia przez człowieka."
-            raise RebaseConflictError(msg, conflicted_files=conflicts, ticket=ticket)
+            raise _rebase_failed(repo, current_task_branch, base_branch, ticket, last_text)
+        if not set(conflicts).issubset(AUTO_RESOLVABLE_PATHS):
+            abort_rebase(repo)
+            raise RebaseConflictError(_conflict_message(ticket, f"plikach ({', '.join(conflicts)})"), conflicted_files=conflicts, ticket=ticket)
+
+        _resolve_auto_conflicts(repo, conflicts, ticket, conflicts_resolved)
+        res_cont = run_git_write(repo, ["-c", "core.editor=true", "rebase", "--continue"], extra_env={"GIT_EDITOR": "true"})
+        if res_cont.returncode == 0:
+            continue
+        out = (res_cont.stderr or "") + (res_cont.stdout or "")
+        last_text = git_output(res_cont)
+        if "git rebase --skip" in out or "did you forget to use 'git add'" in out:
+            res_skip = run_git_write(repo, ["rebase", "--skip"])
+            if res_skip.returncode != 0:
+                last_text = git_output(res_skip)
+        elif not is_rebase_in_progress(repo):
+            raise _rebase_failed(repo, current_task_branch, base_branch, ticket, last_text)
 
     return {"rebased": True, "conflicts_resolved": conflicts_resolved}

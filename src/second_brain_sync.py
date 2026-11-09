@@ -9,12 +9,12 @@ from __future__ import annotations
 import logging
 import os
 import re
-import subprocess
 import sys
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
+from src.git_runner import git_output, run_git_read, run_git_write
 from src.io_utils import atomic_write_text
 
 logger = logging.getLogger("agentpulse.second_brain_sync")
@@ -159,29 +159,13 @@ def commit_second_brain_sync(
         logger.info("Katalog %s nie jest repozytorium Gita, pomijam commit w Second Brain.", sb_dir)
         return False
 
-    cmd_add = ["git", "-C", str(sb_dir), "add", str(readme_rel_path)]
-    res_add = subprocess.run(
-        cmd_add,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
+    res_add = run_git_write(sb_dir, ["add", str(readme_rel_path)])
     if res_add.returncode != 0:
-        err = (res_add.stderr or res_add.stdout or "").strip()
+        err = git_output(res_add)
         logger.warning("Błąd git add w Second Brain (%s): %s", sb_dir, err)
         return False
 
-    cmd_diff = ["git", "-C", str(sb_dir), "diff", "--staged", "--name-only"]
-    res_diff = subprocess.run(
-        cmd_diff,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
+    res_diff = run_git_read(sb_dir, ["diff", "--staged", "--name-only"])
     staged = (res_diff.stdout or "").strip()
     if not staged:
         logger.info("Brak zmian do scommitowania w Second Brain dla %s (%s).", ticket, sb_dir)
@@ -189,17 +173,9 @@ def commit_second_brain_sync(
 
     commit_subject = f"docs(projects): synchronizacja odbioru zadania {ticket} w {repo_name}"
     commit_trailer = f"Refs: {ticket}"
-    cmd_commit = ["git", "-C", str(sb_dir), "commit", "-m", commit_subject, "-m", commit_trailer]
-    res_commit = subprocess.run(
-        cmd_commit,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
+    res_commit = run_git_write(sb_dir, ["commit", "-m", commit_subject, "-m", commit_trailer])
     if res_commit.returncode != 0:
-        err = (res_commit.stderr or res_commit.stdout or "").strip()
+        err = git_output(res_commit)
         logger.warning("Błąd git commit w Second Brain (%s): %s", sb_dir, err)
         return False
 

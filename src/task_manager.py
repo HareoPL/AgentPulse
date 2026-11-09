@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 import shutil
-import subprocess
 import time
 from pathlib import Path
 from typing import Any, Protocol
@@ -41,6 +40,7 @@ from src.git_ops import (
     detect_base_branch,
     find_task_branch,
     get_conflicted_files,
+    head_short_sha,
     is_ancestor,
     is_rebase_in_progress,
     is_repo_clean,
@@ -53,6 +53,7 @@ from src.git_ops import (
     resolve_changelog_conflict,
     slugify,
 )
+from src.git_runner import git_output, run_git_read, run_git_write
 from src.ideas import (
     build_idea_prompt,
     delete_idea,
@@ -132,6 +133,27 @@ def cleanup_task_worktree(repo_path: Path | str, ticket: str, terminal: Terminal
     return {**result, "terminal_closed": terminal_closed}
 
 
+def _remove_merged_worktree(main_repo: Path, worktree_path: Path, task_branch: str | None, base_branch: str) -> str:
+    """Usuwa worktree i gałąź scalonego zadania (`run_git_write`, AGP-056); zwraca komunikat, gdy katalog jest zablokowany."""
+    res_rm = run_git_write(main_repo, ["worktree", "remove", str(worktree_path)])
+    if res_rm.returncode != 0 and "not a working tree" not in (res_rm.stderr or "").lower():
+        run_git_write(main_repo, ["worktree", "remove", "--force", str(worktree_path)])
+    safe_prune_worktrees(main_repo)
+    if worktree_path.exists():
+        shutil.rmtree(worktree_path, ignore_errors=True)
+    if worktree_path.exists():
+        msg = (
+            f"Zadanie zostało pomyślnie scalone do '{base_branch}', lecz katalog worktree "
+            f"'{worktree_path.name}' jest zablokowany przez otwarty terminal lub proces w systemie Windows. "
+            "Zamknij okno terminala agenta i dokończ sprzątanie w AgentPulse."
+        )
+        logger.warning(msg)
+        return msg
+    if task_branch and run_git_write(main_repo, ["branch", "-d", task_branch]).returncode != 0:
+        run_git_write(main_repo, ["branch", "-D", task_branch])
+    return ""
+
+
 def signoff_task(
     repo_path: Path,
     ticket: str,
@@ -157,23 +179,13 @@ def signoff_task(
     # Sprawdzenie czy repo_path to dedykowany worktree czy główne repozytorium
     main_repo = repo
     if (repo / ".git").is_file():
-        try:
-            res_gcd = subprocess.run(
-                ["git", "-C", str(repo), "rev-parse", "--git-common-dir"],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-            )
-            if res_gcd.returncode == 0 and res_gcd.stdout:
-                gcd = Path(res_gcd.stdout.strip())
-                if not gcd.is_absolute():
-                    gcd = (repo / gcd).resolve()
-                if gcd.name == ".git":
-                    main_repo = gcd.parent
-        except Exception:
-            pass
+        res_gcd = run_git_read(repo, ["rev-parse", "--git-common-dir"])
+        if res_gcd.returncode == 0 and res_gcd.stdout:
+            gcd = Path(res_gcd.stdout.strip())
+            if not gcd.is_absolute():
+                gcd = (repo / gcd).resolve()
+            if gcd.name == ".git":
+                main_repo = gcd.parent
 
     # AGP-036: jedno źródło lokalizacji worktree (wpis gita lub katalog konwencji) z naprawą metadanych
     # zapisanych w innym środowisku (Windows `C:/...` vs Docker `/workspace/...`).
@@ -194,12 +206,7 @@ def signoff_task(
 
         task_branch = find_task_branch(main_repo, ticket)
         if not task_branch:
-            res_wt_br = subprocess.run(
-                ["git", "-C", str(task_worktree_path), "rev-parse", "--abbrev-ref", "HEAD"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            res_wt_br = run_git_read(task_worktree_path, ["rev-parse", "--abbrev-ref", "HEAD"])
             task_branch = (res_wt_br.stdout or "").strip()
 
         tasks_dir = task_worktree_path / "docs" / "tasks"
@@ -222,44 +229,18 @@ def signoff_task(
             if already_merged:
                 # Jeśli gałąź jest już przodkiem bazy (is_ancestor is True), zadanie jest w pełni scalone
                 # i następuje jedynie bezpieczne doprzątnięcie zablokowanego katalogu worktree
-                cleanup_pending = False
-                cleanup_msg = ""
                 t_step = time.perf_counter()
                 terminal_closed = _close_terminal(terminal, ticket, task_worktree_path)
                 term_ms = (time.perf_counter() - t_step) * 1000.0
                 logger.debug("Odbiór krok [zamknięcie karty] %s: %.1f ms", ticket, term_ms)
 
                 t_step = time.perf_counter()
-                res_wt_rm = subprocess.run(["git", "-C", str(main_repo), "worktree", "remove", str(task_worktree_path)], capture_output=True, text=True, check=False)
-                if res_wt_rm.returncode != 0 and "not a working tree" not in (res_wt_rm.stderr or "").lower():
-                    res_wt_rm = subprocess.run(["git", "-C", str(main_repo), "worktree", "remove", "--force", str(task_worktree_path)], capture_output=True, text=True, check=False)
-
-                safe_prune_worktrees(main_repo)
-
-                if task_worktree_path.exists():
-                    try:
-                        shutil.rmtree(task_worktree_path, ignore_errors=True)
-                    except Exception as e_rm:
-                        logger.warning("Nie udało się usunąć resztek katalogu worktree %s: %s", task_worktree_path, e_rm)
-
-                if task_worktree_path.exists():
-                    cleanup_pending = True
-                    cleanup_msg = (
-                        f"Zadanie zostało pomyślnie scalone do '{base_branch}', lecz katalog worktree "
-                        f"'{task_worktree_path.name}' jest zablokowany przez otwarty terminal lub proces w systemie Windows. "
-                        "Zamknij okno terminala agenta i dokończ sprzątanie w AgentPulse."
-                    )
-                    logger.warning(cleanup_msg)
-                else:
-                    if task_branch:
-                        res_del = subprocess.run(["git", "-C", str(main_repo), "branch", "-d", task_branch], capture_output=True, check=False)
-                        if res_del.returncode != 0:
-                            subprocess.run(["git", "-C", str(main_repo), "branch", "-D", task_branch], capture_output=True)
+                cleanup_msg = _remove_merged_worktree(main_repo, task_worktree_path, task_branch, base_branch)
+                cleanup_pending = bool(cleanup_msg)
                 wt_rm_ms = (time.perf_counter() - t_step) * 1000.0
                 logger.debug("Odbiór krok [worktree remove] %s: %.1f ms", ticket, wt_rm_ms)
 
-                res_head = subprocess.run(["git", "-C", str(main_repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
-                commit_sha = (res_head.stdout or "").strip()[:7]
+                commit_sha = (run_git_read(main_repo, ["rev-parse", "HEAD"]).stdout or "").strip()[:7]
                 _release_worktree_trust(task_worktree_path)
                 invalidate_scan_cache(main_repo)
                 invalidate_scan_cache(task_worktree_path)
@@ -344,8 +325,7 @@ def signoff_task(
             rebase_ms = (time.perf_counter() - t_step) * 1000.0
             logger.debug("Odbiór krok [rebase] %s: %.1f ms", ticket, rebase_ms)
 
-            res_sha = subprocess.run(["git", "-C", str(task_worktree_path), "rev-parse", "HEAD"], capture_output=True, text=True, check=True)
-            commit_sha = (res_sha.stdout or "").strip()[:7]
+            commit_sha = head_short_sha(task_worktree_path)
             backlog_updated = True
 
         # 5. Bezpieczne scalenie do gałęzi bazowej w głównym repozytorium
@@ -353,17 +333,17 @@ def signoff_task(
         if not is_tree_clean(main_repo):
             raise SignoffError(f"Główne drzewo robocze repozytorium '{main_repo.name}' posiada niezatwierdzone zmiany (uncommitted changes).", reason="dirty_main_tree")
 
-        res_curr_main = subprocess.run(["git", "-C", str(main_repo), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=False)
+        res_curr_main = run_git_read(main_repo, ["rev-parse", "--abbrev-ref", "HEAD"])
         curr_main = (res_curr_main.stdout or "").strip()
         if curr_main != base_branch:
-            res_co_main = subprocess.run(["git", "-C", str(main_repo), "checkout", base_branch], capture_output=True, text=True, check=False)
+            res_co_main = run_git_write(main_repo, ["checkout", base_branch])
             if res_co_main.returncode != 0:
-                err_co = (res_co_main.stderr or res_co_main.stdout or "").strip()
+                err_co = git_output(res_co_main)
                 raise SignoffError(f"Błąd przełączania na gałąź bazową '{base_branch}' w {main_repo.name}: {err_co}", reason="branch_checkout_failed")
 
-        res_merge = subprocess.run(["git", "-C", str(main_repo), "merge", "--ff-only", task_branch], capture_output=True, text=True, check=False)
+        res_merge = run_git_write(main_repo, ["merge", "--ff-only", task_branch])
         if res_merge.returncode != 0:
-            err_mg = (res_merge.stderr or res_merge.stdout or "").strip()
+            err_mg = git_output(res_merge)
             raise SignoffError(f"Błąd 'git merge --ff-only {task_branch}': {err_mg}", reason="merge_failed")
         merge_ms = (time.perf_counter() - t_step) * 1000.0
         logger.debug("Odbiór krok [merge] %s: %.1f ms", ticket, merge_ms)
@@ -376,32 +356,8 @@ def signoff_task(
 
         # 7. Usunięcie drzewa roboczego worktree po udanym scaleniu do main
         t_step = time.perf_counter()
-        cleanup_pending = False
-        cleanup_msg = ""
-        res_wt_rm = subprocess.run(["git", "-C", str(main_repo), "worktree", "remove", str(task_worktree_path)], capture_output=True, text=True, check=False)
-        if res_wt_rm.returncode != 0 and "not a working tree" not in (res_wt_rm.stderr or "").lower():
-            res_wt_rm = subprocess.run(["git", "-C", str(main_repo), "worktree", "remove", "--force", str(task_worktree_path)], capture_output=True, text=True, check=False)
-
-        safe_prune_worktrees(main_repo)
-
-        if task_worktree_path.exists():
-            try:
-                shutil.rmtree(task_worktree_path, ignore_errors=True)
-            except Exception as e_rm:
-                logger.warning("Nie udało się usunąć resztek katalogu worktree %s: %s", task_worktree_path, e_rm)
-
-        if task_worktree_path.exists():
-            cleanup_pending = True
-            cleanup_msg = (
-                f"Zadanie zostało pomyślnie scalone do '{base_branch}', lecz katalog worktree "
-                f"'{task_worktree_path.name}' jest zablokowany przez otwarty terminal lub proces w systemie Windows. "
-                "Zamknij okno terminala agenta i dokończ sprzątanie w AgentPulse."
-            )
-            logger.warning(cleanup_msg)
-        else:
-            res_del = subprocess.run(["git", "-C", str(main_repo), "branch", "-d", task_branch], capture_output=True, check=False)
-            if res_del.returncode != 0:
-                subprocess.run(["git", "-C", str(main_repo), "branch", "-D", task_branch], capture_output=True)
+        cleanup_msg = _remove_merged_worktree(main_repo, task_worktree_path, task_branch, base_branch)
+        cleanup_pending = bool(cleanup_msg)
         wt_rm_ms = (time.perf_counter() - t_step) * 1000.0
         logger.debug("Odbiór krok [worktree remove] %s: %.1f ms", ticket, wt_rm_ms)
 
@@ -457,7 +413,7 @@ def signoff_task(
 
     # --- ŚCIEŻKA GŁÓWNEGO DRZEWA ROBOCZEGO ---
     task_branch = find_task_branch(repo, ticket)
-    res_curr = subprocess.run(["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=False)
+    res_curr = run_git_read(repo, ["rev-parse", "--abbrev-ref", "HEAD"])
     current_branch = (res_curr.stdout or "").strip() if res_curr.returncode == 0 else ""
 
     if task_branch and current_branch != task_branch:
@@ -476,9 +432,9 @@ def signoff_task(
                 f"Wyczyść drzewo robocze przed odbiorem zadania {ticket} na gałęzi '{task_branch}'.",
                 reason="dirty_main_tree",
             )
-        res_co = subprocess.run(["git", "-C", str(repo), "checkout", task_branch], capture_output=True, text=True, check=False)
+        res_co = run_git_write(repo, ["checkout", task_branch])
         if res_co.returncode != 0:
-            err = (res_co.stderr or res_co.stdout or "").strip()
+            err = git_output(res_co)
             raise SignoffError(f"Błąd przełączania na gałąź zadania '{task_branch}': {err}", reason="branch_checkout_failed")
         current_branch = task_branch
 
@@ -539,8 +495,7 @@ def signoff_task(
             extra_paths=extra_paths,
         )
     else:
-        res_sha = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True)
-        commit_sha = (res_sha.stdout or "").strip()[:7]
+        commit_sha = head_short_sha(repo)
         backlog_updated = True
 
     t_step = time.perf_counter()

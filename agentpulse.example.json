@@ -17,6 +17,8 @@
   "skip_permissions": false,
   "host": "127.0.0.1",
   "port": 8765,
+  "git_user_name": "",
+  "git_user_email": "",
   "extra_models": {
     "claude": [],
     "agy": []

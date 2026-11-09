@@ -16,12 +16,13 @@ from __future__ import annotations
 
 import logging
 import os
-import subprocess
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
+
+from src.git_runner import run_git_read
 
 logger = logging.getLogger("agentpulse.scan_cache")
 
@@ -68,16 +69,9 @@ class _CacheEntry:
 
 
 def _run_git_stdout(repo_path: Path, args: list[str]) -> str:
-    """Uruchamia lekką komendę Git wyłącznie do odczytu i zwraca znormalizowany stdout."""
+    """Uruchamia lekką komendę Git wyłącznie do odczytu (`run_git_read`, bez blokady indeksu — AGP-056)."""
     try:
-        res = subprocess.run(
-            ["git", "-C", str(repo_path), *args],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
+        res = run_git_read(repo_path, args)
         if res.returncode == 0 and res.stdout:
             return res.stdout.strip()
     except OSError as exc:

@@ -429,3 +429,85 @@ def test_rebase_auto_resolves_backlog_and_changelog_conflicts(tmp_path: Path):
     assert "AGP-024" in merged_cl
     assert "AGP-026" in merged_cl
 
+
+
+# --- AGP-056: uczciwy błąd zatrzymanego rebase (bez fałszywego „konfliktu”) ---
+
+IDENTITY_ENV_VARS = ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL", "GIT_CONFIG_GLOBAL")
+
+
+def _without_git_identity(monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
+    """Proces bez tożsamości gita: pusty `HOME`, bez konfiguracji systemowej i zmiennych tożsamości."""
+    home.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for var in IDENTITY_ENV_VARS:
+        monkeypatch.delenv(var, raising=False)
+
+
+def _diverged_repo_without_identity(repo: Path) -> None:
+    """main i feat/AGP-056 rozjechane w różnych plikach; repozytorium bez user.name/user.email.
+
+    `user.useConfigOnly=true` wyłącza zgadywanie e-maila z nazwy hosta — wynik nie zależy od maszyny.
+    """
+    who = ["-c", "user.name=Setup", "-c", "user.email=setup@example.com"]
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+    for key, value in (("commit.gpgsign", "false"), ("core.hooksPath", "no-hooks"), ("user.useConfigOnly", "true")):
+        subprocess.run(["git", "-C", str(repo), "config", key, value], check=True)
+    (repo / "README.md").write_text("# r\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(repo), *who, "commit", "-q", "-m", "init"], check=True)
+    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "-b", "feat/AGP-056"], check=True)
+    (repo / "task.py").write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(repo), *who, "commit", "-q", "-m", "task"], check=True)
+    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "main"], check=True)
+    (repo / "main.py").write_text("y = 2\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(repo), *who, "commit", "-q", "-m", "main"], check=True)
+    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "feat/AGP-056"], check=True)
+
+
+# (e) rebase zatrzymany bez konfliktów (brak tożsamości) ⇒ SignoffError rebase_failed z treścią gita, czysty stan
+def test_e_rebase_without_identity_raises_rebase_failed_not_conflict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from src.git_ops import IDENTITY_HINT, SignoffError
+
+    repo = tmp_path / "repo"
+    _diverged_repo_without_identity(repo)
+    _without_git_identity(monkeypatch, tmp_path / "home")
+    head_before = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout
+
+    with pytest.raises(SignoffError) as exc_info:
+        rebase_onto_base(repo, base_branch="main", task_branch="feat/AGP-056", ticket="AGP-056")
+
+    err = exc_info.value
+    assert not isinstance(err, RebaseConflictError)
+    assert err.reason == "rebase_failed"
+    assert "Please tell me who you are" in str(err) or "identity unknown" in str(err).lower(), "treść gita w komunikacie"
+    assert IDENTITY_HINT in str(err)
+    assert "do zatwierdzenia przez człowieka" not in str(err) and "plikach kodu" not in str(err)
+    assert not is_rebase_in_progress(repo)
+    assert is_tree_clean(repo)
+    head_after = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout
+    assert head_after == head_before
+    branch = subprocess.run(["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    assert branch == "feat/AGP-056"
+
+
+# (f) prawdziwy konflikt w pliku kodu nadal daje RebaseConflictError z listą plików
+def test_f_code_conflict_still_raises_rebase_conflict_with_files(tmp_path: Path):
+    repo = tmp_path / "repo"
+    _diverged_repo_without_identity(repo)
+    subprocess.run(["git", "-C", str(repo), "config", "user.name", "Tester"], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.email", "tester@example.com"], check=True)
+    who = ["-c", "user.name=Setup", "-c", "user.email=setup@example.com"]
+    (repo / "main.py").write_text("y = 'zadanie'\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(repo), *who, "commit", "-q", "-m", "task touches main.py"], check=True)
+    # main.py powstał na main i na gałęzi zadania z inną treścią ⇒ konflikt add/add
+
+    with pytest.raises(RebaseConflictError) as exc_info:
+        rebase_onto_base(repo, base_branch="main", task_branch="feat/AGP-056", ticket="AGP-056")
+
+    assert exc_info.value.conflicted_files == ["main.py"]
+    assert not is_rebase_in_progress(repo)

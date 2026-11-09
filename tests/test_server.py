@@ -1984,3 +1984,74 @@ def test_agp074_pulse_has_execution_mode_per_repository(test_server, control_ws:
     validate_pulse_response(data)
     assert [r["execution_mode"] for r in data["repositories"]] == ["worktree"]
     assert etags[0] != etags[1], "zmiana trybu musi zmienić ETag liczony z treści (AGP-064)"
+
+
+# --- AGP-056: tożsamość gita w Ustawieniach i uczciwe powody błędów odbioru ---
+
+def _post_json(url: str, body: dict) -> tuple[int, dict]:
+    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        return err.code, json.loads(err.read().decode("utf-8"))
+
+
+def _schema_defs_validator(name: str) -> dict:
+    schema = json.loads((Path(__file__).resolve().parent.parent / "contracts" / "pulse-api.schema.json").read_text(encoding="utf-8"))
+    return {"$defs": schema["$defs"], "$ref": f"#/$defs/{name}"}
+
+
+# (i) git_user_name / git_user_email zapisane i zwrócone przez /api/config; git_identity tylko do odczytu
+def test_i_config_persists_git_identity_and_reports_current(test_server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import jsonschema
+
+    home = tmp_path / "home-agp056"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+    subprocess.run(["git", "config", "--global", "user.name", "Jan Testowy"], check=True)
+    config_file = test_server["repo_path"] / "agentpulse.json"
+    config_file.write_text(json.dumps({"scan_interval_seconds": 30}), encoding="utf-8")
+
+    status, data = _post_json(f"{test_server['url']}/api/config", {"git_user_name": "  Anna Fikcyjna ", "git_user_email": "anna.fikcyjna@example.com"})
+    assert status == 200
+    stored = json.loads(config_file.read_text(encoding="utf-8"))
+    assert stored["git_user_name"] == "Anna Fikcyjna" and stored["git_user_email"] == "anna.fikcyjna@example.com"
+
+    with urllib.request.urlopen(f"{test_server['url']}/api/config") as resp:
+        got = json.loads(resp.read().decode("utf-8"))
+    assert got["config"]["git_user_name"] == "Anna Fikcyjna"
+    assert got["config"]["git_user_email"] == "anna.fikcyjna@example.com"
+    # Bieżący git config --global procesu (nie wartości z pliku — te działają po restarcie kontenera)
+    assert got["git_identity"] == {"git_user_name": "Jan Testowy", "git_user_email": None}
+    jsonschema.validate(instance=got["git_identity"], schema=_schema_defs_validator("git_identity"))
+    jsonschema.validate(instance=got["config"], schema=_schema_defs_validator("config_object"))
+
+    status, data = _post_json(f"{test_server['url']}/api/config", {"git_user_email": "bez-malpy"})
+    assert status == 400 and "git_user_email" in data["message"]
+    assert json.loads(config_file.read_text(encoding="utf-8"))["git_user_email"] == "anna.fikcyjna@example.com"
+
+
+# (k) odbiór: git_locked i rebase_failed jako signoff_error_response (is_conflict false), nie konflikt
+@pytest.mark.parametrize("reason", ["git_locked", "rebase_failed"])
+def test_k_signoff_git_errors_map_to_signoff_error_response(test_server, monkeypatch: pytest.MonkeyPatch, reason: str):
+    import jsonschema
+
+    import src.server as srv
+    from src.git_runner import GitLockedError, SignoffError
+
+    def failing_signoff(**_kwargs):
+        if reason == "git_locked":
+            raise GitLockedError("Repozytorium zajęte: fatal: Unable to create '/r/.git/index.lock': File exists.", git_text="index.lock")
+        raise SignoffError("Rebase nie powiódł się: Committer identity unknown", reason="rebase_failed")
+
+    monkeypatch.setattr(srv, "signoff_task", failing_signoff)
+    body = {"zmieniono": "z", "zmierzono": "m", "nie_uruchomiono": "n", "co_by_to_obaliło": "o"}
+    status, data = _post_json(f"{test_server['url']}/api/tasks/AgentPulse/AGP-001/signoff", body)
+
+    assert status == 409
+    assert data["is_conflict"] is False and data["reason"] == reason
+    assert "conflicted_files" not in data
+    jsonschema.validate(instance=data, schema=_schema_defs_validator("signoff_error_response"))
