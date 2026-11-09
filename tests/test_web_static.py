@@ -603,3 +603,53 @@ def test_p_signoff_click_always_reaches_handler_with_visible_message() -> None:
     assert empty_at < submit.index("await fetch(url")
     feedback = _function_body(_read("app.js"), "showFeedback")
     assert "el.className = `feedback-msg ${kind}`" in feedback, "komunikat bez klasy hidden — widoczny"
+
+
+def _css_rules(css: str) -> list[tuple[list[str], dict[str, str]]]:
+    """Reguły CSS w kolejności z pliku: (selektory, deklaracje) — najgłębsze bloki, bez komentarzy."""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    rules = []
+    for m in re.finditer(r"([^{}]+)\{([^{}]*)\}", css):
+        selectors = [s.strip() for s in m.group(1).split(",") if s.strip()]
+        decls = {}
+        for part in m.group(2).split(";"):
+            if ":" in part:
+                key, value = part.split(":", 1)
+                decls[key.strip()] = value.strip()
+        rules.append((selectors, decls))
+    return rules
+
+
+# (q) AGP-056 (E): wyłączony „Zapisz odbiór” (.btn.btn-success) wygląda na wyłączony — wspólna reguła .btn:disabled
+def test_q_disabled_btn_rule_covers_btn_success() -> None:
+    rules = _css_rules(_read("styles.css"))
+    disabled = [(i, sel, d) for i, (sel, d) in enumerate(rules) if any(s.startswith(".btn:disabled") for s in sel)]
+    assert len(disabled) == 1, "dokładnie jedna ogólna reguła .btn:disabled"
+    index, selectors, decls = disabled[0]
+    assert any(":hover" in s for s in selectors) and any(":hover" not in s for s in selectors), "jeden blok dla stanu zwykłego i :hover"
+    assert decls.get("cursor") == "not-allowed"
+    assert decls.get("box-shadow") == "none"
+    assert decls.get("background-color") == "var(--border-color)" and decls.get("color") == "var(--text-muted)", "wyszarzenie"
+
+    # Obejmuje .btn-success: specyficzność ≥ wariantu i reguła stoi po wszystkich regułach .btn-success / wariantów z :hover
+    variant_idx = [i for i, (sel, d) in enumerate(rules) if any(s.startswith(".btn-") for s in sel) and ("background-color" in d or "box-shadow" in d or "background" in d)]
+    assert variant_idx and index > max(variant_idx), "reguła musi być po regułach wariantów (np. .btn-success:hover)"
+    success = [d for sel, d in rules if ".btn-success" in sel]
+    assert any("box-shadow" in d for d in success), "kontrola wyroczni: .btn-success ma cień, który reguła musi zdjąć"
+
+    html = _read("index.html")
+    button = re.search(r'<button[^>]*id="btn-submit-signoff"[^>]*>', html)
+    assert button and re.search(r'class="[^"]*\bbtn\b[^"]*\bbtn-success\b', button.group(0))
+
+
+# (q) nic w app.js nie włącza „Zapisz odbiór” z pominięciem blokady tożsamości (finally, catch, konflikt, ponowne otwarcie)
+def test_q_signoff_button_never_reenabled_past_identity_guard() -> None:
+    app = _read("app.js")
+    submit = _function_body(app, "submitSignoff")
+    assert "submitBtn.disabled = false" not in submit
+    assert submit.count("restoreSignoffButton(submitBtn, serverReason, serverMessage)") == 3
+    restore = _function_body(app, "restoreSignoffButton")
+    assert "applySignoffIdentityGuard(" in restore and "git_identity_missing" in restore
+    assert "submitBtn.disabled = true" in restore
+    assert re.findall(r"btn-submit-signoff'\)", app).__len__() == 3, "brak nowych miejsc sterujących przyciskiem"
+    assert "applySignoffIdentityGuard(isReadyForReview)" in _function_body(app, "updateModalViewByStatus")

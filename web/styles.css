@@ -2572,3 +2572,18 @@ select:disabled {
     animation: none !important;
   }
 }
+
+/* AGP-056 (E): wyłączony przycisk wygląda na wyłączony — jedna reguła dla wszystkich wariantów `.btn` (także `.btn-success`).
+   Jednolite szare tło w obu stanach = brak zmiany tła przy :hover; na końcu pliku, aby przy równej specyficzności
+   wygrywała z regułami wariantów (np. `.btn-success:hover`, `.btn-action-launch:disabled:hover`). Bez przycisków
+   w trakcie startu (`aria-busy="true"`): ich kursor `progress` mówi „trwa”, nie „niedozwolone”. */
+.btn:disabled:not([aria-busy="true"]),
+.btn:disabled:not([aria-busy="true"]):hover {
+  background-color: var(--border-color);
+  background-image: none;
+  border-color: var(--border-color);
+  color: var(--text-muted);
+  box-shadow: none;
+  transform: none;
+  cursor: not-allowed;
+}

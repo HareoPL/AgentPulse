@@ -4,6 +4,17 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.7.2 — 2026-11-09 (AGP-056)
+
+### Naprawiono
+- Wyłączony przycisk `.btn` wygląda na wyłączony: szare tło i tekst, bez cienia, kursor `not-allowed`, bez zmiany tła
+  przy najechaniu (jedna reguła `.btn:disabled` w `web/styles.css`, także dla `.btn-success`). Dotąd „Zapisz odbiór
+  i zamknij zadanie” zablokowany brakiem tożsamości gita wyglądał na aktywny (zielony, z cieniem). Przyciski w trakcie
+  startu („Uruchamianie…”, `aria-busy`) zachowują dotychczasowy wygląd i kursor `progress` (`AGP-056`).
+- Po odpowiedzi serwera (konflikt, błąd, koniec wysyłania) „Zapisz odbiór” wraca do stanu z blokady tożsamości zamiast
+  zawsze aktywnego; odpowiedź `git_identity_missing` zostawia przycisk wyłączony z treścią serwera w dymku do ponownego
+  otwarcia okna (`AGP-056`).
+
 ## AgentPulse Core 0.7.1 — 2026-11-09 (AGP-056)
 
 ### Zmieniono

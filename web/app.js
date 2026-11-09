@@ -1210,6 +1210,8 @@ async function submitSignoff(event) {
     submitBtn.textContent = 'Zapisywanie odbioru...';
   }
 
+  let serverReason = '';
+  let serverMessage = '';
   try {
     const url = `/api/tasks/${encodeURIComponent(currentTask.repoName)}/${encodeURIComponent(currentTask.ticket)}/signoff`;
     const res = await fetch(url, {
@@ -1224,6 +1226,8 @@ async function submitSignoff(event) {
     });
 
     const data = await res.json();
+    serverReason = data.reason || '';
+    serverMessage = data.message || '';
 
     const conflictBox = document.getElementById('signoff-conflict-box');
     const conflictMsg = document.getElementById('signoff-conflict-message');
@@ -1253,7 +1257,7 @@ async function submitSignoff(event) {
         feedback.textContent = `⚠️ Konflikt Git podczas scalania: ${data.message || 'wymagana weryfikacja przez człowieka'}`;
       }
       if (submitBtn) {
-        submitBtn.disabled = false;
+        restoreSignoffButton(submitBtn, serverReason, serverMessage);
         submitBtn.textContent = '🔄 Ponów próbę po rozwiązaniu konfliktu';
       }
       return;
@@ -1294,12 +1298,12 @@ async function submitSignoff(event) {
       feedback.textContent = `Błąd zapisu odbioru: ${err.message}`;
     }
     if (submitBtn) {
-      submitBtn.disabled = false;
+      restoreSignoffButton(submitBtn, serverReason, serverMessage);
       submitBtn.textContent = '🔄 Spróbuj ponownie zatwierdzić odbiór';
     }
   } finally {
     if (submitBtn && submitBtn.textContent === 'Zapisywanie odbioru...') {
-      submitBtn.disabled = false;
+      restoreSignoffButton(submitBtn, serverReason, serverMessage);
       submitBtn.textContent = '✅ Zapisz odbiór i zamknij zadanie';
     }
   }
@@ -1398,6 +1402,17 @@ async function saveGitIdentitySettings(event) {
     showFeedback('git-identity-feedback', 'error', `Błąd zapisu tożsamości: ${err.message}`);
   } finally {
     if (saveBtn) saveBtn.disabled = false;
+  }
+}
+
+/** AGP-056 (E): po odpowiedzi serwera przycisk odbioru wraca do stanu z blokady tożsamości, nigdy „na ślepo” aktywny. */
+function restoreSignoffButton(submitBtn, reason, message) {
+  submitBtn.disabled = false;
+  const blocked = applySignoffIdentityGuard(Boolean(currentTask) && currentTask.status === 'READY_FOR_REVIEW');
+  if (!blocked && reason === 'git_identity_missing') {
+    // Serwer jest wyrocznią (`git var` w repozytorium zadania) — blokada do ponownego otwarcia okna.
+    submitBtn.disabled = true;
+    submitBtn.title = message;
   }
 }
 
