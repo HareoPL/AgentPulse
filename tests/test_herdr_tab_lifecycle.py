@@ -37,10 +37,19 @@ class FakeHerdr:
         self.requests.append((method, params))
         if method == "tab.rename":
             next(t for t in self.tabs if t["tab_id"] == params["tab_id"])["label"] = params["label"]
+        if method == "tab.create":
+            tab_id = f"t{len(self.tabs) + 1}"
+            self.tabs.append(_tab(tab_id, params["label"]))
+            self.panes.append(_pane(tab_id, params["cwd"]))
+            return {"id": req_id, "result": {"tab_id": tab_id, "root_pane": {"pane_id": f"{tab_id}:p"}}}
         if method == "tab.close":
             self.tabs = [t for t in self.tabs if t["tab_id"] != params["tab_id"]]
             self.panes = [p for p in self.panes if p["tab_id"] != params["tab_id"]]
         return {"id": req_id, "result": {}}
+
+    def send_terminal_input(self, name: str, text: str) -> bool:
+        self.requests.append(("pane.send_input", {"pane_id": name, "text": text}))
+        return True
 
     def methods(self, name: str) -> list[dict[str, Any]]:
         return [p for m, p in self.requests if m == name]
@@ -156,3 +165,19 @@ def test_no_hardcoded_root_paths_outside_home_branch() -> None:
         if '"/root' in line and "Path.home()" not in line
     ]
     assert hits == []
+
+
+# AGP-066 (g): po restarcie karta zadania wraca także z `<produkt>/.worktrees/` repozytorium zagnieżdżonego
+def test_sync_reopens_tab_for_nested_product_worktree(fake: FakeHerdr, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ws = tmp_path / "ws"
+    for repo in ("AgentPulse", "prod/prod_fw"):
+        (ws / repo / ".git").mkdir(parents=True)
+    wt = ws / "prod" / ".worktrees" / "prod_fw-PFW-001"
+    wt.mkdir(parents=True)
+    (ws / ".apcfg").mkdir()
+    monkeypatch.setenv("AGENTPULSE_WORKSPACE_ROOT", str(ws))
+    fake.tabs, fake.panes = [_tab("t1", "supervisor")], [_pane("t1", str(ws))]
+
+    assert bridge.sync_active_worktrees_to_herdr(ws) == 1
+    created = fake.methods("tab.create")
+    assert [(c["label"], c["cwd"]) for c in created] == [("PFW-001", str(wt.resolve()))]

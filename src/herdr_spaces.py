@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from src.git_ops import resolve_base_repo
+from src.workspace_repos import find_repo
 
 logger = logging.getLogger("agentpulse.herdr_spaces")
 
@@ -100,11 +101,13 @@ def panes_in_space(snap: dict[str, Any] | None, workspace_id: str | None) -> lis
 
 
 def repo_for_label(label: str | None, workspace_root: Path | str) -> Path | None:
-    """Repozytorium monitorowane o nazwie przestrzeni `label` albo None (`Supervisor`, „~”, brak repozytorium)."""
+    """Repozytorium monitorowane o nazwie przestrzeni `label` albo None (`Supervisor`, „~”, brak repozytorium).
+
+    AGP-066: także repozytorium zagnieżdżone `<workspace>/<produkt>/<label>` (`workspace_repos.find_repo`).
+    """
     if not label or label == SUPERVISOR_SPACE or "/" in label or "\\" in label or label.startswith("."):
         return None
-    candidate = Path(workspace_root) / label
-    return candidate.resolve() if (candidate / ".git").exists() else None
+    return find_repo(label, workspace_root)
 
 
 def repo_for_space(snap: dict[str, Any] | None, workspace_id: str | None, workspace_root: Path | str) -> Path | None:

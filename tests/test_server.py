@@ -2111,3 +2111,43 @@ def test_c_git_config_failure_keeps_saved_file_and_warns(test_server, tmp_path: 
     assert "user.name" in data["git_identity_warning"]
     stored = json.loads((test_server["repo_path"] / "agentpulse.json").read_text(encoding="utf-8"))
     assert stored["git_user_name"] == "Jan Kowalski"
+
+
+# AGP-066 (h): skaner w tle pobiera listę od dostawcy w każdym cyklu — nowe repozytorium w /api/pulse bez restartu
+def test_agp066_background_scanner_scans_repository_added_between_cycles(tmp_path: Path) -> None:
+    from src import workspace_repos
+
+    db_file = tmp_path / "cycle.db"
+    conn = open_db(db_file)
+    init_schema(conn)
+    conn.close()
+    ws = tmp_path / "ws"
+    (ws / "AgentPulse" / ".git").mkdir(parents=True)
+
+    def names() -> set[str]:
+        c = open_db(db_file)
+        try:
+            return {r["name"] for r in build_pulse_payload(c)["repositories"]}
+        finally:
+            c.close()
+
+    scanner = BackgroundScanner(
+        db_path=db_file,
+        target_repos=[ws / "AgentPulse"],
+        repos_provider=lambda: workspace_repos.monitored_repos(discover=[str(ws)], default_root=ws, max_age_s=0),
+    )
+    scanner.scan_once()
+    assert names() == {"AgentPulse"}
+
+    (ws / "prod" / "prod_fw" / ".git").mkdir(parents=True)
+    scanner.scan_once()
+    assert names() == {"AgentPulse", "prod_fw"}
+    assert scanner.target_repos == [(ws / "AgentPulse").resolve(), (ws / "prod" / "prod_fw").resolve()]
+
+
+def test_agp066_resolve_target_repositories_sees_nested_repositories_without_cache(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    (ws / "prod" / "prod_fw" / ".git").mkdir(parents=True)
+    assert resolve_target_repositories(discover=[str(ws)], default_root=ws) == [(ws / "prod" / "prod_fw").resolve()]
+    (ws / "prod" / "prod_ui" / ".git").mkdir(parents=True)
+    assert resolve_target_repositories(discover=[str(ws)], default_root=ws)[-1] == (ws / "prod" / "prod_ui").resolve()

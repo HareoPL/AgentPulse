@@ -13,6 +13,7 @@ from typing import Any
 
 from src import herdr_layout, herdr_ops, herdr_spaces
 from src.agent_command import AgentCommandBuilder
+from src.workspace_repos import workspace_monitored_repos
 
 logger = logging.getLogger("agentpulse.terminal_bridge")  # nazwa sprzed AGP-040: te same logi
 
@@ -176,16 +177,23 @@ def repair_worktree_gitdir_paths(wt_dir: Path) -> None:
         logger.debug("Naprawa metadanych worktree %s nie powiodła się: %s", wt_dir, e)
 
 
+def worktree_roots(ws: Path) -> list[Path]:
+    """Istniejące korzenie `.worktrees`: przestrzeni (albo jej rodzica) i `repo.parent` każdego repozytorium (AGP-066)."""
+    own = ws / ".worktrees"
+    if not own.is_dir() and (ws.parent / ".worktrees").is_dir():
+        own = ws.parent / ".worktrees"
+    candidates = {own.resolve()} | {(repo.parent / ".worktrees").resolve() for repo in workspace_monitored_repos(ws)}
+    return sorted(root for root in candidates if root.is_dir())
+
+
 def sync_active_worktrees_to_herdr(workspace: Path | str | None = None) -> int:
     """Otwiera w Herdr karty dla aktywnych katalogów worktree (.worktrees/<REPO>-<TICKET>) z poszanowaniem limitu Max agentów."""
     if not herdr_ops.is_herdr_available() or herdr_ops.get_herdr_bin() != "herdr":
         return 0
     from src.herdr_client import HerdrClient
     ws = Path(workspace or herdr_ops.get_workspace_root()).resolve()
-    wt_root = ws / ".worktrees"
-    if not wt_root.is_dir() and (ws.parent / ".worktrees").is_dir():
-        wt_root = ws.parent / ".worktrees"
-    if not wt_root.is_dir():
+    wt_roots = worktree_roots(ws)
+    if not wt_roots:
         return 0
     client = HerdrClient()
     if not client.is_socket_available():
@@ -200,7 +208,7 @@ def sync_active_worktrees_to_herdr(workspace: Path | str | None = None) -> int:
     workers = snapshot_workers(client)
     slots: dict[Path, tuple[int, int]] = {}
     opened = 0
-    for item in sorted(wt_root.iterdir()):
+    for item in [entry for root in wt_roots for entry in sorted(root.iterdir())]:
         if not item.is_dir() or item.name.startswith(".") or "pytest" in item.name.lower():
             continue
         repair_worktree_gitdir_paths(item)

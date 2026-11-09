@@ -4,6 +4,29 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.8.0 — 2026-11-09 (AGP-066)
+
+### Dodano
+- Moduł `src/workspace_repos.py` — jedno źródło listy monitorowanych repozytoriów, płaskich `<workspace>/<repo>`
+  i zagnieżdżonych `<workspace>/<produkt>/<repo>` (np. `stacja/stacja_fw`), bez katalogów `.worktrees`. Lista jest liczona
+  od nowa po wygaśnięciu krótkiej pamięci (5 s), więc żądania HTTP nie przeglądają dysku za każdym razem (`AGP-066`).
+- Ostrzeżenia o tożsamości repozytorium (`workspace_warnings`, w logu `WARNING` raz na proces): dwa repozytoria o tej samej
+  nazwie katalogu w różnych produktach oraz „⛔ Nazwa projektu” z `docs/PROJECT_PROFILE.md` różna od nazwy katalogu.
+  Repozytoria o zdublowanej nazwie są nadal monitorowane; AgentPulse nie wybiera „właściwego” (`AGP-066`).
+
+### Zmieniono
+- Repozytorium dodane w trakcie pracy (np. `stacja/stacja_ui` dołożone w środku projektu) jest skanowane i widoczne
+  w `/api/pulse` w następnym cyklu skanera w tle, a demon zadań przetwarza je w następnym cyklu — bez restartu serwera.
+  Repozytorium usunięte z dysku przestaje być skanowane i znika z listy demona (`AGP-066`).
+- Przestrzeń Herdr nazwana jak repozytorium zagnieżdżone (np. `stacja_fw`) wskazuje to repozytorium: karty zadań trafiają
+  do właściwej przestrzeni, a limit „Max agentów” liczy je do tego repozytorium (`AGP-066`).
+- Karta bez kafla w worktree jest przypisywana do repozytorium zagnieżdżonego po płocie
+  `<produkt>/<repo>/docs/tasks/<TICKET>.md` (`AGP-066`).
+- Po restarcie kontenera wracają także karty zadań z `<produkt>/.worktrees/<repo>-<TICKET>`, z dotychczasowym limitem
+  per repozytorium (`AGP-066`).
+- `resolve_target_repositories` deleguje do `workspace_repos.monitored_repos`; reguły i kolejność źródeł bez zmian
+  (`--repos`, `repositories` tylko z `.git`, `--discover`, `discover_directories`, fallback — AGP-036) (`AGP-066`).
+
 ## AgentPulse Core 0.7.2 — 2026-11-09 (AGP-056)
 
 ### Naprawiono

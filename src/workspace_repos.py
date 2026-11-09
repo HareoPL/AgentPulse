@@ -1,0 +1,187 @@
+"""Jedno źródło listy monitorowanych repozytoriów — płaskich `<ws>/<repo>` i zagnieżdżonych `<ws>/<produkt>/<repo>` (AGP-066).
+
+Tożsamość repozytorium to nazwa katalogu (klucz `repositories.name`, etykieta przestrzeni Herdr, `work/<repo>/inbox`).
+Moduł nie rozstrzyga konfliktów nazw — zgłasza je przez `workspace_warnings` (każde ostrzeżenie trafia do logu raz).
+
+Listy są liczone od nowa po wygaśnięciu krótkiej pamięci (`DEFAULT_MAX_AGE_S`, ≤ interwał skanu), więc repozytorium
+dodane w trakcie pracy jest widoczne w następnym cyklu bez restartu, a żądania HTTP nie chodzą po dysku za każdym razem.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import threading
+import time
+from collections.abc import Callable, Iterable
+from pathlib import Path
+from typing import Any
+
+from src.scanner import discover_repositories
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_MAX_AGE_S = 5.0
+"""Czas życia pamięci listy; krótszy niż domyślny interwał skanu (60 s), dłuższy niż seria żądań jednego widoku."""
+
+PROFILE_RELATIVE_PATH = Path("docs") / "PROJECT_PROFILE.md"
+_PROFILE_NAME_RE = re.compile(r"\|\s*⛔ Nazwa projektu.*?\|\s*([^|\s]+)\s*\|")
+"""Ta sama reguła co w `scanner.scan_repository` — ostrzeżenie dotyczy dokładnie nazwy, którą skaner zapisze do bazy."""
+
+_cache_lock = threading.Lock()
+_cache: dict[tuple[Any, ...], tuple[float, list[Path]]] = {}
+_logged_warnings: set[str] = set()
+_clock: Callable[[], float] = time.monotonic
+
+
+def clear_cache() -> None:
+    """Czyści pamięć list (testy, jawne odświeżenie); zapamiętane ostrzeżenia zostają."""
+    with _cache_lock:
+        _cache.clear()
+
+
+def _cached(key: tuple[Any, ...], max_age_s: float, compute: Callable[[], list[Path]]) -> list[Path]:
+    now = _clock()
+    with _cache_lock:
+        hit = _cache.get(key)
+        if hit is not None and now - hit[0] < max_age_s:
+            return list(hit[1])
+    value = compute()
+    with _cache_lock:
+        _cache[key] = (now, value)
+    return list(value)
+
+
+def _is_repo(path: Path) -> bool:
+    return path.is_dir() and (path / ".git").exists()
+
+
+def _resolve_sources(
+    repos: Iterable[str] | None,
+    discover: Iterable[str] | None,
+    config: dict[str, Any],
+    default_root: Path | None,
+) -> list[Path]:
+    """Reguły AGP-036 w kolejności: `--repos`, `repositories` (tylko z `.git`), `--discover`, `discover_directories`, fallback."""
+    resolved: set[Path] = set()
+    for r in repos or []:
+        p = Path(r).resolve()
+        if p.is_dir():
+            resolved.add(p)
+    for r in config.get("repositories", []):
+        p = Path(r).resolve()
+        if _is_repo(p):
+            resolved.add(p)
+        elif p.is_dir():
+            logger.warning("Pominięto wpis repositories '%s' (%s): katalog nie jest repozytorium Git (brak .git).", r, p)
+    for d in list(discover or []) + list(config.get("discover_directories", [])):
+        resolved.update(discover_repositories(d))
+    if not resolved:
+        fallback = (default_root or Path.cwd()).resolve()
+        if _is_repo(fallback):
+            resolved.add(fallback)
+        else:
+            logger.warning("Brak repozytoriów do monitorowania: katalog bieżący %s nie jest repozytorium Git.", fallback)
+    result = sorted(resolved)
+    log_workspace_warnings(result)
+    return result
+
+
+def monitored_repos(
+    repos: Iterable[str] | None = None,
+    discover: Iterable[str] | None = None,
+    config: dict[str, Any] | None = None,
+    default_root: Path | None = None,
+    max_age_s: float = DEFAULT_MAX_AGE_S,
+) -> list[Path]:
+    """Monitorowane repozytoria wg źródeł serwera (AGP-036), posortowane, bez katalogów `.worktrees`."""
+    cfg = config or {}
+    key = (
+        "sources",
+        tuple(repos or ()),
+        tuple(discover or ()),
+        tuple(cfg.get("repositories", [])),
+        tuple(cfg.get("discover_directories", [])),
+        str(default_root or Path.cwd()),
+    )
+    return _cached(key, max_age_s, lambda: _resolve_sources(repos, discover, cfg, default_root))
+
+
+def _scan_workspace(root: Path) -> list[Path]:
+    """Repozytoria `<root>/<repo>` i `<root>/<produkt>/<repo>`; sam `root` i katalogi z kropką są pomijane."""
+    found: set[Path] = set()
+    try:
+        children = sorted(root.iterdir())
+    except OSError as e:
+        logger.warning("Nie odczytano katalogu przestrzeni roboczej %s: %s", root, e)
+        return []
+    for child in children:
+        if not child.is_dir() or child.name.startswith("."):
+            continue
+        if (child / ".git").exists():
+            found.add(child.resolve())
+        else:
+            found.update(discover_repositories(child, max_depth=1))
+    result = sorted(found)
+    log_workspace_warnings(result)
+    return result
+
+
+def workspace_monitored_repos(workspace: Path | str, max_age_s: float = DEFAULT_MAX_AGE_S) -> list[Path]:
+    """Monitorowane repozytoria przestrzeni roboczej `workspace` (głębokość 1 i 2) — dla Herdr i limitów agentów."""
+    root = Path(workspace).resolve()
+    if not root.is_dir():
+        return []
+    return _cached(("workspace", str(root)), max_age_s, lambda: _scan_workspace(root))
+
+
+def find_repo(name: str, workspace: Path | str, max_age_s: float = DEFAULT_MAX_AGE_S) -> Path | None:
+    """Repozytorium monitorowane o nazwie katalogu `name`, niezależnie od głębokości; zdublowana nazwa ⇒ pierwsze wg ścieżki.
+
+    Zdublowanie zgłasza `workspace_warnings`; wybór „właściwego” repozytorium nie jest automatyczny (D-11).
+    """
+    if not name:
+        return None
+    return next((r for r in workspace_monitored_repos(workspace, max_age_s) if r.name == name), None)
+
+
+def profile_project_name(repo: Path) -> str | None:
+    """Wartość „⛔ Nazwa projektu” z `docs/PROJECT_PROFILE.md` albo None (brak pliku/pola/błąd odczytu)."""
+    profile = repo / PROFILE_RELATIVE_PATH
+    if not profile.is_file():
+        return None
+    try:
+        match = _PROFILE_NAME_RE.search(profile.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as e:
+        logger.warning("Nie odczytano profilu projektu %s: %s", profile, e)
+        return None
+    return match.group(1) if match else None
+
+
+def workspace_warnings(repos: Iterable[Path]) -> list[str]:
+    """Ostrzeżenia o tożsamości: dwa repozytoria o tej samej nazwie katalogu, „⛔ Nazwa projektu” różna od katalogu."""
+    by_name: dict[str, list[Path]] = {}
+    for repo in repos:
+        by_name.setdefault(repo.name, []).append(repo)
+    warnings: list[str] = []
+    for name, paths in sorted(by_name.items()):
+        if len(paths) > 1:
+            listed = ", ".join(p.as_posix() for p in sorted(paths))
+            warnings.append(f"Zdublowana nazwa repozytorium '{name}': {listed} — dane w bazie i karty Herdr mogą się mieszać.")
+    for repo in sorted(r for paths in by_name.values() for r in paths):
+        profile_name = profile_project_name(repo)
+        if profile_name and profile_name != repo.name:
+            warnings.append(
+                f"Repozytorium {repo.as_posix()}: „⛔ Nazwa projektu” '{profile_name}' różna od nazwy katalogu '{repo.name}'."
+            )
+    return warnings
+
+
+def log_workspace_warnings(repos: Iterable[Path]) -> list[str]:
+    """Liczy `workspace_warnings` i loguje (`WARNING`) tylko te, których jeszcze nie zalogowano w tym procesie."""
+    warnings = workspace_warnings(repos)
+    with _cache_lock:
+        fresh = [w for w in warnings if w not in _logged_warnings]
+        _logged_warnings.update(fresh)
+    for warning in fresh:
+        logger.warning("%s", warning)
+    return warnings

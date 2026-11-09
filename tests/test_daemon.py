@@ -597,3 +597,35 @@ def test_agp071_sweep_orphans_reports_claude_and_agy_traces(monkeypatch: pytest.
     result = daemon_mod.sweep_orphans([tmp_path / "Repo"], set(), 0)
 
     assert result["trust_removed"] == ["/w/.worktrees/R-AGP-1", "R-AGP-2.json"]
+
+
+# AGP-066 (h): repozytorium dodane między cyklami jest przetwarzane bez restartu, usunięte znika
+def test_agp066_daemon_takes_repositories_from_provider_each_cycle(tmp_path: Path) -> None:
+    from src import workspace_repos
+
+    ws = tmp_path / "ws"
+    (ws / "AgentPulse" / ".git").mkdir(parents=True)
+    control_file = tmp_path / "daemon_control.json"
+    save_daemon_control({"mode": "manual", "global_pause": False}, control_file)
+    daemon = TaskDaemon(
+        target_repos=[ws / "AgentPulse"],
+        control_file=control_file,
+        git_clean_checker=lambda _: True,
+        dry_run=True,
+        repos_provider=lambda: workspace_repos.monitored_repos(discover=[str(ws)], default_root=ws, max_age_s=0),
+    )
+
+    assert sorted(daemon.tick()["repositories"]) == ["AgentPulse"]
+    (ws / "prod" / "prod_fw" / "docs" / "tasks").mkdir(parents=True)
+    (ws / "prod" / "prod_fw" / ".git").mkdir()
+    assert sorted(daemon.tick()["repositories"]) == ["AgentPulse", "prod_fw"]
+    (ws / "prod" / "prod_fw" / ".git").rmdir()
+    assert sorted(daemon.tick()["repositories"]) == ["AgentPulse"]
+
+
+def test_agp066_daemon_provider_failure_keeps_last_list(dummy_repo: Path, tmp_path: Path) -> None:
+    def broken() -> list[Path]:
+        raise OSError("dysk niedostępny")
+
+    daemon = TaskDaemon(target_repos=[dummy_repo], control_file=tmp_path / "c.json", repos_provider=broken)
+    assert daemon.refresh_repos() == [dummy_repo.resolve()]

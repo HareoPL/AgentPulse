@@ -25,7 +25,7 @@ import time
 import urllib.parse
 from http.server import HTTPServer, SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 # Zapewnienie dostępności głównego katalogu repozytorium w sys.path przy bezpośrednim wywołaniu python src/server.py
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -61,7 +61,6 @@ from src.git_runner import GIT_IDENTITY_KEYS, apply_global_git_identity, read_gl
 from src.launcher import TerminalUnavailableError, discover_available_models
 from src.scan_cache import invalidate as invalidate_scan_cache, peek_cached_tasks
 from src.scanner import (
-    discover_repositories,
     extract_task_role,
     scan_and_save,
     scan_multiple_repositories,
@@ -69,6 +68,7 @@ from src.scanner import (
     scan_worktrees,
 )
 from src.second_brain_sync import resolve_second_brain_dir
+from src.workspace_repos import monitored_repos
 from src.task_assets import (
     AssetMediaTypeError,
     AssetNotFoundError,
@@ -209,45 +209,11 @@ def resolve_target_repositories(
     config: dict[str, Any] | None = None,
     default_root: Path | None = None,
 ) -> list[Path]:
-    """Scala i deduplikuje listę repozytoriów z CLI, auto-discovery oraz pliku konfiguracyjnego."""
-    cfg = config or {}
-    resolved_paths: set[Path] = set()
+    """Scala i deduplikuje listę repozytoriów z CLI, auto-discovery oraz pliku konfiguracyjnego.
 
-    # 1. Ścieżki jawne z CLI (--repos)
-    if repos:
-        for r in repos:
-            p = Path(r).resolve()
-            if p.is_dir():
-                resolved_paths.add(p)
-
-    # 2. Ścieżki jawne z pliku konfiguracyjnego (repositories: [...]) — tylko prawdziwe repozytoria (AGP-036)
-    for r in cfg.get("repositories", []):
-        p = Path(r).resolve()
-        if p.is_dir() and (p / ".git").exists():
-            resolved_paths.add(p)
-        elif p.is_dir():
-            logger.warning("Pominięto wpis repositories '%s' (%s): katalog nie jest repozytorium Git (brak .git).", r, p)
-
-    # 3. Auto-discovery z CLI (--discover)
-    if discover:
-        for d in discover:
-            for found in discover_repositories(d):
-                resolved_paths.add(found)
-
-    # 4. Auto-discovery z konfiguracji (discover_directories: [...])
-    for d in cfg.get("discover_directories", []):
-        for found in discover_repositories(d):
-            resolved_paths.add(found)
-
-    # 5. Domyślny fallback, jeśli lista jest pusta: katalog bieżący — również tylko z .git (AGP-036)
-    if not resolved_paths:
-        fallback = (default_root or Path.cwd()).resolve()
-        if (fallback / ".git").exists():
-            resolved_paths.add(fallback)
-        else:
-            logger.warning("Brak repozytoriów do monitorowania: katalog bieżący %s nie jest repozytorium Git.", fallback)
-
-    return sorted(resolved_paths)
+    AGP-066: deleguje do `workspace_repos.monitored_repos` bez pamięci (reguły AGP-036 bez zmian).
+    """
+    return monitored_repos(repos=repos, discover=discover, config=config, default_root=default_root, max_age_s=0)
 
 
 class BackgroundScanner(threading.Thread):
@@ -258,11 +224,13 @@ class BackgroundScanner(threading.Thread):
         db_path: Path,
         target_repos: list[Path],
         interval_seconds: float = DEFAULT_INTERVAL_SECONDS,
+        repos_provider: Callable[[], list[Path]] | None = None,
     ) -> None:
         super().__init__(daemon=True, name="BackgroundScanner")
         self.db_path = db_path
         self.target_repos = target_repos
         self.interval_seconds = interval_seconds
+        self.repos_provider = repos_provider
         self.stop_event = threading.Event()
 
     def stop(self) -> None:
@@ -277,13 +245,29 @@ class BackgroundScanner(threading.Thread):
             len(self.target_repos),
         )
         while not self.stop_event.wait(self.interval_seconds):
+            self.scan_once()
+
+    def refresh_repos(self) -> list[Path]:
+        """Lista repozytoriów bieżącego cyklu od dostawcy (AGP-066); błąd dostawcy ⇒ ostatnia znana lista."""
+        if self.repos_provider is not None:
             try:
-                conn = open_db(self.db_path)
-                scan_multiple_repositories(self.target_repos, conn)
-                conn.close()
-                logger.debug("Zaktualizowano stan %d repozytoriów w tle", len(self.target_repos))
+                self.target_repos = list(self.repos_provider())
             except Exception as e:
-                logger.warning("Błąd podczas cyklicznego skanowania repozytoriów: %s", e)
+                logger.warning("Nie odświeżono listy repozytoriów (zostaje %d): %s", len(self.target_repos), e)
+        return self.target_repos
+
+    def scan_once(self) -> None:
+        """Jeden cykl: odświeżenie listy repozytoriów i zapis ich stanu w bazie SQLite WAL."""
+        try:
+            repos = self.refresh_repos()
+            conn = open_db(self.db_path)
+            try:
+                scan_multiple_repositories(repos, conn)
+            finally:
+                conn.close()
+            logger.debug("Zaktualizowano stan %d repozytoriów w tle", len(repos))
+        except Exception as e:
+            logger.warning("Błąd podczas cyklicznego skanowania repozytoriów: %s", e)
 
 
 class PulseRequestHandler(SimpleHTTPRequestHandler):
@@ -1391,6 +1375,10 @@ def run_server(
         default_root=repo_root,
     )
 
+    def repos_provider() -> list[Path]:
+        # AGP-066: lista liczona w każdym cyklu — nowe repozytorium widoczne bez restartu.
+        return monitored_repos(repos=repos, discover=discover, config=config, default_root=repo_root)
+
     actual_db_path = db_path or resolve_apcfg_path(repo_root, "agentpulse.db")
     conn = open_db(actual_db_path)
     init_schema(conn)
@@ -1399,7 +1387,9 @@ def run_server(
     # 2. Konfiguracja wątków tła i natychmiastowe otwarcie gniazda nasłuchu HTTP przed wstępnym skanem
     interval = scan_interval if scan_interval is not None else float(config.get("scan_interval_seconds", DEFAULT_INTERVAL_SECONDS))
     scanner_thread = (
-        BackgroundScanner(db_path=actual_db_path, target_repos=target_repos, interval_seconds=interval)
+        BackgroundScanner(
+            db_path=actual_db_path, target_repos=target_repos, interval_seconds=interval, repos_provider=repos_provider
+        )
         if interval > 0
         else None
     )
@@ -1407,6 +1397,7 @@ def run_server(
     ai_switch = AiSwitchService(repo_root)
     daemon_thread = TaskDaemon(
         target_repos=target_repos,
+        repos_provider=repos_provider,
         control_file=daemon_control_path,
         config_file=config_path or resolve_apcfg_path(repo_root, "agentpulse.json"),
         ai_switch=ai_switch,

@@ -24,6 +24,7 @@ from typing import Any, Protocol
 from src import herdr_layout, herdr_ops, herdr_spaces, herdr_workers
 from src.git_ops import resolve_base_repo
 from src.io_utils import atomic_read_json, resolve_apcfg_path
+from src.workspace_repos import workspace_monitored_repos
 
 logger = logging.getLogger("agentpulse.agent_limits")
 
@@ -108,19 +109,14 @@ def _fence_ticket(worker: dict[str, Any]) -> str:
     return ticket[: -len(QA_LABEL_SUFFIX)] if ticket.endswith(QA_LABEL_SUFFIX) else ticket
 
 
-def _monitored_repos(workspace: Path) -> list[Path]:
-    if not workspace.is_dir():
-        return []
-    return [d for d in sorted(workspace.iterdir()) if d.is_dir() and not d.name.startswith(".") and (d / ".git").exists()]
-
-
 def worker_repo(worker: dict[str, Any], workspace: Path | str) -> Path | None:
     """Repozytorium bazowe karty workera albo None, gdy nie da się go jednoznacznie ustalić.
 
     Przestrzeń Herdr karty (`space`, AGP-061) nazwana jak repozytorium monitorowane ⇒ to repozytorium; kafel
     w `.worktrees/` innego repozytorium wygrywa (karta z płaskiej sesji sprzed przestrzeni, z `WARNING`).
     Karta z kaflem w `.worktrees/` ⇒ `resolve_base_repo` (działa też dla usuniętego katalogu „ (deleted)”).
-    Karta bez kafla ⇒ jedyne repozytorium monitorowane w `workspace` z płotem `docs/tasks/<TICKET>.md`.
+    Karta bez kafla ⇒ jedyne repozytorium monitorowane w `workspace` (płaskie albo `<produkt>/<repo>`, AGP-066)
+    z płotem `docs/tasks/<TICKET>.md`.
     """
     label = str(worker.get("label") or "")
     space_repo = herdr_spaces.repo_for_label(str(worker.get("space") or ""), workspace)
@@ -139,7 +135,7 @@ def worker_repo(worker: dict[str, Any], workspace: Path | str) -> Path | None:
     if space_repo is not None:
         return space_repo
     ticket = _fence_ticket(worker)
-    matches = [d for d in _monitored_repos(Path(workspace)) if ticket and (d / "docs" / "tasks" / f"{ticket}.md").is_file()]
+    matches = [d for d in workspace_monitored_repos(workspace) if ticket and (d / "docs" / "tasks" / f"{ticket}.md").is_file()]
     if len(matches) == 1:
         return matches[0].resolve()
     logger.warning(

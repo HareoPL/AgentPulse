@@ -21,6 +21,7 @@ import src.herdr_ops as herdr_ops_mod
 import src.herdr_supervisor as herdr_supervisor_mod
 import src.launcher as launcher_mod
 import src.terminal_bridge as bridge
+from src import workspace_repos
 from src.agent_limits import effective_repo_config, get_repo_agent_limit, get_repo_execution_mode, list_repo_workers, worker_repo
 from src.daemon import TaskDaemon
 from src.git_ops import find_task_branch
@@ -188,6 +189,17 @@ def test_f_tab_without_worktree_resolved_by_fence(ws: Path, herdr: FakeHerdr, ca
         assert list_repo_workers(ws / MR) == ["MR-012", "XY-001"]
         assert list_repo_workers(ws / AP) == ["XY-001"]
     assert any("XY-001" in r.getMessage() for r in caplog.records)
+
+
+# AGP-066 (f): karta bez kafla z płotem `prod/prod_fw/docs/tasks/PFW-001.md` liczona do repozytorium zagnieżdżonego
+def test_agp066_tab_without_worktree_resolved_by_nested_fence(ws: Path, herdr: FakeHerdr) -> None:
+    nested = _make_repo(ws, "prod/prod_fw", ("PFW-001",))
+    workspace_repos.clear_cache()
+    assert worker_repo({"label": "PFW-001"}, ws) == nested.resolve()
+
+    herdr.add("PFW-001", ws.as_posix())
+    assert list_repo_workers(nested) == ["PFW-001"]
+    assert list_repo_workers(ws / MR) == []
 
 
 # (g) kafel w usuniętym worktree „ (deleted)” -> przypisany do monthly_report

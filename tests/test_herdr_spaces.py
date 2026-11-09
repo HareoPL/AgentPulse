@@ -18,7 +18,7 @@ import pytest
 import src.herdr_client as herdr_client_mod
 import src.herdr_ops as herdr_ops_mod
 import src.herdr_supervisor as herdr_supervisor_mod
-from src import herdr_layout, herdr_spaces, herdr_workers
+from src import herdr_layout, herdr_spaces, herdr_workers, workspace_repos
 from src.herdr_client import HerdrClient
 
 AP, MR = "AgentPulse", "monthly_report"
@@ -454,3 +454,24 @@ def test_empty_repository_space_is_not_taken_by_supervisor(herdr: FakeHerdrServe
 
     assert herdr.requested("workspace.rename") == []
     assert [c["label"] for c in herdr.requested("workspace.create")] == [herdr_spaces.SUPERVISOR_SPACE]
+
+
+# AGP-066 (e): przestrzeń Herdr `prod_fw` wskazuje repozytorium zagnieżdżone `<produkt>/<repo>`
+def test_agp066_repo_for_label_finds_nested_repository(ws: Path) -> None:
+    (ws / "prod" / "prod_fw" / ".git").mkdir(parents=True)
+    workspace_repos.clear_cache()
+    assert herdr_spaces.repo_for_label("prod_fw", ws) == (ws / "prod" / "prod_fw").resolve()
+    assert herdr_spaces.repo_for_label(MR, ws) == (ws / MR).resolve()
+    for rejected in ("prod", "prod/prod_fw", "prod\\prod_fw", ".worktrees", herdr_spaces.SUPERVISOR_SPACE):
+        assert herdr_spaces.repo_for_label(rejected, ws) is None
+
+
+# AGP-066 (g): karta worktree repozytorium zagnieżdżonego trafia do przestrzeni nazwanej jak repozytorium
+def test_agp066_sync_opens_nested_worktree_in_repository_space(herdr: FakeHerdrServer, ws: Path, no_supervisor_start: None) -> None:
+    _session(herdr, ws)
+    (ws / "prod" / "prod_fw" / ".git").mkdir(parents=True)
+    (ws / "prod" / ".worktrees" / "prod_fw-PFW-001").mkdir(parents=True)
+    workspace_repos.clear_cache()
+
+    assert herdr_supervisor_mod.sync_active_worktrees_to_herdr(ws) == 1
+    assert herdr.space_of("PFW-001") == "prod_fw"

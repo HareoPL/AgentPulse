@@ -136,8 +136,10 @@ class TaskDaemon(threading.Thread):
         ai_switch: AiSwitchControl | None = None,
         orphan_sweep: OrphanSweep | None = None,
         clock: Callable[[], float] | None = None,
+        repos_provider: Callable[[], list[Path]] | None = None,
     ) -> None:
         super().__init__(daemon=True, name="TaskDaemon")
+        self.repos_provider = repos_provider
         self.target_repos = [Path(r).resolve() for r in target_repos] if target_repos else [Path.cwd().resolve()]
         self.control_file = Path(control_file).resolve() if control_file else (Path.cwd() / "daemon_control.json")
         self.config_file = Path(config_file).resolve() if config_file else (Path.cwd() / "agentpulse.json")
@@ -156,6 +158,15 @@ class TaskDaemon(threading.Thread):
         self.clock = clock or time.monotonic
         self._ticks_since_sweep = 0
         self._last_sweep_at: float | None = None
+
+    def refresh_repos(self) -> list[Path]:
+        """Lista repozytoriów cyklu od dostawcy (AGP-066); brak dostawcy albo jego błąd ⇒ ostatnia znana lista."""
+        if self.repos_provider is not None:
+            try:
+                self.target_repos = [Path(r).resolve() for r in self.repos_provider()]
+            except Exception as e:
+                logger.warning("Demon: nie odświeżono listy repozytoriów (zostaje %d): %s", len(self.target_repos), e)
+        return self.target_repos
 
     def stop(self) -> None:
         """Sygnalizuje zatrzymanie pętli demona."""
@@ -298,7 +309,7 @@ class TaskDaemon(threading.Thread):
         total_max_concurrent = 0
         closed_tickets: set[str] = set()
 
-        for repo_path in self.target_repos:
+        for repo_path in self.refresh_repos():
             repo_name = repo_path.name
             repo_cfg = self._get_repo_config(cfg, repo_name)
             is_enabled = bool(repo_cfg.get("enabled", True))
