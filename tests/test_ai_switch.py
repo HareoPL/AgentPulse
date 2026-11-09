@@ -35,6 +35,8 @@ STATUS_SCHEMA = {"$ref": "#/$defs/ai_switch_status_response", "$defs": SCHEMA["$
 ERROR_SCHEMA = {"$ref": "#/$defs/launch_agent_error_response", "$defs": SCHEMA["$defs"]}
 AGY = {"default_ai_tool": "agy", "default_model": "gemini-3.8-flash-high", "agent_mode": "accept-edits", "effort": "high"}
 CLAUDE = {**AGY, "default_ai_tool": "claude", "default_model": "opus"}
+# AGP-055: wybór AI w `ai_runtime.json` obejmuje też effort i tryb.
+CLAUDE_SEL = {"tool": "claude", "model": "opus", "effort": "high", "mode": "accept-edits"}
 
 
 class FakePort:
@@ -133,7 +135,7 @@ def test_a_switch_with_no_workers_restarts_supervisor_on_new_cli(ws: Path, herdr
     status = service.on_config_saved(AGY, CLAUDE)
 
     jsonschema.validate(status, STATUS_SCHEMA)
-    assert status["state"] == "idle" and status["active"] == {"tool": "claude", "model": "opus"}
+    assert status["state"] == "idle" and status["active"] == CLAUDE_SEL
     client: FakeHerdr = herdr["client"]
     assert client.methods() == ["tab.create", "pane.close"]
     assert client.requests[1][1] == {"pane_id": "w1:p1"}
@@ -151,7 +153,7 @@ def test_b_worker_keeps_switch_pending_and_blocks_new_launches(ws: Path, tmp_pat
     status = service.on_config_saved(AGY, CLAUDE)
 
     assert status["state"] == "pending" and status["waiting_for"] == ["AGP-034"]
-    assert status["active"]["tool"] == "agy" and status["requested"] == {"tool": "claude", "model": "opus"}
+    assert status["active"]["tool"] == "agy" and status["requested"] == CLAUDE_SEL
     assert port.restarts == 0
     assert status["message"] == "Trwa zmiana AI na claude/opus — czekam na zakończenie: AGP-034."
 
@@ -183,7 +185,7 @@ def test_c_daemon_tick_switches_after_worker_disappears(ws: Path, tmp_path: Path
     status = daemon.tick()
 
     assert status["ai_switch"]["state"] == "idle" and port.restarts == 1
-    assert load_state(ws)["active"] == {"tool": "claude", "model": "opus"}
+    assert load_state(ws)["active"] == CLAUDE_SEL
 
 
 def test_c_daemon_dispatch_blocked_while_pending(ws: Path, tmp_path: Path) -> None:
@@ -210,17 +212,80 @@ def test_d_reverting_setting_while_pending_cancels_switch(ws: Path) -> None:
     service = AiSwitchService(ws, port=port)
     service.on_config_saved(AGY, CLAUDE)
 
-    status = service.on_config_saved(CLAUDE, {**AGY, "effort": "low"})
+    status = service.on_config_saved(CLAUDE, AGY)
 
     assert status["state"] == "idle" and status["waiting_for"] == [] and port.restarts == 0
     assert status["active"]["tool"] == "agy"
     assert launch_block_message(ws) is None
 
 
-def test_d_effort_or_mode_change_alone_does_not_switch(ws: Path) -> None:
+# --- AGP-055: effort i tryb też należą do wyboru AI; restart Zarządcy tą samą ścieżką co zmiana narzędzia ---
+# Wyrocznia: decyzja 9.9 i „Zachowanie po zmianie” p. 1 z płotu `docs/tasks/AGP-055.md`.
+
+# (a) zmiana effort przy 0 workerach ⇒ restart Zarządcy z nowym `--effort` i `idle`
+def test_agp055_a_effort_change_with_no_workers_restarts_supervisor(ws: Path, herdr: dict[str, Any]) -> None:
+    service = AiSwitchService(ws, port=bridge.HerdrSupervisorPort(ws))
+    _write_config(ws, {**CLAUDE, "effort": "low"})
+    service.on_config_saved(AGY, CLAUDE)
+    herdr["client"].inputs.clear()
+
+    status = service.on_config_saved(CLAUDE, {**CLAUDE, "effort": "low"})
+
+    jsonschema.validate(status, STATUS_SCHEMA)
+    assert status["state"] == "idle" and status["active"] == {**CLAUDE_SEL, "effort": "low"}
+    assert herdr["client"].inputs[-1][1].rsplit("&& ", 1)[1] == "claude --model opus --permission-mode acceptEdits --effort low"
+
+
+# (b) zmiana trybu przy karcie workera ⇒ pending i 409 dla nowego startu, po zniknięciu workera restart
+def test_agp055_b_mode_change_with_worker_pending_then_restart(ws: Path, tmp_path: Path) -> None:
+    port = FakePort(workers=["AGP-034"])
+    service = AiSwitchService(ws, port=port)
+
+    status = service.on_config_saved(AGY, {**AGY, "agent_mode": "plan"})
+
+    assert status["state"] == "pending" and status["waiting_for"] == ["AGP-034"] and port.restarts == 0
+    assert status["active"]["mode"] == "accept-edits" and status["requested"]["mode"] == "plan"
+    repo = _make_repo(tmp_path / "repos")
+    with pytest.raises(TaskBlockedError) as exc:
+        launch_agent_cli(repo, TICKET, ai_tool="agy")
+    assert exc.value.reason == PENDING_REASON
+    port.workers = []
+
+    status = service.try_switch()
+
+    assert status["state"] == "idle" and port.restarts == 1 and status["active"]["mode"] == "plan"
+    assert status["active"]["tool"] == "agy", "zmiana samego trybu nie przełącza narzędzia"
+
+
+# (c) zapis bez zmian flag (inne pola konfiguracji) ⇒ brak restartu
+def test_agp055_c_save_without_flag_change_does_not_restart(ws: Path) -> None:
     port = FakePort()
-    status = AiSwitchService(ws, port=port).on_config_saved(AGY, {**AGY, "effort": "max", "agent_mode": "plan"})
+    status = AiSwitchService(ws, port=port).on_config_saved(AGY, {**AGY, "scan_interval_seconds": 30, "sandbox": True})
     assert status["state"] == "idle" and port.restarts == 0
+
+
+def test_agp055_c_runtime_file_without_effort_and_mode_is_not_a_change(ws: Path) -> None:
+    """Plik `ai_runtime.json` zapisany przed AGP-055 (tylko narzędzie i model) nie wywołuje restartu po aktualizacji."""
+    (ws / ".apcfg" / "ai_runtime.json").write_text(json.dumps({
+        "active": {"tool": "agy", "model": AGY["default_model"]}, "requested": {"tool": "agy", "model": AGY["default_model"]},
+        "state": "idle", "requested_at": None, "waiting_for": [], "last_error": None,
+    }), encoding="utf-8")
+    port = FakePort()
+
+    status = AiSwitchService(ws, port=port).on_config_saved(AGY, AGY)
+
+    assert status["state"] == "idle" and port.restarts == 0
+    assert status["active"] == {"tool": "agy", "model": AGY["default_model"], "effort": "high", "mode": "accept-edits"}
+
+
+# (d) ręczny reset: restart Zarządcy przez port bez czekania na workerów, stan przełączenia bez zmian
+def test_agp055_d_reset_supervisor_ignores_workers_and_keeps_state(ws: Path) -> None:
+    port = FakePort(workers=["AGP-034"], results=[(True, ""), (False, "Gniazdo Herdr Socket API jest niedostępne.")])
+    service = AiSwitchService(ws, port=port)
+
+    assert service.reset_supervisor() == (True, "") and port.restarts == 1
+    assert load_state(ws)["state"] == "idle"
+    assert service.reset_supervisor() == (False, "Gniazdo Herdr Socket API jest niedostępne.")
 
 
 # (e) karta supervisor z agy przy active = claude ⇒ zastąpiona; z claude ⇒ nietknięta
@@ -285,7 +350,7 @@ def test_f_restart_failure_marks_failed_keeps_block_and_retry_switches(ws: Path,
     retried = service.retry()
 
     assert retried["state"] == "idle" and port.restarts == 2
-    assert retried["active"] == {"tool": "claude", "model": "opus"} and retried["last_error"] is None
+    assert retried["active"] == CLAUDE_SEL and retried["last_error"] is None
 
 
 def test_f_interrupted_switching_state_is_resumed(ws: Path) -> None:
@@ -335,5 +400,5 @@ def test_http_ai_switch_endpoints_and_409(test_server: dict[str, Any], monkeypat
     code, body = _request(f"{url}/api/ai-switch/retry", "POST", {})
     assert code == 200 and body["state"] == "failed" and body["last_error"] == "brak gniazda"
     code, body = _request(f"{url}/api/ai-switch/retry", "POST", {})
-    assert code == 200 and body["state"] == "idle" and body["active"] == {"tool": "claude", "model": "opus"}
+    assert code == 200 and body["state"] == "idle" and (body["active"]["tool"], body["active"]["model"]) == ("claude", "opus")
     jsonschema.validate(body, STATUS_SCHEMA)

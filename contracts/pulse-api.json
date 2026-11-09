@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "updated": "2026-11-09",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -647,7 +647,7 @@
     {
       "path": "/api/config",
       "method": "POST",
-      "description": "Zapis i aktualizacja parametrów globalnej konfiguracji w pliku agentpulse.json; zmiana default_ai_tool lub default_model względem active uruchamia globalne przełączenie AI, a odpowiedź niesie jego stan w polu ai_switch (AGP-035); agent_mode lub effort nieobsługiwane przez wybrane narzędzie (tool_capabilities) ⇒ 400 bez zapisu (AGP-037)",
+      "description": "Zapis i aktualizacja parametrów globalnej konfiguracji w pliku agentpulse.json; zmiana default_ai_tool, default_model, effort lub agent_mode względem active uruchamia globalne przełączenie AI (restart Zarządcy przy 0 workerach; AGP-035, AGP-055), a odpowiedź niesie jego stan w polu ai_switch; agent_mode lub effort nieobsługiwane przez wybrane narzędzie (tool_capabilities) ⇒ 400 bez zapisu (AGP-037)",
       "request": {
         "content_type": "application/json",
         "optional_fields": [
@@ -682,15 +682,15 @@
     {
       "path": "/api/ai-switch",
       "method": "GET",
-      "description": "Stan globalnego przełączenia AI (AGP-035): active (działa), requested (z ustawień), state idle|pending|switching|failed, requested_at, waiting_for (karty workerów w Herdr), last_error, message (komunikat blokady lub null)",
+      "description": "Stan globalnego przełączenia AI (AGP-035): active (działa), requested (z ustawień) — narzędzie, model, effort i tryb (AGP-055), state idle|pending|switching|failed, requested_at, waiting_for (karty workerów w Herdr), last_error, message (komunikat blokady lub null)",
       "response": {
         "status_code": 200,
         "content_type": "application/json",
         "schema_ref": "#/$defs/ai_switch_status_response",
         "example": {
           "status": "ok",
-          "active": { "tool": "agy", "model": "gemini-3.8-flash-high" },
-          "requested": { "tool": "claude", "model": "opus" },
+          "active": { "tool": "agy", "model": "gemini-3.8-flash-high", "effort": "high", "mode": "accept-edits" },
+          "requested": { "tool": "claude", "model": "opus", "effort": "high", "mode": "accept-edits" },
           "state": "pending",
           "requested_at": "2026-11-06T12:00:00Z",
           "waiting_for": ["AGP-034"],
@@ -707,6 +707,24 @@
         "status_code": 200,
         "content_type": "application/json",
         "schema_ref": "#/$defs/ai_switch_status_response"
+      }
+    },
+    {
+      "path": "/api/herdr/supervisor/reset",
+      "method": "POST",
+      "description": "Ręczny reset sesji Agenta Zarządcy (AGP-055): nowa karta supervisor w przestrzeni Supervisor z bieżącym CLI powstaje przed zamknięciem starej; historia rozmowy świadomie przepada; karty workerów nie są ruszane, więc reset nie czeka na ich zakończenie; stan przełączenia AI bez zmian; GUI wymaga potwierdzenia",
+      "request": { "content_type": "application/json", "optional_fields": [] },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/supervisor_reset_response",
+        "example": { "status": "ok", "message": "Sesja Agenta Zarządcy zresetowana — nowa rozmowa w karcie supervisor." },
+        "error_responses": {
+          "503": {
+            "description": "Herdr nie utworzył nowej karty Zarządcy albo nie przyjął polecenia startowego; stara karta zostaje, jeśli nowa nie powstała",
+            "example": { "status": "error", "message": "Nie udało się zresetować sesji Agenta Zarządcy: Gniazdo Herdr Socket API jest niedostępne." }
+          }
+        }
       }
     },
     {

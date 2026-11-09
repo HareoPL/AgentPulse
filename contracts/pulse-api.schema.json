@@ -443,10 +443,23 @@
     },
     "ai_selection": {
       "type": "object",
-      "required": ["tool", "model"],
+      "description": "AGP-055: zmiana któregokolwiek pola (narzędzie, model, effort, tryb) restartuje Zarządcę; pusty effort / mode = domyślne CLI",
+      "required": ["tool", "model", "effort", "mode"],
       "properties": {
         "tool": { "type": "string", "enum": ["agy", "claude"] },
-        "model": { "type": "string" }
+        "model": { "type": "string" },
+        "effort": { "type": "string" },
+        "mode": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "supervisor_reset_response": {
+      "type": "object",
+      "description": "AGP-055: wynik POST /api/herdr/supervisor/reset (200 ok, 503 error)",
+      "required": ["status", "message"],
+      "properties": {
+        "status": { "type": "string", "enum": ["ok", "error"] },
+        "message": { "type": "string" }
       },
       "additionalProperties": false
     },

@@ -234,7 +234,8 @@ const AI_SWITCH_POLL_MS = 5000;
 
 function aiSelectionLabel(sel) {
   if (!sel || !sel.tool) return '—';
-  return sel.model ? `${sel.tool} · ${sel.model}` : sel.tool;
+  // AGP-055: effort i tryb też należą do wyboru AI (ich zmiana restartuje Zarządcę).
+  return [sel.tool, sel.model, sel.effort, sel.mode].filter(Boolean).join(' · ');
 }
 
 async function fetchAiSwitchStatus() {
@@ -294,6 +295,25 @@ async function retryAiSwitch() {
     console.warn('Ponowienie przełączenia AI nie powiodło się:', e);
   } finally {
     if (retryBtn) retryBtn.disabled = false;
+  }
+}
+
+// AGP-055: ręczny reset sesji Zarządcy — karty workerów nietknięte, historia rozmowy przepada (stąd potwierdzenie).
+const SUPERVISOR_RESET_CONFIRM = 'Zresetować sesję Agenta Zarządcy? Historia rozmowy z Zarządcą zostanie utracona. Karty workerów pracują dalej.';
+
+async function resetSupervisorSession() {
+  if (!confirm(SUPERVISOR_RESET_CONFIRM)) return;
+  const btn = document.getElementById('btn-supervisor-reset');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch('/api/herdr/supervisor/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const data = await res.json();
+    showToast(data.message || (res.ok ? 'Sesja Zarządcy zresetowana.' : 'Reset sesji Zarządcy nieudany.'), res.ok ? 'success' : 'error', res.ok ? TOAST_SUCCESS_MS : 0);
+  } catch (e) {
+    console.warn('Reset sesji Zarządcy nie powiódł się:', e);
+    showToast(`Reset sesji Zarządcy nieudany: ${e}`, 'error');
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 

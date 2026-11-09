@@ -196,19 +196,22 @@ def restart_herdr_supervisor(workspace: Path | str | None = None) -> tuple[bool,
 
 
 def cleanup_orphaned_herdr_panes(client: Any | None = None) -> int:
-    """Zamyka osierocone panele Herdr utworzone w skasowanych katalogach lub testach pytest (/tmp/pytest...)."""
+    """Zamyka osierocone panele Herdr utworzone w skasowanych katalogach lub testach pytest (/tmp/pytest...).
+
+    Kafle karty `supervisor` w przestrzeni `Supervisor` są chronione po etykiecie (AGP-055), nie po pozycji.
+    """
     if client is None:
         from src.herdr_client import HerdrClient
         client = HerdrClient()
     if not client.is_socket_available():
         return 0
     snap = client.get_snapshot() or {}
-    panes = snap.get("panes", [])
+    protected = herdr_spaces.supervisor_pane_ids(snap)
     closed = 0
-    for idx, p in enumerate(panes):
+    for p in snap.get("panes", []):
         pid = str(p.get("pane_id", ""))
         cwd = str(p.get("cwd", "")).replace("\\", "/")
-        if idx == 0 or pid == "w1:p1":
+        if pid in protected:
             continue
         if "/tmp/pytest" in cwd or "pytest-of-" in cwd or "(deleted)" in cwd:
             client.send_socket_request("pane.close", {"pane_id": pid})
@@ -305,6 +308,19 @@ def sync_active_worktrees_to_herdr(workspace: Path | str | None = None, skip_pat
     return opened
 
 
+def _bootstrap_supervisor_pane(client: Any, pane_id: str, foreground: list[dict[str, Any]], ws: Path) -> None:
+    """Bezczynna powłoka w karcie `supervisor` dostaje polecenie startowe CLI raz na kafel w procesie (AGP-055).
+
+    Liczba linii na ekranie nie decyduje: po nieudanym wznowieniu (`claude --resume <id>` → „No conversation found”)
+    ekran ma komunikat błędu. Znacznik chroni powłokę, której Właściciel używa świadomie po starcie.
+    """
+    _SUPERVISOR_BOOTSTRAPPED_PANES.add(pane_id)
+    if is_idle_shell(foreground):
+        reason = "wznowienie sesji nie powiodło się — nowa sesja" if client.read_terminal_output(pane_id, lines=5).strip() else "pusta powłoka — start Zarządcy"
+        logger.info("Karta supervisor (%s) bez agy / claude: %s.", pane_id, reason)
+        client.send_terminal_input(pane_id, _resolve_supervisor_agent_cmd(ws))
+
+
 def ensure_herdr_supervisor(workspace: Path | str | None = None) -> bool:
     """Uruchamia serwer Herdr, czat Agenta Zarządcy (supervisor) oraz karty aktywnych worktrees.
 
@@ -362,12 +378,7 @@ def ensure_herdr_supervisor(workspace: Path | str | None = None) -> bool:
                     else:
                         logger.warning("Nie udało się zastąpić Zarządcy: %s", error)
                 elif sup_pane_id not in _SUPERVISOR_BOOTSTRAPPED_PANES:
-                    if is_idle_shell(fg):
-                        out_txt = client.read_terminal_output(sup_pane_id, lines=5).strip()
-                        if len(out_txt.splitlines()) <= 2:
-                            sup_cmd = _resolve_supervisor_agent_cmd(ws)
-                            client.send_terminal_input(sup_pane_id, sup_cmd)
-                    _SUPERVISOR_BOOTSTRAPPED_PANES.add(sup_pane_id)
+                    _bootstrap_supervisor_pane(client, sup_pane_id, fg, ws)
             if created_ws or "__worktrees_synced__" not in _SUPERVISOR_BOOTSTRAPPED_PANES:
                 _SUPERVISOR_BOOTSTRAPPED_PANES.add("__worktrees_synced__")
                 opened = sync_active_worktrees_to_herdr(ws)

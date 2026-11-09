@@ -340,3 +340,113 @@ def test_agp080_e_agents_list_skips_idle_worker_tabs(srv: ProcessHerdr, ws80: Pa
 
     assert "AGP-802" in names and "supervisor" in names
     assert "AGP-801" not in names
+
+
+# --- AGP-055: reset sesji Zarządcy, nowa sesja po nieudanym wznowieniu, ochrona kafla Zarządcy po etykiecie ---
+#
+# Wyrocznia: płot `docs/tasks/AGP-055.md` (decyzja 9.9, „Stan obecny” p. 2–4) i pomiar 2026-11-07 przy odbiorze AGP-038:
+# `claude --resume <id>` dla sesji bez wiadomości kończy się „No conversation found”, a w karcie zostaje powłoka.
+
+import json  # noqa: E402
+import urllib.request  # noqa: E402
+
+from tests.test_server import test_server  # noqa: E402,F401  fixture serwera HTTP
+
+NO_CONVERSATION_SCREEN = "$ claude --resume 5d1c0f4e\nNo conversation found with session ID: 5d1c0f4e\n$ "
+
+
+def _post(url: str) -> tuple[int, dict[str, Any]]:
+    req = urllib.request.Request(url, data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read().decode("utf-8"))
+
+
+def _sup_pane(srv: ProcessHerdr) -> str:
+    return srv.pane_of("supervisor")
+
+
+def _closing_panes(srv: ProcessHerdr) -> None:
+    """`pane.close` naprawdę zamyka kafel, a ostatni kafel zamyka kartę (kształt Herdr 0.9.5)."""
+
+    def close(params: dict[str, Any]) -> dict[str, Any]:
+        pane = next((p for p in srv.panes if p["pane_id"] == params.get("pane_id")), None)
+        if pane is not None:
+            srv.panes.remove(pane)
+            if not any(p["tab_id"] == pane["tab_id"] for p in srv.panes):
+                srv.tabs = [t for t in srv.tabs if t["tab_id"] != pane["tab_id"]]
+        return {"type": "ok"}
+
+    srv._pane_close = close  # type: ignore[attr-defined]
+
+
+# (d) POST /api/herdr/supervisor/reset: nowa karta w `Supervisor` przed zamknięciem starej, worker nietknięty
+def test_agp055_d_reset_endpoint_replaces_supervisor_and_leaves_workers(srv: ProcessHerdr, ws80: Path, test_server: dict[str, Any]) -> None:  # noqa: F811
+    _closing_panes(srv)
+    old_pane = _sup_pane(srv)
+    _, worker_pane = srv.add_tab(srv.add_space(AP), "AGP-801", str(_task_worktree(ws80, "AGP-801").resolve()))
+    srv.foreground[worker_pane] = CLAUDE_FG
+
+    code, body = _post(f"{test_server['url']}/api/herdr/supervisor/reset")
+
+    assert code == 200 and body["status"] == "ok"
+    methods = [m for m, _ in srv.requests]
+    assert methods.index("tab.create") < methods.index("pane.close"), "nowa karta powstaje przed zamknięciem starej"
+    assert srv.requested("pane.close") == [{"pane_id": old_pane}]
+    new_pane = _sup_pane(srv)
+    assert new_pane != old_pane and srv.space_of("supervisor") == herdr_spaces_mod.SUPERVISOR_SPACE
+    assert srv.inputs(new_pane) == ["echo zarzadca"]
+    assert srv.inputs(worker_pane) == [] and srv.requested("tab.close") == []
+    assert worker_pane in {p["pane_id"] for p in srv.panes}
+
+
+def test_agp055_d_reset_endpoint_reports_herdr_failure(srv: ProcessHerdr, test_server: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    monkeypatch.setattr(srv, "is_socket_available", lambda: False)
+
+    code, body = _post(f"{test_server['url']}/api/herdr/supervisor/reset")
+
+    assert code == 503 and body["status"] == "error" and "Gniazdo Herdr" in body["message"]
+
+
+# (e) bezczynna powłoka z ekranem „No conversation found” (wiele linii) ⇒ polecenie startowe raz na kafel
+def test_agp055_e_failed_resume_shell_gets_start_command_once(srv: ProcessHerdr, ws80: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(srv, "read_terminal_output", lambda name, lines=25: NO_CONVERSATION_SCREEN)
+    herdr_supervisor_mod._SUPERVISOR_BOOTSTRAPPED_PANES.add(SYNC_MARK)
+    assert len(NO_CONVERSATION_SCREEN.splitlines()) > 2
+
+    assert herdr_supervisor_mod.ensure_herdr_supervisor(ws80) is True
+    assert herdr_supervisor_mod.ensure_herdr_supervisor(ws80) is True
+
+    assert srv.inputs(_sup_pane(srv)) == ["echo zarzadca"]
+
+
+# (f) kafel z działającym agy / claude nie dostaje polecenia
+@pytest.mark.parametrize("tool, foreground", [("claude", CLAUDE_FG), ("agy", [{"name": "agy", "cmdline": "agy --conversation 7f3a"}])])
+def test_agp055_f_running_agent_supervisor_gets_no_command(
+    srv: ProcessHerdr, ws80: Path, monkeypatch: pytest.MonkeyPatch, tool: str, foreground: list[dict[str, Any]]
+) -> None:
+    monkeypatch.setattr(herdr_supervisor_mod, "_expected_supervisor_tool", lambda ws: tool)
+    monkeypatch.setattr(srv, "read_terminal_output", lambda name, lines=25: NO_CONVERSATION_SCREEN)
+    herdr_supervisor_mod._SUPERVISOR_BOOTSTRAPPED_PANES.add(SYNC_MARK)
+    srv.foreground[_sup_pane(srv)] = foreground
+
+    assert herdr_supervisor_mod.ensure_herdr_supervisor(ws80) is True
+
+    assert srv.inputs(_sup_pane(srv)) == [] and srv.requested("tab.create") == []
+
+
+# (g) sprzątanie chroni kafel Zarządcy po etykiecie, a nie kafel `idx == 0`
+def test_agp055_g_cleanup_protects_supervisor_by_label_not_position(ws80: Path) -> None:
+    client = ProcessHerdr()
+    _, deleted_pane = client.add_tab(client.add_space(AP), "AGP-801", f"{ws80}/.worktrees/{AP}-AGP-801 (deleted)")
+    _, stray_pane = client.add_tab(client.add_space("monthly_report"), "supervisor", "/tmp/pytest-of-root/pytest-3/x")
+    _, sup_pane = client.add_tab(client.add_space(herdr_spaces_mod.SUPERVISOR_SPACE), "supervisor", "/tmp/pytest-of-root/pytest-3/ws")
+    assert client.get_snapshot()["panes"][0]["pane_id"] == deleted_pane, "kafel z „(deleted)” jest pierwszy (idx == 0)"
+
+    closed = herdr_supervisor_mod.cleanup_orphaned_herdr_panes(client)
+
+    assert closed == 2
+    assert {p["pane_id"] for p in client.requested("pane.close")} == {deleted_pane, stray_pane}
+    assert sup_pane in {p["pane_id"] for p in client.panes}

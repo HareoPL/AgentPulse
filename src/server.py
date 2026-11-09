@@ -118,6 +118,7 @@ logger = logging.getLogger("agentpulse.server")
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DEFAULT_INTERVAL_SECONDS = 60
+SUPERVISOR_RESET_PATH = "/api/herdr/supervisor/reset"  # AGP-055: ręczny reset sesji Zarządcy
 # Pola potoku ról (AGP-028) i ostrzeżenia pola Wymaga (AGP-063) dokładane do zadań `/api/pulse` z pamięci skanu —
 # baza SQLite ich nie przechowuje
 PIPELINE_TASK_FIELDS = ("primary_role", "verifier_role", "verifier_kind", "verification_round", "dependency_warnings")
@@ -350,6 +351,9 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             return
         if self._handle_ai_switch("POST", parsed_path):
             return
+        if parsed_path.rstrip("/") == SUPERVISOR_RESET_PATH:
+            self._handle_supervisor_reset()
+            return
         if self._handle_config("POST", parsed_path):
             return
         if self._handle_models("POST", parsed_path):
@@ -451,6 +455,18 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             logger.exception("Błąd przełącznika AI (%s %s): %s", method, path, e)
             self._send_json(500, {"status": "error", "message": str(e)})
         return True
+
+    def _handle_supervisor_reset(self) -> None:
+        """`POST /api/herdr/supervisor/reset` (AGP-055): nowa sesja Zarządcy; karty workerów nietknięte, historia przepada."""
+        try:
+            ok, error = self._ai_switch_service().reset_supervisor()
+        except Exception as e:
+            logger.exception("Błąd resetu sesji Agenta Zarządcy: %s", e)
+            ok, error = False, str(e)
+        if ok:
+            self._send_json(200, {"status": "ok", "message": "Sesja Agenta Zarządcy zresetowana — nowa rozmowa w karcie supervisor."})
+        else:
+            self._send_json(503, {"status": "error", "message": f"Nie udało się zresetować sesji Agenta Zarządcy: {error}"})
 
     def _handle_models(self, method: str, parsed_path: str) -> bool:
         """Dedykowany handler domenowy dla modeli AI (/api/models/...)."""

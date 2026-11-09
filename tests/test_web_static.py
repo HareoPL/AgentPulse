@@ -707,3 +707,17 @@ def test_agp080_e_relaunch_confirms_before_same_launch_request(app_js: str) -> N
     assert "/launch-agent`" in _function_body(app_js, "launchAgentForTask")
     assert "btn.addEventListener('click', relaunchAgentFromModal);" in _function_body(app_js, "ensureRelaunchButton")
     assert "getElementById(RELAUNCH_BUTTON_ID)" in _function_body(app_js, "launchButtonsFor"), "stan „busy” jak przy Realizuj"
+
+
+def test_agp055_h_supervisor_reset_button_confirms_before_request(app_js: str) -> None:
+    """(h) AGP-055: przycisk „Resetuj sesję Zarządcy” obok wyboru AI; potwierdzenie z utratą historii przed POST."""
+    index_html = _read("index.html")
+    button = re.search(r'<button[^>]*id="btn-supervisor-reset"[^>]*>([^<]*)</button>', index_html)
+    assert button is not None and "Resetuj sesję Zarządcy" in button.group(1)
+    assert 'onclick="resetSupervisorSession()"' in button.group(0)
+    assert index_html.find('id="settings-ai-switch-status"') < index_html.find('id="btn-supervisor-reset"'), "obok wyboru AI"
+    reset = _function_body(app_js, "resetSupervisorSession")
+    guard = reset.find("if (!confirm(SUPERVISOR_RESET_CONFIRM)) return;")
+    request = reset.find("fetch('/api/herdr/supervisor/reset', { method: 'POST'")
+    assert -1 < guard < request, "potwierdzenie musi poprzedzać żądanie resetu"
+    assert "Historia rozmowy z Zarządcą zostanie utracona" in app_js

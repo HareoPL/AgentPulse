@@ -552,6 +552,29 @@ def test_ai_switch_contract_parity(contract, schema, tmp_path):
     assert PENDING_REASON in app_source, "web/app.js musi opisywać powód ai_switch_pending"
 
 
+def test_supervisor_reset_contract_parity(contract, schema, tmp_path):
+    """AGP-055: POST /api/herdr/supervisor/reset i effort / tryb w wyborze AI — kontrakt, schemat, serwer i UI."""
+    import sys
+
+    sys.path.insert(0, str(ROOT))
+    from src.ai_switch import SELECTION_KEYS, AiSwitchService
+
+    endpoints = {(e["path"], e["method"]): e for e in contract.get("additional_endpoints", [])}
+    reset_ep = endpoints.get(("/api/herdr/supervisor/reset", "POST"))
+    assert reset_ep is not None, "Brak endpointu /api/herdr/supervisor/reset w additional_endpoints"
+    assert reset_ep["response"]["schema_ref"] == "#/$defs/supervisor_reset_response"
+    validator = _defs_validator(schema, "supervisor_reset_response")
+    jsonschema.validate(instance=reset_ep["response"]["example"], schema=validator)
+    jsonschema.validate(instance=reset_ep["response"]["error_responses"]["503"]["example"], schema=validator)
+
+    assert set(schema["$defs"]["ai_selection"]["required"]) == set(SELECTION_KEYS), "pola wyboru AI = pola restartu Zarządcy"
+    status = AiSwitchService(tmp_path, port=None).status()
+    jsonschema.validate(instance=status, schema=_defs_validator(schema, "ai_switch_status_response"))
+
+    assert "/api/herdr/supervisor/reset" in PRODUCER_PATH.read_text(encoding="utf-8")
+    assert "/api/herdr/supervisor/reset" in CONSUMER_PATH.read_text(encoding="utf-8")
+
+
 def test_signoff_error_response_contract_parity(contract, schema):
     """AGP-036: błędy odbioru inne niż konflikt rebase — kontrakt, schemat, serwer i UI."""
     endpoints = contract.get("additional_endpoints", [])

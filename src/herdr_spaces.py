@@ -183,6 +183,19 @@ def root_pane_id(result: dict[str, Any] | None) -> str:
     return str((result.get("root_pane") or {}).get("pane_id") or result.get("pane_id") or "")
 
 
+def supervisor_pane_ids(snap: dict[str, Any] | None) -> set[str]:
+    """Kafle karty `supervisor` w przestrzeni `Supervisor` — rozpoznanie po etykiecie, nie po pozycji (AGP-055).
+
+    Karta bez `workspace_id` (snapshot Herdr sprzed przestrzeni) też jest chroniona: jedyna przestrzeń to ta Zarządcy.
+    """
+    tab_ids = {
+        str(t["tab_id"]) for t in _dicts(snap, "tabs")
+        if t.get("tab_id") and str(t.get("label") or "").strip() == SUPERVISOR_TAB
+        and (not t.get("workspace_id") or space_label(snap, str(t["workspace_id"])) == SUPERVISOR_SPACE)
+    }
+    return {str(p.get("pane_id")) for p in _dicts(snap, "panes") if str(p.get("tab_id")) in tab_ids}
+
+
 def _supervisor_tab(snap: dict[str, Any] | None) -> dict[str, Any] | None:
     return next((t for t in _dicts(snap, "tabs") if str(t.get("label") or "").strip() == SUPERVISOR_TAB), None)
 

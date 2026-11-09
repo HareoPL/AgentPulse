@@ -543,10 +543,11 @@
               <div class="form-group">
                 <label>
                   Stan przełączenia AI
-                  <span class="tooltip-icon" data-tooltip="Zmiana narzędzia lub modelu przełącza cały system (Zarządca, Realizuj zadanie, Demon, Planer, Konsultant). Gdy w Herdr pracują karty workerów, zmiana czeka, aż skończą; w tym czasie nowe starty agentów są wstrzymane. Historia rozmowy Zarządcy po zmianie przepada.">ℹ️</span>
+                  <span class="tooltip-icon" data-tooltip="Zmiana narzędzia, modelu, effort lub trybu restartuje Agenta Zarządcę; zmiana narzędzia lub modelu przełącza cały system (Zarządca, Realizuj zadanie, Demon, Planer, Konsultant). Gdy w Herdr pracują karty workerów, zmiana czeka, aż skończą; w tym czasie nowe starty agentów są wstrzymane. Historia rozmowy Zarządcy po zmianie przepada.">ℹ️</span>
                 </label>
                 <div id="settings-ai-switch-status" class="ai-switch-status ai-switch-idle">AI: —</div>
                 <button type="button" id="btn-ai-switch-retry" class="btn btn-sm btn-action-launch hidden" onclick="retryAiSwitch()" data-tooltip="Ponów nieudane przełączenie AI (restart Agenta Zarządcy na nowym CLI)">🔁 Ponów zmianę AI</button>
+                <button type="button" id="btn-supervisor-reset" class="btn btn-sm btn-action-launch" onclick="resetSupervisorSession()" data-tooltip="Nowa sesja Agenta Zarządcy na bieżącym CLI (z potwierdzeniem); karty workerów pracują dalej, historia rozmowy z Zarządcą przepada">♻️ Resetuj sesję Zarządcy</button>
               </div>
             </div>
 

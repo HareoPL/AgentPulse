@@ -1,8 +1,9 @@
 """Globalne przełączenie AI (agy / claude) dla całego systemu (AGP-035).
 
 Stan przełączenia żyje w `.apcfg/ai_runtime.json` (zapis atomowy):
-- `active`    — narzędzie + model, które naprawdę działają (Zarządca, Planer, Konsultant),
-- `requested` — wybór z Ustawień Globalnych (`default_ai_tool`, `default_model`),
+- `active`    — narzędzie, model, effort i tryb, na których naprawdę działa Zarządca (Planer i Konsultant
+  biorą z niego narzędzie i model),
+- `requested` — wybór z Ustawień Globalnych (`default_ai_tool`, `default_model`, `effort`, `agent_mode`; AGP-055),
 - `state`     — idle | pending | switching | failed,
 - `requested_at`, `waiting_for` (karty workerów w Herdr), `last_error`.
 
@@ -45,7 +46,7 @@ class SupervisorPort(Protocol):
         ...
 
     def restart_supervisor(self) -> tuple[bool, str]:
-        """Restartuje Zarządcę na bieżącym AI; zwraca (sukces, opis błędu)."""
+        """Zastępuje kartę `supervisor` nową sesją bieżącego CLI; zwraca (sukces, opis błędu)."""
         ...
 
 
@@ -53,20 +54,24 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# Pole wyboru AI ↔ klucz `agentpulse.json` (AGP-055: effort i tryb też restartują Zarządcę).
+SELECTION_KEYS: dict[str, str] = {"tool": "default_ai_tool", "model": "default_model", "effort": "effort", "mode": "agent_mode"}
+
+
 def selection_from_config(cfg: dict[str, Any] | None) -> dict[str, str]:
-    """Wybór AI z konfiguracji: `{"tool": agy|claude, "model": <id lub "">}`."""
+    """Wybór AI z konfiguracji: `{"tool": agy|claude, "model", "effort", "mode"}` (puste = domyślne CLI)."""
     data = cfg or {}
-    tool = str(data.get("default_ai_tool") or "").strip().lower()
-    return {
-        "tool": tool if tool in SUPPORTED_TOOLS else FALLBACK_TOOL,
-        "model": str(data.get("default_model") or "").strip(),
-    }
+    sel = {field: str(data.get(key) or "").strip() for field, key in SELECTION_KEYS.items()}
+    tool = sel["tool"].lower()
+    sel["tool"] = tool if tool in SUPPORTED_TOOLS else FALLBACK_TOOL
+    return sel
 
 
 def _selection(value: Any, fallback: dict[str, str]) -> dict[str, str]:
+    """Wybór z `ai_runtime.json`; pole nieobecne w pliku (zapis sprzed AGP-055) bierze wartość z `fallback`."""
     if not isinstance(value, dict):
         return dict(fallback)
-    return selection_from_config({"default_ai_tool": value.get("tool"), "default_model": value.get("model")})
+    return selection_from_config({key: value.get(field, fallback.get(field)) for field, key in SELECTION_KEYS.items()})
 
 
 def runtime_path(root: Path | str | None) -> Path:
@@ -174,7 +179,7 @@ class AiSwitchService:
         return block_message(load_state(self.root))
 
     def on_config_saved(self, previous_cfg: dict[str, Any], new_cfg: dict[str, Any]) -> dict[str, Any]:
-        """Po `POST /api/config`: zmiana narzędzia/modelu względem `active` ⇒ `pending`; powrót ⇒ `idle`."""
+        """Po `POST /api/config`: zmiana narzędzia, modelu, effort lub trybu względem `active` ⇒ `pending`; powrót ⇒ `idle`."""
         with _SWITCH_LOCK:
             state = load_state(self.root, previous_cfg)
             requested = selection_from_config(new_cfg)
@@ -216,6 +221,24 @@ class AiSwitchService:
                 state.update(state="failed", last_error=error or "Restart Agenta Zarządcy nie powiódł się.")
             save_state(self.root, state)
         return self.status()
+
+    def reset_supervisor(self) -> tuple[bool, str]:
+        """`POST /api/herdr/supervisor/reset` (AGP-055): nowa sesja Zarządcy bez czekania na workerów.
+
+        Karty workerów nie są ruszane, więc oczekiwanie na nie nie jest potrzebne; zamek procesu wyklucza
+        równoległe przełączenie AI. Stan przełączenia zostaje bez zmian.
+        """
+        with _SWITCH_LOCK:
+            try:
+                ok, error = self.port.restart_supervisor()
+            except Exception as e:  # błąd portu Herdr wraca do GUI jako komunikat, nie 500 bez treści
+                logger.exception("Reset sesji Agenta Zarządcy nie powiódł się.")
+                ok, error = False, str(e)
+        if ok:
+            logger.info("Sesja Agenta Zarządcy zresetowana na żądanie Właściciela.")
+        else:
+            logger.warning("Reset sesji Agenta Zarządcy nieudany: %s", error)
+        return ok, error or ("" if ok else "Reset sesji Agenta Zarządcy nie powiódł się.")
 
     def retry(self) -> dict[str, Any]:
         """`POST /api/ai-switch/retry`: `failed` ⇒ `pending` i ponowna próba przełączenia."""

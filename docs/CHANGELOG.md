@@ -4,6 +4,33 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.11.0 — 2026-11-09 (AGP-055)
+
+### Zmieniono
+- Zmiana effort lub trybu agenta w Ustawieniach restartuje Agenta Zarządcę tą samą bezpieczną ścieżką co zmiana
+  narzędzia lub modelu (AGP-035): przy 0 kartach workerów od razu, inaczej `pending` (nowe starty dostają 409
+  `ai_switch_pending`) i restart po zakończeniu workerów. Wcześniej nowe flagi zapisywały się w `agentpulse.json`, ale
+  działający Zarządca zostawał na starych. Karty workerów nie są resetowane, a zmiana samego effort / trybu nie przełącza
+  narzędzia. Zapis innych pól konfiguracji nie restartuje Zarządcy (`AGP-055`).
+- `active` / `requested` w `GET /api/ai-switch` niosą też `effort` i `mode`; plik `.apcfg/ai_runtime.json` sprzed tej
+  wersji (tylko narzędzie i model) uzupełnia brakujące pola z bieżącej konfiguracji, bez zbędnego restartu.
+  Kontrakt `pulse-api` 1.17.0 (`AGP-055`).
+
+### Dodano
+- Przycisk „♻️ Resetuj sesję Zarządcy” w Ustawieniach obok stanu przełączenia AI, z potwierdzeniem „Historia rozmowy
+  z Zarządcą zostanie utracona”. Wywołuje `POST /api/herdr/supervisor/reset`: nowa karta `supervisor` w przestrzeni
+  `Supervisor` z bieżącym CLI powstaje przed zamknięciem starej; karty workerów pracują dalej, więc reset nie czeka na
+  ich zakończenie. Błąd Herdr ⇒ 503 z treścią w komunikacie (`AGP-055`).
+
+### Naprawiono
+- Karta `supervisor` nie zostaje gołą powłoką po nieudanym wznowieniu sesji przez Herdr (np. `claude --resume <id>` →
+  „No conversation found”): bezczynna powłoka bez `agy` / `claude` dostaje polecenie startowe bieżącego CLI niezależnie
+  od liczby linii na ekranie, raz na kafel w procesie, z logiem `INFO` „wznowienie sesji nie powiodło się — nowa sesja”.
+  Kafel z działającym agentem nie dostaje polecenia (`AGP-055`).
+- Sprzątanie osieroconych kafli (`cwd` w katalogu pytest / „(deleted)”) chroni kafle karty `supervisor` w przestrzeni
+  `Supervisor` po etykiecie i przestaje chronić przypadkowy pierwszy kafel (`idx == 0` / `w1:p1`), który przy wielu
+  przestrzeniach (AGP-061) mógł być dowolną kartą (`AGP-055`).
+
 ## AgentPulse Core 0.10.0 — 2026-11-09 (AGP-080)
 
 ### Naprawiono
