@@ -138,6 +138,7 @@ class TaskDaemon(threading.Thread):
         orphan_sweep: OrphanSweep | None = None,
         clock: Callable[[], float] | None = None,
         repos_provider: Callable[[], list[Path]] | None = None,
+        qa_reviewer_func: Callable[..., Any] | None = None,
     ) -> None:
         super().__init__(daemon=True, name="TaskDaemon")
         self.repos_provider = repos_provider
@@ -145,6 +146,7 @@ class TaskDaemon(threading.Thread):
         self.control_file = Path(control_file).resolve() if control_file else (Path.cwd() / "daemon_control.json")
         self.config_file = Path(config_file).resolve() if config_file else (Path.cwd() / "agentpulse.json")
         self.launcher_func = launcher_func or launch_agent_cli
+        self.qa_reviewer_func = qa_reviewer_func
         self.git_clean_checker = git_clean_checker or is_repo_clean
         self.dry_run = dry_run
         self.ai_switch = ai_switch
@@ -159,6 +161,7 @@ class TaskDaemon(threading.Thread):
         self.clock = clock or time.monotonic
         self._ticks_since_sweep = 0
         self._last_sweep_at: float | None = None
+        self._qa_active: set[str] = set()
 
     def refresh_repos(self) -> list[Path]:
         """Lista repozytoriów cyklu od dostawcy (AGP-066); brak dostawcy albo jego błąd ⇒ ostatnia znana lista."""
@@ -257,6 +260,51 @@ class TaskDaemon(threading.Thread):
             logger.info("Demon [%s]: start %s wstrzymany (%s): %s", repo_path.name, task.get("ticket"), e.reason, e)
             return None
 
+    def _dispatch_qa(self, repo_path: Path, task: dict[str, Any]) -> dict[str, Any]:
+        """Uruchamia recenzenta QA dla zadania w stanie IN_VERIFICATION lub QA_FAILED (AGP-051, D-09, D-15)."""
+        ticket = task["ticket"]
+        role = task.get("verifier_role", "qa-hil-engineer")
+        logger.info(
+            "Demon [%s]: Uruchamianie recenzenta QA dla zadania %s (rola: %s)...",
+            repo_path.name,
+            ticket,
+            role,
+        )
+        if self.qa_reviewer_func is not None:
+            qa_res = self.qa_reviewer_func(repo_path=repo_path, task_data=task)
+        elif self.dry_run:
+            qa_res = {"status": "ok", "verdict": "PASS", "ticket": ticket, "dry_run": True}
+        else:
+            from src.herdr_agents import HerdrAgentChannel
+            from src.herdr_client import HerdrClient
+            from src.qa_handoff import execute_qa_review
+
+            client = HerdrClient()
+            channel = HerdrAgentChannel(client)
+            qa_res = execute_qa_review(repo_path=repo_path, task_data=task, agent_channel=channel)
+
+        invalidate_scan_cache(repo_path)
+        entry = {
+            "ticket": ticket,
+            "repo": repo_path.name,
+            "action": "qa_review",
+            "role": role,
+            "use_worktree": True,
+            "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "launch_result": qa_res if isinstance(qa_res, dict) else (getattr(qa_res, "__dict__", None) or str(qa_res)),
+        }
+        with self.lock:
+            self.dispatched_history.append(entry)
+        return entry
+
+    def _try_dispatch_qa(self, repo_path: Path, task: dict[str, Any]) -> dict[str, Any] | None:
+        """Próba dyspozycji recenzenta QA z logowaniem ewentualnego błędu."""
+        try:
+            return self._dispatch_qa(repo_path, task)
+        except Exception as e:
+            logger.error("Demon [%s]: błąd uruchomienia recenzenta QA dla %s: %s", repo_path.name, task.get("ticket"), e)
+            return None
+
     def _retention_days(self) -> int:
         try:
             return max(0, int(self._get_ai_config().get(SESSIONS_RETENTION_KEY, DEFAULT_SESSIONS_RETENTION_DAYS)))
@@ -342,6 +390,30 @@ class TaskDaemon(threading.Thread):
 
             # TRYB SEKWENCYJNY (max_concurrent_agents: 1 lub sequential)
             if exec_mode == "sequential" or max_concurrent <= 1:
+                # AGP-051: próba dyspozycji recenzenta dla zadania w IN_VERIFICATION lub QA_FAILED (round < 2)
+                qa_candidate = next(
+                    (
+                        t for t in tasks
+                        if (
+                            t.get("status") == "IN_VERIFICATION"
+                            or (t.get("status") == "QA_FAILED" and int(t.get("verification_round", 0) or 0) < 2)
+                        )
+                        and bool(t.get("verifier_role"))
+                    ),
+                    None,
+                )
+                if qa_candidate is not None:
+                    t_ticket = qa_candidate["ticket"]
+                    if t_ticket not in self._qa_active:
+                        self._qa_active.add(t_ticket)
+                        try:
+                            disp = self._try_dispatch_qa(repo_path, qa_candidate)
+                            if disp is not None:
+                                dispatched_in_tick.append(disp)
+                        finally:
+                            self._qa_active.discard(t_ticket)
+                    continue
+
                 if not clean:
                     logger.debug("Demon [%s]: repozytorium nie jest czyste, wstrzymano sekwencyjny start.", repo_name)
                     continue
@@ -359,6 +431,23 @@ class TaskDaemon(threading.Thread):
             # TRYB RÓWNOLEGŁY WORKTREE (max_concurrent_agents > 1)
             else:
                 slots = max_concurrent - num_active
+
+                # AGP-051: najpierw dyspozycja recenzenta dla zadań oczekujących na weryfikację
+                for t in tasks:
+                    if (
+                        t.get("status") == "IN_VERIFICATION"
+                        or (t.get("status") == "QA_FAILED" and int(t.get("verification_round", 0) or 0) < 2)
+                    ) and bool(t.get("verifier_role")):
+                        t_ticket = t["ticket"]
+                        if t_ticket not in self._qa_active:
+                            self._qa_active.add(t_ticket)
+                            try:
+                                disp = self._try_dispatch_qa(repo_path, t)
+                                if disp is not None:
+                                    dispatched_in_tick.append(disp)
+                            finally:
+                                self._qa_active.discard(t_ticket)
+
                 if slots <= 0:
                     continue
 

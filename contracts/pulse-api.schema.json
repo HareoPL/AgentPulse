@@ -428,6 +428,20 @@
       },
       "additionalProperties": false
     },
+    "task_verify_response": {
+      "type": "object",
+      "description": "AGP-051: odpowiedź 200 weryfikacji QA (execute_qa_review)",
+      "required": ["status", "ticket", "verdict", "round"],
+      "properties": {
+        "status": { "type": "string" },
+        "ticket": { "type": "string" },
+        "verdict": { "type": ["string", "null"] },
+        "round": { "type": "integer" },
+        "commit_hash": { "type": ["string", "null"] },
+        "message": { "type": "string" },
+        "output": { "type": "string" }
+      }
+    },
     "launch_agent_success": {
       "type": "object",
       "description": "AGP-039: odpowiedź 200 launch-agent; already_running true ⇒ karta zadania już działała (tylko fokus)",

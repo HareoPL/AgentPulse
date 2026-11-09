@@ -588,6 +588,20 @@
       }
     },
     {
+      "path": "/api/tasks/{repo_id}/{ticket}/verify",
+      "method": "POST",
+      "description": "Manualne lub automatyczne uruchomienie weryfikacji QA zadania w worktree przez dedykowanego recenzenta (D-09, D-15)",
+      "request": {
+        "content_type": "application/json",
+        "optional_fields": ["timeout_s"]
+      },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "success_schema_ref": "#/$defs/task_verify_response"
+      }
+    },
+    {
       "path": "/api/tasks/{repo_id}/assets",
       "method": "GET",
       "description": "Pobieranie plików graficznych (obrazy, diagramy) powiązanych z zadaniami z repozytorium lub skrzynki Second Brain (AGP-065)",

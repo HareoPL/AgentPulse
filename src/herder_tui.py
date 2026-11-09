@@ -42,6 +42,8 @@ def render_herder_dashboard() -> str:
 
     all_tasks = [t for r in pulse.get("repositories", []) for t in r.get("tasks", [])]
     in_progress = [t for t in all_tasks if t.get("status") == "IN_PROGRESS"]
+    in_verification = [t for t in all_tasks if t.get("status") == "IN_VERIFICATION"]
+    qa_failed = [t for t in all_tasks if t.get("status") == "QA_FAILED"]
     ready_review = [t for t in all_tasks if t.get("status") == "READY_FOR_REVIEW"]
     fenced = [t for t in all_tasks if t.get("status") == "FENCED" and not t.get("is_blocked")]
 
@@ -55,6 +57,12 @@ def render_herder_dashboard() -> str:
         "  \x1b[1;33m👷 Aktywni Workerzy w Worktrees:\x1b[0m",
     ]
     lines.extend(f"    • \x1b[1m[{t['ticket']}]\x1b[0m ({t.get('role') or 'agent'}) — {t.get('title', '')[:45]}" for t in in_progress[:4]) if in_progress else lines.append("    \x1b[90m(Brak aktywnych workerów w trakcie realizacji)\x1b[0m")
+    if in_verification:
+        lines.append("  \x1b[1;35m🔍 Weryfikacja QA (IN_VERIFICATION):\x1b[0m")
+        lines.extend(f"    🧪 \x1b[1;35m[{t['ticket']}]\x1b[0m ({t.get('verifier_role') or 'recenzent'}) — {t.get('title', '')[:45]}" for t in in_verification[:4])
+    if qa_failed:
+        lines.append("  \x1b[1;31m⚠️ Odrzucone przez QA (QA_FAILED):\x1b[0m")
+        lines.extend(f"    ❌ \x1b[1;31m[{t['ticket']}]\x1b[0m (Runda {t.get('verification_round', 1)}) — {t.get('title', '')[:45]}" for t in qa_failed[:4])
     lines.append("  \x1b[1;32m📋 Gotowe do Odbioru Technicznego (READY_FOR_REVIEW):\x1b[0m")
     lines.extend(f"    🔔 \x1b[1;32m[{t['ticket']}]\x1b[0m ({t.get('role') or 'agent'}) — Czeka na Twój odbiór!" for t in ready_review[:4]) if ready_review else lines.append("    \x1b[90m(Brak zadań oczekujących na odbiór)\x1b[0m")
     lines.append("  \x1b[1;34m⏳ Kolejne Zadania Odblokowane w DAG (FENCED):\x1b[0m")

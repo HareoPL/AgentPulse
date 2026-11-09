@@ -685,3 +685,73 @@ def test_agp079_f_agent_limit_from_launcher_leaves_no_worktree(dummy_repo: Path,
     assert status["dispatched_tasks"] == []
     blocked = [r for r in caplog.records if "agent_limit" in r.getMessage()]
     assert blocked and all(r.levelname == "INFO" for r in blocked)
+
+
+def test_daemon_dispatches_qa_reviewer_for_in_verification_task(dummy_repo: Path, tmp_path: Path) -> None:
+    """AGP-051: Demon w cyklu tick() dysponuje recenzenta dla zadania w IN_VERIFICATION."""
+    control_file = tmp_path / "daemon_control.json"
+    save_daemon_control({"mode": "auto", "global_pause": False}, control_file)
+
+    task_file = dummy_repo / "docs" / "tasks" / "AGP-201.md"
+    task_file.write_text(
+        "# AGP-201 — Zadanie QA\n\n> **Rola:** fw-core-developer ➔ qa-hil-engineer\n> **Wymaga:** brak\n\n## Cel\nCel 201\n\n## Dozwolone ścieżki\n- `src/`\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "checkout", "-b", "feat/AGP-201-qa"], cwd=str(dummy_repo), check=True)
+    (dummy_repo / "src").mkdir(parents=True, exist_ok=True)
+    (dummy_repo / "src" / "a.py").write_text("# code\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(dummy_repo), check=True)
+    msg = "feat(core): ready\n\nEtap: implementacja-gotowa\nRefs: AGP-201"
+    subprocess.run(["git", "commit", "-m", msg], cwd=str(dummy_repo), check=True)
+
+    qa_dispatched = []
+
+    def mock_qa(**kwargs: Any) -> dict[str, Any]:
+        qa_dispatched.append(kwargs)
+        return {"status": "ok", "verdict": "PASS"}
+
+    daemon = TaskDaemon(
+        target_repos=[dummy_repo],
+        control_file=control_file,
+        qa_reviewer_func=mock_qa,
+        git_clean_checker=lambda _: True,
+        dry_run=True,
+    )
+
+    status = daemon.tick()
+    assert len(qa_dispatched) == 1
+    assert qa_dispatched[0]["task_data"]["ticket"] == "AGP-201"
+    assert any(d.get("ticket") == "AGP-201" and d.get("action") == "qa_review" for d in status["dispatched_tasks"])
+
+
+def test_daemon_qa_failed_round_2_does_not_dispatch(dummy_repo: Path, tmp_path: Path) -> None:
+    """AGP-051: Zadanie QA_FAILED z runda >= 2 nie jest dysponowane (wymaga interwencji człowieka)."""
+    control_file = tmp_path / "daemon_control.json"
+    save_daemon_control({"mode": "auto", "global_pause": False}, control_file)
+
+    task_file = dummy_repo / "docs" / "tasks" / "AGP-202.md"
+    task_file.write_text(
+        "# AGP-202 — Zadanie QA\n\n> **Rola:** fw-core-developer ➔ qa-hil-engineer\n> **Wymaga:** brak\n\n## Cel\nCel 202\n\n## Dozwolone ścieżki\n- `src/`\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "checkout", "-b", "feat/AGP-202-qa"], cwd=str(dummy_repo), check=True)
+    for r in (1, 2):
+        subprocess.run(["git", "commit", "--allow-empty", "-m", f"feat: r{r}\n\nEtap: implementacja-gotowa\nRefs: AGP-202"], cwd=str(dummy_repo), check=True)
+        subprocess.run(["git", "commit", "--allow-empty", "-m", f"docs(qa): fail r{r}\n\nEtap: weryfikacja\nWeryfikacja: FAIL\nRecenzent: qa-hil-engineer\nRefs: AGP-202"], cwd=str(dummy_repo), check=True)
+
+    qa_dispatched = []
+
+    def mock_qa(**kwargs: Any) -> dict[str, Any]:
+        qa_dispatched.append(kwargs)
+        return {"status": "ok"}
+
+    daemon = TaskDaemon(
+        target_repos=[dummy_repo],
+        control_file=control_file,
+        qa_reviewer_func=mock_qa,
+        git_clean_checker=lambda _: True,
+        dry_run=True,
+    )
+
+    status = daemon.tick()
+    assert len(qa_dispatched) == 0

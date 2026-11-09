@@ -391,6 +391,9 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             if m := re.match(r"^/api/tasks/([^/]+)/([^/]+)/cleanup-worktree/?$", parsed_path):
                 self._handle_cleanup_worktree(m.group(1), m.group(2))
                 return True
+            if m := re.match(r"^/api/tasks/([^/]+)/([^/]+)/verify/?$", parsed_path):
+                self._handle_task_verify(m.group(1), m.group(2))
+                return True
         return False
 
     def _handle_ideas(self, method: str, parsed_path: str) -> bool:
@@ -1113,6 +1116,64 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         except Exception as e:
             logger.exception("Błąd czyszczenia worktree: %s", e)
             self._send_json(500, {"status": "error", "message": str(e)})
+
+    def _handle_task_verify(self, repo_id: str, ticket: str) -> None:
+        """Obsługuje POST /api/tasks/{repo_id}/{ticket}/verify (D-09, D-15, AGP-051)."""
+        repo_path = self._resolve_repo_path(repo_id)
+        if not repo_path:
+            self._send_json(404, {"status": "error", "message": f"Repozytorium '{repo_id}' nie zostało znalezione."})
+            return
+
+        body = self._read_json_body()
+        try:
+            timeout_s = float(body.get("timeout_s", 180.0))
+        except (ValueError, TypeError):
+            timeout_s = 180.0
+
+        tasks = scan_tasks(repo_path)
+        task_data = next((t for t in tasks if t.get("ticket") == ticket), None)
+        if not task_data:
+            self._send_json(404, {"status": "error", "message": f"Zadanie '{ticket}' nie zostało znalezione."})
+            return
+
+        if not task_data.get("verifier_role"):
+            self._send_json(400, {"status": "error", "message": f"Zadanie '{ticket}' nie wymaga weryfikacji (brak verifier_role)."})
+            return
+
+        if int(task_data.get("verification_round", 0) or 0) >= 2 and task_data.get("status") == "QA_FAILED":
+            self._send_json(409, {
+                "status": "escalated",
+                "ticket": ticket,
+                "verdict": None,
+                "round": int(task_data.get("verification_round", 0) or 0),
+                "commit_hash": None,
+                "message": "Wymagana interwencja człowieka: osiągnięto limit 2 rund weryfikacji QA (QA_FAILED).",
+                "output": "",
+            })
+            return
+
+        from src.herdr_agents import HerdrAgentChannel
+        from src.herdr_client import HerdrClient
+        from src.qa_handoff import execute_qa_review
+
+        client = HerdrClient()
+        channel = HerdrAgentChannel(client)
+
+        try:
+            qa_res = execute_qa_review(repo_path, task_data, channel, timeout_s=timeout_s)
+            self._rescan_repo_now(repo_path)
+            self._send_json(200, {
+                "status": qa_res.status,
+                "ticket": qa_res.ticket,
+                "verdict": qa_res.verdict,
+                "round": qa_res.round,
+                "commit_hash": qa_res.commit_hash,
+                "message": qa_res.message,
+                "output": qa_res.output,
+            })
+        except Exception as e:
+            logger.exception("Błąd weryfikacji QA zadania %s w %s: %s", ticket, repo_id, e)
+            self._send_json(500, {"status": "error", "message": str(e), "ticket": ticket})
 
     def _handle_list_ideas(self, repo_id: str) -> None:
         """Obsługuje GET /api/ideas/{repo_id}."""

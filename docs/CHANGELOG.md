@@ -4,16 +4,23 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
-## AgentPulse Core 0.13.3 — 2026-11-09 (AGP-043)
+## AgentPulse Core 0.13.3 — 2026-11-09 (AGP-051)
 
 ### Dodano
 - Trwały magazyn pytań agentów `QuestionStore` w nowym module `src/question_store.py` (standard Second Brain, SQLite WAL `PRAGMA journal_mode = WAL`, `busy_timeout = 5000`, `synchronous = NORMAL`, D-02, D-15): tabela `questions` przechowująca stan, treść pytania, wyjście `raw_output`, odpowiedzi Planisty i Człowieka oraz znaczniki czasu, wraz z protokołem strukturalnym `QuestionStoreProtocol` (DIP) (`AGP-043`).
 - Zestaw testów jednostkowych `tests/test_question_store.py` weryfikujący operacje CRUD, retencję pytań po restarcie bazy na dysku, zachowanie trybu WAL i busy_timeout oraz współbieżność zapisu z wielu wątków (`AGP-043`).
+- Moduł orkiestracji hand-offu Dev → QA `src/qa_handoff.py` (standard Second Brain, DIP przez porty `AgentChannel` i `QuestionStorePort`): funkcja `execute_qa_review(repo_path, task_data, agent_channel, timeout_s=180) -> QAResult` zarządzająca weryfikacją zadania przez niezależnego recenzenta w trybie tylko do odczytu (D-09, D-15).
+- Funkcja `build_reviewer_prompt(task_fence: str, ticket: str, diff_text: str, role: str) -> str` w `src/prompts.py` generująca ustrukturyzowany prompt dla recenzenta: instrukcja trybu tylko do odczytu (zakaz modyfikacji kodu produkcyjnego), 4 kryteria weryfikacji (płot zadania, wyrocznia, próba mutacyjna, standardy architektoniczne Second Brain) oraz wymóg jednoznacznego werdyktu końcowego `WERDYKT: PASS` lub `WERDYKT: FAIL` z uzasadnieniem (`AGP-051`).
+- Endpoint REST `POST /api/tasks/{repo_id}/{ticket}/verify` w `src/server.py` umożliwiający manualne lub zautomatyzowane wywołanie weryfikacji zadania z GUI lub skryptu, z walidacją ról, ochroną limitu rund i schematem odpowiedzi `task_verify_response` w kontrakcie `contracts/pulse-api.json` i `contracts/pulse-api.schema.json` (`AGP-051`).
+- Integracja dyspozycji recenzenta QA w pętli `tick()` demona (`src/daemon.py`): automatyczne uruchamianie recenzenta dla zadań w stanie `IN_VERIFICATION` oraz `QA_FAILED` (gdy runda < 2) z poszanowaniem limitu agentów (`max_concurrent_agents`) w trybie sekwencyjnym i równoległym worktree (`AGP-051`).
+- Zestaw testów jednostkowych i integracyjnych `tests/test_qa_handoff.py` pokrywających kryteria wyroczni: (a) werdykt PASS ➔ pusty commit ze stopkami `Etap: weryfikacja`, `Weryfikacja: PASS`, `Recenzent:` i przejście w stan `READY_FOR_REVIEW`, (b) werdykt FAIL ➔ commit i stan `QA_FAILED` z rundą 1, (c) podwójny FAIL ➔ runda 2 i blokada kolejnych prób startu QA z eskalacją do człowieka, (d) buforowanie pytań agenta przy stanie `blocked` w buforze pytań, (e) zamykanie karty `<TICKET>-qa` w Herdr, oraz kontrolę mutacyjną obalającą test przy braku commita (`AGP-051`).
 
 ### Zmieniono
 - Adaptacja bufora `QuestionBuffer` (`src/question_buffer.py`) jako fasady synchronizującej stan w pamięci z trwałym magazynem `QuestionStore`: automatyczna inicjalizacja z bazy SQLite WAL (`.apcfg/agentpulse.db` w środowisku produkcyjnym, `:memory:` w testach jednostkowych), dwustronna trwałość dla operacji `add_or_update`, `claim_for_consultation`, `mark_resolved_by_planner`, `mark_escalated_to_human`, `mark_resolved_by_human` oraz `clear` (`AGP-043`).
 - Integracja endpointów REST `GET /api/herdr/questions` i `POST /api/herdr/questions/answer` w `src/server.py` z bazą danych wskazaną w konfiguracji serwera (`self.db_path`), zapewniająca pełną retencję pytań i odpowiedzi po restarcie serwera lub kontenera Appliance (`AGP-043`).
 - Testy integracyjne w `tests/test_question_buffer.py` oraz `tests/test_server.py` potwierdzające zachowanie stanu pytań po resecie pamięci bufora i restarcie serwera (`AGP-043`).
+- Odcisk stanu repozytorium `RepoFingerprint` w `src/scan_cache.py`: uwzględnienie metadanych (`mtime_ns`, rozmiar) plików definicji agentów w `.claude/agents/*.md`, dzięki czemu modyfikacja lub dotknięcie profilu agenta natychmiast unieważnia pamięć skanu i odświeża `verifier_kind` (`AGP-051`).
+- Pulpit TUI Zarządcy (`src/herder_tui.py`): dodano sekcje prezentujące zadania w trakcie weryfikacji (`IN_VERIFICATION`) oraz odrzucone przez QA (`QA_FAILED` z numerem rundy) na ekranie ANSI dashboardu (`AGP-051`).
 
 ## AgentPulse Core 0.13.2 — 2026-11-09 (AGP-083)
 

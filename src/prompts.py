@@ -183,3 +183,30 @@ Wyrocznią faktów jest repozytorium Second Brain (pliki: 01_Projects/, 02_Areas
      Powód: <jedno zdanie dlaczego dokumentacja nie pozwala na rozstrzygnięcie>
      Pytanie do Właściciela: <sformatowane pytanie z opcjami wyboru dla człowieka>
 """
+
+
+def build_reviewer_prompt(task_fence: str, ticket: str, diff_text: str, role: str) -> str:
+    """Buduje ustrukturyzowany prompt dla recenzenta w trybie tylko do odczytu (AGP-051, D-09, D-15)."""
+    fence_clean = task_fence.strip() if task_fence else f"(brak treści płotu docs/tasks/{ticket}.md)"
+    diff_clean = diff_text.strip() if diff_text else "(brak zmian w diff)"
+    return (
+        f"Działasz jako niezależny Recenzent ({role}) weryfikujący zadanie {ticket} w trybie TYLKO DO ODCZYTU.\n\n"
+        f"ZASADY BEZWZGLĘDNE (STANDARD 1.8.5, DECYZJA D-09):\n"
+        f"1. Działasz wyłącznie w trybie odczytu — NIE modyfikujesz ani NIE zatwierdzasz (commit) żadnego kodu produkcyjnego.\n"
+        f"2. Twój werdykt zostanie utrwalony deterministycznie przez kod AgentPulse.\n\n"
+        f"KRYTERIA WERYFIKACJI:\n"
+        f"1. Płot zadania: Czy zmiany w diffie mieszczą się ściśle w dozwolonych ścieżkach zadania {ticket}?\n"
+        f"2. Wyrocznia: Czy kryteria wyroczni z płotu zadania są spełnione i czy odpowiednie testy przechodzą?\n"
+        f"3. Próba mutacyjna: Czy wykonawca przedstawił poprawną stopkę 'Mutacja:' i czy testy obalają błędy?\n"
+        f"4. Standard architektoniczny: Czy zachowano reguły Second Brain (SRP, limity modułów 150-350 linii, brak surowych print, atomowy zapis)?\n\n"
+        f"PŁOT ZADANIA (docs/tasks/{ticket}.md):\n"
+        f"{fence_clean}\n\n"
+        f"DIFF ZMIAN GAŁĘZI ZADANIA:\n"
+        f"{diff_clean}\n\n"
+        f"FORMAT ODPOWIEDZI:\n"
+        f"Przedstaw zwięzłą analizę każdego z 4 kryteriów, a na samym końcu odpowiedzi umieść jednoznaczną linię werdyktu:\n"
+        f"WERDYKT: PASS\n"
+        f"lub\n"
+        f"WERDYKT: FAIL\n"
+        f"wraz z uzasadnieniem w przypadku FAIL."
+    )

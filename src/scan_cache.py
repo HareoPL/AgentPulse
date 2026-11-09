@@ -57,6 +57,7 @@ class RepoFingerprint:
     worktrees: str
     task_files: tuple[FileStamp, ...]
     backlog: FileStamp | None
+    agents: tuple[FileStamp, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -130,6 +131,24 @@ def _stat_file_stamp(file_path: Path) -> FileStamp | None:
     return FileStamp(name=file_path.name, mtime_ns=st.st_mtime_ns, size=st.st_size)
 
 
+def _scan_agent_file_stamps(agents_dir: Path) -> tuple[FileStamp, ...]:
+    """Zbiera posortowane odciski (nazwa, mtime_ns, rozmiar) plików .claude/agents/*.md (AGP-051)."""
+    if not agents_dir.is_dir():
+        return ()
+    stamps: list[FileStamp] = []
+    try:
+        with os.scandir(agents_dir) as it:
+            for entry in it:
+                if entry.name.endswith(".md") and entry.is_file():
+                    st = entry.stat()
+                    stamps.append(FileStamp(name=entry.name, mtime_ns=st.st_mtime_ns, size=st.st_size))
+    except OSError as exc:
+        logger.debug("Błąd odczytu metadanych agentów w %s: %s", agents_dir, exc)
+        return ()
+    stamps.sort(key=lambda s: s.name)
+    return tuple(stamps)
+
+
 def compute_repo_fingerprint(repo_path: Path) -> RepoFingerprint:
     """Wylicza odcisk stanu repozytorium na podstawie refów, HEAD, worktree i mtime_ns płotów."""
     resolved = Path(repo_path).resolve()
@@ -139,12 +158,14 @@ def compute_repo_fingerprint(repo_path: Path) -> RepoFingerprint:
     worktrees = _run_git_stdout(resolved, ["worktree", "list", "--porcelain"]) if has_git else ""
     task_files = _scan_task_file_stamps(resolved / "docs" / "tasks")
     backlog = _stat_file_stamp(resolved / "docs" / "plans" / "backlog.md")
+    agents = _scan_agent_file_stamps(resolved / ".claude" / "agents")
     return RepoFingerprint(
         refs=refs,
         head=head,
         worktrees=worktrees,
         task_files=task_files,
         backlog=backlog,
+        agents=agents,
     )
 
 

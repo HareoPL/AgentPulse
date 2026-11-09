@@ -526,3 +526,45 @@ def test_h_fingerprint_git_reads_go_through_run_git_read(tmp_path: Path, monkeyp
     assert calls and {c[0] for c in calls} <= {"for-each-ref", "worktree", "rev-parse"}
     assert any(c[0] == "for-each-ref" for c in calls) and any(c[0] == "worktree" for c in calls)
     assert "subprocess.run(" not in Path(scan_cache_mod.__file__).read_text(encoding="utf-8")
+
+
+# (i) AGP-051: Zmiana mtime w .claude/agents/<rola>.md unieważnia pamięć skanu (kryterium d)
+def test_oracle_d_agent_profile_mtime_invalidates_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kryterium (d) wyroczni AGP-051: Zmiana mtime w .claude/agents/<rola>.md unieważnia pamięć skanu."""
+    repo = tmp_path / "repo_agent_mtime"
+    _init_repo(repo)
+
+    agents_dir = repo / ".claude" / "agents"
+    agents_dir.mkdir(parents=True, exist_ok=True)
+    agent_file = agents_dir / "qa-hil-engineer.md"
+    agent_file.write_text("---\nname: qa-hil-engineer\n---\nProfil QA\n", encoding="utf-8")
+
+    task_file = repo / "docs" / "tasks" / "AGP-100.md"
+    task_file.write_text(
+        "# AGP-100 — Test\n\n> **Rola:** python-backend-developer ➔ qa-hil-engineer\n> **Wymaga:** brak\n\n## Cel\nCel\n\n## Dozwolone ścieżki\n- `src/`\n",
+        encoding="utf-8",
+    )
+    backlog_file = repo / "docs" / "plans" / "backlog.md"
+    backlog_file.write_text("# Backlog\n| `AGP-100` | Test | src/ | Kryterium |\n", encoding="utf-8")
+
+    counter = _GitLogCounter(monkeypatch)
+
+    # 1. Pierwszy skan -> zimny cache, jedno git log
+    res1 = scan_tasks(repo)
+    assert len(counter.calls) == 1
+    assert peek_cached_tasks(repo) is not None
+
+    # 2. Drugi skan bez zmian -> ciepły cache, zero git log
+    counter.reset()
+    res2 = scan_tasks(repo)
+    assert len(counter.calls) == 0
+    assert res2 == res1
+
+    # 3. Zmiana mtime_ns pliku agenta w .claude/agents/
+    _bump_mtime_ns(agent_file, delta_ns=5_000_000_000)
+
+    # 4. Trzeci skan -> zmiana fingerprintu, ponowny skan (jedno git log)
+    counter.reset()
+    res3 = scan_tasks(repo)
+    assert len(counter.calls) == 1
+    assert res3 == res1
