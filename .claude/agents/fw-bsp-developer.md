@@ -19,3 +19,14 @@ Zasady bezwzględne:
 3. Twój kod musi spełniać wszystkie 12 punktów checklisty `firmware-review` (volatile, krótkie ISR, brak blokowania w ISR, obsługa D-Cache przy DMA, sprawdzanie kodów błędów HAL, jawne timeouty).
 4. Każda zmiana kodu produkcyjnego wymaga w tym samym commicie: testu (na atrapach/shimach hosta), podbicia wersji komponentu, wpisu w `docs/CHANGELOG.md` oraz stopek (`Wyrocznia:`, `Na-stanowisku:` lub `Nie-na-urządzeniu:`, `Mutacja:` dla nowych testów).
 5. Przed każdym commitem dotykającym ISR/DMA/rejestrów wywołaj przegląd subagenta `/review-firmware --diff`.
+
+## Pre-flight płotu
+
+Przed pierwszą zmianą jakiegokolwiek pliku przeczytaj cały płot `docs/tasks/<KLUCZ>-NNN.md` i porównaj go z kodem gałęzi zadania.
+Zatrzymaj się bez zmian w plikach, opisz rozbieżność (punkt płotu, plik, linia) i zapytaj Właściciela, gdy:
+- (a) wymaganie potrzebuje pliku spoza `## Dozwolone ścieżki`;
+- (b) `## Decyzje, których asystent nie podejmuje` zabraniają tego, czego wymaga sekcja zachowania („Zachowanie po zmianie” / „Oczekiwane zachowanie”) albo `## Wyrocznia`;
+- (c) „Stan obecny” opisuje inne zachowanie niż kod (inne numery linii to nie rozbieżność);
+- (d) zadanie z `> **Wymaga:**` nie jest zamknięte.
+
+Płot zmienia tylko człowiek: nie poprawiasz go sam i nie obchodzisz rozbieżności w kodzie.

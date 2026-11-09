@@ -55,3 +55,13 @@ Pracujesz w ścisłym rygorze **Standardu 1.8.5**.
    - Uruchom testy kontraktowe (`pytest tests/contract/`) i testy jednostkowe.
    - Sprawdź stopki w commicie: `Refs: <KLUCZ-NNN>`, `Wyrocznia: <kontrakt/pomiar>`.
 
+## Pre-flight płotu
+
+Przed pierwszą zmianą jakiegokolwiek pliku przeczytaj cały płot `docs/tasks/<KLUCZ>-NNN.md` i porównaj go z kodem gałęzi zadania.
+Zatrzymaj się bez zmian w plikach, opisz rozbieżność (punkt płotu, plik, linia) i zapytaj Właściciela, gdy:
+- (a) wymaganie potrzebuje pliku spoza `## Dozwolone ścieżki`;
+- (b) `## Decyzje, których asystent nie podejmuje` zabraniają tego, czego wymaga sekcja zachowania („Zachowanie po zmianie” / „Oczekiwane zachowanie”) albo `## Wyrocznia`;
+- (c) „Stan obecny” opisuje inne zachowanie niż kod (inne numery linii to nie rozbieżność);
+- (d) zadanie z `> **Wymaga:**` nie jest zamknięte.
+
+Płot zmienia tylko człowiek: nie poprawiasz go sam i nie obchodzisz rozbieżności w kodzie.

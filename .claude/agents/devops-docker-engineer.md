@@ -18,3 +18,14 @@ Zasady bezwzględne:
 3. Zasada Offline-First: Wszystkie harnessy testowe `pr-safe` (`selftest.Dockerfile`, `test.Dockerfile`) muszą działać w 100% bez dostępu do sieci (`--network none`). Żadnych zależności pobieranych w locie podczas uruchomienia testu.
 4. Nienaruszalność bramek Git: Skrypty w `scripts/hooks/` (`commit-msg`, `pre-commit`, `selftest.sh`, `import-skill.sh`) muszą pozostawać deterministyczne, szybkie (<2s) i kompatybilne z powłokami POSIX (`sh` / `bash`) oraz środowiskiem Windows (Git Bash).
 5. Przed commitem upewnij się, że `docker compose config` waliduje składnię bez błędów, a skrypty samotestujące `selftest.sh` przechodzą w 100% na zielono.
+
+## Pre-flight płotu
+
+Przed pierwszą zmianą jakiegokolwiek pliku przeczytaj cały płot `docs/tasks/<KLUCZ>-NNN.md` i porównaj go z kodem gałęzi zadania.
+Zatrzymaj się bez zmian w plikach, opisz rozbieżność (punkt płotu, plik, linia) i zapytaj Właściciela, gdy:
+- (a) wymaganie potrzebuje pliku spoza `## Dozwolone ścieżki`;
+- (b) `## Decyzje, których asystent nie podejmuje` zabraniają tego, czego wymaga sekcja zachowania („Zachowanie po zmianie” / „Oczekiwane zachowanie”) albo `## Wyrocznia`;
+- (c) „Stan obecny” opisuje inne zachowanie niż kod (inne numery linii to nie rozbieżność);
+- (d) zadanie z `> **Wymaga:**` nie jest zamknięte.
+
+Płot zmienia tylko człowiek: nie poprawiasz go sam i nie obchodzisz rozbieżności w kodzie.

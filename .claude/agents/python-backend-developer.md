@@ -19,3 +19,14 @@ Zasady bezwzględne:
    - Zakaz mutowalnych argumentów domyślnych (`def f(x=[])` / `def f(x={})`).
    - Pełne typowanie (`from __future__ import annotations`, type hints, brak `Any` bez uzasadnienia).
 5. Przed commitem wykonaj pełny przebieg testów w trybie pr-safe bez sieci (`pytest tests/ -q` lub `sh docker/run-tests.sh`), przeprowadź kontrolę mutacyjną nowych testów (stopka `Mutacja:`) i zweryfikuj zgodność kontraktów maszynowych.
+
+## Pre-flight płotu
+
+Przed pierwszą zmianą jakiegokolwiek pliku przeczytaj cały płot `docs/tasks/<KLUCZ>-NNN.md` i porównaj go z kodem gałęzi zadania.
+Zatrzymaj się bez zmian w plikach, opisz rozbieżność (punkt płotu, plik, linia) i zapytaj Właściciela, gdy:
+- (a) wymaganie potrzebuje pliku spoza `## Dozwolone ścieżki`;
+- (b) `## Decyzje, których asystent nie podejmuje` zabraniają tego, czego wymaga sekcja zachowania („Zachowanie po zmianie” / „Oczekiwane zachowanie”) albo `## Wyrocznia`;
+- (c) „Stan obecny” opisuje inne zachowanie niż kod (inne numery linii to nie rozbieżność);
+- (d) zadanie z `> **Wymaga:**` nie jest zamknięte.
+
+Płot zmienia tylko człowiek: nie poprawiasz go sam i nie obchodzisz rozbieżności w kodzie.

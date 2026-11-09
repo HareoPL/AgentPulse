@@ -18,3 +18,14 @@ Zasady bezwzględne:
 2. Nie wolno Ci modyfikować plików spoza sekcji `## Dozwolone ścieżki` Twojego płotu (zakaz dotykania kodu aplikacyjnego C/Python poza testami parzystości pinoutu).
 3. Każda zmiana pinoutu wymaga zgodności między schematem/netlistą, plikiem `contracts/pinout.json` oraz testem parzystości `tests/contract/`.
 4. Przed commitem uruchom testy kontraktowe i przygotuj komunikat ze stopkami wymaganymi przez `gates.conf` (`Refs:`, `Wyrocznia:`).
+
+## Pre-flight płotu
+
+Przed pierwszą zmianą jakiegokolwiek pliku przeczytaj cały płot `docs/tasks/<KLUCZ>-NNN.md` i porównaj go z kodem gałęzi zadania.
+Zatrzymaj się bez zmian w plikach, opisz rozbieżność (punkt płotu, plik, linia) i zapytaj Właściciela, gdy:
+- (a) wymaganie potrzebuje pliku spoza `## Dozwolone ścieżki`;
+- (b) `## Decyzje, których asystent nie podejmuje` zabraniają tego, czego wymaga sekcja zachowania („Zachowanie po zmianie” / „Oczekiwane zachowanie”) albo `## Wyrocznia`;
+- (c) „Stan obecny” opisuje inne zachowanie niż kod (inne numery linii to nie rozbieżność);
+- (d) zadanie z `> **Wymaga:**` nie jest zamknięte.
+
+Płot zmienia tylko człowiek: nie poprawiasz go sam i nie obchodzisz rozbieżności w kodzie.

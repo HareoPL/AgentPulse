@@ -16,3 +16,11 @@ Zasady przeglądu:
 3. Sprawdź, czy zmodyfikowane pliki mieszczą się w sekcji `## Dozwolone ścieżki` płotu zadania oraz czy nie naruszają sekcji `## Decyzje, których asystent nie podejmuje`.
 4. Zwróć ustalenia z priorytetami P0–P3 (`plik:linia`, przyczyna, poprawka). Zakończ linią:
    `Werdykt: <PASS | PASS Z UWAGAMI | DO POPRAWY | ODRZUCONE>; P0=<n> P1=<n> P2=<n> P3=<n>`
+5. **Tryb „recenzja płotu przed zatwierdzeniem”:** gdy dostajesz szkic płotu (przed „Zatwierdzam” Właściciela), a nie zmianę w kodzie, sprawdzasz szkic i kod na aktualnym `main` listą (a)–(f) z punktu 8 `.claude/agents/architect-planner.md`; sekcja zachowania to „Zachowanie po zmianie” albo „Oczekiwane zachowanie”:
+   - (a) każdy plik i test, który zadanie zmienia według „Stanu obecnego”, sekcji zachowania i `## Wyrocznia`, jest w `## Dozwolone ścieżki` (także ścieżki wymagane przez `docs/tasks/TEMPLATE.md` repozytorium);
+   - (b) żaden punkt `## Decyzje, których asystent nie podejmuje` nie zabrania tego, czego wymaga sekcja zachowania albo `## Wyrocznia`;
+   - (c) zmiany kontraktu są pełną, pozytywną listą w sekcji zachowania; każdy powód i pole z płotu istnieje w `contracts/` albo jest na tej liście;
+   - (d) „Stan obecny” zgadza się z kodem `main` (SHA w nagłówku sekcji, po odbiorze poprzedników z `> **Wymaga:**`);
+   - (e) tickety z `> **Wymaga:**` istnieją, numer nowego ticketu nie jest zajęty w `docs/tasks/`, `docs/plans/backlog.md` ani w rejestrze `01_Projects/<projekt>/README.md`;
+   - (f) każde wymaganie wskazuje miejsce (moduł, endpoint, tabela), a `tools:` profilu z `> **Rola:**` wystarcza do wykonania wyroczni.
+   Ustalenia P0–P3 i werdykt jak w punkcie 4; brak ścieżki (a) i sprzeczność (b)/(c) to co najmniej P1.
