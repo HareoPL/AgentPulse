@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.14.0",
+  "version": "1.15.0",
   "updated": "2026-11-09",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -471,8 +471,8 @@
         "error_schema_ref": "#/$defs/signoff_error_response",
         "error_responses": {
           "409": {
-            "description": "Błąd odbioru inny niż konflikt rebase (AGP-036): is_conflict false, przyczyna w reason; GUI pokazuje ramkę konfliktu wyłącznie przy is_conflict true i niepustej liście conflicted_files. AGP-056: rebase_failed — rebase zatrzymany bez skonfliktowanych plików (np. brak tożsamości gita), wycofany przez abort, message z treścią gita; git_locked — blokada .git/*.lock innego procesu po wyczerpaniu ponowień (AgentPulse nie usuwa index.lock)",
-            "reasons": ["worktree_path_mismatch", "dirty_main_tree", "already_closed", "branch_checkout_failed", "merge_failed", "signoff_failed", "rebase_failed", "git_locked"],
+            "description": "Błąd odbioru inny niż konflikt rebase (AGP-036): is_conflict false, przyczyna w reason; GUI pokazuje ramkę konfliktu wyłącznie przy is_conflict true i niepustej liście conflicted_files. AGP-056: rebase_failed — rebase zatrzymany bez skonfliktowanych plików (np. brak tożsamości gita), wycofany przez abort, message z treścią gita; git_locked — blokada .git/*.lock innego procesu po wyczerpaniu ponowień (AgentPulse nie usuwa index.lock); git_identity_missing — git nie zna autora/zatwierdzającego (git var GIT_AUTHOR_IDENT / GIT_COMMITTER_IDENT) w repozytorium zadania, sprawdzane przed pierwszą operacją git odbioru, repozytorium bez zmian; rebase_failed zostaje dla innych przyczyn",
+            "reasons": ["worktree_path_mismatch", "dirty_main_tree", "already_closed", "branch_checkout_failed", "merge_failed", "signoff_failed", "rebase_failed", "git_locked", "git_identity_missing"],
             "example": {
               "status": "error",
               "is_conflict": false,
@@ -657,6 +657,11 @@
       "response": {
         "status_code": 200,
         "content_type": "application/json",
+        "fields": {
+          "git_identity": "#/$defs/git_identity — tożsamość gita działająca po zapisie (AGP-056)",
+          "git_identity_applied": "boolean — true: niepuste git_user_name / git_user_email działają od razu w git config --global (bez restartu kontenera; tylko przy różnicy, pusta wartość = bez zmian); false: plik zapisany, git config nie powiódł się",
+          "git_identity_warning": "string | null — treść błędu git config, gdy git_identity_applied jest false"
+        },
         "error_responses": {
           "400": {
             "description": "AGP-037: tryb lub effort nieobsługiwany przez wybrane narzędzie CLI — plik konfiguracji bez zmian",

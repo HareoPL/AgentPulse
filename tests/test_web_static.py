@@ -533,13 +533,72 @@ def test_k_git_error_messages_and_identity_fields() -> None:
     assert "rebase_failed:" in app and "git_locked:" in app
     assert "throw new Error(describeSignoffError(data, res.status))" in app
 
-    save = _function_body(app, "saveGlobalSettings")
-    assert "git_user_name: (getVal('global-git-user-name')" in save
-    assert "git_user_email: (getVal('global-git-user-email')" in save
     assert "data.git_identity" in _function_body(app, "loadGlobalConfig")
-
     html = _read("index.html")
     for element_id in ("global-git-user-name", "global-git-user-email", "settings-git-identity-warning"):
         assert f'id="{element_id}"' in html
-    assert "Imię do commitów" in html and "E-mail do commitów" in html
-    assert html.count("po restarcie kontenera") >= 2
+
+
+# --- AGP-056, poprawka po pomiarze Właściciela (2026-11-09) ---
+
+def _pane(html: str, pane_id: str) -> str:
+    start = html.index(f'id="{pane_id}"')
+    nxt = html.find('id="settings-tab-pane-', html.index(">", start))
+    return html[start: nxt if nxt != -1 else len(html)]
+
+
+# (o) trzecia zakładka „Git / Tożsamość” z polami, przykładami i tożsamością działającą w gicie
+def test_o_git_identity_settings_tab() -> None:
+    html = _read("index.html")
+    assert "switchSettingsTab('git')" in html and "🪪 Git / Tożsamość" in html
+    pane = _pane(html, "settings-tab-pane-git")
+    for element_id in ("global-git-user-name", "global-git-user-email", "settings-git-identity-warning", "git-identity-active", "git-identity-stored", "btn-save-git-identity"):
+        assert f'id="{element_id}"' in pane, f"{element_id} poza zakładką Git / Tożsamość"
+    assert "global-git-user-name" not in _pane(html, "settings-tab-pane-general")
+    assert "Nazwa do commitów" in pane and "Imię do commitów" not in html
+    assert "Jan Kowalski" in pane and "jan.kowalski@example.com" in pane
+    assert "restart" not in pane.lower(), "zmiana działa od razu — bez zdania o restarcie"
+    assert "Puste pole = bez zmian" in pane
+
+    app = _read("app.js")
+    assert "const SETTINGS_TABS = ['daemon', 'general', 'git'];" in app
+    save = _function_body(app, "saveGitIdentitySettings")
+    assert "git_user_name: name, git_user_email: email" in save and "git_identity_applied === false" in save
+    assert "git_user_name" not in _function_body(app, "saveGlobalSettings")
+    render = _function_body(app, "renderGitIdentityWarning")
+    assert "git-identity-active" in render and "git-identity-stored" in render
+
+
+# (o) okno odbioru: brak tożsamości ⇒ ostrzeżenie z odnośnikiem do zakładki i wyłączony „Zapisz odbiór” z powodem
+def test_o_signoff_blocked_without_git_identity() -> None:
+    html = _read("index.html")
+    signoff = html[html.index('id="signoff-form"'): html.index("</form>", html.index('id="signoff-form"'))]
+    assert 'id="signoff-identity-warning"' in signoff and "openSettingsModal('git')" in signoff
+
+    app = _read("app.js")
+    guard = _function_body(app, "applySignoffIdentityGuard")
+    assert "missingGitIdentityKeys()" in guard
+    assert "submitBtn.disabled = Boolean(reason)" in guard and "submitBtn.title = reason" in guard
+    assert "Odbiór zablokowany: brak tożsamości gita" in guard
+    assert "applySignoffIdentityGuard(isReadyForReview)" in _function_body(app, "updateModalViewByStatus")
+    assert "await refreshGitIdentity()" in _function_body(app, "openTaskModal")
+    submit = _function_body(app, "submitSignoff")
+    guard_at = submit.index("applySignoffIdentityGuard(")
+    assert guard_at < submit.index("await fetch(url"), "blokada tożsamości przed wysłaniem POST"
+    assert "showFeedback('signoff-feedback', 'error', identityBlock)" in submit
+
+
+# (p) regresja punktu 4: „Zapisz odbiór” z pustymi polami nie może być połykane przez natywną walidację `required`
+def test_p_signoff_click_always_reaches_handler_with_visible_message() -> None:
+    html = _read("index.html")
+    form_tag = re.search(r"<form[^>]*id=\"signoff-form\"[^>]*>", html)
+    assert form_tag and "novalidate" in form_tag.group(0), "bez novalidate przeglądarka blokuje submit bez POST i bez komunikatu"
+    git_form = re.search(r"<form[^>]*id=\"git-identity-form\"[^>]*>", html)
+    assert git_form and "novalidate" in git_form.group(0)
+
+    submit = _function_body(_read("app.js"), "submitSignoff")
+    empty_at = submit.index("emptyFields.length > 0")
+    assert "showFeedback('signoff-feedback', 'error'" in submit[empty_at: empty_at + 400]
+    assert empty_at < submit.index("await fetch(url")
+    feedback = _function_body(_read("app.js"), "showFeedback")
+    assert "el.className = `feedback-msg ${kind}`" in feedback, "komunikat bez klasy hidden — widoczny"

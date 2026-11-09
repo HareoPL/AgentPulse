@@ -27,10 +27,13 @@ logger = logging.getLogger("agentpulse.git_runner")
 
 __all__ = [
     "GIT_IDENTITY_KEYS",
+    "GIT_IDENTITY_MISSING_REASON",
     "GIT_LOCKED_REASON",
     "LOCK_RETRY_DELAYS_S",
     "GitLockedError",
     "SignoffError",
+    "apply_global_git_identity",
+    "ensure_repo_git_identity",
     "git_output",
     "is_lock_error",
     "read_global_git_identity",
@@ -49,6 +52,9 @@ _LOCK_ERROR_RE = re.compile(r"index\.lock|Unable to create '[^']+\.lock'", re.IG
 # `git config --global user.name/user.email` przy starcie kontenera (AGP-056: edycja w Ustawieniach GUI).
 GIT_IDENTITY_KEYS: dict[str, str] = {"git_user_name": "user.name", "git_user_email": "user.email"}
 GIT_IDENTITY_MAX_LEN = 200
+GIT_IDENTITY_MISSING_REASON = "git_identity_missing"
+# Te same zmienne, z których git składa autora i zatwierdzającego commita (`git var`).
+_IDENT_VARS = ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")
 _EMAIL_RE = re.compile(r"^[^@\s<>]+@[^@\s<>]+$")
 
 # Punkt wstrzyknięcia zegara (testy podmieniają na wirtualny, bez realnego czekania).
@@ -196,3 +202,54 @@ def validate_git_identity(body: Mapping[str, object]) -> str | None:
         if key == "git_user_email" and text and not _EMAIL_RE.match(text):
             return "Pole git_user_email musi być adresem e-mail (np. jan@example.com)."
     return None
+
+
+def apply_global_git_identity(cwd: Path | str, values: Mapping[str, object]) -> dict[str, object]:
+    """Ustawia od razu `git config --global user.name/user.email` z zapisanych pól (AGP-056 (C)).
+
+    Reguła jak w `docker/entrypoint.sh`: tylko niepusta wartość i tylko przy różnicy; pusta = „bez zmian”
+    (bez `--unset`). Błąd gita nie jest wyjątkiem — zwraca `applied: False` i `warning` z treścią gita,
+    bo plik `agentpulse.json` jest już zapisany.
+    """
+    current = read_global_git_identity(cwd)
+    changed: list[str] = []
+    errors: list[str] = []
+    for config_key, git_key in GIT_IDENTITY_KEYS.items():
+        raw = values.get(config_key)
+        wanted = raw.strip() if isinstance(raw, str) else ""
+        if not wanted or wanted == current.get(config_key):
+            continue
+        try:
+            res = run_git_write(cwd, ["config", "--global", git_key, wanted])
+        except GitLockedError as exc:
+            errors.append(f"git config --global {git_key}: {exc.git_text}")
+            continue
+        if res.returncode == 0:
+            changed.append(git_key)
+            logger.info("git config --global %s ustawione z Ustawień GUI", git_key)
+        else:
+            errors.append(f"git config --global {git_key}: {git_output(res)}")
+    warning = "; ".join(errors) or None
+    if warning:
+        logger.warning("Nie udało się ustawić tożsamości gita: %s", warning)
+    return {"applied": not errors, "changed": changed, "warning": warning, "git_identity": read_global_git_identity(cwd)}
+
+
+def ensure_repo_git_identity(repo: Path | str) -> None:
+    """Przed pierwszą operacją git odbioru: git musi znać autora i zatwierdzającego (AGP-056 (D3)).
+
+    Wyrocznią jest `git var GIT_AUTHOR_IDENT` / `GIT_COMMITTER_IDENT` — ta sama reguła, której używają
+    `commit` i `rebase` (konfiguracja repozytorium, globalna, zmienne środowiskowe, `user.useConfigOnly`).
+    Brak ⇒ `SignoffError(git_identity_missing)` bez żadnej zmiany w repozytorium.
+    """
+    for var in _IDENT_VARS:
+        res = run_git_read(repo, ["var", var])
+        if res.returncode == 0:
+            continue
+        missing = [git_key for git_key in GIT_IDENTITY_KEYS.values() if run_git_read(repo, ["config", "--get", git_key]).returncode != 0]
+        keys = " / ".join(missing) if missing else "user.name / user.email"
+        raise SignoffError(
+            f"Brak tożsamości gita ({keys}) w repozytorium {Path(repo).name} — odbiór nie wykonał żadnej operacji git. "
+            f"Ustaw nazwę i e-mail do commitów w Ustawieniach → Git / Tożsamość. Git: {git_output(res)}",
+            reason=GIT_IDENTITY_MISSING_REASON,
+        )

@@ -2024,8 +2024,8 @@ def test_i_config_persists_git_identity_and_reports_current(test_server, tmp_pat
         got = json.loads(resp.read().decode("utf-8"))
     assert got["config"]["git_user_name"] == "Anna Fikcyjna"
     assert got["config"]["git_user_email"] == "anna.fikcyjna@example.com"
-    # Bieżący git config --global procesu (nie wartości z pliku — te działają po restarcie kontenera)
-    assert got["git_identity"] == {"git_user_name": "Jan Testowy", "git_user_email": None}
+    # Bieżący git config --global procesu — od AGP-056 (C) ustawiany od razu przy zapisie
+    assert got["git_identity"] == {"git_user_name": "Anna Fikcyjna", "git_user_email": "anna.fikcyjna@example.com"}
     jsonschema.validate(instance=got["git_identity"], schema=_schema_defs_validator("git_identity"))
     jsonschema.validate(instance=got["config"], schema=_schema_defs_validator("config_object"))
 
@@ -2055,3 +2055,59 @@ def test_k_signoff_git_errors_map_to_signoff_error_response(test_server, monkeyp
     assert data["is_conflict"] is False and data["reason"] == reason
     assert "conflicted_files" not in data
     jsonschema.validate(instance=data, schema=_schema_defs_validator("signoff_error_response"))
+
+
+
+def _isolated_global_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str | None = None) -> Path:
+    home = tmp_path / "home-agp056-c"
+    home.mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+    if name:
+        subprocess.run(["git", "config", "--global", "user.name", name], check=True)
+    return home
+
+
+def _global_git(key: str) -> str | None:
+    res = subprocess.run(["git", "config", "--global", "--get", key], capture_output=True, text=True, check=False)
+    return res.stdout.strip() if res.returncode == 0 else None
+
+
+# (l) POST /api/config ustawia git config --global od razu (prawdziwy git, HOME na tmp_path) — bez restartu kontenera
+def test_l_save_config_applies_git_identity_immediately(test_server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import jsonschema
+
+    _isolated_global_git(tmp_path, monkeypatch, name="Stara Nazwa")
+    status, data = _post_json(f"{test_server['url']}/api/config", {"git_user_name": "Jan Kowalski", "git_user_email": "jan.kowalski@example.com"})
+
+    assert status == 200
+    assert _global_git("user.name") == "Jan Kowalski" and _global_git("user.email") == "jan.kowalski@example.com"
+    assert data["git_identity_applied"] is True and data["git_identity_warning"] is None
+    assert data["git_identity"] == {"git_user_name": "Jan Kowalski", "git_user_email": "jan.kowalski@example.com"}
+    jsonschema.validate(instance=data["git_identity"], schema=_schema_defs_validator("git_identity"))
+
+
+# (m) pusta wartość nie zmienia działającej tożsamości (bez --unset); plik zapisany
+def test_m_empty_identity_value_keeps_active_git_identity(test_server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _isolated_global_git(tmp_path, monkeypatch, name="Jan Kowalski")
+    subprocess.run(["git", "config", "--global", "user.email", "jan.kowalski@example.com"], check=True)
+    status, data = _post_json(f"{test_server['url']}/api/config", {"git_user_name": "", "git_user_email": "  "})
+
+    assert status == 200 and data["git_identity_applied"] is True
+    assert _global_git("user.name") == "Jan Kowalski" and _global_git("user.email") == "jan.kowalski@example.com"
+    stored = json.loads((test_server["repo_path"] / "agentpulse.json").read_text(encoding="utf-8"))
+    assert stored["git_user_name"] == "" and stored["git_user_email"] == ""
+
+
+# (C) błąd git config nie cofa zapisu pliku — ostrzeżenie z treścią gita
+def test_c_git_config_failure_keeps_saved_file_and_warns(test_server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    home = _isolated_global_git(tmp_path, monkeypatch)
+    (home / ".gitconfig").mkdir()  # katalog zamiast pliku ⇒ git config --global nie może zapisać
+    status, data = _post_json(f"{test_server['url']}/api/config", {"git_user_name": "Jan Kowalski"})
+
+    assert status == 200
+    assert data["git_identity_applied"] is False and data["git_identity_warning"]
+    assert "user.name" in data["git_identity_warning"]
+    stored = json.loads((test_server["repo_path"] / "agentpulse.json").read_text(encoding="utf-8"))
+    assert stored["git_user_name"] == "Jan Kowalski"

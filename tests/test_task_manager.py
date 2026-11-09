@@ -2718,26 +2718,61 @@ def test_g_signoff_reports_git_locked_and_keeps_lock(tmp_path: Path, monkeypatch
     assert wt.exists(), "przy nieudanym scaleniu worktree zostaje"
 
 
-# (e) odbiór bez tożsamości gita ⇒ rebase_failed (nie konflikt), worktree bez trwającego rebase
-def test_e_signoff_without_identity_reports_rebase_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+# (e) rebase, który nie może wystartować bez konfliktu (nieśledzony plik w worktree), ⇒ rebase_failed z treścią gita
+def test_e_signoff_rebase_blocked_without_conflict_reports_rebase_failed(tmp_path: Path):
     from src.task_manager import RebaseConflictError, SignoffError, is_rebase_in_progress
 
     repo, wt = _repo_with_task_worktree(tmp_path, "AGP-903")
-    for key in ("user.name", "user.email"):
-        subprocess.run(["git", "config", "--unset", key], cwd=str(repo), check=True)
-    subprocess.run(["git", "config", "user.useConfigOnly", "true"], cwd=str(repo), check=True)
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
-    for var in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL", "GIT_CONFIG_GLOBAL"):
-        monkeypatch.delenv(var, raising=False)
+    (repo / "clash.txt").write_text("main\n", encoding="utf-8")
+    subprocess.run(["git", "add", "clash.txt"], cwd=str(repo), check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "main: clash"], cwd=str(repo), check=True)
+    (wt / "clash.txt").write_text("lokalny plik właściciela\n", encoding="utf-8")
 
     with pytest.raises(SignoffError) as exc_info:
         _signoff_agp056(repo, "AGP-903", tmp_path / "sb")
     assert not isinstance(exc_info.value, RebaseConflictError)
     assert exc_info.value.reason == "rebase_failed"
-    assert "Ustaw imię i e-mail do commitów w Ustawieniach" in str(exc_info.value)
+    assert "would be overwritten" in str(exc_info.value)
     assert not is_rebase_in_progress(wt)
-    status = subprocess.run(["git", "status", "--porcelain"], cwd=str(wt), capture_output=True, text=True, check=True).stdout
-    assert status == ""
+    assert (wt / "clash.txt").read_text(encoding="utf-8") == "lokalny plik właściciela\n"
+
+
+def _drop_git_identity(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Repozytorium i proces bez tożsamości gita (`HOME` na `tmp_path`, bez zgadywania z nazwy hosta)."""
+    for key in ("user.name", "user.email"):
+        subprocess.run(["git", "config", "--unset", key], cwd=str(repo), check=True)
+    subprocess.run(["git", "config", "user.useConfigOnly", "true"], cwd=str(repo), check=True)
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for var in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL", "GIT_CONFIG_GLOBAL"):
+        monkeypatch.delenv(var, raising=False)
+
+
+def _git_state(path: Path) -> tuple[str, str, str]:
+    def out(*args: str) -> str:
+        return subprocess.run(["git", *args], cwd=str(path), capture_output=True, text=True, check=True).stdout
+    return out("rev-parse", "HEAD"), out("status", "--porcelain"), out("for-each-ref")
+
+
+# (n) odbiór bez tożsamości ⇒ git_identity_missing przed pierwszą operacją git: czysty worktree, brak commitu
+def test_n_signoff_without_identity_reports_git_identity_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from src.task_manager import RebaseConflictError, SignoffError, is_rebase_in_progress
+
+    repo, wt = _repo_with_task_worktree(tmp_path, "AGP-904")
+    _drop_git_identity(repo, tmp_path, monkeypatch)
+    task_file = wt / "docs" / "tasks" / "AGP-904.md"
+    task_before = task_file.read_text(encoding="utf-8")
+    repo_before, wt_before = _git_state(repo), _git_state(wt)
+
+    with pytest.raises(SignoffError) as exc_info:
+        _signoff_agp056(repo, "AGP-904", tmp_path / "sb")
+
+    err = exc_info.value
+    assert not isinstance(err, RebaseConflictError)
+    assert err.reason == "git_identity_missing"
+    assert "user.name / user.email" in str(err) and "Git / Tożsamość" in str(err)
+    assert _git_state(repo) == repo_before and _git_state(wt) == wt_before, "żadnej zmiany w repozytorium ani worktree"
+    assert task_file.read_text(encoding="utf-8") == task_before, "sekcja Odbiór niezapisana"
+    assert not is_rebase_in_progress(wt) and wt.exists()

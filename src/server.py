@@ -57,7 +57,7 @@ from src.db import build_pulse_payload, init_schema, open_db
 from src.fence_parser import ACTIVE_STATUSES, compute_task_status
 from src.cli_tool import SUPPORTED_TOOLS, resolve_cli_tool, tool_capabilities, validate_tool_settings
 from src.io_utils import atomic_write_json, resolve_apcfg_path  # noqa: F401  re-eksport zgodności wstecznej (AGP-032)
-from src.git_runner import GIT_IDENTITY_KEYS, read_global_git_identity, validate_git_identity
+from src.git_runner import GIT_IDENTITY_KEYS, apply_global_git_identity, read_global_git_identity, validate_git_identity
 from src.launcher import TerminalUnavailableError, discover_available_models
 from src.scan_cache import invalidate as invalidate_scan_cache, peek_cached_tasks
 from src.scanner import (
@@ -1279,10 +1279,18 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             saved = save_config(body, config_path=config_file)
             # AGP-035: zmiana narzędzia/modelu ⇒ przełączenie całego systemu (od razu albo po zakończeniu workerów).
             switch = self._ai_switch_service().on_config_saved(previous, saved)
+            # AGP-056 (C): tożsamość działa od razu (bez restartu kontenera); błąd gita nie cofa zapisu pliku.
+            identity = apply_global_git_identity(self.repo_root, body)
             message = "Konfiguracja została pomyślnie zapisana."
             if switch.get("message"):
                 message += f" {switch['message']}"
-            self._send_json(200, {"status": "ok", "config": saved, "ai_switch": switch, "message": message})
+            if identity["warning"]:
+                message += f" Ostrzeżenie: nie udało się ustawić tożsamości gita ({identity['warning']})."
+            self._send_json(200, {
+                "status": "ok", "config": saved, "ai_switch": switch, "message": message,
+                "git_identity": identity["git_identity"], "git_identity_applied": identity["applied"],
+                "git_identity_warning": identity["warning"],
+            })
         except Exception as e:
             logger.exception("Błąd zapisu konfiguracji: %s", e)
             self._send_json(500, {"status": "error", "message": str(e)})

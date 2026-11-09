@@ -218,3 +218,44 @@ def test_identity_read_and_validation(tmp_path: Path, monkeypatch: pytest.Monkey
     assert validate_git_identity({"git_user_name": "a\nb"}) is not None
     assert validate_git_identity({"git_user_name": 5}) is not None
     assert validate_git_identity({"git_user_name": "x" * 201}) is not None
+
+
+
+def _no_identity_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home-noid"
+    home.mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for var in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL", "GIT_CONFIG_GLOBAL"):
+        monkeypatch.delenv(var, raising=False)
+
+
+# (D3) ensure_repo_git_identity: wyrocznią jest `git var` (ta sama reguła co commit/rebase)
+def test_ensure_repo_git_identity_matches_git_var(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.git_runner import GIT_IDENTITY_MISSING_REASON, ensure_repo_git_identity
+
+    repo = _init_repo(tmp_path / "r")
+    _no_identity_env(tmp_path, monkeypatch)
+    ensure_repo_git_identity(repo)  # tożsamość w konfiguracji repozytorium wystarcza
+
+    subprocess.run(["git", "-C", str(repo), "config", "--unset", "user.email"], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.useConfigOnly", "true"], check=True)
+    with pytest.raises(SignoffError) as exc_info:
+        ensure_repo_git_identity(repo)
+    assert exc_info.value.reason == GIT_IDENTITY_MISSING_REASON == "git_identity_missing"
+    assert "(user.email)" in str(exc_info.value)
+    commit = subprocess.run(["git", "-C", str(repo), "commit", "--allow-empty", "-m", "x"], capture_output=True, text=True)
+    assert commit.returncode != 0, "kontrola wyroczni: git commit też odmawia"
+
+
+# (C) apply_global_git_identity: tylko niepusta wartość i tylko przy różnicy
+def test_apply_global_git_identity_only_non_empty_and_different(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.git_runner import apply_global_git_identity
+
+    _no_identity_env(tmp_path, monkeypatch)
+    first = apply_global_git_identity(tmp_path, {"git_user_name": "Jan Kowalski", "git_user_email": ""})
+    assert first["applied"] is True and first["changed"] == ["user.name"]
+    assert first["git_identity"] == {"git_user_name": "Jan Kowalski", "git_user_email": None}
+
+    again = apply_global_git_identity(tmp_path, {"git_user_name": " Jan Kowalski ", "git_user_email": None})
+    assert again["changed"] == [], "ta sama wartość ⇒ bez zapisu .gitconfig"

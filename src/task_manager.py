@@ -53,7 +53,7 @@ from src.git_ops import (
     resolve_changelog_conflict,
     slugify,
 )
-from src.git_runner import git_output, run_git_read, run_git_write
+from src.git_runner import ensure_repo_git_identity, git_output, run_git_read, run_git_write
 from src.ideas import (
     build_idea_prompt,
     delete_idea,
@@ -175,6 +175,8 @@ def signoff_task(
     repo = Path(repo_path).resolve()
     if not repo.is_dir():
         raise FileNotFoundError(f"Katalog repozytorium nie istnieje: {repo}")
+    # AGP-056 (D3): bez tożsamości gita odbiór nie zaczyna żadnej operacji git (także naprawy worktree).
+    ensure_repo_git_identity(repo)
 
     # Sprawdzenie czy repo_path to dedykowany worktree czy główne repozytorium
     main_repo = repo

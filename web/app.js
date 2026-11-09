@@ -210,6 +210,7 @@ const SIGNOFF_REASON_LABELS = {
   signoff_failed: 'odbiór nie powiódł się',
   rebase_failed: 'rebase nie powiódł się (bez konfliktu w plikach)',
   git_locked: 'repozytorium zajęte przez inny proces git',
+  git_identity_missing: 'brak tożsamości gita (Ustawienia → Git / Tożsamość)',
 };
 // AGP-056: komunikaty dla błędów gita, które nie są konfliktem.
 const GIT_LOCKED_MESSAGE = 'Repozytorium zajęte przez inny proces git — spróbuj ponownie za chwilę';
@@ -1047,6 +1048,7 @@ async function openTaskModal(repoName, ticket) {
     if (modalConflictPill) depsEl.innerHTML += ` ${modalConflictPill}`;
   }
 
+  if (currentTask.status === 'READY_FOR_REVIEW') await refreshGitIdentity();
   updateModalViewByStatus(currentTask.status);
   modal.classList.remove('hidden');
 }
@@ -1089,6 +1091,7 @@ function updateModalViewByStatus(status) {
   if (submitBtn) {
     submitBtn.style.display = isReadyForReview ? 'inline-block' : 'none';
   }
+  applySignoffIdentityGuard(isReadyForReview);
 
   if (closedSection) {
     if (isClosed) {
@@ -1167,6 +1170,13 @@ function handleBackdropClick(event) {
   }
 }
 
+const SIGNOFF_FIELDS = [
+  ['signoff-zmieniono', '1. Co zmieniono'],
+  ['signoff-zmierzono', '2. Co zmierzono'],
+  ['signoff-nie-uruchomiono', '3. Czego nie uruchomiono'],
+  ['signoff-co-by-to-obalilo', '4. Co by to obaliło'],
+];
+
 async function submitSignoff(event) {
   event.preventDefault();
   if (!currentTask) return;
@@ -1180,11 +1190,18 @@ async function submitSignoff(event) {
   const nie_uruchomiono = getVal('signoff-nie-uruchomiono').trim();
   const co_by_to_obaliło = getVal('signoff-co-by-to-obalilo').trim();
 
-  if (!zmieniono || !zmierzono || !nie_uruchomiono || !co_by_to_obaliło) {
-    if (feedback) {
-      feedback.className = 'feedback-msg error';
-      feedback.textContent = 'Wszystkie 4 pola odbioru są wymagane.';
-    }
+  // AGP-056 (D1): formularz ma `novalidate` — natywna walidacja `required` blokowała zdarzenie submit bez
+  // komunikatu i bez POST; brak pól i brak tożsamości zawsze dają widoczną informację tutaj.
+  const emptyFields = SIGNOFF_FIELDS.filter(([id]) => !getVal(id).trim());
+  if (emptyFields.length > 0) {
+    showFeedback('signoff-feedback', 'error', `Uzupełnij pola odbioru: ${emptyFields.map(([, label]) => label).join(', ')}. Wszystkie 4 pola są wymagane.`);
+    const first = document.getElementById(emptyFields[0][0]);
+    if (first && first.focus) first.focus();
+    return;
+  }
+  const identityBlock = applySignoffIdentityGuard(currentTask.status === 'READY_FOR_REVIEW');
+  if (identityBlock) {
+    showFeedback('signoff-feedback', 'error', identityBlock);
     return;
   }
 
@@ -1291,16 +1308,112 @@ async function submitSignoff(event) {
 // AGP-056: bieżąca tożsamość gita procesu z `GET /api/config` (`git_identity`, tylko do odczytu).
 let gitIdentity = null;
 
-function renderGitIdentityWarning() {
-  const box = document.getElementById('settings-git-identity-warning');
-  if (!box) return;
+const GIT_EMAIL_RE = /^[^@\s<>]+@[^@\s<>]+$/;
+
+/** Klucze `git config` brakujące w działającej tożsamości (puste, gdy jeszcze nie odczytano). */
+function missingGitIdentityKeys() {
+  if (!gitIdentity) return [];
   const missing = [];
-  if (gitIdentity && !gitIdentity.git_user_name) missing.push('user.name');
-  if (gitIdentity && !gitIdentity.git_user_email) missing.push('user.email');
-  box.textContent = missing.length
-    ? `⚠️ Brak tożsamości gita (${missing.join(', ')}) — odbiór zadania nie utworzy commita. Wpisz imię i e-mail do commitów, zapisz i zrestartuj kontener.`
-    : '';
-  box.classList.toggle('hidden', missing.length === 0);
+  if (!gitIdentity.git_user_name) missing.push('user.name');
+  if (!gitIdentity.git_user_email) missing.push('user.email');
+  return missing;
+}
+
+function describeIdentity(name, email) {
+  return `user.name = ${name || '(brak)'}, user.email = ${email || '(brak)'}`;
+}
+
+/** Zakładka „Git / Tożsamość”: ostrzeżenie oraz osobno tożsamość działająca w gicie i zapisana w agentpulse.json. */
+function renderGitIdentityWarning() {
+  const missing = missingGitIdentityKeys();
+  const box = document.getElementById('settings-git-identity-warning');
+  if (box) {
+    box.textContent = missing.length
+      ? `⚠️ Brak tożsamości gita (${missing.join(', ')}) — odbiór zadania jest zablokowany. Wpisz nazwę i e-mail do commitów i zapisz.`
+      : '';
+    box.classList.toggle('hidden', missing.length === 0);
+  }
+  setText('git-identity-active', gitIdentity ? describeIdentity(gitIdentity.git_user_name, gitIdentity.git_user_email) : '—');
+  setText('git-identity-stored', describeIdentity(globalConfig.git_user_name, globalConfig.git_user_email));
+}
+
+function populateGitIdentityForm() {
+  setVal('global-git-user-name', globalConfig.git_user_name || '');
+  setVal('global-git-user-email', globalConfig.git_user_email || '');
+  const feedback = document.getElementById('git-identity-feedback');
+  if (feedback) feedback.className = 'feedback-msg hidden';
+  renderGitIdentityWarning();
+}
+
+/** Świeża tożsamość gita z `GET /api/config` (okno odbioru, zakładka Ustawień). */
+async function refreshGitIdentity() {
+  try {
+    const res = await fetch('/api/config');
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.status === 'ok') {
+      if (data.config) globalConfig = { ...globalConfig, ...data.config };
+      gitIdentity = data.git_identity || null;
+    }
+  } catch (e) {
+    console.warn('Nie udało się odczytać tożsamości gita:', e);
+  }
+}
+
+function showFeedback(elementId, kind, text) {
+  const el = document.getElementById(elementId);
+  if (!el) return;
+  el.className = `feedback-msg ${kind}`;
+  el.textContent = text;
+}
+
+/** AGP-056 (C): zapis zakładki „Git / Tożsamość” — serwer ustawia od razu git config --global. */
+async function saveGitIdentitySettings(event) {
+  event.preventDefault();
+  const name = (getVal('global-git-user-name') || '').trim();
+  const email = (getVal('global-git-user-email') || '').trim();
+  if (email && !GIT_EMAIL_RE.test(email)) {
+    showFeedback('git-identity-feedback', 'error', 'E-mail do commitów musi mieć postać jan.kowalski@example.com.');
+    return;
+  }
+  const saveBtn = document.getElementById('btn-save-git-identity');
+  if (saveBtn) saveBtn.disabled = true;
+  try {
+    const res = await fetch('/api/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: jsonStringify({ git_user_name: name, git_user_email: email }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.status !== 'ok') throw new Error(data.message || `HTTP ${res.status}`);
+    globalConfig = { ...globalConfig, ...data.config };
+    gitIdentity = data.git_identity || gitIdentity;
+    renderGitIdentityWarning();
+    if (data.git_identity_applied === false) {
+      showFeedback('git-identity-feedback', 'alert-warning', `⚠️ Zapisano w agentpulse.json, ale git config nie powiódł się: ${data.git_identity_warning || 'brak treści gita'}`);
+    } else {
+      showFeedback('git-identity-feedback', 'alert-success', `✅ Tożsamość zapisana i działa w gicie: ${describeIdentity(gitIdentity && gitIdentity.git_user_name, gitIdentity && gitIdentity.git_user_email)}`);
+    }
+  } catch (err) {
+    showFeedback('git-identity-feedback', 'error', `Błąd zapisu tożsamości: ${err.message}`);
+  } finally {
+    if (saveBtn) saveBtn.disabled = false;
+  }
+}
+
+/** AGP-056 (D2): okno odbioru przy braku tożsamości — ostrzeżenie z odnośnikiem i wyłączony „Zapisz odbiór”. */
+function applySignoffIdentityGuard(isReadyForReview) {
+  const missing = isReadyForReview ? missingGitIdentityKeys() : [];
+  const box = document.getElementById('signoff-identity-warning');
+  const submitBtn = document.getElementById('btn-submit-signoff');
+  const reason = missing.length ? `Odbiór zablokowany: brak tożsamości gita (${missing.join(', ')}). ${GIT_IDENTITY_HINT} → Git / Tożsamość.` : '';
+  setText('signoff-identity-warning-text', reason ? `⚠️ ${reason}` : '');
+  if (box) box.classList.toggle('hidden', !reason);
+  if (submitBtn) {
+    submitBtn.disabled = Boolean(reason);
+    submitBtn.title = reason;
+  }
+  return reason;
 }
 
 async function loadGlobalConfig() {
@@ -1335,9 +1448,7 @@ function openSettingsModal(initialTab = 'daemon') {
   setChecked('global-sandbox-checkbox', Boolean(globalConfig.sandbox));
   setChecked('global-skip-permissions-checkbox', Boolean(globalConfig.skip_permissions));
   setVal('global-scan-interval', globalConfig.scan_interval_seconds || 60);
-  setVal('global-git-user-name', globalConfig.git_user_name || '');
-  setVal('global-git-user-email', globalConfig.git_user_email || '');
-  renderGitIdentityWarning();
+  populateGitIdentityForm();
 
   // AGP-037: pola trybu/effort/piaskownicy wg możliwości zapisanego narzędzia; lista modeli tylko tego narzędzia.
   const modelSelect = document.getElementById('global-model-select');
@@ -1366,23 +1477,17 @@ function openSettingsModal(initialTab = 'daemon') {
   modal.classList.remove('hidden');
 }
 
-function switchSettingsTab(tabName) {
-  const daemonTabBtn = document.getElementById('tab-btn-daemon');
-  const generalTabBtn = document.getElementById('tab-btn-general');
-  const daemonPane = document.getElementById('settings-tab-pane-daemon');
-  const generalPane = document.getElementById('settings-tab-pane-general');
+const SETTINGS_TABS = ['daemon', 'general', 'git'];
 
-  if (tabName === 'daemon') {
-    if (daemonTabBtn) daemonTabBtn.classList.add('active');
-    if (generalTabBtn) generalTabBtn.classList.remove('active');
-    if (daemonPane) daemonPane.classList.remove('hidden');
-    if (generalPane) generalPane.classList.add('hidden');
-  } else {
-    if (generalTabBtn) generalTabBtn.classList.add('active');
-    if (daemonTabBtn) daemonTabBtn.classList.remove('active');
-    if (generalPane) generalPane.classList.remove('hidden');
-    if (daemonPane) daemonPane.classList.add('hidden');
-  }
+function switchSettingsTab(tabName) {
+  const active = SETTINGS_TABS.includes(tabName) ? tabName : 'general';
+  SETTINGS_TABS.forEach(name => {
+    const btn = document.getElementById(`tab-btn-${name}`);
+    const pane = document.getElementById(`settings-tab-pane-${name}`);
+    if (btn) btn.classList.toggle('active', name === active);
+    if (pane) pane.classList.toggle('hidden', name !== active);
+  });
+  if (active === 'git') refreshGitIdentity().then(renderGitIdentityWarning);
 }
 
 function syncDaemonIntervalFromSlider(val) {
@@ -1777,8 +1882,6 @@ async function saveGlobalSettings(event) {
     sandbox: isChecked('global-sandbox-checkbox'),
     skip_permissions: isChecked('global-skip-permissions-checkbox'),
     scan_interval_seconds: parseInt(getVal('global-scan-interval'), 10) || 60,
-    git_user_name: (getVal('global-git-user-name') || '').trim(),
-    git_user_email: (getVal('global-git-user-email') || '').trim(),
   };
 
   if (saveBtn) {

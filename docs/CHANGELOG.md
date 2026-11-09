@@ -4,6 +4,33 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.7.0 / pulse-api 1.15.0 — 2026-11-09 (AGP-056, poprawka po pomiarze Właściciela)
+
+### Dodano
+- Zakładka „🪪 Git / Tożsamość” w Ustawieniach: pola „Nazwa do commitów” (przykład „Jan Kowalski”) i „E-mail do
+  commitów” („jan.kowalski@example.com”), ostrzeżenie o braku tożsamości oraz osobno tożsamość działająca teraz
+  w gicie (`git config --global`) i zapisana w `agentpulse.json`. Przy polach: „Puste pole = bez zmian” (`AGP-056`).
+- `POST /api/config` po poprawnym zapisie od razu ustawia `git config --global user.name` / `user.email` — bez
+  restartu kontenera. Reguła jak w `docker/entrypoint.sh`: tylko niepusta wartość i tylko przy różnicy; pusta
+  wartość nie usuwa tożsamości. Odpowiedź niesie `git_identity`, `git_identity_applied` i `git_identity_warning`;
+  błąd `git config` nie cofa zapisu pliku, tylko zwraca ostrzeżenie z treścią gita (kontrakt `pulse-api` 1.15.0) (`AGP-056`).
+- Powód `git_identity_missing` w `signoff_error_response`: odbiór sprawdza tożsamość w repozytorium zadania
+  (`git var GIT_AUTHOR_IDENT` / `GIT_COMMITTER_IDENT`, ta sama reguła co `commit` i `rebase`) przed pierwszą operacją
+  git i bez tożsamości kończy się bez żadnej zmiany w repozytorium i worktree. `rebase_failed` zostaje dla innych
+  przyczyn, np. nieśledzonego pliku w worktree, który nadpisałby rebase (`AGP-056`).
+- Okno odbioru bez `user.name` / `user.email`: ostrzeżenie z przyciskiem „Otwórz Ustawienia → Git / Tożsamość”
+  i wyłączony „Zapisz odbiór” z powodem w dymku (`AGP-056`).
+
+### Zmieniono
+- Pola tożsamości przeniesione z zakładki „⚙️ Agenci i Narzędzia”; zapis „Agentów i Narzędzi” nie wysyła już
+  `git_user_name` / `git_user_email`. Etykieta „Imię do commitów” → „Nazwa do commitów”, bez zdania o restarcie (`AGP-056`).
+
+### Naprawiono
+- „Zapisz odbiór” z pustym polem odbioru nie dawał żadnej informacji, a `POST …/signoff` nie wychodził z przeglądarki:
+  natywna walidacja `required` na polach blokowała zdarzenie `submit`, więc handler z komunikatem „Wszystkie 4 pola
+  odbioru są wymagane” nigdy się nie uruchamiał. Formularz ma teraz `novalidate`, a handler pokazuje widoczny
+  komunikat z listą pustych pól i ustawia kursor na pierwszym z nich (`AGP-056`).
+
 ## AgentPulse Core 0.6.0 / pulse-api 1.14.0 — 2026-11-09 (AGP-056)
 
 ### Dodano

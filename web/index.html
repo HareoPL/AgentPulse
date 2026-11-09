@@ -185,7 +185,7 @@
           <!-- Formularz Odbioru Technicznego (D-05) -->
           <div id="signoff-section" class="signoff-section">
             <div class="section-subtitle">Odbiór Techniczny Właściciela (4 Pytania)</div>
-            <form id="signoff-form" onsubmit="submitSignoff(event)">
+            <form id="signoff-form" novalidate onsubmit="submitSignoff(event)">
               <div class="form-group">
                 <label for="signoff-zmieniono">1. Co zmieniono <span class="required">*</span></label>
                 <textarea id="signoff-zmieniono" required rows="4" placeholder="Opisz wprowadzone modyfikacje i nowe komponenty..."></textarea>
@@ -202,7 +202,12 @@
                 <label for="signoff-co-by-to-obalilo">4. Co by to obaliło <span class="required">*</span></label>
                 <textarea id="signoff-co-by-to-obalilo" required rows="4" placeholder="Co mogłoby obalić lub sfalsyfikować to rozwiązanie..."></textarea>
               </div>
-              <div id="signoff-feedback" class="feedback-msg hidden"></div>
+              <div id="signoff-feedback" class="feedback-msg hidden" role="status"></div>
+              <!-- AGP-056 (D2): brak tożsamości gita blokuje „Zapisz odbiór” z podanym powodem -->
+              <div id="signoff-identity-warning" class="feedback-msg alert-warning hidden" role="alert">
+                <span id="signoff-identity-warning-text"></span>
+                <button type="button" class="btn btn-sm btn-secondary" onclick="openSettingsModal('git')">🪪 Otwórz Ustawienia → Git / Tożsamość</button>
+              </div>
               <!-- Ostrzeżenie o konflikcie merge/rebase (AGP-017) -->
               <div id="signoff-conflict-box" class="alert-box alert-conflict hidden">
                 <div class="conflict-header">
@@ -431,6 +436,7 @@
           <div class="settings-tabs-header">
             <button type="button" class="settings-tab-btn active" id="tab-btn-daemon" onclick="switchSettingsTab('daemon')">⚡ Demon</button>
             <button type="button" class="settings-tab-btn" id="tab-btn-general" onclick="switchSettingsTab('general')">⚙️ Agenci i Narzędzia</button>
+            <button type="button" class="settings-tab-btn" id="tab-btn-git" onclick="switchSettingsTab('git')">🪪 Git / Tożsamość</button>
           </div>
 
           <!-- Zakładka 1: Demon (AGP-016) -->
@@ -609,22 +615,6 @@
                 </label>
                 <input type="number" id="global-scan-interval" class="form-control" min="5" max="3600" value="60" data-tooltip="Wartość w sekundach (domyślnie 60s)">
               </div>
-
-              <div class="form-group" style="margin-top: 1rem;">
-                <label for="global-git-user-name">
-                  Imię do commitów
-                  <span class="tooltip-icon" data-tooltip="Zapis w agentpulse.json (git_user_name). Kontener ustawia z tego git config --global user.name przy starcie (docker/entrypoint.sh), więc zmiana działa po restarcie kontenera.">ℹ️</span>
-                </label>
-                <input type="text" id="global-git-user-name" class="form-control" maxlength="200" autocomplete="name" placeholder="np. Jan Kowalski">
-              </div>
-              <div class="form-group">
-                <label for="global-git-user-email">
-                  E-mail do commitów
-                  <span class="tooltip-icon" data-tooltip="Zapis w agentpulse.json (git_user_email). Kontener ustawia z tego git config --global user.email przy starcie (docker/entrypoint.sh), więc zmiana działa po restarcie kontenera.">ℹ️</span>
-                </label>
-                <input type="email" id="global-git-user-email" class="form-control" maxlength="200" autocomplete="email" placeholder="np. jan@example.com">
-              </div>
-              <div id="settings-git-identity-warning" class="feedback-msg alert-warning hidden"></div>
             </div>
 
             <div id="settings-feedback" class="feedback-msg hidden"></div>
@@ -632,6 +622,44 @@
             <div class="form-actions">
               <button type="button" class="btn btn-secondary" onclick="closeSettingsModal()">Anuluj</button>
               <button type="submit" id="btn-save-settings" class="btn btn-success">💾 Zapisz konfigurację</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- AGP-056: tożsamość commitów (git config --global user.name / user.email) -->
+        <div id="settings-tab-pane-git" class="settings-tab-pane hidden">
+          <form id="git-identity-form" novalidate onsubmit="saveGitIdentitySettings(event)">
+            <div class="section-subtitle">Tożsamość gita do commitów odbioru</div>
+            <div id="settings-git-identity-warning" class="feedback-msg alert-warning hidden" role="alert"></div>
+            <div class="form-group">
+              <label for="global-git-user-name">
+                Nazwa do commitów
+                <span class="tooltip-icon" data-tooltip="Nazwa autora commitów (git config --global user.name), np. Jan Kowalski. Zapis w agentpulse.json (git_user_name) i od razu w gicie.">ℹ️</span>
+              </label>
+              <input type="text" id="global-git-user-name" class="form-control" maxlength="200" autocomplete="name" placeholder="Jan Kowalski">
+            </div>
+            <div class="form-group">
+              <label for="global-git-user-email">
+                E-mail do commitów
+                <span class="tooltip-icon" data-tooltip="E-mail autora commitów (git config --global user.email), np. jan.kowalski@example.com. Zapis w agentpulse.json (git_user_email) i od razu w gicie.">ℹ️</span>
+              </label>
+              <input type="text" id="global-git-user-email" class="form-control" maxlength="200" autocomplete="email" inputmode="email" placeholder="jan.kowalski@example.com">
+            </div>
+            <div id="git-identity-empty-hint" style="color: var(--text-muted); font-size: 0.8rem;">Puste pole = bez zmian: działająca tożsamość w gicie zostaje (AgentPulse nie usuwa user.name / user.email).</div>
+
+            <div class="form-group" style="margin-top: 1rem;">
+              <div class="section-subtitle">Działa teraz w gicie (git config --global)</div>
+              <div id="git-identity-active">—</div>
+            </div>
+            <div class="form-group">
+              <div class="section-subtitle">Zapisane w agentpulse.json</div>
+              <div id="git-identity-stored">—</div>
+            </div>
+
+            <div id="git-identity-feedback" class="feedback-msg hidden" role="status"></div>
+            <div class="form-actions">
+              <button type="button" class="btn btn-secondary" onclick="closeSettingsModal()">Anuluj</button>
+              <button type="submit" id="btn-save-git-identity" class="btn btn-success">💾 Zapisz tożsamość</button>
             </div>
           </form>
         </div>
