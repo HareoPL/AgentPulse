@@ -4,6 +4,11 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.12.0 — 2026-11-09 (AGP-081)
+
+### Dodano
+- Krok „0. PRE-FLIGHT PŁOTU (przed pierwszą zmianą pliku)” w sekcji `INSTRUKCJE ROLI I ZASADY:` promptu agenta wykonawczego (`build_agent_prompt` w `src/prompts.py`). Agent wykonawczy porównuje cały płot zadania z kodem gałęzi przed pierwszym diffem i zatrzymuje się bez zmian w plikach z pytaniem do Właściciela w przypadku wykrycia sprzeczności: (a) brak pliku w „Dozwolonych ścieżkach”, (b) zakaz w „Decyzjach…” sprzeczny z celem lub wyrocznią, (c) „Stan obecny” rozbieżny z kodem, (d) nieotwarte zadanie z „Wymaga”. Brak rozbieżności kwitowany jednym zdaniem „Pre-flight: płot spójny”. Zaktualizowano zdjęcia migawkowe `agent_with_paths` oraz `agent_without_paths` (`AGP-081`).
+
 ## AgentPulse Core 0.11.0 — 2026-11-09 (AGP-055)
 
 ### Zmieniono

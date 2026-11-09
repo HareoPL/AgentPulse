@@ -1,9 +1,10 @@
 """Migawki promptów (AGP-040): każdy builder promptu daje tekst identyczny bajt w bajt z `tests/snapshots/prompts/`.
 
-Wyrocznia: migawki zapisane na kodzie sprzed dekompozycji (`main` po AGP-058, 2026-11-07) przez `render_cases`
-wywołane przez fasady (`src.launcher`, `src.ideas`, `src.planner_consultant`). Ścieżki tymczasowe w promptach
-Planera zastępuje znacznik `<TMP>`, więc migawki nie zależą od maszyny. Plik migawki kończy się dokładnie
-jednym `\n` (higiena EOF, CLAUDE.md reguła 10): prompt bez końcowego `\n` ma go dopisanego w pliku.
+Wyrocznia: migawki Planera i pomysłów zapisane na kodzie sprzed dekompozycji (`main` po AGP-058, 2026-11-07),
+zdjęcia `agent_*` pochodzą z AGP-081 (pre-flight płotu); przez `render_cases` wywołane przez fasady
+(`src.launcher`, `src.ideas`, `src.planner_consultant`). Ścieżki tymczasowe w promptach Planera zastępuje
+znacznik `<TMP>`, więc migawki nie zależą od maszyny. Plik migawki kończy się dokładnie jednym `\n` (higiena EOF,
+CLAUDE.md reguła 10): prompt bez końcowego `\n` ma go dopisanego w pliku.
 """
 from __future__ import annotations
 
@@ -88,3 +89,25 @@ def test_c_facades_reexport_prompt_builders_from_prompts_module() -> None:
     assert build_agent_prompt is prompts.build_agent_prompt
     assert build_idea_prompt is prompts.build_idea_prompt
     assert build_planner_consultation_prompt is prompts.build_planner_consultation_prompt
+
+
+@pytest.mark.parametrize("allowed_paths", [["src/launcher\\.py", "docs/CHANGELOG\\.md"], None])
+def test_c_agent_prompt_pre_flight_order_and_cases(allowed_paths: list[str] | None) -> None:
+    text = build_agent_prompt(
+        "AGP-081", "feat/AGP-081-pre-flight", "python-backend-developer",
+        ".claude/agents/python-backend-developer.md", "CLAUDE.md", allowed_paths,
+    )
+    # (a) kolejność sekcji: INSTRUKCJE ROLI < 0. PRE-FLIGHT PŁOTU < 1. Twoja rola
+    idx_instr = text.index("INSTRUKCJE ROLI I ZASADY:")
+    idx_step0 = text.index("0. PRE-FLIGHT PŁOTU (przed pierwszą zmianą pliku)")
+    idx_step1 = text.index("1. Twoja rola")
+    assert idx_instr < idx_step0 < idx_step1
+
+    # (b) krok wymienia cztery przypadki (a)–(d) i nakaz zatrzymania bez zmian w plikach
+    assert "zatrzymaj się bez zmian w plikach" in text
+    assert "(a)" in text and "(b)" in text and "(c)" in text and "(d)" in text
+    assert "Dozwolonych ścieżek" in text
+    assert "Decyzje, których asystent nie podejmuje" in text
+    assert "Stan obecny" in text
+    assert "Wymaga" in text
+    assert "Pre-flight: płot spójny" in text

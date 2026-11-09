@@ -2,7 +2,7 @@
 
 Agent wykonawczy (`build_agent_prompt`), Planer Second Brain (`build_planner_*`, wydzielone z `launch_planner_cli`),
 skrzynka pomysłów (`build_idea_prompt`) i konsultacja Planisty (`build_planner_consultation_prompt`). Treść promptów
-jest bajt w bajt ta sama co przed przeniesieniem — pilnują tego migawki `tests/snapshots/prompts/`.
+Planera i pomysłów jest bajt w bajt ta sama co przed przeniesieniem, a zdjęcia `agent_*` pochodzą z AGP-081 — pilnują tego migawki `tests/snapshots/prompts/`.
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ def build_agent_prompt(ticket: str, target_branch: str, effective_role: str, age
     return (
         f"Zrealizuj zadanie zdefiniowane w płocie docs/tasks/{ticket}.md zgodnie ze Standardem 1.8.5.\n\n"
         f"INSTRUKCJE ROLI I ZASADY:\n"
+        f"0. PRE-FLIGHT PŁOTU (przed pierwszą zmianą pliku): przeczytaj cały `docs/tasks/{ticket}.md` i porównaj z kodem gałęzi; gdy (a) wymaganie potrzebuje pliku spoza „Dozwolonych ścieżek”, (b) „Decyzje, których asystent nie podejmuje” zabraniają tego, czego wymaga „Zachowanie po zmianie” albo „Wyrocznia”, (c) „Stan obecny” opisuje inne zachowanie niż kod (inne numery linii to nie rozbieżność), (d) zadanie z „Wymaga” nie jest zamknięte — zatrzymaj się bez zmian w plikach, opisz rozbieżność i zapytaj Właściciela; płot zmienia tylko człowiek. Brak rozbieżności ⇒ jedno zdanie „Pre-flight: płot spójny” i praca jak dziś.\n"
         f"1. Twoja rola to '{effective_role}'. Bezwzględnie załaduj i stosuj instrukcje z pliku profilu agenta: {agent_file_path} oraz nadrzędne zasady z pliku kanonu: {canon_file}.\n"
         f"2. Płot zadania: Realizuj wyłącznie zadanie techniczne w ramach dozwolonych ścieżek: {paths_str}. Zmiany poza płotem zostaną odrzucone przez bramkę git!\n"
         f"3. Wyrocznia i testy: Upewnij się, że wszystkie testy jednostkowe/kontraktowe są w 100% zielone ('Wyrocznia').\n"

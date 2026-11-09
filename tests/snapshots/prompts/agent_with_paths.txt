@@ -1,6 +1,7 @@
 Zrealizuj zadanie zdefiniowane w płocie docs/tasks/AGP-040.md zgodnie ze Standardem 1.8.5.
 
 INSTRUKCJE ROLI I ZASADY:
+0. PRE-FLIGHT PŁOTU (przed pierwszą zmianą pliku): przeczytaj cały `docs/tasks/AGP-040.md` i porównaj z kodem gałęzi; gdy (a) wymaganie potrzebuje pliku spoza „Dozwolonych ścieżek”, (b) „Decyzje, których asystent nie podejmuje” zabraniają tego, czego wymaga „Zachowanie po zmianie” albo „Wyrocznia”, (c) „Stan obecny” opisuje inne zachowanie niż kod (inne numery linii to nie rozbieżność), (d) zadanie z „Wymaga” nie jest zamknięte — zatrzymaj się bez zmian w plikach, opisz rozbieżność i zapytaj Właściciela; płot zmienia tylko człowiek. Brak rozbieżności ⇒ jedno zdanie „Pre-flight: płot spójny” i praca jak dziś.
 1. Twoja rola to 'python-backend-developer'. Bezwzględnie załaduj i stosuj instrukcje z pliku profilu agenta: .claude/agents/python-backend-developer.md oraz nadrzędne zasady z pliku kanonu: CLAUDE.md.
 2. Płot zadania: Realizuj wyłącznie zadanie techniczne w ramach dozwolonych ścieżek: `src/launcher\.py`, `docs/CHANGELOG\.md`. Zmiany poza płotem zostaną odrzucone przez bramkę git!
 3. Wyrocznia i testy: Upewnij się, że wszystkie testy jednostkowe/kontraktowe są w 100% zielone ('Wyrocznia').
