@@ -126,3 +126,53 @@ def test_herdr_client_socket_api_v22_snapshot_and_tabs() -> None:
         assert client.resolve_tab_id("supervisor") == "w1:t1"
         assert client.resolve_tab_id("AGP-029") == "w1:t2"
         assert client.resolve_pane_id("AGP-029") == "w1:p2"
+
+
+def test_herdr_client_agent_methods() -> None:
+    """Weryfikuje metody agent_* w HerdrClient (AGP-083, Krok 0)."""
+    client = HerdrClient(HerdrSocketConfig(socket_path="/fake/herdr.sock"))
+
+    with patch.object(client, "send_socket_request") as mock_req:
+        mock_req.return_value = {"id": "req-1", "result": {"type": "agent_list", "agents": []}}
+        res_list = client.agent_list()
+        mock_req.assert_called_with("agent.list", {})
+        assert res_list is not None
+
+        mock_req.return_value = {"id": "req-1", "result": {"type": "agent_info", "agent": {"pane_id": "p1"}}}
+        res_get = client.agent_get("reviewer")
+        mock_req.assert_called_with("agent.get", {"target": "reviewer"})
+        assert res_get is not None
+
+        mock_req.return_value = {"id": "req-1", "result": {"type": "agent_prompted"}}
+        client.agent_prompt("reviewer", "do work")
+        mock_req.assert_called_with("agent.prompt", {"target": "reviewer", "text": "do work"})
+
+        client.agent_prompt("reviewer", "do work", wait={"until": ["done"], "timeout_ms": 5000})
+        mock_req.assert_called_with(
+            "agent.prompt",
+            {"target": "reviewer", "text": "do work", "wait": {"until": ["done"], "timeout_ms": 5000}},
+        )
+
+        mock_req.return_value = {"id": "req-1", "result": {"type": "agent_info"}}
+        client.agent_wait("reviewer")
+        mock_req.assert_called_with("agent.wait", {"target": "reviewer"})
+
+        client.agent_wait("reviewer", until=["done", "blocked"], timeout_ms=10000)
+        mock_req.assert_called_with("agent.wait", {"target": "reviewer", "until": ["done", "blocked"], "timeout_ms": 10000})
+
+        mock_req.return_value = {"id": "req-1", "result": {"type": "pane_read", "read": {"text": "hello"}}}
+        client.agent_read("reviewer")
+        mock_req.assert_called_with(
+            "agent.read",
+            {"target": "reviewer", "source": "recent", "format": "text", "strip_ansi": True},
+        )
+
+        client.agent_read("reviewer", source="visible", lines=50, format="ansi", strip_ansi=False)
+        mock_req.assert_called_with(
+            "agent.read",
+            {"target": "reviewer", "source": "visible", "format": "ansi", "strip_ansi": False, "lines": 50},
+        )
+
+        mock_req.return_value = {"id": "req-1", "result": {"type": "ok"}}
+        client.agent_send_keys("reviewer", ["down", "enter"])
+        mock_req.assert_called_with("agent.send_keys", {"target": "reviewer", "keys": ["down", "enter"]})

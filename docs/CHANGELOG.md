@@ -4,6 +4,14 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.13.2 — 2026-11-09 (AGP-083)
+
+### Dodano
+- Port orkiestracji agentów `AgentChannel` w nowym module `src/herdr_agents.py` (standard Second Brain, DIP przez `typing.Protocol`): metody `delegate(target, text, *, until, timeout_s)`, `await_state(target, *, until, timeout_s)`, `read(target, *, lines, source)`, `answer(target, keys)`, `list_agents() -> list[AgentInfo]` oraz niemutowalny `AgentResult` (`status`, `output`, `error`, `elapsed_s`) zwracający statusy błędów zamiast rzucania wyjątkami do wywołującego (`AGP-083`).
+- Implementacja adaptera `HerdrAgentChannel` opartego o Herdr Socket API v22: wstrzykiwane `clock` i `sleep` dla deterministycznych testów bez upływu czasu rzeczywistego, normalizacja klawiszy w `answer` do małych liter (`down`, `enter`), mapowanie błędów gniazda na statusy (`agent_not_found` ⇒ `not_found`, `agent_not_ready` ⇒ `not_ready`, `agent_blocked` ⇒ `blocked`, `timeout` ⇒ `timeout`, pozostałe ⇒ `error`), reguła zakończenia zlecenia `delegate` dopiero po zaobserwowaniu zmiany stanu po zleceniu (przejście przez `working` lub zmiana `state_change_seq`/statusu; agent `idle` przed zleceniem nie kończy oczekiwania przedwcześnie), oraz obsługa planu zapasowego (`pane.read`, `pane.send_keys`, `pane.send_input`) (`AGP-083`).
+- Cienkie metody `agent_*` w `HerdrClient` (`src/herdr_client.py`): `agent_list`, `agent_get`, `agent_prompt`, `agent_wait`, `agent_read`, `agent_send_keys`, wywołujące natywne metody gniazda Herdr v22 z parametrami ustalonymi w Kroku 0 (zgodnie ze schematem gniazda v22: `agent.list`, `agent.get` z `target`, `agent.prompt` z `target`, `text` i opcjonalnym obiektem `wait`, `agent.wait` z `target`, opcjonalnymi `until` i `timeout_ms`, `agent.read` z `target`, `source`, `lines`, `format`, `strip_ansi`, oraz `agent.send_keys` z `target` i `keys`) (`AGP-083`).
+- Zestawy testów jednostkowych na atrapie gniazda: `tests/test_herdr_agents.py` (kryteria a–g wyroczni: poprawne zlecenie i odczyt wyniku, przejście w `blocked` z treścią pytania, brak wyjątku przy `timeout` i zgodność `elapsed_s`, mapowanie kodów błędów, normalizacja klawiszy, spełnienie protokołu `AgentChannel`, niewychodzenie ze stanu `idle` przed zmianą stanu) oraz `tests/test_herdr_client.py` (budowanie zapytań RPC metod `agent_*`) (`AGP-083`).
+
 ## AgentPulse Core 0.13.1 — 2026-11-09 (AGP-084)
 
 ### Naprawiono

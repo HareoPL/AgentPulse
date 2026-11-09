@@ -56,10 +56,7 @@ def supervisor_tab_id(snap: dict[str, Any]) -> str | None:
 
 def get_default_socket_path() -> str:
     """Zwraca ścieżkę gniazda Herdr: `HERDR_SOCKET_PATH`, a bez niej `~/.config/herdr/herdr.sock` (AGP-039)."""
-    env_path = os.environ.get("HERDR_SOCKET_PATH")
-    if env_path:
-        return env_path
-    return home_socket_path()
+    return os.environ.get("HERDR_SOCKET_PATH") or home_socket_path()
 
 
 @dataclass
@@ -75,10 +72,8 @@ class HerdrClient:
     def __init__(self, config: HerdrSocketConfig | None = None, socket_path: str | Path | None = None) -> None:
         if config is not None:
             self.config = config
-        elif socket_path is not None:
-            self.config = HerdrSocketConfig(socket_path=str(socket_path))
         else:
-            self.config = HerdrSocketConfig()
+            self.config = HerdrSocketConfig(socket_path=str(socket_path)) if socket_path is not None else HerdrSocketConfig()
 
     def _get_hc_bin(self) -> str:
         for cmd in ("herdr", "hc", "herdr-core", "herder"):
@@ -90,9 +85,8 @@ class HerdrClient:
         """Blokuje dotyk produkcyjnego gniazda Herdr podczas wykonywania testów pytest."""
         if "PYTEST_CURRENT_TEST" in os.environ and os.environ.get("AGENTPULSE_FORCE_HERDR") != "1":
             try:
-                if Path(self.config.socket_path).resolve() == Path(home_socket_path()).resolve():
-                    return True
-                if Path(self.config.socket_path).resolve() == Path(get_default_socket_path()).resolve():
+                resolved = Path(self.config.socket_path).resolve()
+                if resolved in (Path(home_socket_path()).resolve(), Path(get_default_socket_path()).resolve()):
                     return True
             except Exception:
                 return True
@@ -371,3 +365,34 @@ class HerdrClient:
     def extract_question_prompt(self, output: str, cli_tool: str | None = None) -> str | None:
         """Pytanie workera z ekranu terminala albo `None` — delegacja do `detect_question` (AGP-058)."""
         return detect_question(output, cli_tool)
+
+    def agent_list(self) -> dict[str, Any] | None:
+        """Listuje zarejestrowane agenty w sesji Herdr (agent.list)."""
+        return self.send_socket_request("agent.list", {})
+
+    def agent_get(self, target: str) -> dict[str, Any] | None:
+        """Pobiera stan i metadane agenta (agent.get)."""
+        return self.send_socket_request("agent.get", {"target": target})
+
+    def agent_prompt(self, target: str, text: str, *, wait: dict[str, Any] | None = None) -> dict[str, Any] | None:
+        """Wysyła prompt do agenta w Herdr z opcjonalnym oczekiwaniem (agent.prompt)."""
+        p: dict[str, Any] = {"target": target, "text": text, **({"wait": wait} if wait is not None else {})}
+        return self.send_socket_request("agent.prompt", p)
+
+    def agent_wait(
+        self, target: str, *, until: list[str] | tuple[str, ...] | None = None, timeout_ms: int | None = None
+    ) -> dict[str, Any] | None:
+        """Czeka na przejście agenta w żądany stan (agent.wait)."""
+        p: dict[str, Any] = {"target": target, **({"until": list(until)} if until is not None else {}), **({"timeout_ms": timeout_ms} if timeout_ms is not None else {})}
+        return self.send_socket_request("agent.wait", p)
+
+    def agent_read(
+        self, target: str, *, source: str = "recent", lines: int | None = None, format: str = "text", strip_ansi: bool = True
+    ) -> dict[str, Any] | None:
+        """Odczytuje wyjście terminala agenta przez Socket API (agent.read)."""
+        p: dict[str, Any] = {"target": target, "source": source, "format": format, "strip_ansi": strip_ansi, **({"lines": lines} if lines is not None else {})}
+        return self.send_socket_request("agent.read", p)
+
+    def agent_send_keys(self, target: str, keys: list[str] | tuple[str, ...]) -> dict[str, Any] | None:
+        """Wysyła sekwencję klawiszy do agenta (agent.send_keys)."""
+        return self.send_socket_request("agent.send_keys", {"target": target, "keys": list(keys)})
