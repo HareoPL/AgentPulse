@@ -181,3 +181,162 @@ def test_sync_reopens_tab_for_nested_product_worktree(fake: FakeHerdr, tmp_path:
     assert bridge.sync_active_worktrees_to_herdr(ws) == 1
     created = fake.methods("tab.create")
     assert [(c["label"], c["cwd"]) for c in created] == [("PFW-001", str(wt.resolve()))]
+
+
+# --- AGP-080: start agenta trafia do karty zadania, a karta z bezczynną powłoką nie jest działającym agentem ---
+#
+# Wyrocznia: diagnoza SB-016 z płotu `docs/tasks/AGP-080.md` (2026-11-09): pierwsza w procesie synchronizacja kart
+# otwierała dla startowanego worktree Terminal Gita z banerem, a start robił na nim tylko `tab.focus`. Atrapa
+# `FakeHerdrServer` (AGP-061, kształt Herdr 0.9.5) dostaje `pane.process_info` w kształcie, który czyta Zarządca.
+
+from src import herdr_spaces as herdr_spaces_mod  # noqa: E402
+from src import herdr_workers as herdr_workers_mod  # noqa: E402
+import src.herdr_supervisor as herdr_supervisor_mod  # noqa: E402
+from tests.test_herdr_spaces import AP, FakeHerdrServer  # noqa: E402
+
+AGENT_CMD = "claude 'Zrealizuj zadanie AGP-801'"
+CLAUDE_FG: list[dict[str, Any]] = [{"name": "node", "cmdline": ["node", "/usr/local/bin/claude"]}]
+SYNC_MARK = "__worktrees_synced__"
+BANNER = "TERMINAL GITA — WORKER TASKA"
+
+
+class ProcessHerdr(FakeHerdrServer):
+    """`FakeHerdrServer` + `pane.process_info`: panel bez wpisu w `foreground` ma na pierwszym planie samo `bash`."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.foreground: dict[str, list[dict[str, Any]]] = {}
+
+    def _pane_process_info(self, params: dict[str, Any]) -> dict[str, Any]:
+        fg = self.foreground.get(str(params.get("pane_id")), [{"name": "bash"}])
+        return {"type": "process_info", "process_info": {"foreground_processes": fg}}
+
+    def pane_of(self, label: str) -> str:
+        tab_id = next(t["tab_id"] for t in self.tabs if t["label"] == label)
+        return next(p["pane_id"] for p in self.panes if p["tab_id"] == tab_id)
+
+    def inputs(self, pane_id: str) -> list[str]:
+        return [p["text"] for p in self.requested("pane.send_input") if p["pane_id"] == pane_id]
+
+
+@pytest.fixture
+def ws80(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_path / "workspace"
+    (root / AP / ".git").mkdir(parents=True)
+    (root / ".apcfg").mkdir()
+    (root / ".apcfg" / "daemon_control.json").write_text(
+        '{"repositories": {"default": {"execution_mode": "worktree", "max_concurrent_agents": 5}}}', encoding="utf-8"
+    )
+    monkeypatch.setenv("AGENTPULSE_WORKSPACE_ROOT", str(root))
+    return root
+
+
+@pytest.fixture
+def srv(monkeypatch: pytest.MonkeyPatch, ws80: Path) -> ProcessHerdr:
+    """Nowy proces serwera: znacznik synchronizacji wyczyszczony, w Herdr tylko karta Zarządcy."""
+    server = ProcessHerdr()
+    monkeypatch.setattr(herdr_ops_mod, "is_herdr_available", lambda: True)
+    monkeypatch.setattr(herdr_ops_mod, "get_herdr_bin", lambda: "herdr")
+    monkeypatch.setattr(herdr_ops_mod, "_ensure_herdr_config_file", lambda cfg_dir=None: None)
+    monkeypatch.setattr(herdr_client_mod, "HerdrClient", lambda *a, **k: server)
+    monkeypatch.setattr(herdr_supervisor_mod, "_resolve_supervisor_agent_cmd", lambda ws: "echo zarzadca")
+    monkeypatch.setattr(herdr_supervisor_mod, "_SUPERVISOR_BOOTSTRAPPED_PANES", set())
+    bridge._PANE_TAB_LABELS.clear()
+    sup = server.add_space(herdr_spaces_mod.SUPERVISOR_SPACE)
+    server.add_tab(sup, "supervisor", str(ws80))
+    return server
+
+
+def _task_worktree(ws: Path, ticket: str) -> Path:
+    wt = ws / ".worktrees" / f"{AP}-{ticket}"
+    wt.mkdir(parents=True)
+    return wt
+
+
+# (a) SB-016: pierwszy start w nowym procesie, worktree już istnieje ⇒ polecenie agenta w karcie, bez banera
+def test_agp080_a_first_launch_after_restart_sends_agent_not_git_banner(srv: ProcessHerdr, ws80: Path) -> None:
+    wt = _task_worktree(ws80, "AGP-801")
+
+    assert herdr_workers_mod.herdr_open_worker("AGP-801", wt, command=AGENT_CMD, max_agents=5) is True
+
+    assert SYNC_MARK in herdr_supervisor_mod._SUPERVISOR_BOOTSTRAPPED_PANES, "synchronizacja kart musiała się odbyć"
+    assert [t["label"] for t in srv.tabs].count("AGP-801") == 1
+    assert srv.inputs(srv.pane_of("AGP-801")) == [AGENT_CMD]
+    assert herdr_supervisor_mod._STARTING_WORKTREES == set(), "oznaczenie startu zwolnione po wyniku"
+
+
+# (b) AGP-066 bez regresji: ten sam przebieg synchronizacji otwiera karty innych worktree bez karty
+def test_agp080_b_sync_still_reopens_other_worktrees(srv: ProcessHerdr, ws80: Path) -> None:
+    wt = _task_worktree(ws80, "AGP-801")
+    _task_worktree(ws80, "AGP-802")
+
+    assert herdr_workers_mod.herdr_open_worker("AGP-801", wt, command=AGENT_CMD, max_agents=5) is True
+
+    other = srv.inputs(srv.pane_of("AGP-802"))
+    assert len(other) == 1 and BANNER in other[0]
+    assert srv.inputs(srv.pane_of("AGP-801")) == [AGENT_CMD]
+    assert herdr_supervisor_mod.sync_active_worktrees_to_herdr(ws80, skip_paths=[wt]) == 0
+
+
+def test_agp080_b_sync_skip_paths_leaves_starting_worktree_without_tab(srv: ProcessHerdr, ws80: Path) -> None:
+    wt = _task_worktree(ws80, "AGP-801")
+    _task_worktree(ws80, "AGP-802")
+
+    assert herdr_supervisor_mod.sync_active_worktrees_to_herdr(ws80, skip_paths=[wt]) == 1
+    assert {t["label"] for t in srv.tabs} >= {"AGP-802"} and "AGP-801" not in {t["label"] for t in srv.tabs}
+
+
+# (c) istniejąca karta z bezczynną powłoką ⇒ polecenie agenta do tej karty, bez drugiej karty
+def test_agp080_c_idle_shell_tab_gets_agent_command(srv: ProcessHerdr, ws80: Path) -> None:
+    wt = _task_worktree(ws80, "AGP-801")
+    herdr_supervisor_mod._SUPERVISOR_BOOTSTRAPPED_PANES.add(SYNC_MARK)
+    tab_id, pane_id = srv.add_tab(srv.add_space(AP), "AGP-801", str(wt.resolve()))
+
+    assert herdr_workers_mod.herdr_focus_task_tab("AGP-801", wt) is False, "bezczynna powłoka to nie działający agent"
+    assert herdr_workers_mod.herdr_open_worker("AGP-801", wt, command=AGENT_CMD, max_agents=5) is True
+
+    assert srv.requested("tab.create") == []
+    assert srv.inputs(pane_id) == [AGENT_CMD]
+    assert srv.requested("tab.focus")[-1] == {"tab_id": tab_id}
+
+
+# (d) karta z działającym agentem ⇒ tylko fokus, bez drugiego polecenia
+def test_agp080_d_running_agent_tab_only_focus(srv: ProcessHerdr, ws80: Path) -> None:
+    wt = _task_worktree(ws80, "AGP-801")
+    herdr_supervisor_mod._SUPERVISOR_BOOTSTRAPPED_PANES.add(SYNC_MARK)
+    tab_id, pane_id = srv.add_tab(srv.add_space(AP), "AGP-801", str(wt.resolve()))
+    srv.foreground[pane_id] = CLAUDE_FG
+
+    assert herdr_workers_mod.herdr_focus_task_tab("AGP-801", wt) is True
+    assert herdr_workers_mod.herdr_open_worker("AGP-801", wt, command=AGENT_CMD, max_agents=5) is True
+
+    assert srv.inputs(pane_id) == []
+    assert srv.requested("tab.create") == []
+    assert srv.requested("tab.focus") == [{"tab_id": tab_id}, {"tab_id": tab_id}]
+
+
+# (d) stan procesów nieznany (Herdr bez `process_info`) albo inny program na pierwszym planie ⇒ karty nie ruszamy
+@pytest.mark.parametrize("foreground", [None, [{"name": "bash"}, {"name": "tig"}], [{"name": "vim"}]])
+def test_agp080_d_unknown_or_busy_pane_is_not_idle(srv: ProcessHerdr, ws80: Path, foreground: Any) -> None:
+    wt = _task_worktree(ws80, "AGP-801")
+    tab_id, pane_id = srv.add_tab(srv.add_space(AP), "AGP-801", str(wt.resolve()))
+    if foreground is None:
+        srv._pane_process_info = lambda params: {"type": "ok"}  # type: ignore[method-assign]
+    else:
+        srv.foreground[pane_id] = foreground
+
+    assert herdr_supervisor_mod.idle_shell_pane(srv, srv.get_snapshot(), tab_id) is None
+    assert herdr_workers_mod.herdr_focus_task_tab("AGP-801", wt) is True
+
+
+# (e) `/api/terminal/agents`: karta zadania z samą powłoką nie jest agentem, karta z agentem jest
+def test_agp080_e_agents_list_skips_idle_worker_tabs(srv: ProcessHerdr, ws80: Path) -> None:
+    space = srv.add_space(AP)
+    _, idle_pane = srv.add_tab(space, "AGP-801", str(_task_worktree(ws80, "AGP-801").resolve()))
+    _, busy_pane = srv.add_tab(space, "AGP-802", str(_task_worktree(ws80, "AGP-802").resolve()))
+    srv.foreground[busy_pane] = CLAUDE_FG
+
+    names = [a["name"] for a in bridge.get_active_agents_list()]
+
+    assert "AGP-802" in names and "supervisor" in names
+    assert "AGP-801" not in names

@@ -1145,10 +1145,16 @@ function updateModalViewByStatus(status) {
       agentActions.classList.remove('hidden');
       if (btnLaunchAgent) btnLaunchAgent.classList.add('hidden');
       if (btnLaunchPlanner) btnLaunchPlanner.classList.remove('hidden');
+    } else if (isInProgress) {
+      // AGP-080: „Uruchom agenta ponownie” pojawia się dopiero po sprawdzeniu `/api/terminal/agents`.
+      agentActions.classList.remove('hidden');
+      if (btnLaunchAgent) btnLaunchAgent.classList.add('hidden');
+      if (btnLaunchPlanner) btnLaunchPlanner.classList.add('hidden');
     } else {
       agentActions.classList.add('hidden');
     }
   }
+  refreshRelaunchButton(currentTask);
 
   const feedback = document.getElementById('signoff-feedback');
   if (feedback && !isClosed) {
@@ -2689,8 +2695,11 @@ function showToast(message, kind = 'info', autoHideMs = 0, toast = null) {
 
 function launchButtonsFor(repoName, ticket) {
   const buttons = Array.from(document.querySelectorAll('[data-launch-ticket]')).filter(b => b.dataset.launchTicket === ticket);
+  const isModalTask = currentTask && currentTask.ticket === ticket && currentTask.repoName === repoName;
   const modalBtn = document.getElementById('btn-modal-launch-agent');
-  if (modalBtn && currentTask && currentTask.ticket === ticket && currentTask.repoName === repoName) buttons.push(modalBtn);
+  if (modalBtn && isModalTask) buttons.push(modalBtn);
+  const relaunchBtn = document.getElementById(RELAUNCH_BUTTON_ID);
+  if (relaunchBtn && isModalTask) buttons.push(relaunchBtn);
   return buttons;
 }
 
@@ -2750,6 +2759,66 @@ function restoreModalLaunchButton(repoName, ticket, status) {
   modalBtn.textContent = LAUNCH_IDLE_LABEL;
   modalBtn.disabled = status !== 'FENCED' || Boolean(sequentialConflictBlockTitle(currentTask)) || Boolean(agentLimitBlockTitle(repoName));
   modalBtn.removeAttribute('aria-busy');
+  refreshRelaunchButton(currentTask);
+}
+
+// AGP-080: zadanie „W realizacji”, którego karta nie ma działającego agenta, wznawia się tym samym startem co „Realizuj”.
+const RELAUNCH_BUTTON_ID = 'btn-modal-relaunch-agent';
+const RELAUNCH_IDLE_LABEL = '🔁 Uruchom agenta ponownie';
+
+/** Przycisk tworzony dynamicznie w `#modal-agent-actions` (web/index.html poza płotem AGP-080). */
+function ensureRelaunchButton() {
+  let btn = document.getElementById(RELAUNCH_BUTTON_ID);
+  const actions = document.getElementById('modal-agent-actions');
+  if (!btn && actions) {
+    btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = RELAUNCH_BUTTON_ID;
+    btn.className = 'btn btn-action-launch hidden';
+    btn.textContent = RELAUNCH_IDLE_LABEL;
+    btn.addEventListener('click', relaunchAgentFromModal);
+    actions.appendChild(btn);
+  }
+  return btn;
+}
+
+/** Nazwy kart z działającym agentem wg `/api/terminal/agents` (wielkie litery); błąd odczytu ⇒ null. */
+async function fetchRunningAgentNames() {
+  try {
+    const res = await fetch('/api/terminal/agents');
+    if (!res.ok) return null;
+    const data = await res.json();
+    return new Set((data.agents || []).map(a => String(a.name || '').toUpperCase()));
+  } catch (err) {
+    console.warn('Nie udało się odczytać listy agentów:', err);
+    return null;
+  }
+}
+
+/** Przycisk widoczny tylko dla `IN_PROGRESS` bez wpisu w `/api/terminal/agents`; nieznana lista ⇒ ukryty. */
+async function refreshRelaunchButton(task) {
+  const btn = ensureRelaunchButton();
+  if (!btn) return;
+  if (!task || task.status !== 'IN_PROGRESS') {
+    btn.classList.add('hidden');
+    return;
+  }
+  const key = launchKey(task.repoName, task.ticket);
+  if (launchingTickets.has(key) || awaitingLaunchStatus.has(key)) return;
+  const runningNames = await fetchRunningAgentNames();
+  if (currentTask !== task || launchingTickets.has(key)) return;
+  const hasAgent = runningNames === null || runningNames.has(String(task.ticket).toUpperCase());
+  btn.classList.toggle('hidden', hasAgent);
+  btn.textContent = RELAUNCH_IDLE_LABEL;
+  btn.disabled = false;
+  btn.removeAttribute('aria-busy');
+}
+
+function relaunchAgentFromModal() {
+  if (!currentTask) return;
+  const { repoName, ticket } = currentTask;
+  if (!confirm(`Karta zadania ${ticket} nie ma działającego agenta. Uruchomić agenta ponownie w tym samym worktree?`)) return;
+  launchAgentForTask(repoName, ticket);
 }
 
 async function launchAgentForTask(repoName, ticket) {

@@ -4,6 +4,28 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.10.0 — 2026-11-09 (AGP-080)
+
+### Naprawiono
+- „Realizuj zadanie” jako pierwszy start po uruchomieniu kontenera (bez wcześniej otwartego terminala w przeglądarce)
+  kończy się kartą z działającym agentem. Wcześniej pierwsza w procesie synchronizacja kart otwierała dla świeżego
+  worktree startowanego zadania kartę „🟣 TERMINAL GITA — WORKER TASKA”, a start robił na niej tylko fokus — API zwracało
+  200, zadanie było „W realizacji”, a w karcie nie działał agent (przypadek SB-016). Teraz synchronizacja pomija worktree
+  zadania, które właśnie startuje (`sync_active_worktrees_to_herdr(skip_paths=…)` i oznaczenie startu w `herdr_open_worker`);
+  karty innych worktree bez karty wracają po restarcie jak dotąd (AGP-066) (`AGP-080`).
+- Karta zadania, w której na pierwszym planie jest tylko bezczynna powłoka (agent zakończony albo nieuruchomiony), nie
+  uchodzi już za działającego agenta: ponowny start wysyła polecenie agenta do tej karty (bez drugiej karty) zamiast
+  zwracać `already_running`. Karta z działającym `claude` / `agy`, z innym programem na pierwszym planie albo z nieznanym
+  stanem procesów — tylko fokus i `already_running: true` jak dotąd. Worktree nie jest ruszany (`AGP-080`).
+
+### Dodano
+- Okno szczegółów zadania „W realizacji”, którego karty nie ma wśród agentów `/api/terminal/agents`, ma przycisk
+  „🔁 Uruchom agenta ponownie” z potwierdzeniem; start idzie tym samym `POST …/launch-agent` i z tymi samymi ustawieniami
+  co „Realizuj zadanie”. Zadanie z działającym agentem (albo przy nieudanym odczycie listy agentów) przycisku nie ma (`AGP-080`).
+
+### Zmieniono
+- `/api/terminal/agents` nie zwraca kart zadań z samą bezczynną powłoką — to nie są agenci; kontrakt bez zmian (`AGP-080`).
+
 ## AgentPulse Core 0.9.0 — 2026-11-09 (AGP-076)
 
 ### Dodano

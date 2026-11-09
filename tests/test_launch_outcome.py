@@ -582,3 +582,57 @@ def test_agp079_e_git_locked_branch_mode_is_task_blocked(tmp_path: Path, herdr: 
     assert herdr["calls"] == []
     assert launcher_mod.LAUNCH_SLOTS.starting(repo) == []
     jsonschema.validate({"status": "error", "reason": exc.value.reason, "message": str(exc.value)}, ERROR_SCHEMA)
+
+
+# --- AGP-080: `already_running` tylko dla karty z działającym agentem -------------------------------------------
+#
+# Wyrocznia: diagnoza SB-016 w `docs/tasks/AGP-080.md` — karta z bezczynną powłoką uchodziła za działającego agenta.
+# Prawdziwe `herdr_focus_task_tab` na atrapie Herdr z `pane.process_info` (`tests/test_herdr_tab_lifecycle.py`).
+
+import src.herdr_client as herdr_client_mod  # noqa: E402
+import src.herdr_ops as herdr_ops_mod  # noqa: E402
+from tests.test_herdr_tab_lifecycle import CLAUDE_FG, ProcessHerdr  # noqa: E402
+
+
+@pytest.fixture
+def task_tab(monkeypatch: pytest.MonkeyPatch, herdr: dict[str, Any]) -> ProcessHerdr:
+    server = ProcessHerdr()
+    monkeypatch.setattr(herdr_ops_mod, "is_herdr_available", lambda: True)
+    monkeypatch.setattr(herdr_ops_mod, "get_herdr_bin", lambda: "herdr")
+    monkeypatch.setattr(herdr_client_mod, "HerdrClient", lambda *a, **k: server)
+    return server
+
+
+def _open_task_tab(server: ProcessHerdr, repo: Path) -> tuple[str, str]:
+    return server.add_tab(server.add_space(repo.name), TICKET, str(_worktree(repo)))
+
+
+# (d) działający agent ⇒ `already_running: true`, fokus, bez worktree i bez drugiego polecenia
+def test_agp080_d_running_agent_reports_already_running(tmp_path: Path, herdr: dict[str, Any], task_tab: ProcessHerdr) -> None:
+    repo = _make_repo(tmp_path)
+    tab_id, pane_id = _open_task_tab(task_tab, repo)
+    task_tab.foreground[pane_id] = CLAUDE_FG
+
+    result = launch_agent_cli(repo, TICKET, ai_tool="claude")
+
+    assert result["already_running"] is True
+    assert herdr["calls"] == [] and task_tab.inputs(pane_id) == []
+    assert task_tab.requested("tab.focus") == [{"tab_id": tab_id}]
+    assert not _worktree(repo).exists()
+
+
+# (c) karta z bezczynną powłoką ⇒ pełny start (worktree, `herdr_open_worker` z poleceniem agenta), nie fokus
+def test_agp080_c_idle_shell_tab_relaunches_agent(tmp_path: Path, herdr: dict[str, Any], task_tab: ProcessHerdr) -> None:
+    repo = _make_repo(tmp_path)
+    first = launch_agent_cli(repo, TICKET, ai_tool="claude")
+    marker = _worktree(repo) / "praca-agenta.txt"
+    marker.write_text("niezacommitowana praca", encoding="utf-8")
+    _open_task_tab(task_tab, repo)  # agent zakończony (`/exit`): w karcie została sama powłoka
+
+    second = launch_agent_cli(repo, TICKET, ai_tool="claude")
+
+    assert first["already_running"] is False and second["already_running"] is False and second["status"] == "ok"
+    assert [c["ticket"] for c in herdr["calls"]] == [TICKET, TICKET] and herdr["calls"][1]["command"]
+    assert task_tab.requested("tab.focus") == []
+    assert second["worktree_path"] == first["worktree_path"]
+    assert marker.read_text(encoding="utf-8") == "niezacommitowana praca", "worktree bez zmian (AGP-036)"

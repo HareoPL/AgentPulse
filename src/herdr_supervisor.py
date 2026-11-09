@@ -7,7 +7,10 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -86,6 +89,61 @@ def _pane_foreground(client: Any, pane_id: str) -> list[dict[str, Any]]:
     pinfo = client.send_socket_request("pane.process_info", {"pane_id": pane_id})
     fg = ((pinfo or {}).get("result") or {}).get("process_info", {}).get("foreground_processes", [])
     return fg if isinstance(fg, list) else []
+
+
+_IDLE_SHELL_NAMES = frozenset({"bash", "sh", "zsh", ""})
+
+
+def is_idle_shell(foreground: list[dict[str, Any]]) -> bool:
+    """Na pierwszym planie co najwyżej sama powłoka (bez `agy` / `claude`) — reguła Zarządcy i kart zadań (AGP-080)."""
+    return len(foreground) <= 1 and detect_agent_tool(foreground) is None and all(
+        isinstance(p, dict) and str(p.get("name", "")).lower() in _IDLE_SHELL_NAMES for p in foreground
+    )
+
+
+def idle_shell_pane(client: Any, snap: dict[str, Any] | None, tab_id: str) -> str | None:
+    """Panel karty, w której żaden panel nie ma nic poza bezczynną powłoką — cel polecenia agenta (AGP-080).
+
+    None: karta ma działającego agenta, inny proces na pierwszym planie albo Herdr nie podał stanu procesów —
+    wtedy karty nie ruszamy (zakaz drugiego agenta i wpisywania w działający program).
+    """
+    panes = [p for p in (snap or {}).get("panes", []) if isinstance(p, dict) and str(p.get("tab_id")) == str(tab_id)]
+    if not panes:
+        return None
+    for pane in panes:
+        pinfo = client.send_socket_request("pane.process_info", {"pane_id": str(pane.get("pane_id", ""))})
+        info = ((pinfo or {}).get("result") or {}).get("process_info")
+        fg = info.get("foreground_processes") if isinstance(info, dict) else None
+        if not isinstance(fg, list) or not is_idle_shell(fg):
+            return None
+    return str(panes[0].get("pane_id", "")) or None
+
+
+_STARTING_WORKTREES: set[str] = set()
+_STARTING_LOCK = threading.Lock()
+
+
+def _worktree_key(path: Path | str) -> str:
+    return str(Path(path).resolve()).replace("\\", "/").lower()
+
+
+@contextmanager
+def worktree_starting(path: Path | str) -> Iterator[None]:
+    """Oznacza worktree startowanego zadania: synchronizacja kart go pomija, karta należy do startu agenta (AGP-080)."""
+    key = _worktree_key(path)
+    with _STARTING_LOCK:
+        _STARTING_WORKTREES.add(key)
+    try:
+        yield
+    finally:
+        with _STARTING_LOCK:
+            _STARTING_WORKTREES.discard(key)
+
+
+def _skipped_worktrees(skip_paths: Iterable[Path | str] | None) -> set[str]:
+    with _STARTING_LOCK:
+        starting = set(_STARTING_WORKTREES)
+    return starting | {_worktree_key(p) for p in skip_paths or ()}
 
 
 def _replace_supervisor_pane(client: Any, ws: Path) -> tuple[bool, str]:
@@ -186,8 +244,12 @@ def worktree_roots(ws: Path) -> list[Path]:
     return sorted(root for root in candidates if root.is_dir())
 
 
-def sync_active_worktrees_to_herdr(workspace: Path | str | None = None) -> int:
-    """Otwiera w Herdr karty dla aktywnych katalogów worktree (.worktrees/<REPO>-<TICKET>) z poszanowaniem limitu Max agentów."""
+def sync_active_worktrees_to_herdr(workspace: Path | str | None = None, skip_paths: Iterable[Path | str] | None = None) -> int:
+    """Otwiera w Herdr karty dla aktywnych katalogów worktree (.worktrees/<REPO>-<TICKET>) z poszanowaniem limitu Max agentów.
+
+    Pomija `skip_paths` i worktree oznaczone `worktree_starting` — kartę startowanego zadania otwiera start agenta,
+    nie Terminal Gita z banerem (AGP-080, przypadek SB-016).
+    """
     if not herdr_ops.is_herdr_available() or herdr_ops.get_herdr_bin() != "herdr":
         return 0
     from src.herdr_client import HerdrClient
@@ -207,9 +269,13 @@ def sync_active_worktrees_to_herdr(workspace: Path | str | None = None) -> int:
     # AGP-059: limit i licznik per repozytorium bazowe każdego worktree (+ karty otwarte w tym przebiegu).
     workers = snapshot_workers(client)
     slots: dict[Path, tuple[int, int]] = {}
+    skipped = _skipped_worktrees(skip_paths)
     opened = 0
     for item in [entry for root in wt_roots for entry in sorted(root.iterdir())]:
         if not item.is_dir() or item.name.startswith(".") or "pytest" in item.name.lower():
+            continue
+        if _worktree_key(item) in skipped:
+            logger.info("Synchronizacja kart pomija worktree startowanego zadania: %s.", item)
             continue
         repair_worktree_gitdir_paths(item)
         parts = item.name.split("-")
@@ -296,10 +362,7 @@ def ensure_herdr_supervisor(workspace: Path | str | None = None) -> bool:
                     else:
                         logger.warning("Nie udało się zastąpić Zarządcy: %s", error)
                 elif sup_pane_id not in _SUPERVISOR_BOOTSTRAPPED_PANES:
-                    is_idle_shell = len(fg) <= 1 and all(
-                        str(p.get("name", "")).lower() in ("bash", "sh", "zsh", "") for p in fg
-                    )
-                    if is_idle_shell:
+                    if is_idle_shell(fg):
                         out_txt = client.read_terminal_output(sup_pane_id, lines=5).strip()
                         if len(out_txt.splitlines()) <= 2:
                             sup_cmd = _resolve_supervisor_agent_cmd(ws)

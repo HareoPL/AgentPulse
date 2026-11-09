@@ -678,3 +678,32 @@ def test_agp079_h_agent_limit_disables_only_repository_on_limit(app_js: str) -> 
     assert "agentLimitBlockTitle(repoName)" in _function_body(app_js, "restoreModalLaunchButton")
     assert "repo.agent_slots" in _function_body(app_js, "renderTasksAccordion"), "zmiana miejsc musi przebudować listę"
     assert "git_locked: 'repozytorium zajęte'" in app_js
+
+
+# --- AGP-080: „Uruchom agenta ponownie” dla zadania w realizacji bez działającego agenta ---------------------
+
+
+def test_agp080_e_relaunch_button_only_for_in_progress_without_agent(app_js: str) -> None:
+    """(e) przycisk tylko dla `IN_PROGRESS` bez wpisu w `/api/terminal/agents`; lista nieznana ⇒ przycisk ukryty."""
+    refresh = _function_body(app_js, "refreshRelaunchButton")
+    assert re.search(r"if \(!task \|\| task\.status !== 'IN_PROGRESS'\) \{\s*btn\.classList\.add\('hidden'\);\s*return;", refresh)
+    assert "const runningNames = await fetchRunningAgentNames();" in refresh
+    assert "runningNames === null || runningNames.has(String(task.ticket).toUpperCase())" in refresh
+    assert "btn.classList.toggle('hidden', hasAgent);" in refresh
+    fetch_names = _function_body(app_js, "fetchRunningAgentNames")
+    assert "fetch('/api/terminal/agents')" in fetch_names and "return null;" in fetch_names
+    assert "refreshRelaunchButton(currentTask);" in _function_body(app_js, "updateModalViewByStatus")
+    assert "refreshRelaunchButton(currentTask);" in _function_body(app_js, "restoreModalLaunchButton")
+    assert "const RELAUNCH_IDLE_LABEL = '🔁 Uruchom agenta ponownie';" in app_js
+
+
+def test_agp080_e_relaunch_confirms_before_same_launch_request(app_js: str) -> None:
+    """(e) potwierdzenie przed startem; start idzie tą samą `launchAgentForTask` co „Realizuj” (ten sam POST i ustawienia)."""
+    relaunch = _function_body(app_js, "relaunchAgentFromModal")
+    guard = relaunch.find("if (!confirm(")
+    launch = relaunch.find("launchAgentForTask(repoName, ticket);")
+    assert -1 < guard < launch, "potwierdzenie musi poprzedzać start"
+    assert "fetch(" not in relaunch, "bez osobnego żądania — ten sam launch-agent co „Realizuj”"
+    assert "/launch-agent`" in _function_body(app_js, "launchAgentForTask")
+    assert "btn.addEventListener('click', relaunchAgentFromModal);" in _function_body(app_js, "ensureRelaunchButton")
+    assert "getElementById(RELAUNCH_BUTTON_ID)" in _function_body(app_js, "launchButtonsFor"), "stan „busy” jak przy Realizuj"

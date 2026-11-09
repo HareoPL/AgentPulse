@@ -62,12 +62,20 @@ def count_active_herdr_workers(exclude_ticket: str | None = None) -> int:
 
 
 def herdr_focus_task_tab(ticket: str, worktree_path: Path | str | None = None) -> bool:
-    """Przełącza fokus na działającą kartę zadania; True, gdy karta istnieje (AGP-039: `already_running`)."""
+    """Przełącza fokus na kartę zadania z działającym agentem; True ⇒ `already_running` (AGP-039).
+
+    Karta z samą bezczynną powłoką (agent zakończony albo nieuruchomiony) nie jest działającym agentem:
+    False bez fokusu, a start wyśle polecenie agenta do tej karty (AGP-080).
+    """
     client = _live_herdr_client()
     if client is None:
         return False
-    tab_id = herdr_layout.find_worker_tab(client.get_snapshot(), ticket, worktree_path)
+    snap = client.get_snapshot()
+    tab_id = herdr_layout.find_worker_tab(snap, ticket, worktree_path)
     if not tab_id:
+        return False
+    if herdr_supervisor.idle_shell_pane(client, snap, tab_id):
+        logger.info("Karta zadania %s ma bezczynną powłokę bez agenta — start wyśle do niej polecenie agenta.", ticket)
         return False
     client.send_socket_request("tab.focus", {"tab_id": tab_id})
     return True
@@ -154,11 +162,13 @@ def herdr_open_worker(ticket: str, work_dir: Path | str, command: str | None = N
     hc = herdr_ops.get_herdr_bin()
     if hc == "herdr":
         from src.herdr_client import HerdrClient
-        herdr_supervisor.ensure_herdr_supervisor(work_dir)
-        client = HerdrClient()
-        if client.is_socket_available():
-            with _HERDR_OPEN_LOCK:
-                return _herdr_open_worker_locked(client, ticket, work_dir, wpath, command, max_agents)
+        # AGP-080: synchronizacja kart (pierwsza w procesie) nie otwiera Terminala Gita dla startowanego worktree.
+        with herdr_supervisor.worktree_starting(work_dir):
+            herdr_supervisor.ensure_herdr_supervisor(work_dir)
+            client = HerdrClient()
+            if client.is_socket_available():
+                with _HERDR_OPEN_LOCK:
+                    return _herdr_open_worker_locked(client, ticket, work_dir, wpath, command, max_agents)
 
     cmd_args = [hc, "run", "--bg", "--name", ticket, "--cwd", wpath]
     if command:
@@ -181,9 +191,14 @@ def _herdr_open_worker_locked(
 ) -> bool:
     """Sprawdzenie istniejącej karty, limitu i `tab.create` jako jedna sekcja krytyczna (AGP-039)."""
     herdr_supervisor.cleanup_orphaned_herdr_panes(client)
-    # 1. Jeśli karta dla tego ticketa już istnieje, przełącz na nią fokus (brak duplikatów!)
-    existing_tab_id = herdr_layout.find_worker_tab(client.get_snapshot(), ticket, wpath) or client.resolve_tab_id(ticket)
+    # 1. Karta zadania już istnieje: bez duplikatu; bezczynna powłoka dostaje polecenie agenta (AGP-080), inaczej tylko fokus
+    snap = client.get_snapshot()
+    existing_tab_id = herdr_layout.find_worker_tab(snap, ticket, wpath) or client.resolve_tab_id(ticket)
     if existing_tab_id:
+        idle_pane = herdr_supervisor.idle_shell_pane(client, snap, existing_tab_id) if command else None
+        if idle_pane:
+            client.send_terminal_input(idle_pane, command)
+            logger.info("Agent %s uruchomiony w istniejącej karcie (panel %s z bezczynną powłoką).", ticket, idle_pane)
         client.send_socket_request("tab.focus", {"tab_id": existing_tab_id})
         return True
     # 2. Limit „Max agentów” i licznik kart liczone dla repozytorium bazowego `work_dir` (AGP-059)
@@ -290,6 +305,15 @@ def close_terminal_tab(target: str, session_name: str = "herder-grid") -> bool:
     return True
 
 
+def _idle_worker_tab_ids() -> set[str]:
+    """Karty workerów z samą bezczynną powłoką: nie są agentami na `/api/terminal/agents` (AGP-080)."""
+    client = _live_herdr_client()
+    snap = client.get_snapshot() if client is not None else None
+    if not snap:
+        return set()
+    return {w["tab_id"] for w in herdr_layout.worker_tabs_from_snapshot(snap) if herdr_supervisor.idle_shell_pane(client, snap, w["tab_id"])}
+
+
 def get_active_agents_list(session_name: str = "herder-grid") -> list[dict[str, Any]]:
     """Zwraca ujednoliconą listę aktywnych agentów i terminali (Herdr/tmux) ze statusami."""
     agents: list[dict[str, Any]] = []
@@ -300,9 +324,12 @@ def get_active_agents_list(session_name: str = "herder-grid") -> list[dict[str, 
 
     if herdr_ops.is_herdr_available():
         terminals = herdr_layout.herdr_list_terminals()
+        idle_tabs = _idle_worker_tab_ids()
         has_supervisor = False
         for t in terminals:
             t_name = str(t.get("name") or t.get("id") or "worker")
+            if str(t.get("tab_id") or t.get("id") or "") in idle_tabs:
+                continue
             if t_name == "supervisor":
                 has_supervisor = True
             is_blocked = t_name in pending_human or t.get("state") == "blocked"
