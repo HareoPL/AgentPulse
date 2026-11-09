@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -194,6 +195,26 @@ def save_repository_scan(conn: sqlite3.Connection, repo_data: dict[str, Any]) ->
                     contract.get("deviations_count", 0),
                 ),
             )
+
+
+def list_repository_rows(conn: sqlite3.Connection) -> list[dict[str, str]]:
+    """Lekki odczyt wierszy `repositories` (nazwa, ścieżka, `last_sync`) bez zadań i kontraktów — dla czyszczenia bazy (AGP-076)."""
+    rows = conn.execute("SELECT name, path, last_sync FROM repositories ORDER BY name;").fetchall()
+    return [{"name": r["name"], "path": r["path"], "last_sync": r["last_sync"]} for r in rows]
+
+
+def delete_repositories(conn: sqlite3.Connection, names: Iterable[str]) -> list[str]:
+    """Usuwa wskazane wiersze `repositories` w jednej transakcji; zwraca nazwy faktycznie usunięte (AGP-076, D-14).
+
+    `tasks`, `trailers` i `contracts` znikają przez `ON DELETE CASCADE` — wymaga `PRAGMA foreign_keys = ON` z `open_db`.
+    O tym, *które* wiersze usunąć, decyduje wywołujący (`workspace_repos.prune_unmonitored_repositories`).
+    """
+    deleted: list[str] = []
+    with conn:
+        for name in dict.fromkeys(names):
+            if conn.execute("DELETE FROM repositories WHERE name = ?;", (name,)).rowcount:
+                deleted.append(name)
+    return deleted
 
 
 def get_all_repositories(conn: sqlite3.Connection) -> list[dict[str, Any]]:

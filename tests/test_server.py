@@ -2228,3 +2228,65 @@ def test_agp066_pulse_skips_repository_whose_directory_was_removed(test_server, 
     conn = open_db(tmp_path / "test_server.db")
     assert conn.execute("SELECT COUNT(*) FROM repositories WHERE name = 'prod_fw';").fetchone()[0] == 1
     conn.close()
+
+
+# AGP-076 (b, c, f): cykl scan_once usuwa wiersz niemonitorowany bez .git; przywrócony katalog wraca z zadaniami
+def test_agp076_scan_once_prunes_unmonitored_rows_and_restored_repo_returns(tmp_path: Path) -> None:
+    from src import workspace_repos
+
+    db_file = tmp_path / "prune.db"
+    ws = tmp_path / "ws"
+    (ws / "AgentPulse" / ".git").mkdir(parents=True)
+    fw = ws / "prod" / "prod_fw"
+    (fw / ".git").mkdir(parents=True)
+    (fw / "docs" / "tasks").mkdir(parents=True)
+    (fw / "docs" / "tasks" / "PFW-001.md").write_text("# PFW-001 — Start\n\n## Dozwolone ścieżki\n- `src/`\n", encoding="utf-8")
+    conn = open_db(db_file)
+    init_schema(conn)
+    save_repository_scan(conn, {"name": "workspace", "path": ws.as_posix(), "branch": "main", "clean": True,
+                                "last_sync": "2026-11-06T13:17:40Z"})
+    conn.close()
+
+    def rows() -> dict[str, int]:
+        c = open_db(db_file)
+        try:
+            return {r["name"]: len(r["tasks"]) for r in build_pulse_payload(c)["repositories"]}
+        finally:
+            c.close()
+
+    scanner = BackgroundScanner(
+        db_path=db_file,
+        target_repos=[],
+        repos_provider=lambda: workspace_repos.monitored_repos(discover=[str(ws)], default_root=ws, max_age_s=0),
+    )
+    scanner.scan_once()
+    assert rows() == {"AgentPulse": 0, "prod_fw": 1}
+
+    hidden = tmp_path / "poza"
+    fw.rename(hidden)
+    scanner.scan_once()
+    assert rows() == {"AgentPulse": 0}
+
+    hidden.rename(fw)
+    scanner.scan_once()
+    assert rows() == {"AgentPulse": 0, "prod_fw": 1}
+
+
+# AGP-076 (g): /api/pulse ukrywa repozytorium z katalogiem bez .git jeszcze przed cyklem czyszczenia
+def test_agp076_pulse_hides_directory_without_git_before_prune(test_server, tmp_path: Path) -> None:
+    plain = tmp_path / "ws_bez_git"
+    plain.mkdir()
+    conn = open_db(tmp_path / "test_server.db")
+    save_repository_scan(conn, {"name": "workspace", "path": plain.as_posix(), "branch": "main", "clean": False,
+                                "last_sync": "2026-11-06T13:17:40Z"})
+    conn.close()
+
+    with urllib.request.urlopen(f"{test_server['url']}/api/pulse") as resp:
+        payload = json.loads(resp.read().decode("utf-8"))
+
+    validate_pulse_response(payload)
+    assert [r["name"] for r in payload["repositories"]] == ["AgentPulse"]
+    assert payload["summary"]["total_repositories"] == 1
+    conn = open_db(tmp_path / "test_server.db")
+    assert conn.execute("SELECT COUNT(*) FROM repositories WHERE name = 'workspace';").fetchone()[0] == 1
+    conn.close()

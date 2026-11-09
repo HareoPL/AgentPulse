@@ -68,7 +68,7 @@ from src.scanner import (
     scan_worktrees,
 )
 from src.second_brain_sync import resolve_second_brain_dir
-from src.workspace_repos import monitored_repos
+from src.workspace_repos import is_git_repository, monitored_repos, prune_unmonitored_repositories
 from src.task_assets import (
     AssetMediaTypeError,
     AssetNotFoundError,
@@ -217,13 +217,14 @@ def resolve_target_repositories(
 
 
 def drop_missing_repositories(payload: dict[str, Any]) -> list[str]:
-    """Usuwa z odpowiedzi `/api/pulse` repozytoria, których `path` nie jest już katalogiem (AGP-066).
+    """Usuwa z odpowiedzi `/api/pulse` repozytoria, których `path` nie jest już repozytorium Git (AGP-066, AGP-076).
 
-    Wiersz w SQLite zostaje (klucz `repositories.name` bez zmian); `summary` liczone z bazy jest przeliczane
+    Brak katalogu albo brak `.git` ukrywa repozytorium od razu; wiersz w SQLite usuwa dopiero cykl skanu
+    (`prune_unmonitored_repositories`, D-14). Nieustalony stan ścieżki ⇒ repozytorium zostaje. `summary` liczone z bazy jest przeliczane
     z pozostałych repozytoriów, żeby liczniki i `status` nie obejmowały usuniętego katalogu. Zwraca nazwy pominiętych.
     """
     repos = payload.get("repositories", [])
-    kept = [r for r in repos if r.get("path") and Path(r["path"]).is_dir()]
+    kept = [r for r in repos if r.get("path") and is_git_repository(r["path"]) is not False]
     dropped = [str(r.get("name", "")) for r in repos if r not in kept]
     if not dropped:
         return []
@@ -236,7 +237,7 @@ def drop_missing_repositories(payload: dict[str, Any]) -> list[str]:
         summary["open_deviations"] = sum(int(c.get("deviations_count") or 0) for r in kept for c in r.get("contracts", []))
         if payload.get("status") in ("ok", "warning"):
             payload["status"] = "warning" if summary["missing_oracles"] > 0 or summary["open_deviations"] > 0 else "ok"
-    logger.debug("Pominięto w /api/pulse repozytoria bez katalogu: %s", ", ".join(dropped))
+    logger.debug("Pominięto w /api/pulse repozytoria bez katalogu lub .git: %s", ", ".join(dropped))
     return dropped
 
 
@@ -281,12 +282,13 @@ class BackgroundScanner(threading.Thread):
         return self.target_repos
 
     def scan_once(self) -> None:
-        """Jeden cykl: odświeżenie listy repozytoriów i zapis ich stanu w bazie SQLite WAL."""
+        """Jeden cykl: odświeżenie listy repozytoriów, zapis ich stanu w SQLite WAL i czyszczenie wierszy niemonitorowanych (D-14)."""
         try:
             repos = self.refresh_repos()
             conn = open_db(self.db_path)
             try:
                 scan_multiple_repositories(repos, conn)
+                prune_unmonitored_repositories(conn, repos)
             finally:
                 conn.close()
             logger.debug("Zaktualizowano stan %d repozytoriów w tle", len(repos))
@@ -1456,6 +1458,7 @@ def run_server(
         try:
             scan_conn = open_db(actual_db_path)
             scan_multiple_repositories(target_repos, scan_conn)
+            prune_unmonitored_repositories(scan_conn, target_repos)
         except Exception as exc:
             logger.warning("Błąd podczas wstępnego skanu repozytoriów: %s", exc)
         finally:

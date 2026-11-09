@@ -17,9 +17,11 @@ import pytest
 
 from src.db import (
     build_pulse_payload,
+    delete_repositories,
     get_all_repositories,
     get_pulse_summary,
     init_schema,
+    list_repository_rows,
     open_db,
     save_repository_scan,
 )
@@ -234,3 +236,49 @@ def test_build_pulse_payload_schema_valid():
     assert payload["status"] == "ok"
     assert payload["version"] == "0.1.0"
     validate_pulse_response(payload)
+
+
+def _repo_row(name: str) -> dict:
+    return {
+        "name": name,
+        "path": f"/code/{name}",
+        "branch": "main",
+        "clean": True,
+        "last_sync": "2026-11-06T13:17:40Z",
+        "trailers_summary": {"oracle_count": 1, "mutation_count": 1, "bench_count": 0, "missing_trailers": 2},
+        "tasks": [{"ticket": f"{name}-001", "title": "Zadanie", "status": "OPEN", "allowed_paths": ["src/"]}],
+        "contracts": [{"name": "c", "path": "contracts/c.json", "version": "1.0.0", "status": "CLEAN", "deviations_count": 1}],
+    }
+
+
+def _count(conn: sqlite3.Connection, table: str, repo: str) -> int:
+    column = "name" if table == "repositories" else "repo_name"
+    return conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {column} = ?;", (repo,)).fetchone()[0]
+
+
+# AGP-076 (a): usunięcie wiersza kasuje jego tasks, trailers i contracts (kaskada), inne repozytoria nietknięte
+def test_agp076_delete_repositories_cascades_and_keeps_others(tmp_path: Path) -> None:
+    conn = open_db(tmp_path / "cascade.db")
+    init_schema(conn)
+    for name in ("workspace", "AgentPulse"):
+        save_repository_scan(conn, _repo_row(name))
+
+    assert delete_repositories(conn, ["workspace", "workspace", "brak"]) == ["workspace"]
+
+    for table in ("repositories", "tasks", "trailers", "contracts"):
+        assert _count(conn, table, "workspace") == 0, table
+        assert _count(conn, table, "AgentPulse") == 1, table
+    assert [r["name"] for r in list_repository_rows(conn)] == ["AgentPulse"]
+    assert get_pulse_summary(conn)["open_deviations"] == 1
+    conn.close()
+
+
+def test_agp076_delete_repositories_empty_list_is_noop(tmp_path: Path) -> None:
+    conn = open_db(tmp_path / "noop.db")
+    init_schema(conn)
+    save_repository_scan(conn, _repo_row("AgentPulse"))
+    assert delete_repositories(conn, []) == []
+    assert list_repository_rows(conn) == [
+        {"name": "AgentPulse", "path": "/code/AgentPulse", "last_sync": "2026-11-06T13:17:40Z"}
+    ]
+    conn.close()

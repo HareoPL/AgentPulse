@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import logging
 import re
+import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
+from src.db import delete_repositories, list_repository_rows
 from src.scanner import discover_repositories
 
 logger = logging.getLogger(__name__)
@@ -185,3 +187,66 @@ def log_workspace_warnings(repos: Iterable[Path]) -> list[str]:
     for warning in fresh:
         logger.warning("%s", warning)
     return warnings
+
+
+EMPTY_LIST_WARNING = "Pusta lista repozytoriów — pomijam czyszczenie bazy."
+
+
+def is_git_repository(path: Path | str) -> bool | None:
+    """True: katalog z `.git`; False: brak katalogu albo brak `.git`; None: stanu nie da się ustalić (błąd dostępu, pusta ścieżka)."""
+    if not str(path):
+        return None
+    p = Path(path)
+    try:
+        return p.is_dir() and (p / ".git").exists()
+    except OSError as e:
+        logger.warning("Nie ustalono, czy %s jest repozytorium Git: %s", p, e)
+        return None
+
+
+def _warn_once(message: str) -> None:
+    with _cache_lock:
+        if message in _logged_warnings:
+            return
+        _logged_warnings.add(message)
+    logger.warning("%s", message)
+
+
+def _monitored_identity(monitored: list[Path]) -> tuple[set[str], set[str]]:
+    """Nazwy (katalog i „⛔ Nazwa projektu”, pod którą skaner zapisuje wiersz) oraz ścieżki POSIX monitorowanych repozytoriów."""
+    names = {p.name for p in monitored}
+    names.update(n for n in (profile_project_name(p) for p in monitored) if n)
+    return names, {p.resolve().as_posix() for p in monitored}
+
+
+def prune_unmonitored_repositories(conn: sqlite3.Connection, monitored: Iterable[Path]) -> list[str]:
+    """Usuwa wiersze repozytoriów niemonitorowanych, których ścieżka nie jest już repozytorium Git (AGP-076, D-14).
+
+    Oba warunki naraz; przy wątpliwości wiersz zostaje: pusta lista ⇒ nic nie usuwamy (`WARNING` w każdym cyklu), wiersz spoza listy ze ścieżką
+    nadal będącą repozytorium Git ⇒ zostaje (`WARNING` raz na proces), nieustalony stan ścieżki ⇒ zostaje. Zwraca usunięte nazwy.
+    """
+    repos = list(monitored)
+    if not repos:
+        logger.warning("%s", EMPTY_LIST_WARNING)
+        return []
+    names, paths = _monitored_identity(repos)
+    doomed: list[dict[str, str]] = []
+    for row in list_repository_rows(conn):
+        if row["name"] in names or row["path"] in paths:
+            continue
+        state = is_git_repository(row["path"])
+        if state is False:
+            doomed.append(row)
+        elif state:
+            _warn_once(
+                f"Repozytorium '{row['name']}' ({row['path']}) nie jest monitorowane, ale ścieżka nadal jest repozytorium Git — "
+                "wiersz w bazie zostaje (niepełne wykrywanie albo zmiana konfiguracji?)."
+            )
+    deleted = set(delete_repositories(conn, [r["name"] for r in doomed]))
+    for row in doomed:
+        if row["name"] in deleted:
+            logger.info(
+                "Usunięto z bazy repozytorium niemonitorowane '%s' (%s, last_sync %s): ścieżka nie jest repozytorium Git.",
+                row["name"], row["path"], row["last_sync"],
+            )
+    return [r["name"] for r in doomed if r["name"] in deleted]

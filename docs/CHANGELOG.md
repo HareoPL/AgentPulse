@@ -4,7 +4,7 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
-## AgentPulse Core 0.9.0 — 2026-11-09 (AGP-079)
+## AgentPulse Core 0.9.0 — 2026-11-09 (AGP-076)
 
 ### Dodano
 - Rezerwacja miejsca w limicie „Max agentów” przy „Realizuj zadanie” i starcie z demona: start od razu zajmuje miejsce
@@ -16,6 +16,14 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   Herdr na żądanie, Herdr niedostępny ⇒ `null`); kontrakt `pulse-api` 1.16.0 (`AGP-079`).
 - GUI wyłącza przyciski „Realizuj zadanie” (lista i okno szczegółów) tylko w repozytorium z `used + starting >= limit`,
   z dymkiem tej samej treści co 409; inne repozytoria bez zmian, `null` niczego nie wyłącza (`AGP-079`).
+- Baza SQLite jest pamięcią skanu, nie źródłem prawdy (D-14): po każdym cyklu skanera w tle i po wstępnym skanie
+  wiersz repozytorium znika z `.apcfg/agentpulse.db` razem z zadaniami, stopkami i kontraktami (kaskada), gdy repozytorium
+  nie jest monitorowane **i** jego ścieżka nie jest już repozytorium Git (brak katalogu albo brak `.git`, np. pozostałość
+  `workspace` → `/workspace`). Każde usunięcie trafia do logu `INFO` z nazwą, ścieżką i `last_sync` (`AGP-076`).
+- Bezpieczniki czyszczenia: pusta lista monitorowanych nic nie usuwa (`WARNING` „Pusta lista repozytoriów — pomijam
+  czyszczenie bazy.”); wiersz spoza listy, którego ścieżka nadal jest repozytorium Git, zostaje (`WARNING` raz na proces);
+  wiersz pasujący nazwą katalogu, „⛔ Nazwa projektu” albo ścieżką do monitorowanego repozytorium zostaje; nieustalony
+  stan ścieżki (błąd dostępu) — wiersz zostaje. Repozytorium przywrócone na dysk wraca w następnym cyklu (`AGP-076`).
 
 ### Zmieniono
 - Gałąź i worktree zadania (`prepare_worktree`, `prepare_branch`) powstają przez kolejkę git (`run_git_write`, odczyty
@@ -24,6 +32,8 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   `launch-agent` (`AGP-079`).
 - Demon nie tworzy już worktree przed launcherem (wcześniej powstawał przed jakimkolwiek sprawdzeniem limitu);
   `agent_limit` z launchera jest logowany jako `INFO`, a zadanie czeka do następnego cyklu (`AGP-079`).
+- `GET /api/pulse` ukrywa od razu także repozytoria, których katalog istnieje, ale nie ma `.git` — jeszcze przed cyklem
+  czyszczenia bazy; `summary` i `status` przeliczane jak w AGP-066 (`AGP-076`).
 
 ## AgentPulse Core 0.8.0 — 2026-11-09 (AGP-066)
 
@@ -204,20 +214,6 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
 ## Niewydane — 2026-11-08 (AGP-064)
 
-### Naprawiono
-- Pulpit sam pokazuje aktualne stany zadań bez klikania „Odśwież”: po „Realizuj zadanie” karta przechodzi
-  w „🔵 W REALIZACJI”, po zakończeniu pracy agenta w „🟡 DO ODBIORU”, po odbiorze w „✓ ZAMKNIĘTE”, a nowy płot
-  pojawia się na liście. Zmiany wykryte przez demona docierają w ≤ interwał demona (5 s) + 3 s (`AGP-064`).
-- `POST .../launch-agent` (także `already_running`), `POST .../signoff` i `POST .../cleanup-worktree` odświeżają
-  stan repozytorium w SQLite synchronicznie, zanim odpowiedzą 200, więc pierwszy `GET /api/pulse` po akcji nie zwraca
-  już starego statusu. Błąd tego skanu nie cofa akcji: jest logowany, a odpowiedź ma pole `rescan_ok: false`
-  (przy sukcesie `true`). Ścieżki 409/503 startu agenta skanu nie wykonują. Odbiór nie zleca już skanu w wątku tła
-  (zastępuje zachowanie z `AGP-057`) (`AGP-064`).
-- Po udanym „Realizuj zadanie” przycisk nie wraca do „🚀 Realizuj zadanie”, tylko pokazuje wyłączony
-  „✓ Uruchomiono — odświeżam status…” do pierwszego pulsu ze statusem innym niż `FENCED`. Gdy status nie zmieni się
-  w ciągu 15 s, przycisk wraca do stanu z ostatniego pulsu i pojawia się dymek ostrzeżenia „Agent uruchomiony,
-  ale status karty się nie odświeżył — kliknij Odśwież”. Błąd startu przywraca przycisk od razu, jak wcześniej (`AGP-064`).
-
 ### Dodano
 - Cykliczne, „ciche” odświeżanie listy zadań co 3 s (`PULSE_POLL_MS`) przez `startVisiblePoll` — tylko przy
   widocznej karcie, bez znaczka „Pobieranie...”, bez blokady przycisku „Odśwież” i bez dymków przy błędzie sieci
@@ -234,15 +230,21 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   fokus i przewinięcie zostają. Gdy status zadania z otwartym oknem się zmieni, okno pokazuje tylko informację
   „Status zmienił się na …” (`AGP-064`).
 
-## Niewydane — 2026-11-08 (AGP-063)
-
 ### Naprawiono
-- Pole „Wymaga” w płocie daje tylko rzeczywiste zależności: treść w nawiasach `(...)` i `[...]`, komentarz po
-  pierwszym `;`, ` — ` lub ` – ` oraz komentarze `<!-- -->` nie tworzą blokad; `brak`, `none`, `-`, `n/a` na początku
-  wartości (także `brak (…)`) dają pustą listę. Przed zmianą linia z płotu MR-031 dawała „🔒 Wymaga: MR-029, MR-030,
-  MR-031”, czyli zadanie czekało na samo siebie; teraz `MR-029, MR-030` (`AGP-063`).
-- Numer własnego zadania w polu „Wymaga” (z tytułu `# KLUCZ-NNN — …`) jest pomijany — zadanie nie blokuje się samo
-  (`AGP-063`).
+- Pulpit sam pokazuje aktualne stany zadań bez klikania „Odśwież”: po „Realizuj zadanie” karta przechodzi
+  w „🔵 W REALIZACJI”, po zakończeniu pracy agenta w „🟡 DO ODBIORU”, po odbiorze w „✓ ZAMKNIĘTE”, a nowy płot
+  pojawia się na liście. Zmiany wykryte przez demona docierają w ≤ interwał demona (5 s) + 3 s (`AGP-064`).
+- `POST .../launch-agent` (także `already_running`), `POST .../signoff` i `POST .../cleanup-worktree` odświeżają
+  stan repozytorium w SQLite synchronicznie, zanim odpowiedzą 200, więc pierwszy `GET /api/pulse` po akcji nie zwraca
+  już starego statusu. Błąd tego skanu nie cofa akcji: jest logowany, a odpowiedź ma pole `rescan_ok: false`
+  (przy sukcesie `true`). Ścieżki 409/503 startu agenta skanu nie wykonują. Odbiór nie zleca już skanu w wątku tła
+  (zastępuje zachowanie z `AGP-057`) (`AGP-064`).
+- Po udanym „Realizuj zadanie” przycisk nie wraca do „🚀 Realizuj zadanie”, tylko pokazuje wyłączony
+  „✓ Uruchomiono — odświeżam status…” do pierwszego pulsu ze statusem innym niż `FENCED`. Gdy status nie zmieni się
+  w ciągu 15 s, przycisk wraca do stanu z ostatniego pulsu i pojawia się dymek ostrzeżenia „Agent uruchomiony,
+  ale status karty się nie odświeżył — kliknij Odśwież”. Błąd startu przywraca przycisk od razu, jak wcześniej (`AGP-064`).
+
+## Niewydane — 2026-11-08 (AGP-063)
 
 ### Dodano
 - Moduł `src/task_dependencies.py` (`parse_dependencies(text, own_ticket=None) -> DependencyParse` z polami
@@ -259,7 +261,26 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 - Prompt planera (Warstwa 3) podaje regułę kanonu dla pola „Wymaga”: wyłącznie identyfikatory oddzielone
   przecinkami albo `brak`, objaśnienia w osobnym akapicie pod nagłówkiem płotu (`AGP-063`).
 
+### Naprawiono
+- Pole „Wymaga” w płocie daje tylko rzeczywiste zależności: treść w nawiasach `(...)` i `[...]`, komentarz po
+  pierwszym `;`, ` — ` lub ` – ` oraz komentarze `<!-- -->` nie tworzą blokad; `brak`, `none`, `-`, `n/a` na początku
+  wartości (także `brak (…)`) dają pustą listę. Przed zmianą linia z płotu MR-031 dawała „🔒 Wymaga: MR-029, MR-030,
+  MR-031”, czyli zadanie czekało na samo siebie; teraz `MR-029, MR-030` (`AGP-063`).
+- Numer własnego zadania w polu „Wymaga” (z tytułu `# KLUCZ-NNN — …`) jest pomijany — zadanie nie blokuje się samo
+  (`AGP-063`).
+
 ## Niewydane — 2026-11-07 (AGP-060)
+
+### Dodano
+- Podpowiedź odznaki demona pokazuje czas ostatniego cyklu i interwał z `GET /api/daemon/status`
+  (`last_cycle_duration_ms`, `poll_interval_sec`, AGP-057), np. „Ostatni cykl: 1,2 s (interwał 5 s)”; przed pierwszym
+  cyklem „brak cyklu”; cykl dłuższy niż interwał ⇒ klasa `daemon-badge-slow`, znak ⚠️ i tekst „cykl dłuższy niż
+  interwał” (`AGP-060`).
+- `tests/test_web_static.py`: testy statyczne (a)–(e) z płotu AGP-060 oraz (f) podgląd Zarządcy bez nadpisywania
+  niezmienionego tekstu i bez bezwarunkowego przewinięcia, (g) brak białych znaków na końcach wierszy, (h) wymuszone
+  przewinięcie podglądu przy otwarciu okna i zmianie celu, bez wymuszenia w cyklu 3 s (`setInterval` tylko w pomocniku, strażnik
+  `document.hidden` / flaga „w toku”, sygnatura przed `innerHTML`, `@keyframes` bez `box-shadow`/`filter`,
+  `.modal-backdrop`, `prefers-reduced-motion`, czas cyklu demona) (`AGP-060`).
 
 ### Zmieniono
 - Pulpit i Web Terminal odpytują serwer tylko przy widocznej karcie: wspólny pomocnik `startVisiblePoll`
@@ -288,17 +309,6 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
   terminal od końca. Odświeżenie co 3 s (`pollDecisionHub`) nie wymusza przewinięcia (`AGP-060`).
 - Higiena białych znaków po b5c124f: usunięte spacje z pustej linii i wyrównane wcięcie w `buildContractsHtml`
   (`web/app.js`); test (g) pilnuje braku białych znaków na końcach wierszy w `web/*` (`AGP-060`).
-
-### Dodano
-- Podpowiedź odznaki demona pokazuje czas ostatniego cyklu i interwał z `GET /api/daemon/status`
-  (`last_cycle_duration_ms`, `poll_interval_sec`, AGP-057), np. „Ostatni cykl: 1,2 s (interwał 5 s)”; przed pierwszym
-  cyklem „brak cyklu”; cykl dłuższy niż interwał ⇒ klasa `daemon-badge-slow`, znak ⚠️ i tekst „cykl dłuższy niż
-  interwał” (`AGP-060`).
-- `tests/test_web_static.py`: testy statyczne (a)–(e) z płotu AGP-060 oraz (f) podgląd Zarządcy bez nadpisywania
-  niezmienionego tekstu i bez bezwarunkowego przewinięcia, (g) brak białych znaków na końcach wierszy, (h) wymuszone
-  przewinięcie podglądu przy otwarciu okna i zmianie celu, bez wymuszenia w cyklu 3 s (`setInterval` tylko w pomocniku, strażnik
-  `document.hidden` / flaga „w toku”, sygnatura przed `innerHTML`, `@keyframes` bez `box-shadow`/`filter`,
-  `.modal-backdrop`, `prefers-reduced-motion`, czas cyklu demona) (`AGP-060`).
 
 ### Pomiar
 - Przed: brak pomiaru DevTools wykonanego przez asystenta (płot podaje ~50 żądań w 60 s dla `terminal.html` w tle).
@@ -957,22 +967,6 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
 ## Niewydane — 2026-11-07 (AGP-061)
 
-### Pomiar API (krok 0, przed pierwszym diffem kodu)
-- Herdr 0.9.5, protocol 22: `herdr api schema --json` oraz izolowany `herdr server` (osobny `HOME`, sesja
-  Właściciela nietknięta), 2026-11-07 (`AGP-061`):
-  (i) `tab.create` przyjmuje `workspace_id` (ta sama nazwa co w `pane.move` → `new_tab`); nieznany identyfikator ⇒
-  błąd `workspace_not_found`; (ii) zmiana nazwy przestrzeni istnieje: `workspace.rename` (`workspace_id`, `label`)
-  ⇒ `workspace_info`; (iii) `session.snapshot` podaje `tabs[].workspace_id`, `panes[].workspace_id` i
-  `workspaces[].label`.
-- Dodatkowo zmierzone: `workspace.create` tworzy przestrzeń razem z kartą główną o etykiecie „1” (wynik
-  `workspace_created`: `workspace`, `tab`, `root_pane`) i **nie** deduplikuje etykiet (dwa wywołania ⇒ dwie przestrzenie
-  „Supervisor”); `pane.move` z `destination: {"type": "new_workspace", "label", "tab_label"}` tworzy przestrzeń
-  z przeniesionym kaflem, który dostaje nowy `pane_id` (`w4:p1` → `w5:p1`); zamknięcie ostatniej karty zamyka
-  przestrzeń (`AGP-061`).
-- Przestrzeń domyślna (pomiar przed odbiorem, izolowany `herdr server`): świeży serwer **nie ma** żadnej przestrzeni
-  (`workspaces: []`); pierwsze podłączenie klienta TUI (`herdr`) tworzy przestrzeń `~` z jedną kartą „1” w katalogu
-  klienta i ta przestrzeń zostaje po odłączeniu. Tak powstała przestrzeń `w3` „~” w sesji appliance (`AGP-061`).
-
 ### Dodano
 - `src/herdr_spaces.py` — jedno źródło mapowania karta ↔ przestrzeń ↔ repozytorium: `SUPERVISOR_SPACE = "Supervisor"`,
   `space_label_for_repo` (nazwa katalogu repozytorium bazowego), `ensure_space` (istniejąca przestrzeń albo
@@ -1015,3 +1009,19 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 - Degradacja: błąd `workspace.create` albo `tab.create` z `workspace_id` ⇒ `WARNING` (`agentpulse.herdr_spaces`) i karta
   w przestrzeni z fokusem; sesja, której karty nie mają `workspace_id` (Herdr sprzed przestrzeni), dostaje karty jak
   dotąd, bez `workspace.create`. 409 `agent_limit` i 503 `terminal_unavailable` bez zmian (`AGP-061`).
+
+### Pomiar API (krok 0, przed pierwszym diffem kodu)
+- Herdr 0.9.5, protocol 22: `herdr api schema --json` oraz izolowany `herdr server` (osobny `HOME`, sesja
+  Właściciela nietknięta), 2026-11-07 (`AGP-061`):
+  (i) `tab.create` przyjmuje `workspace_id` (ta sama nazwa co w `pane.move` → `new_tab`); nieznany identyfikator ⇒
+  błąd `workspace_not_found`; (ii) zmiana nazwy przestrzeni istnieje: `workspace.rename` (`workspace_id`, `label`)
+  ⇒ `workspace_info`; (iii) `session.snapshot` podaje `tabs[].workspace_id`, `panes[].workspace_id` i
+  `workspaces[].label`.
+- Dodatkowo zmierzone: `workspace.create` tworzy przestrzeń razem z kartą główną o etykiecie „1” (wynik
+  `workspace_created`: `workspace`, `tab`, `root_pane`) i **nie** deduplikuje etykiet (dwa wywołania ⇒ dwie przestrzenie
+  „Supervisor”); `pane.move` z `destination: {"type": "new_workspace", "label", "tab_label"}` tworzy przestrzeń
+  z przeniesionym kaflem, który dostaje nowy `pane_id` (`w4:p1` → `w5:p1`); zamknięcie ostatniej karty zamyka
+  przestrzeń (`AGP-061`).
+- Przestrzeń domyślna (pomiar przed odbiorem, izolowany `herdr server`): świeży serwer **nie ma** żadnej przestrzeni
+  (`workspaces: []`); pierwsze podłączenie klienta TUI (`herdr`) tworzy przestrzeń `~` z jedną kartą „1” w katalogu
+  klienta i ta przestrzeń zostaje po odłączeniu. Tak powstała przestrzeń `w3` „~” w sesji appliance (`AGP-061`).

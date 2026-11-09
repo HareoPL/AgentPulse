@@ -116,3 +116,81 @@ def test_d_removed_repository_disappears_and_zero_age_disables_cache(ws: Path) -
 def test_missing_workspace_gives_empty_list(tmp_path: Path) -> None:
     assert workspace_repos.workspace_monitored_repos(tmp_path / "brak") == []
     assert workspace_repos.find_repo("", tmp_path) is None
+
+
+# AGP-076 (D-14): czyszczenie wierszy repozytoriów niemonitorowanych — oba warunki naraz, przy wątpliwości wiersz zostaje
+def _db_with_rows(tmp_path: Path, rows: dict[str, Path]):
+    from src.db import init_schema, open_db, save_repository_scan
+
+    conn = open_db(tmp_path / "prune.db")
+    init_schema(conn)
+    for name, path in rows.items():
+        save_repository_scan(conn, {
+            "name": name, "path": path.as_posix(), "branch": "main", "clean": True,
+            "last_sync": "2026-11-06T13:17:40Z",
+            "tasks": [{"ticket": "T-001", "title": "t", "status": "OPEN", "allowed_paths": []}],
+        })
+    return conn
+
+
+def _row_names(conn) -> list[str]:
+    return [r["name"] for r in conn.execute("SELECT name FROM repositories ORDER BY name;")]
+
+
+def _module_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING and r.name == workspace_repos.__name__]
+
+
+def test_agp076_prune_removes_dir_without_git_and_missing_dir(ws: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger=workspace_repos.__name__)
+    conn = _db_with_rows(tmp_path, {"AgentPulse": ws / "AgentPulse", "workspace": ws, "stary": tmp_path / "usuniety"})
+
+    assert workspace_repos.prune_unmonitored_repositories(conn, [ws / "AgentPulse"]) == ["stary", "workspace"]
+
+    assert _row_names(conn) == ["AgentPulse"]
+    infos = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
+    assert any("'workspace'" in m and ws.as_posix() in m and "2026-11-06T13:17:40Z" in m for m in infos)
+    assert any("'stary'" in m and "usuniety" in m for m in infos)
+    conn.close()
+
+
+def test_agp076_prune_keeps_unmonitored_git_repo_and_warns_once(ws: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    conn = _db_with_rows(tmp_path, {"AgentPulse": ws / "AgentPulse", "prod_fw": ws / "prod" / "prod_fw"})
+
+    for _ in range(2):
+        assert workspace_repos.prune_unmonitored_repositories(conn, [ws / "AgentPulse"]) == []
+
+    assert _row_names(conn) == ["AgentPulse", "prod_fw"]
+    kept = [m for m in _module_warnings(caplog) if "'prod_fw'" in m]
+    assert len(kept) == 1 and "nadal jest repozytorium Git" in kept[0]
+    conn.close()
+
+
+def test_agp076_prune_empty_list_removes_nothing(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    conn = _db_with_rows(tmp_path, {"workspace": tmp_path, "stary": tmp_path / "usuniety"})
+
+    assert workspace_repos.prune_unmonitored_repositories(conn, []) == []
+
+    assert _row_names(conn) == ["stary", "workspace"]
+    assert workspace_repos.EMPTY_LIST_WARNING in _module_warnings(caplog)
+    conn.close()
+
+
+def test_agp076_prune_keeps_row_named_by_profile_or_matching_path(ws: Path, tmp_path: Path) -> None:
+    profile = ws / "prod" / "prod_ui" / "docs" / "PROJECT_PROFILE.md"
+    profile.parent.mkdir(parents=True)
+    profile.write_text(PROFILE_NAME_ROW.format(name="ProdInterfejs"), encoding="utf-8")
+    moved = tmp_path / "przeniesiony"
+    moved.mkdir()
+    conn = _db_with_rows(tmp_path, {"ProdInterfejs": tmp_path / "stara_sciezka_prod_ui", "staraNazwa": moved})
+
+    assert workspace_repos.prune_unmonitored_repositories(conn, [ws / "prod" / "prod_ui", moved]) == []
+    assert _row_names(conn) == ["ProdInterfejs", "staraNazwa"]
+    conn.close()
+
+
+def test_agp076_is_git_repository_states(ws: Path, tmp_path: Path) -> None:
+    assert workspace_repos.is_git_repository(ws / "AgentPulse") is True
+    assert workspace_repos.is_git_repository(ws) is False
+    assert workspace_repos.is_git_repository(tmp_path / "brak") is False
+    assert workspace_repos.is_git_repository("") is None
