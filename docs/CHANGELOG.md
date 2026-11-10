@@ -4,13 +4,21 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
-## AgentPulse Core 0.19.0 — 2026-11-10 (AGP-086)
+## AgentPulse Core 0.19.0 — 2026-11-10 (AGP-073)
 
 ### Dodano
 - Pre-flight uprawnień worktree w `src/git_ops.py`: funkcja `check_worktree_permissions(worktree_path, repo_path)` sprawdzająca prawa zapisu (`os.W_OK`) do katalogu drzewa roboczego oraz skojarzonego katalogu `.git/worktrees/<wt>` w nadrzędnym repozytorium (`AGP-086`).
 - Dedykowaną klasę wyjątku `WorktreePermissionError` dziedziczącą po `SignoffError` z kodem `reason="worktree_permission_denied"` oraz komendą naprawczą dla użytkownika kontenera (`docker exec -u 0 agentpulse-appliance chown -R agent:agent <ścieżka>`) (`AGP-086`).
 - Idempotentną procedurę leczenia uprawnień `heal_worktrees_ownership` w fazie root `docker/entrypoint.sh`, każdorazowo korygującą pliki z UID 0 w katalogu `.worktrees/` do `1000:1000` niezależnie od wcześniejszej migracji ogólnej (`AGP-086`).
 - Rozszerzenie schematu kontraktu `contracts/pulse-api.schema.json` i `contracts/pulse-api.json` o kod błędu `worktree_permission_denied` w schemacie `signoff_error_response` oraz dokumentację odpowiedzi HTTP 403 w endpointach odbioru (`AGP-086`).
+- Ustawienia demona w interfejsie WWW (`web/app.js`, `web/styles.css`) pogrupowane według produktów (`.daemon-product-group`): wiersz produktu z przełącznikiem aktywności oraz limitem WIP (`max_concurrent_agents`), repozytoria składowe jako dzieci z przełącznikiem, trybem (`sequential` / `parallel`) oraz opcjonalnym limitem („—” = ograniczenie wyłącznie limitem WIP produktu), a repozytoria standalone w sekcji „Pozostałe repozytoria” zachowane w dotychczasowym formacie (`AGP-073`).
+- Dwustopniowy wybór kontekstu w oknie modalnym „Nowy pomysł” (Quick Capture): selektor `Projekt` (`#planner-repo-select`) zasilany produktami z `/api/products` oraz samodzielnymi repozytoriami; selektor `Repozytorium` (`#planner-subrepo-select`) wyświetlany wyłącznie dla projektów wielorepozytoriowych z domyślną opcją „Cały projekt” (`wszystkie`) oraz listą repozytoriów z plakietkami domen; dla projektów jednorepozytoriowych i standalone selektor jest ukrywany (`AGP-073`).
+- Zapis pomysłów Quick Capture w Second Brain bez migracji wstecznej: zapis z opcją „Cały projekt” trafia do `work/<produkt>/inbox/`, a dla konkretnego repozytorium do `work/<repo>/inbox/`; nagłówek markdownu zawiera metadane `- **Projekt:**` oraz `- **Repozytorium:**`; listowanie i odczyt łączą skrzynkę produktu i skrzynki komponentów z plakietką repozytorium i filtrowaniem po drugim selektorze (`AGP-073`).
+- Odczyt skrzynek bez tworzenia katalogów na dysku (`get_ideas_dir(..., ensure_exists=False)` tworzy katalog `mkdir` wyłącznie przy fizycznym zapisie nowego pomysłu `save_idea`); autouse fixture `_isolate_second_brain` w `tests/conftest.py` chroni bazowy Second Brain przed tworzeniem pustych katalogów podczas testów (`AGP-073`).
+- Synchronizacja statusu pomysłów wielorepozytoriowych (`list_ideas`, `mark_linked_ideas_completed`): automatyczne przejście pomysłu w stan `DONE` (`ZREALIZOWANY`) następuje dopiero po zamknięciu wszystkich powiązanych ticketów ze wszystkich repozytoriów składowych produktu (`AGP-073`).
+- Generator promptu architekta `build_idea_prompt` w `src/prompts.py`: dla „Cały projekt” wstrzykuje ścieżki parasola Hub-and-Spoke oraz wszystkich repozytoriów komponentów, a dla konkretnego repozytorium wskazuje repozytorium docelowe; migawki promptów dla repozytoriów standalone pozostają identyczne bajt w bajt (`AGP-073`).
+- Rozszerzenie kontraktu maszynowego `pulse-api` w `contracts/pulse-api.json`: endpointy `/api/ideas/{repo_id}` przyjmują identyfikator produktu lub repozytorium oraz opcjonalny parametr zapytania/ładunku `target_repo`, zwracając pola `project` i `repo` w odpowiedzi (`AGP-073`).
+- Zestawy testów jednostkowych i statycznych w `tests/test_ideas.py`, `tests/test_prompts.py`, `tests/test_web_static.py`, `tests/test_server.py` oraz `tests/contract/` pokrywające kryteria wyroczni (a)–(i) (`AGP-073`).
 
 ### Zmieniono
 - `ensure_worktree_usable` w `src/git_ops.py` integruje sprawdzenie uprawnień `check_worktree_permissions`, natychmiast zgłaszając `WorktreePermissionError` w przypadku braku praw zapisu (`AGP-086`).

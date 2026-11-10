@@ -2364,6 +2364,68 @@ select:disabled {
   border-radius: var(--radius-sm);
 }
 
+.daemon-product-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  background-color: rgba(30, 41, 59, 0.4);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 0.75rem 1rem;
+}
+
+.daemon-product-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px dashed var(--border-color);
+  padding-bottom: 0.5rem;
+  margin-bottom: 0.25rem;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.daemon-product-title {
+  font-weight: 700;
+  color: var(--text-main);
+  font-size: 0.95rem;
+}
+
+.daemon-product-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.daemon-product-wip {
+  width: 65px;
+  padding: 0.25rem 0.5rem;
+  text-align: center;
+  font-size: 0.8rem;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+  border-radius: var(--radius-sm);
+}
+
+.daemon-repo-row.daemon-repo-child {
+  background-color: rgba(15, 23, 42, 0.4);
+  margin-left: 0.5rem;
+}
+
+.idea-repo-badge {
+  background-color: rgba(56, 189, 248, 0.15);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  font-size: 0.75rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: 9999px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
 /* Web Terminal (AGP-027) */
 .btn-terminal-header {
   background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);

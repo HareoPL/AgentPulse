@@ -174,13 +174,33 @@ def build_planner_prompt(ctx: PlannerPromptContext, ticket: str = "", feature_de
     return build_planner_next_step_prompt(ctx)
 
 
-def build_idea_prompt(repo_name: str, title: str, filename: str) -> str:
-    """Buduje ustandaryzowany prompt dla Architekta w Second Brain."""
-    return (
+def build_idea_prompt(
+    repo_name: str,
+    title: str,
+    filename: str,
+    *,
+    product: Any | None = None,
+    target_repo: str | None = None,
+    second_brain_dir: Path | str | None = None,
+    workspace: Path | str | None = None,
+) -> str:
+    """Buduje ustandaryzowany prompt dla Architekta w Second Brain (AGP-040, AGP-073)."""
+    base_prompt = (
         f"Działasz jako Główny Architekt w Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. "
         f"Przeanalizuj pomysł '{title}' z pliku 'work/{repo_name}/inbox/{filename}' dla projektu '{repo_name}' "
         f"i przeprowadź ze mną ustrukturyzowany wywiad metodą 3 Warstw (DLACZEGO -> CO -> JAK)."
     )
+    if product is not None:
+        if target_repo and target_repo not in ("", "wszystkie", "Cały projekt"):
+            return f"{base_prompt}\n\nRepozytorium docelowe dla realizacji: '{target_repo}'."
+        from src.herdr_ops import get_workspace_root
+        from src.product_prompts import _format_hub_and_spoke_paths
+        from src.second_brain_sync import resolve_second_brain_dir
+        sb_dir = Path(second_brain_dir).resolve() if second_brain_dir else resolve_second_brain_dir()
+        ws = Path(workspace).resolve() if workspace else get_workspace_root()
+        hub_paths = _format_hub_and_spoke_paths(product, sb_dir, ws)
+        return f"{base_prompt}\n\n" + "\n".join(hub_paths)
+    return base_prompt
 
 
 def build_planner_consultation_prompt(ticket: str, question: str, context: dict[str, Any] | None = None) -> str:

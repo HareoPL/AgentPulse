@@ -631,21 +631,24 @@
     {
       "path": "/api/ideas/{repo_id}",
       "method": "GET",
-      "description": "Lista zapisanych szkiców pomysłów w skrzynce work/<repo_id>/inbox ze statusami i powiązanymi ticketami (AGP-065)",
+      "description": "Lista zapisanych szkiców pomysłów w skrzynce projektu lub repozytorium ze statusami i powiązanymi ticketami (AGP-065, AGP-073)",
+      "request": {
+        "query_parameters": ["target_repo", "repo"]
+      },
       "response": {
         "status_code": 200,
         "content_type": "application/json",
-        "fields": ["id", "title", "date", "status", "status_category", "linked_tickets", "has_planner_analysis", "content", "file_path", "prompt"]
+        "fields": ["id", "title", "date", "status", "status_category", "linked_tickets", "has_planner_analysis", "content", "file_path", "prompt", "project", "repo"]
       }
     },
     {
       "path": "/api/ideas/{repo_id}",
       "method": "POST",
-      "description": "Zapis nowego lub aktualizacja istniejącego pomysłu w skrzynce work/<repo_id>/inbox",
+      "description": "Zapis nowego lub aktualizacja istniejącego pomysłu w skrzynce projektu lub repozytorium (AGP-065, AGP-073)",
       "request": {
         "content_type": "application/json",
         "required_fields": ["title", "content"],
-        "optional_fields": ["idea_id", "status", "tickets"]
+        "optional_fields": ["idea_id", "status", "tickets", "target_repo"]
       },
       "response": {
         "status_code": 200,

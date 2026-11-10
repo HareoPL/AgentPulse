@@ -1745,22 +1745,99 @@ function renderDaemonReposConfigList() {
   if (!container) return;
 
   const repos = loadedRepositories || [];
-  if (repos.length === 0) {
+  const products = loadedProducts || [];
+  if (repos.length === 0 && products.length === 0) {
     container.innerHTML = '<div class="empty-state">Brak zarejestrowanych repozytoriów</div>';
     return;
   }
 
   const configuredRepos = daemonState.repositories || {};
+  const configuredProducts = daemonState.products || {};
   let html = '';
 
-  repos.forEach((r) => {
+  const assignedRepoNames = new Set();
+
+  products.forEach((prod) => {
+    const prodId = prod.id;
+    const prodCfg = configuredProducts[prodId] || {
+      enabled: true,
+      max_concurrent_agents: 2,
+    };
+    const prodEnabled = prodCfg.enabled !== false;
+    const prodWip = prodCfg.max_concurrent_agents || 2;
+
+    html += `
+      <div class="daemon-product-group" data-product="${escapeHtml(prodId)}">
+        <div class="daemon-product-header">
+          <div class="daemon-product-title">
+            <label class="checkbox-label" style="margin: 0;">
+              <input type="checkbox" class="daemon-product-enabled" ${prodEnabled ? 'checked' : ''}>
+              <span><strong>📦 Produkt: ${escapeHtml(prod.title || prodId)}</strong></span>
+            </label>
+          </div>
+          <div class="daemon-product-controls">
+            <label style="font-size: 0.8rem; display: flex; align-items: center; gap: 0.35rem;">
+              WIP produktu:
+              <input type="number" class="daemon-product-wip" min="1" max="20" value="${prodWip}">
+            </label>
+          </div>
+        </div>
+    `;
+
+    (prod.repos || []).forEach((r) => {
+      const repoName = r.name;
+      assignedRepoNames.add(repoName);
+      const repoCfg = configuredRepos[repoName] || configuredRepos['default'] || {
+        enabled: true,
+        execution_mode: 'sequential',
+      };
+      const isEnabled = repoCfg.enabled !== false;
+      const execMode = repoCfg.execution_mode || 'sequential';
+      const repoLimit = (repoCfg.max_concurrent_agents !== undefined && repoCfg.max_concurrent_agents !== null)
+        ? repoCfg.max_concurrent_agents
+        : '';
+      const domainTag = r.domain ? ` [${escapeHtml(r.domain)}]` : '';
+
+      html += `
+        <div class="daemon-repo-row daemon-repo-child" data-repo="${escapeHtml(repoName)}" data-product="${escapeHtml(prodId)}">
+          <div class="daemon-repo-name">
+            <label class="checkbox-label" style="margin: 0;">
+              <input type="checkbox" class="daemon-repo-enabled" ${isEnabled ? 'checked' : ''}>
+              <span>${escapeHtml(repoName)}${domainTag}</span>
+            </label>
+          </div>
+          <div class="daemon-repo-controls">
+            <label style="font-size: 0.8rem; display: flex; align-items: center; gap: 0.35rem;">
+              Tryb:
+              <select class="daemon-repo-select daemon-repo-mode">
+                <option value="sequential" ${execMode === 'sequential' ? 'selected' : ''}>sequential (sekwencyjny)</option>
+                <option value="worktree" ${execMode === 'worktree' ? 'selected' : ''}>worktree (równoległy)</option>
+              </select>
+            </label>
+            <label style="font-size: 0.8rem; display: flex; align-items: center; gap: 0.35rem;">
+              Limit:
+              <input type="text" class="daemon-repo-limit" placeholder="—" value="${escapeHtml(String(repoLimit))}" title="Limit repozytorium (puste lub — oznacza tylko limit WIP produktu)">
+            </label>
+          </div>
+        </div>
+      `;
+    });
+
+    html += `</div>`;
+  });
+
+  const standaloneRepos = repos.filter(r => !assignedRepoNames.has(r.name));
+  if (standaloneRepos.length > 0 && products.length > 0) {
+    html += `<div style="font-size: 0.85rem; font-weight: 600; color: var(--text-muted); margin: 0.5rem 0 0.25rem 0;">Repozytoria samodzielne (spoza produktów):</div>`;
+  }
+
+  standaloneRepos.forEach((r) => {
     const repoName = r.name;
     const repoCfg = configuredRepos[repoName] || configuredRepos['default'] || {
       enabled: true,
       execution_mode: 'sequential',
       max_concurrent_agents: 1,
     };
-
     const isEnabled = repoCfg.enabled !== false;
     const execMode = repoCfg.execution_mode || 'sequential';
     const maxAgents = repoCfg.max_concurrent_agents || 1;
@@ -1803,6 +1880,19 @@ async function saveDaemonSettings(event) {
   const globalPause = isChecked('daemon-global-pause');
   const pollInterval = parseInt(getVal('daemon-poll-interval'), 10) || 5;
 
+  const productGroups = document.querySelectorAll('.daemon-product-group');
+  const productsConfig = {};
+  productGroups.forEach((group) => {
+    const prodId = group.getAttribute('data-product');
+    if (!prodId) return;
+    const enabled = group.querySelector('.daemon-product-enabled')?.checked ?? true;
+    const wip = parseInt(group.querySelector('.daemon-product-wip')?.value, 10) || 2;
+    productsConfig[prodId] = {
+      enabled: enabled,
+      max_concurrent_agents: wip,
+    };
+  });
+
   const repoRows = document.querySelectorAll('.daemon-repo-row');
   const reposConfig = {};
   repoRows.forEach((row) => {
@@ -1810,7 +1900,14 @@ async function saveDaemonSettings(event) {
     if (!repoName) return;
     const enabled = row.querySelector('.daemon-repo-enabled')?.checked ?? true;
     const execMode = row.querySelector('.daemon-repo-mode')?.value || 'sequential';
-    const limit = parseInt(row.querySelector('.daemon-repo-limit')?.value, 10) || 1;
+    const limitRaw = row.querySelector('.daemon-repo-limit')?.value?.trim();
+    let limit = null;
+    if (limitRaw && limitRaw !== '—' && limitRaw !== '-') {
+      const parsed = parseInt(limitRaw, 10);
+      if (!isNaN(parsed) && parsed >= 1) limit = parsed;
+    }
+    const isChild = row.classList.contains('daemon-repo-child');
+    if (!isChild && limit === null) limit = 1;
 
     reposConfig[repoName] = {
       enabled: enabled,
@@ -1823,6 +1920,7 @@ async function saveDaemonSettings(event) {
     mode: mode,
     global_pause: globalPause,
     poll_interval_sec: pollInterval,
+    products: productsConfig,
     repositories: reposConfig,
   };
 
@@ -2154,21 +2252,85 @@ async function saveGlobalSettings(event) {
   }
 }
 
+function syncPlannerSubrepoVisibility(projectName) {
+  const subrepoGroup = document.getElementById('planner-subrepo-group');
+  const subrepoSelect = document.getElementById('planner-subrepo-select');
+  if (!subrepoGroup || !subrepoSelect) return;
+
+  const products = loadedProducts || [];
+  const prod = products.find(p => p.id === projectName || p.title === projectName);
+
+  if (prod && Array.isArray(prod.repos) && prod.repos.length > 1) {
+    subrepoGroup.classList.remove('hidden');
+    let optsHtml = '<option value="wszystkie">Cały projekt</option>';
+    prod.repos.forEach(r => {
+      const tag = r.domain ? ` [${escapeHtml(r.domain)}]` : '';
+      optsHtml += `<option value="${escapeHtml(r.name)}">${escapeHtml(r.name)}${tag}</option>`;
+    });
+    subrepoSelect.innerHTML = optsHtml;
+  } else {
+    subrepoGroup.classList.add('hidden');
+    subrepoSelect.innerHTML = '<option value="wszystkie">Cały projekt</option>';
+  }
+}
+
+function onPlannerProjectChanged() {
+  const select = document.getElementById('planner-repo-select');
+  const projName = select ? select.value.trim() : 'AgentPulse';
+  syncPlannerSubrepoVisibility(projName);
+  loadIdeasForSelectedRepo();
+}
+
+function onPlannerSubrepoChanged() {
+  loadIdeasForSelectedRepo();
+}
+
 function openPlannerModal(defaultRepoName) {
   const select = document.getElementById('planner-repo-select');
   if (select) {
     select.innerHTML = '';
-    const repos = (loadedRepositories && loadedRepositories.length > 0)
-      ? loadedRepositories
-      : [{ name: 'AgentPulse' }];
-    repos.forEach(r => {
+    const products = loadedProducts || [];
+    const repos = loadedRepositories || [];
+    const prodRepoNames = new Set();
+    products.forEach(p => (p.repos || []).forEach(r => prodRepoNames.add(r.name)));
+    const standaloneRepos = repos.filter(r => !prodRepoNames.has(r.name));
+
+    if (products.length === 0 && standaloneRepos.length === 0) {
       const opt = document.createElement('option');
-      opt.value = r.name;
-      opt.textContent = r.name;
+      opt.value = 'AgentPulse';
+      opt.textContent = 'AgentPulse';
       select.appendChild(opt);
-    });
+    } else {
+      products.forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = p.title ? `${p.title} (${p.id})` : p.id;
+        select.appendChild(opt);
+      });
+      standaloneRepos.forEach(r => {
+        const opt = document.createElement('option');
+        opt.value = r.name;
+        opt.textContent = r.name;
+        select.appendChild(opt);
+      });
+    }
+
     if (defaultRepoName) {
-      select.value = defaultRepoName;
+      const matchedProd = products.find(p => p.id === defaultRepoName || (p.repos || []).some(r => r.name === defaultRepoName));
+      if (matchedProd) {
+        select.value = matchedProd.id;
+      } else {
+        select.value = defaultRepoName;
+      }
+    }
+  }
+
+  const selectedProj = select ? select.value.trim() : 'AgentPulse';
+  syncPlannerSubrepoVisibility(selectedProj);
+  if (defaultRepoName) {
+    const subrepoSelect = document.getElementById('planner-subrepo-select');
+    if (subrepoSelect && Array.from(subrepoSelect.options).some(o => o.value === defaultRepoName)) {
+      subrepoSelect.value = defaultRepoName;
     }
   }
 
@@ -2597,9 +2759,14 @@ function renderIdeasList(ideas) {
       ? `<button type="button" class="btn-action-restore" title="Przywróć do analizy" onclick="event.stopPropagation(); changeIdeaStatus('${escapeHtml(repoName)}', '${escapeHtml(idea.id)}', 'NOWY_DO_ANALIZY')">↩️ Przywróć</button>`
       : `<button type="button" class="btn-action-done" title="Oznacz jako zrealizowany" onclick="event.stopPropagation(); changeIdeaStatus('${escapeHtml(repoName)}', '${escapeHtml(idea.id)}', 'ZREALIZOWANY')">✓ Zrealizuj</button>`;
 
+    const repoBadgeHtml = idea.repo
+      ? `<span class="pill idea-repo-badge" title="Repozytorium docelowe: ${escapeHtml(idea.repo)}">📦 ${escapeHtml(idea.repo === 'wszystkie' ? 'Cały projekt' : idea.repo)}</span>`
+      : '';
+
     row.innerHTML = `
       <div class="idea-row-main" onclick="openIdeaDetailView('${escapeHtml(idea.id)}')" title="Kliknij, aby otworzyć podgląd pomysłu">
         <span class="idea-row-date">${escapeHtml(idea.date)}</span>
+        ${repoBadgeHtml}
         <span class="idea-status-badge ${statusClass}">${escapeHtml(rawStatus)}</span>
         ${analysisHtml}
         ${ticketsHtml}
@@ -2621,8 +2788,19 @@ async function loadIdeasForSelectedRepo() {
   const select = document.getElementById('planner-repo-select');
   const repoName = select ? select.value.trim() : (loadedRepositories && loadedRepositories.length > 0 ? loadedRepositories[0].name : 'AgentPulse');
 
+  syncPlannerSubrepoVisibility(repoName);
+
+  const subrepoSelect = document.getElementById('planner-subrepo-select');
+  const subrepoGroup = document.getElementById('planner-subrepo-group');
+  const isMultiRepo = subrepoGroup && !subrepoGroup.classList.contains('hidden');
+  const subrepoVal = (subrepoSelect && isMultiRepo) ? subrepoSelect.value.trim() : '';
+
   const labelEl = document.getElementById('ideas-current-repo-label');
-  if (labelEl) labelEl.textContent = repoName;
+  if (labelEl) {
+    labelEl.textContent = (isMultiRepo && subrepoVal && subrepoVal !== 'wszystkie')
+      ? `${repoName}/${subrepoVal}`
+      : repoName;
+  }
 
   const container = document.getElementById('ideas-list-container');
   if (!container) return;
@@ -2631,7 +2809,10 @@ async function loadIdeasForSelectedRepo() {
   container.innerHTML = '<div class="empty-state">Ładowanie pomysłów z Second Brain...</div>';
 
   try {
-    const res = await fetch(`/api/ideas/${encodeURIComponent(repoName)}`);
+    const query = (isMultiRepo && subrepoVal && subrepoVal !== 'wszystkie')
+      ? `?target_repo=${encodeURIComponent(subrepoVal)}`
+      : '';
+    const res = await fetch(`/api/ideas/${encodeURIComponent(repoName)}${query}`);
     const data = await res.json();
     if (!res.ok || data.status !== 'ok') {
       throw new Error(data.message || `HTTP ${res.status}`);
@@ -2666,6 +2847,12 @@ async function submitIdeaForm(event) {
   const ticketsRaw = ticketsInput ? ticketsInput.value.trim() : '';
   const tickets = ticketsRaw ? ticketsRaw.split(/[,\s]+/).map(t => t.trim()).filter(Boolean) : undefined;
 
+  const subrepoGroup = document.getElementById('planner-subrepo-group');
+  const subrepoSelect = document.getElementById('planner-subrepo-select');
+  const targetRepo = (subrepoGroup && !subrepoGroup.classList.contains('hidden') && subrepoSelect)
+    ? subrepoSelect.value.trim()
+    : 'wszystkie';
+
   if (!title || !content) {
     if (feedback) {
       feedback.textContent = 'Proszę podać zarówno tytuł, jak i treść pomysłu.';
@@ -2686,6 +2873,7 @@ async function submitIdeaForm(event) {
       title,
       content,
       idea_id: ideaId || null,
+      target_repo: targetRepo,
     };
     if (status) payload.status = status;
     if (tickets) payload.tickets = tickets;
@@ -2763,6 +2951,10 @@ function editIdea(ideaId) {
   }
   if (ticketsInput) {
     ticketsInput.value = (targetIdea.linked_tickets && targetIdea.linked_tickets.length > 0) ? targetIdea.linked_tickets.join(', ') : '';
+  }
+  const subrepoSelect = document.getElementById('planner-subrepo-select');
+  if (subrepoSelect && targetIdea.repo) {
+    subrepoSelect.value = targetIdea.repo;
   }
   if (formTitle) formTitle.textContent = `Edycja pomysłu: ${targetIdea.title}`;
   if (submitBtn) submitBtn.textContent = '💾 Zapisz zmiany';

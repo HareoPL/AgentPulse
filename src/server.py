@@ -1270,54 +1270,68 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             logger.exception("Błąd w obsłudze konfliktów dla %s/%s (%s): %s", repo_id, ticket, action, e)
             self._send_json(500, {"status": "error", "message": str(e)})
 
-    def _handle_list_ideas(self, repo_id: str) -> None:
-        """Obsługuje GET /api/ideas/{repo_id}."""
+    def _resolve_project_or_repo(self, repo_id: str) -> tuple[Path | None, str | None]:
+        """Rozwiązuje identyfikator projektu (produktu albo repozytorium) do ścieżki i nazwy (AGP-073)."""
         repo_path = self._resolve_repo_path(repo_id)
-        if not repo_path:
-            self._send_json(404, {"status": "error", "message": f"Repozytorium '{repo_id}' nie zostało znalezione."})
+        if repo_path:
+            return repo_path, repo_path.name
+        from src.product_registry import product_for_label
+        prod = product_for_label(repo_id)
+        if prod:
+            return None, prod.id
+        return None, None
+
+    def _handle_list_ideas(self, repo_id: str) -> None:
+        """Obsługuje GET /api/ideas/{repo_id} (AGP-065, AGP-073)."""
+        repo_path, proj_name = self._resolve_project_or_repo(repo_id)
+        if not proj_name:
+            self._send_json(404, {"status": "error", "message": f"Projekt lub repozytorium '{repo_id}' nie zostało znalezione."})
             return
-        repo_name = repo_path.name
+        query = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
+        target_repo = query.get("target_repo") or query.get("repo")
         try:
-            ideas = list_ideas(repo_name, repo_path=repo_path)
-            self._send_json(200, {"status": "ok", "repo": repo_name, "ideas": ideas})
+            ideas = list_ideas(proj_name, repo_path=repo_path, target_repo=target_repo)
+            self._send_json(200, {"status": "ok", "repo": proj_name, "project": proj_name, "ideas": ideas})
         except Exception as e:
-            logger.exception("Błąd listowania pomysłów dla %s: %s", repo_name, e)
+            logger.exception("Błąd listowania pomysłów dla %s: %s", proj_name, e)
             self._send_json(500, {"status": "error", "message": str(e)})
 
     def _handle_save_idea(self, repo_id: str) -> None:
-        """Obsługuje POST /api/ideas/{repo_id}."""
-        repo_path = self._resolve_repo_path(repo_id)
-        if not repo_path:
-            self._send_json(404, {"status": "error", "message": f"Repozytorium '{repo_id}' nie zostało znalezione."})
+        """Obsługuje POST /api/ideas/{repo_id} (AGP-065, AGP-073)."""
+        repo_path, proj_name = self._resolve_project_or_repo(repo_id)
+        if not proj_name:
+            self._send_json(404, {"status": "error", "message": f"Projekt lub repozytorium '{repo_id}' nie zostało znalezione."})
             return
-        repo_name = repo_path.name
         body = self._read_json_body()
         title = body.get("title", "")
         content = body.get("content", "")
         idea_id = body.get("idea_id", None)
         status = body.get("status", None)
         tickets = body.get("tickets", None)
+        target_repo = body.get("target_repo") or body.get("repo")
 
         if not (title.strip() and content.strip()):
             self._send_json(400, {"status": "error", "message": "Wymagany jest tytuł i treść pomysłu."})
             return
 
         try:
-            saved = save_idea(repo_name, title=title, content=content, idea_id=idea_id, status=status, tickets=tickets)
-            self._send_json(200, {"status": "ok", "repo": repo_name, "idea": saved})
+            saved = save_idea(
+                proj_name, title=title, content=content, idea_id=idea_id, status=status,
+                tickets=tickets, target_repo=target_repo, project_name=proj_name,
+            )
+            self._send_json(200, {"status": "ok", "repo": proj_name, "project": proj_name, "idea": saved})
         except ValueError as e:
             self._send_json(400, {"status": "error", "message": str(e)})
         except Exception as e:
-            logger.exception("Błąd zapisu pomysłu dla %s: %s", repo_name, e)
+            logger.exception("Błąd zapisu pomysłu dla %s: %s", proj_name, e)
             self._send_json(500, {"status": "error", "message": str(e)})
 
     def _handle_update_idea_status(self, repo_id: str, idea_id: str) -> None:
-        """Obsługuje POST /api/ideas/{repo_id}/{idea_id}/status (AGP-065)."""
-        repo_path = self._resolve_repo_path(repo_id)
-        if not repo_path:
-            self._send_json(404, {"status": "error", "message": f"Repozytorium '{repo_id}' nie zostało znalezione."})
+        """Obsługuje POST /api/ideas/{repo_id}/{idea_id}/status (AGP-065, AGP-073)."""
+        repo_path, proj_name = self._resolve_project_or_repo(repo_id)
+        if not proj_name:
+            self._send_json(404, {"status": "error", "message": f"Projekt lub repozytorium '{repo_id}' nie zostało znalezione."})
             return
-        repo_name = repo_path.name
         body = self._read_json_body()
         status = body.get("status", "")
         tickets = body.get("tickets", None)
@@ -1325,8 +1339,8 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             self._send_json(400, {"status": "error", "message": "Pole 'status' jest wymagane."})
             return
         try:
-            updated = update_idea_status(repo_name, idea_id, status=status, tickets=tickets)
-            self._send_json(200, {"status": "ok", "repo": repo_name, "idea": updated})
+            updated = update_idea_status(proj_name, idea_id, status=status, tickets=tickets)
+            self._send_json(200, {"status": "ok", "repo": proj_name, "project": proj_name, "idea": updated})
         except PermissionError as e:
             self._send_json(403, {"status": "error", "message": str(e)})
         except ValueError as e:
@@ -1334,24 +1348,23 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         except FileNotFoundError as e:
             self._send_json(404, {"status": "error", "message": str(e)})
         except Exception as e:
-            logger.exception("Błąd aktualizacji statusu pomysłu %s dla %s: %s", idea_id, repo_name, e)
+            logger.exception("Błąd aktualizacji statusu pomysłu %s dla %s: %s", idea_id, proj_name, e)
             self._send_json(500, {"status": "error", "message": str(e)})
 
     def _handle_delete_idea(self, repo_id: str, idea_id: str) -> None:
-        """Obsługuje DELETE /api/ideas/{repo_id}/{idea_id}."""
-        repo_path = self._resolve_repo_path(repo_id)
-        if not repo_path:
-            self._send_json(404, {"status": "error", "message": f"Repozytorium '{repo_id}' nie zostało znalezione."})
+        """Obsługuje DELETE /api/ideas/{repo_id}/{idea_id} (AGP-065, AGP-073)."""
+        repo_path, proj_name = self._resolve_project_or_repo(repo_id)
+        if not proj_name:
+            self._send_json(404, {"status": "error", "message": f"Projekt lub repozytorium '{repo_id}' nie zostało znalezione."})
             return
-        repo_name = repo_path.name
         try:
-            deleted = delete_idea(repo_name, idea_id)
+            deleted = delete_idea(proj_name, idea_id)
             if deleted:
                 self._send_json(200, {"status": "ok", "message": f"Pomysł '{idea_id}' został usunięty."})
             else:
                 self._send_json(404, {"status": "error", "message": f"Nie znaleziono pomysłu '{idea_id}'."})
         except Exception as e:
-            logger.exception("Błąd usuwania pomysłu %s dla %s: %s", idea_id, repo_name, e)
+            logger.exception("Błąd usuwania pomysłu %s dla %s: %s", idea_id, proj_name, e)
             self._send_json(500, {"status": "error", "message": str(e)})
 
     def _handle_pulse(self) -> None:

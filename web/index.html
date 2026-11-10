@@ -307,8 +307,14 @@
           <!-- Górny pasek wyboru projektu i akcji -->
           <div class="ideas-toolbar">
             <div class="form-group-inline">
-              <label for="planner-repo-select">Projekt docelowy:</label>
-              <select id="planner-repo-select" class="form-select-sm" onchange="loadIdeasForSelectedRepo()"></select>
+              <label for="planner-repo-select">Projekt:</label>
+              <select id="planner-repo-select" class="form-select-sm" onchange="onPlannerProjectChanged()"></select>
+            </div>
+            <div class="form-group-inline hidden" id="planner-subrepo-group">
+              <label for="planner-subrepo-select">Repozytorium:</label>
+              <select id="planner-subrepo-select" class="form-select-sm" onchange="onPlannerSubrepoChanged()">
+                <option value="wszystkie">Cały projekt</option>
+              </select>
             </div>
             <button type="button" id="btn-toggle-new-idea" class="btn btn-sm btn-action-launch" onclick="toggleNewIdeaForm()">+ Nowy pomysł</button>
           </div>

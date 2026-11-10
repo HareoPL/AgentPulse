@@ -913,6 +913,44 @@ def test_server_ideas_errors(test_server):
     assert exc_info.value.code == 404
 
 
+def test_server_ideas_agp073_target_repo(test_server):
+    """AGP-073: POST i GET /api/ideas/{repo_id} obsługują pole target_repo i zwracają metadane projektu."""
+    expected_repo_name = test_server["repo_path"].name
+    url = f"{test_server['url']}/api/ideas/AgentPulse"
+    post_payload = json.dumps({
+        "title": "Pomysł z docelowym repo",
+        "content": "Opis architektury target_repo.",
+        "target_repo": expected_repo_name,
+    }).encode("utf-8")
+    req_post = urllib.request.Request(
+        url,
+        data=post_payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req_post) as resp:
+        assert resp.status == 200
+        created = json.loads(resp.read().decode("utf-8"))
+        assert created["status"] == "ok"
+        assert created["idea"]["repo"] == expected_repo_name
+        assert "project" in created["idea"]
+        idea_id = created["idea"]["id"]
+
+    # GET z filtrem target_repo
+    req_get = urllib.request.Request(f"{url}?target_repo={expected_repo_name}", method="GET")
+    with urllib.request.urlopen(req_get) as resp:
+        assert resp.status == 200
+        data = json.loads(resp.read().decode("utf-8"))
+        assert any(i["id"] == idea_id for i in data["ideas"])
+
+    # Sprzątanie
+    del_url = f"{url}/{idea_id}"
+    req_del = urllib.request.Request(del_url, method="DELETE")
+    with urllib.request.urlopen(req_del) as resp:
+        assert resp.status == 200
+
+
+
 def test_server_launch_agent_blocked_returns_409(test_server):
     """Weryfikuje AGP-014: POST launch-agent dla zablokowanego zadania zwraca kod błędu HTTP 409 Conflict."""
     repo = test_server["repo_path"]

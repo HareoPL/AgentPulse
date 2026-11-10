@@ -232,3 +232,180 @@ def test_mark_linked_ideas_completed_on_signoff(tmp_path: Path, monkeypatch):
 
     content = (inbox / "idea_closed.md").read_text(encoding="utf-8")
     assert "ZREALIZOWANY (AGP-065)" in content
+
+
+# --- AGP-073: Ustawienia Demona i „Nowy pomysł” per projekt -----------------
+
+
+def test_agp073_c_save_idea_product_whole_vs_target_repo(tmp_path: Path):
+    """(c) zapis 'Cały projekt' trafia do work/<produkt>/inbox, a dla repo do work/<repo>/inbox."""
+    sb_dir = tmp_path / "second-brain"
+    from src.product_registry import Product
+
+    product = Product(
+        id="ekosystem",
+        title="Ekosystem",
+        layout="hub-and-spoke",
+        root="hub",
+        valid=True,
+        repos=[{"name": "hub"}, {"name": "spoke1"}],
+    )
+
+    # Cały projekt
+    saved_all = save_idea(
+        repo_name="ekosystem",
+        title="Pomysł globalny",
+        content="Opis globalny.",
+        second_brain_dir=sb_dir,
+        product=product,
+        target_repo="wszystkie",
+    )
+    path_all = sb_dir / "work" / "ekosystem" / "inbox" / saved_all["id"]
+    assert path_all.is_file()
+    text_all = path_all.read_text(encoding="utf-8")
+    assert "- **Projekt:** Ekosystem" in text_all
+    assert "- **Repozytorium:** Cały projekt" in text_all
+
+    # Pojedyncze repozytorium spoke1
+    saved_spoke = save_idea(
+        repo_name="ekosystem",
+        title="Pomysł dla spoke",
+        content="Opis dla spoke.",
+        second_brain_dir=sb_dir,
+        product=product,
+        target_repo="spoke1",
+    )
+    path_spoke = sb_dir / "work" / "spoke1" / "inbox" / saved_spoke["id"]
+    assert path_spoke.is_file()
+    text_spoke = path_spoke.read_text(encoding="utf-8")
+    assert "- **Projekt:** Ekosystem" in text_spoke
+    assert "- **Repozytorium:** spoke1" in text_spoke
+
+
+def test_agp073_d_list_ideas_combines_product_and_repo_inboxes(tmp_path: Path):
+    """(d) lista łączy obie skrzynki i oznacza pomysły plakietką repozytorium."""
+    sb_dir = tmp_path / "second-brain"
+    from src.product_registry import Product
+
+    product = Product(
+        id="ekosystem",
+        title="Ekosystem",
+        layout="hub-and-spoke",
+        root="hub",
+        valid=True,
+        repos=[{"name": "hub"}, {"name": "spoke1"}],
+    )
+
+    save_idea(
+        repo_name="ekosystem",
+        title="Pomysł globalny",
+        content="Opis globalny.",
+        second_brain_dir=sb_dir,
+        product=product,
+        target_repo="wszystkie",
+    )
+    save_idea(
+        repo_name="ekosystem",
+        title="Pomysł dla spoke",
+        content="Opis dla spoke.",
+        second_brain_dir=sb_dir,
+        product=product,
+        target_repo="spoke1",
+    )
+
+    # Wszystkie pomysły produktu
+    all_ideas = list_ideas("ekosystem", second_brain_dir=sb_dir, product=product)
+    assert len(all_ideas) == 2
+    by_title = {i["title"]: i for i in all_ideas}
+    assert by_title["Pomysł globalny"]["repo"] in ("Cały projekt", "wszystkie", "ekosystem")
+    assert by_title["Pomysł globalny"]["project"] == "Ekosystem"
+    assert by_title["Pomysł dla spoke"]["repo"] == "spoke1"
+    assert by_title["Pomysł dla spoke"]["project"] == "Ekosystem"
+
+    # Filtrowanie po target_repo="spoke1"
+    spoke_only = list_ideas("ekosystem", second_brain_dir=sb_dir, product=product, target_repo="spoke1")
+    assert len(spoke_only) == 1
+    assert spoke_only[0]["title"] == "Pomysł dla spoke"
+    assert spoke_only[0]["repo"] == "spoke1"
+
+
+def test_agp073_e_list_ideas_does_not_create_directory_on_read(tmp_path: Path):
+    """(e) list_ideas dla nieistniejącej skrzynki nie tworzy katalogów w tmp_path."""
+    sb_dir = tmp_path / "second-brain"
+    assert not sb_dir.exists()
+
+    ideas = list_ideas("NonExistentRepo", second_brain_dir=sb_dir)
+    assert ideas == []
+    assert not sb_dir.exists()
+
+
+def test_agp073_f_idea_transitions_to_done_when_last_ticket_closed(tmp_path: Path, monkeypatch):
+    """(f) pomysł z ticketami z dwóch repozytoriów produktu przechodzi w DONE po zamknięciu ostatniego."""
+    sb_dir = tmp_path / "second-brain"
+    repo1 = tmp_path / "repo1"
+    repo2 = tmp_path / "repo2"
+    repo1.mkdir()
+    repo2.mkdir()
+
+    from src.product_registry import Product
+
+    product = Product(
+        id="ekosystem",
+        title="Ekosystem",
+        layout="hub-and-spoke",
+        root="repo1",
+        valid=True,
+        repos=[{"name": "repo1", "path": str(repo1)}, {"name": "repo2", "path": str(repo2)}],
+    )
+
+    inbox = sb_dir / "work" / "ekosystem" / "inbox"
+    inbox.mkdir(parents=True)
+    idea_file = inbox / "cross_repo_idea.md"
+    idea_file.write_text(
+        "# Pomysł: Pomysł dwurepozytoriowy\n"
+        "- **Projekt:** Ekosystem\n"
+        "- **Status:** ZAPLANOWANY (RP1-001, RP2-002)\n\n"
+        "## Opis Właściciela\nOpis.\n",
+        encoding="utf-8",
+    )
+
+    # 1. Tylko RP1-001 jest CLOSED, RP2-002 jest IN_PROGRESS -> stan zostaje PLANNED
+    tasks_step1 = {
+        str(repo1): [{"ticket": "RP1-001", "status": "CLOSED"}],
+        str(repo2): [{"ticket": "RP2-002", "status": "IN_PROGRESS"}],
+    }
+    import src.scanner
+
+    monkeypatch.setattr(src.scanner, "scan_tasks", lambda p: tasks_step1.get(str(p), []))
+
+    ideas_step1 = list_ideas("ekosystem", second_brain_dir=sb_dir, product=product)
+    assert len(ideas_step1) == 1
+    assert ideas_step1[0]["status_category"] == "PLANNED"
+    assert "ZAPLANOWANY" in ideas_step1[0]["status"]
+
+    # 2. RP2-002 również staje się CLOSED -> przejście do DONE
+    tasks_step2 = {
+        str(repo1): [{"ticket": "RP1-001", "status": "CLOSED"}],
+        str(repo2): [{"ticket": "RP2-002", "status": "CLOSED"}],
+    }
+    monkeypatch.setattr(src.scanner, "scan_tasks", lambda p: tasks_step2.get(str(p), []))
+
+    ideas_step2 = list_ideas("ekosystem", second_brain_dir=sb_dir, product=product)
+    assert len(ideas_step2) == 1
+    assert ideas_step2[0]["status_category"] == "DONE"
+    assert "ZREALIZOWANY" in ideas_step2[0]["status"]
+    assert "RP1-001" in ideas_step2[0]["status"]
+    assert "RP2-002" in ideas_step2[0]["status"]
+
+    # Sprawdzenie również funkcji mark_linked_ideas_completed
+    idea_file.write_text(
+        "# Pomysł: Pomysł dwurepozytoriowy\n"
+        "- **Projekt:** Ekosystem\n"
+        "- **Status:** ZAPLANOWANY (RP1-001, RP2-002)\n\n"
+        "## Opis Właściciela\nOpis.\n",
+        encoding="utf-8",
+    )
+    updated = mark_linked_ideas_completed("ekosystem", "RP2-002", second_brain_dir=sb_dir, product=product)
+    assert updated == ["cross_repo_idea.md"]
+    after_text = idea_file.read_text(encoding="utf-8")
+    assert "ZREALIZOWANY" in after_text

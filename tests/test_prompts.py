@@ -261,3 +261,55 @@ def test_agp070_scrum_procedure_reference_conditional(tmp_path: Path) -> None:
 
     prompt_with_file = build_sprint_planning_prompt(product, second_brain_dir=sb_dir, workspace=tmp_path)
     assert "Product_Scrum_Procedure.md" in prompt_with_file
+
+
+# --- AGP-073: Ustawienia Demona i „Nowy pomysł” per projekt -----------------
+
+
+def test_agp073_h_product_idea_prompt_contains_all_repo_paths(tmp_path: Path) -> None:
+    """(h) prompt pomysłu produktu zawiera ścieżki wszystkich repozytoriów; migawki bez zmian."""
+    sb_dir = tmp_path / "second-brain"
+    sb_dir.mkdir(parents=True)
+    repo1 = tmp_path / "repo1"
+    repo2 = tmp_path / "repo2"
+    repo1.mkdir()
+    repo2.mkdir()
+
+    product = Product(
+        id="ekosystem",
+        title="Ekosystem",
+        layout="hub-and-spoke",
+        root="repo1",
+        valid=True,
+        repos=[
+            {"name": "repo1", "path": str(repo1), "domain": "core"},
+            {"name": "repo2", "path": str(repo2), "domain": "web"},
+        ],
+    )
+
+    # 1. Cały projekt (target_repo="wszystkie" lub None) zawiera ścieżki repozytoriów
+    prompt_all = build_idea_prompt(
+        "ekosystem",
+        "Nowa funkcja",
+        "2026-11-10-nowa-funkcja.md",
+        product=product,
+        target_repo="wszystkie",
+        second_brain_dir=sb_dir,
+        workspace=tmp_path,
+    )
+    assert "repo1" in prompt_all
+    assert "repo2" in prompt_all
+    assert "Nowa funkcja" in prompt_all
+    assert "work/ekosystem/inbox/2026-11-10-nowa-funkcja.md" in prompt_all
+
+    # 2. Wybrane konkretne repozytorium wskazuje repozytorium docelowe
+    prompt_single = build_idea_prompt(
+        "ekosystem",
+        "Nowa funkcja",
+        "2026-11-10-nowa-funkcja.md",
+        product=product,
+        target_repo="repo2",
+        second_brain_dir=sb_dir,
+        workspace=tmp_path,
+    )
+    assert "Repozytorium docelowe dla realizacji: 'repo2'." in prompt_single

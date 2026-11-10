@@ -908,3 +908,47 @@ def test_agp085_i_keyboard_shortcut_ctrl_s(conflict_resolver_js: str) -> None:
     assert "ctrlKey" in conflict_resolver_js
     assert "metaKey" in conflict_resolver_js
     assert "preventDefault" in conflict_resolver_js
+
+
+# --- AGP-073: Ustawienia Demona i „Nowy pomysł” per projekt -----------------
+
+
+def test_agp073_a_and_b_planner_subrepo_selector(index_html: str, app_js: str) -> None:
+    """(a) i (b) selektor repozytorium ukryty dla pojedynczego repo, widoczny z 'Cały projekt' dla produktu."""
+    # (a) i (b) w strukturze HTML
+    assert 'id="planner-repo-select"' in index_html
+    assert 'id="planner-subrepo-group"' in index_html
+    assert 'id="planner-subrepo-select"' in index_html
+    assert '<option value="wszystkie">Cały projekt</option>' in index_html
+
+    # (a) i (b) w logice JS
+    assert "syncPlannerSubrepoVisibility" in app_js
+    body = _function_body(app_js, "syncPlannerSubrepoVisibility")
+    # Ukrycie dla pojedynczego repozytorium lub braku produktu
+    assert "prod.repos.length > 1" in body
+    assert "subrepoGroup.classList.add('hidden')" in body
+    # Pokazanie dla wielu repozytoriów z 'Cały projekt' na początku
+    assert "subrepoGroup.classList.remove('hidden')" in body
+    assert 'value="wszystkie"' in body
+    assert "Cały projekt" in body
+
+
+def test_agp073_g_daemon_settings_groups_and_persistence(app_js: str, styles_css: str) -> None:
+    """(g) Ustawienia demona grupują repozytoria w produkty, a zapis zachowuje repositories i products."""
+    # Style CSS dla grup produktów i zagnieżdżonych repozytoriów
+    assert ".daemon-product-group" in styles_css
+    assert ".daemon-product-header" in styles_css
+    assert ".daemon-product-wip" in styles_css
+    assert ".daemon-repo-child" in styles_css
+
+    # Renderowanie grup produktów w app.js
+    render_body = _function_body(app_js, "renderDaemonReposConfigList")
+    assert "daemon-product-group" in render_body
+    assert "daemon-product-wip" in render_body
+    assert "daemon-repo-child" in render_body
+
+    # Zapis ustawień demona przekazuje products i repositories
+    save_body = _function_body(app_js, "saveDaemonSettings")
+    assert "products: productsConfig" in save_body
+    assert "repositories: reposConfig" in save_body
+    assert "jsonStringify" in save_body or "JSON.stringify" in save_body

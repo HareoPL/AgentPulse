@@ -139,3 +139,13 @@ def install_terminal_guard(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
 def _no_real_terminal_spawn(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     """Autouse dla każdego testu w `tests/`: blokuje prawdziwe okna terminala i procesy agentów."""
     return install_terminal_guard(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_second_brain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """AGP-073: domyślna izolacja SECOND_BRAIN_DIR na tmp_path dla testów bez własnego katalogu."""
+    if "SECOND_BRAIN_DIR" not in os.environ:
+        sb_tmp = tmp_path / "second-brain-isolated"
+        monkeypatch.setenv("SECOND_BRAIN_DIR", str(sb_tmp))
+        return sb_tmp
+    return Path(os.environ["SECOND_BRAIN_DIR"])

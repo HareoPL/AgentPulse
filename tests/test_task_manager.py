@@ -1314,9 +1314,9 @@ def test_ideas_crud_and_prompt(tmp_path: Path):
     sb_dir = tmp_path / "second-brain"
     repo_name = "test_project"
 
-    # 1. get_ideas_dir tworzy katalog work/<repo>/inbox
+    # 1. get_ideas_dir zwraca ścieżkę work/<repo>/inbox bez tworzenia katalogu przed zapisem (AGP-073)
     inbox = get_ideas_dir(repo_name, second_brain_dir=sb_dir)
-    assert inbox.is_dir()
+    assert not inbox.is_dir()
     assert inbox == sb_dir / "work" / repo_name / "inbox"
 
     # 2. Początkowo lista jest pusta
