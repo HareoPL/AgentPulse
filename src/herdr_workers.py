@@ -19,12 +19,8 @@ logger = logging.getLogger("agentpulse.terminal_bridge")  # nazwa sprzed AGP-040
 
 
 def get_max_concurrent_agents_limit(repo_path: Path | str | None = None) -> int:
-    """Limit „Max agentów” repozytorium bazowego — delegacja do `src.agent_limits.get_repo_agent_limit` (AGP-059).
-
-    Źródło: wyłącznie `<przestrzeń robocza>/.apcfg/daemon_control.json` (plik GUI i demona), reguła demona.
-    """
+    """Limit „Max agentów” repozytorium bazowego z daemon_control.json (AGP-059)."""
     from src.agent_limits import get_repo_agent_limit
-
     return get_repo_agent_limit(repo_path or herdr_ops.get_workspace_root())
 
 
@@ -48,11 +44,9 @@ def list_active_herdr_workers(exclude_ticket: str | None = None) -> list[str]:
         return [w["label"] for w in herdr_layout.worker_tabs_from_snapshot(snap) if not excl or w["label"].lower() != excl]
     names: list[str] = []
     for t in herdr_layout.herdr_list_terminals():
-        label = str(t.get("name") or t.get("id") or "").strip()
-        if excl and label.lower() == excl:
-            continue
-        if herdr_layout.is_worker_tab(label, [{"cwd": t.get("cwd", "")}]):
-            names.append(label)
+        lbl = str(t.get("name") or t.get("id") or "").strip()
+        if lbl and (not excl or lbl.lower() != excl) and herdr_layout.is_worker_tab(lbl, [{"cwd": t.get("cwd", "")}]):
+            names.append(lbl)
     return names
 
 
@@ -62,20 +56,13 @@ def count_active_herdr_workers(exclude_ticket: str | None = None) -> int:
 
 
 def herdr_focus_task_tab(ticket: str, worktree_path: Path | str | None = None) -> bool:
-    """Przełącza fokus na kartę zadania z działającym agentem; True ⇒ `already_running` (AGP-039).
-
-    Karta z samą bezczynną powłoką (agent zakończony albo nieuruchomiony) nie jest działającym agentem:
-    False bez fokusu, a start wyśle polecenie agenta do tej karty (AGP-080).
-    """
+    """Przełącza fokus na kartę zadania z działającym agentem; True ⇒ already_running (AGP-039, AGP-080)."""
     client = _live_herdr_client()
     if client is None:
         return False
     snap = client.get_snapshot()
     tab_id = herdr_layout.find_worker_tab(snap, ticket, worktree_path)
-    if not tab_id:
-        return False
-    if herdr_supervisor.idle_shell_pane(client, snap, tab_id):
-        logger.info("Karta zadania %s ma bezczynną powłokę bez agenta — start wyśle do niej polecenie agenta.", ticket)
+    if not tab_id or herdr_supervisor.idle_shell_pane(client, snap, tab_id):
         return False
     client.send_socket_request("tab.focus", {"tab_id": tab_id})
     return True
@@ -122,13 +109,11 @@ def sweep_orphan_worker_tabs(is_ticket_closed: Callable[[str], bool], client: An
         return []
     closed: list[str] = []
     for w in herdr_layout.worker_tabs_from_snapshot(snap):
-        orphan = bool(w["worktree"]) and not Path(w["worktree"]).is_dir()
-        if not orphan and not (w["ticket"] and is_ticket_closed(w["ticket"])):
-            continue
-        res = client.send_socket_request("tab.close", {"tab_id": w["tab_id"]})
-        if res and "result" in res:
-            closed.append(w["label"])
-            logger.info("Zamiatanie: zamknięto osieroconą kartę workera %s (%s).", w["label"], w["worktree"] or "zadanie zamknięte")
+        if (bool(w["worktree"]) and not Path(w["worktree"]).is_dir()) or (w["ticket"] and is_ticket_closed(w["ticket"])):
+            res = client.send_socket_request("tab.close", {"tab_id": w["tab_id"]})
+            if res and "result" in res:
+                closed.append(w["label"])
+                logger.info("Zamiatanie: zamknięto osieroconą kartę workera %s.", w["label"])
     return closed
 
 
@@ -146,11 +131,7 @@ class HerdrSupervisorPort:
 
 
 def herdr_open_worker(ticket: str, work_dir: Path | str, command: str | None = None, max_agents: int | None = None) -> bool:
-    """Tworzy nową kartę workera w Herdr (tab.create) z kontrolą duplikatów i limitu max_concurrent_agents.
-
-    `max_agents` podaje wywołujący (launcher liczy go raz dla repozytorium bazowego, AGP-034);
-    bez niego limit jest rozwiązywany od repozytorium bazowego ścieżki `work_dir`.
-    """
+    """Tworzy nową kartę workera w Herdr (tab.create) z kontrolą duplikatów i limitu max_concurrent_agents (AGP-034)."""
     if not herdr_ops.is_herdr_available():
         return False
     wpath = str(Path(work_dir).resolve())
@@ -171,13 +152,9 @@ def herdr_open_worker(ticket: str, work_dir: Path | str, command: str | None = N
                     return _herdr_open_worker_locked(client, ticket, work_dir, wpath, command, max_agents)
 
     cmd_args = [hc, "run", "--bg", "--name", ticket, "--cwd", wpath]
-    if command:
-        cmd_args.extend(shlex.split(command, posix=(sys.platform != "win32")))
-    else:
-        cmd_args.append("bash" if sys.platform != "win32" else "cmd.exe")
+    cmd_args.extend(shlex.split(command, posix=(sys.platform != "win32")) if command else ["bash" if sys.platform != "win32" else "cmd.exe"])
     try:
-        res = subprocess.run(cmd_args, capture_output=True, check=False, timeout=5.0)
-        return res.returncode == 0
+        return subprocess.run(cmd_args, capture_output=True, check=False, timeout=5.0).returncode == 0
     except Exception as e:
         logger.warning("Błąd uruchamiania workera %s w Herdr: %s", ticket, e)
         return False
@@ -227,16 +204,13 @@ def herdr_close_worker(ticket: str) -> bool:
         from src.herdr_client import HerdrClient
         client = HerdrClient()
         if client.is_socket_available():
-            tab_id = client.resolve_tab_id(ticket)
-            if tab_id:
-                res = client.send_socket_request("tab.close", {"tab_id": tab_id})
-                return bool(res and "result" in res)
-            pane_id = client.resolve_pane_id(ticket)
-            if pane_id:
-                res = client.send_socket_request("pane.close", {"pane_id": pane_id})
-                return bool(res and "result" in res)
+            tid = client.resolve_tab_id(ticket)
+            if tid:
+                return bool((client.send_socket_request("tab.close", {"tab_id": tid}) or {}).get("result"))
+            pid = client.resolve_pane_id(ticket)
+            if pid:
+                return bool((client.send_socket_request("pane.close", {"pane_id": pid}) or {}).get("result"))
             return False
-
     try:
         subprocess.run([hc, "kill", ticket], capture_output=True, check=False, timeout=3.0)
         subprocess.run([hc, "rm", ticket], capture_output=True, check=False, timeout=3.0)
@@ -247,27 +221,19 @@ def herdr_close_worker(ticket: str) -> bool:
 
 
 def create_terminal_tab(
-    name: str | None = None, command: str | None = None, session_name: str = "herder-grid", repo: Path | str | None = None
+    name: str | None = None, command: str | None = None, session_name: str = "herder-grid", repo: Path | str | None = None, workspace_id: str | None = None
 ) -> dict[str, Any]:
-    """Tworzy nowy Terminal Gita / kartę w Herdr (tab.create) lub w siatce tmux."""
+    """Tworzy nowy Terminal Gita / kartę w Herdr (tab.create) lub w siatce tmux (AGP-087)."""
     ws = herdr_ops.get_workspace_root()
     if repo:
         from src.workspace_repos import find_repo
-
         found = find_repo(str(repo), ws) if isinstance(repo, str) and not Path(repo).is_dir() else Path(repo).resolve()
         git_cwd = found if (found and (found / ".git").exists()) else ws
     else:
-        git_cwd = ws
-        if not (ws / ".git").exists():
-            for cand in ("AgentPulse", "secound-brain"):
-                if (ws / cand / ".git").exists():
-                    git_cwd = ws / cand
-                    break
+        git_cwd = next((ws / cand for cand in ("AgentPulse", "secound-brain") if (ws / cand / ".git").exists()), ws) if not (ws / ".git").exists() else ws
     from src.git_ops import resolve_base_repo
-
     repo_name = resolve_base_repo(git_cwd).name
-    gen_id = f"git·{repo_name}"
-    tab_name = name.strip() if name and name.strip() else gen_id
+    tab_name = name.strip() if name and name.strip() else f"git·{repo_name}"
 
     if herdr_ops.is_herdr_available():
         if herdr_ops.get_herdr_bin() == "herdr":
@@ -275,6 +241,20 @@ def create_terminal_tab(
             herdr_supervisor.ensure_herdr_supervisor(ws)
             client = HerdrClient()
             if client.is_socket_available():
+                snap = client.get_snapshot() or {}
+                if workspace_id:
+                    ws_label = herdr_spaces.space_label(snap, workspace_id)
+                    target_repo = herdr_spaces.repo_for_space(snap, workspace_id, ws) or git_cwd
+                    space = ws_label or herdr_spaces.space_label_for_repo(target_repo)
+                    cwd = target_repo
+                    raw = client.send_socket_request("tab.create", {"label": tab_name, "cwd": str(cwd), "focus": True, "workspace_id": workspace_id})
+                    raw_data = (raw or {}).get("result") if "error" not in (raw or {}) else None
+                    if raw_data:
+                        tab_id = str((raw_data.get("tab") or {}).get("tab_id") or raw_data.get("tab_id") or tab_name)
+                        pane_id = herdr_spaces.root_pane_id(raw_data) or tab_id
+                        if command and pane_id:
+                            client.send_socket_request("pane.send_input", {"pane_id": pane_id, "text": command, "submit": True})
+                        return {"status": "ok", "id": tab_id, "pane_id": pane_id, "name": tab_name, "mode": "herdr", "workspace_id": workspace_id}
                 space = herdr_spaces.space_label_for_repo(git_cwd)
                 result = herdr_spaces.open_tab_in_space(client, tab_name, git_cwd, space, focus=True)
                 if result is not None:
@@ -317,15 +297,45 @@ def _idle_worker_tab_ids() -> set[str]:
     return {w["tab_id"] for w in herdr_layout.worker_tabs_from_snapshot(snap) if herdr_supervisor.idle_shell_pane(client, snap, w["tab_id"])}
 
 
+def get_workspaces_summary(agents: list[dict[str, Any]] | None = None, client: Any | None = None) -> tuple[list[dict[str, Any]], str | None]:
+    """Zwraca podsumowanie przestrzeni roboczych oraz id aktywnej przestrzeni (AGP-087)."""
+    c = client if client is not None else _live_herdr_client()
+    snap = c.get_snapshot() if c is not None else None
+    if snap and isinstance(snap.get("panes"), list):
+        f_tab = next((t for t in snap.get("tabs", []) if t.get("focused")), None)
+        active_ws = str(snap.get("focused_workspace_id") or (f_tab or {}).get("workspace_id") or "")
+        ws_items = snap.get("workspaces") or []
+        if not ws_items:
+            active_ws = active_ws or "w1"
+            return [{"workspace_id": active_ws, "label": herdr_spaces.SUPERVISOR_SPACE, "active": True, "is_split": any((a.get("pane_count") or 1) > 1 for a in (agents or [])), "pane_count": len(snap.get("panes", [])) or 1, "agent_count": len(agents or [])}], active_ws
+        active_ws = active_ws or str(ws_items[0].get("workspace_id") or "w1")
+        res: list[dict[str, Any]] = []
+        for w in ws_items:
+            wid = str(w.get("workspace_id") or "")
+            panes = herdr_spaces.panes_in_space(snap, wid)
+            t_counts: dict[str, int] = {}
+            for p in panes:
+                tid = str(p.get("tab_id") or "")
+                t_counts[tid] = t_counts.get(tid, 0) + 1
+            res.append({
+                "workspace_id": wid, "label": str(w.get("label") or wid), "active": wid == active_ws,
+                "is_split": any(c > 1 for c in t_counts.values()), "pane_count": len(panes) or 1,
+                "agent_count": len([a for a in (agents or []) if str(a.get("workspace_id")) == wid]),
+            })
+        return res, active_ws
+    p_cnt = sum(a.get("pane_count", 1) for a in (agents or [])) or len(agents or []) or 1
+    return [{"workspace_id": "default", "label": "Główna", "active": True, "is_split": any((a.get("pane_count") or 1) > 1 for a in (agents or [])), "pane_count": p_cnt, "agent_count": len(agents or [])}], "default"
+
+
 def get_active_agents_list(session_name: str = "herder-grid") -> list[dict[str, Any]]:
     """Zwraca ujednoliconą listę aktywnych agentów i terminali (Herdr/tmux) ze statusami."""
-    agents: list[dict[str, Any]] = []
     from src.question_buffer import get_question_buffer
-    buf = get_question_buffer()
-    summary = buf.get_grouped_summary()
-    pending_human = summary.get("pending_human", {})
+    agents: list[dict[str, Any]] = []
+    pending_human = get_question_buffer().get_grouped_summary().get("pending_human", {})
 
     if herdr_ops.is_herdr_available():
+        client = _live_herdr_client()
+        snap = client.get_snapshot() if client is not None else None
         terminals = herdr_layout.herdr_list_terminals()
         idle_tabs = _idle_worker_tab_ids()
         has_supervisor = False
@@ -336,28 +346,24 @@ def get_active_agents_list(session_name: str = "herder-grid") -> list[dict[str, 
             if t_name == "supervisor":
                 has_supervisor = True
             is_blocked = t_name in pending_human or t.get("state") == "blocked"
+            ws_id = str(t.get("workspace_id") or "")
+            if not ws_id and snap:
+                tab_id = str(t.get("tab_id") or t.get("id") or "")
+                ws_id = herdr_spaces.space_of_tab(snap, tab_id) or ""
+            if not ws_id and t_name == "supervisor" and snap:
+                ws_id = herdr_spaces.find_space(snap, herdr_spaces.SUPERVISOR_SPACE) or "w1"
+            space_lbl = str(t.get("space") or (herdr_spaces.space_label(snap, ws_id) if snap else "") or (herdr_spaces.SUPERVISOR_SPACE if t_name == "supervisor" else ""))
             agents.append({
-                "id": str(t.get("id") or t_name),
-                "name": t_name,
-                "title": f"Nadzorca (Herder)" if t_name == "supervisor" else f"Worker {t_name}",
-                "role": "supervisor" if t_name == "supervisor" else "worker",
-                "status": "blocked" if is_blocked else (t.get("state") or "working"),
-                "active": bool(t.get("active", False)),
-                "has_pending_question": t_name in pending_human,
-                "pending_questions_count": len(pending_human.get(t_name, [])),
-                "pane_count": int(t.get("pane_count", 1)),
+                "id": str(t.get("id") or t_name), "name": t_name, "title": f"Nadzorca (Herder)" if t_name == "supervisor" else f"Worker {t_name}",
+                "role": "supervisor" if t_name == "supervisor" else "worker", "status": "blocked" if is_blocked else (t.get("state") or "working"),
+                "active": bool(t.get("active", False)), "has_pending_question": t_name in pending_human, "pending_questions_count": len(pending_human.get(t_name, [])),
+                "pane_count": int(t.get("pane_count", 1)), "workspace_id": ws_id, "space": space_lbl,
             })
         if not has_supervisor:
+            sup_ws = (herdr_spaces.find_space(snap, herdr_spaces.SUPERVISOR_SPACE) if snap else None) or "w1"
             agents.insert(0, {
-                "id": "supervisor",
-                "name": "supervisor",
-                "title": "Nadzorca (Herder)",
-                "role": "supervisor",
-                "status": "working",
-                "active": True,
-                "has_pending_question": False,
-                "pending_questions_count": 0,
-                "pane_count": 1,
+                "id": "supervisor", "name": "supervisor", "title": "Nadzorca (Herder)", "role": "supervisor", "status": "working", "active": True,
+                "has_pending_question": False, "pending_questions_count": 0, "pane_count": 1, "workspace_id": sup_ws, "space": herdr_spaces.SUPERVISOR_SPACE,
             })
         else:
             agents.sort(key=lambda a: 0 if a.get("role") == "supervisor" else 1)
@@ -367,14 +373,9 @@ def get_active_agents_list(session_name: str = "herder-grid") -> list[dict[str, 
     panes = tmux_ops.tmux_list_panes(session_name)
     if not panes:
         return [{
-            "id": "supervisor",
-            "name": "supervisor",
-            "title": "Nadzorca (Herder)",
-            "role": "supervisor",
-            "status": "working",
-            "active": True,
-            "has_pending_question": False,
-            "pending_questions_count": 0,
+            "id": "supervisor", "name": "supervisor", "title": "Nadzorca (Herder)", "role": "supervisor",
+            "status": "working", "active": True, "has_pending_question": False, "pending_questions_count": 0,
+            "pane_count": 1, "workspace_id": "default", "space": "Główna",
         }]
 
     for idx, p in enumerate(panes):
@@ -383,13 +384,12 @@ def get_active_agents_list(session_name: str = "herder-grid") -> list[dict[str, 
         t_name = "supervisor" if is_sup else title
         is_blocked = t_name in pending_human
         agents.append({
-            "id": p.get("pane_id") or f"%{idx}",
-            "name": t_name,
+            "id": p.get("pane_id") or f"%{idx}", "name": t_name,
             "title": "Nadzorca (Herder)" if is_sup else f"Worker {t_name}",
             "role": "supervisor" if is_sup else "worker",
             "status": "blocked" if is_blocked else "working",
-            "active": bool(p.get("active", False)),
-            "has_pending_question": is_blocked,
+            "active": bool(p.get("active", False)), "has_pending_question": is_blocked,
             "pending_questions_count": len(pending_human.get(t_name, [])),
+            "pane_count": 1, "workspace_id": "default", "space": "Główna",
         })
     return agents

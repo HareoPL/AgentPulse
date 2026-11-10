@@ -535,11 +535,15 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 self._send_json(200, get_terminal_status())
                 return True
             if parsed_path in ("/api/terminal/agents", "/api/terminal/agents/"):
+                from src.herdr_workers import get_workspaces_summary
                 agents = get_active_agents_list()
+                workspaces, active_ws_id = get_workspaces_summary(agents)
                 self._send_json(200, {
                     "status": "ok",
                     "agents_count": len(agents),
                     "agents": agents,
+                    "workspaces": workspaces,
+                    "active_workspace_id": active_ws_id,
                 })
                 return True
             if parsed_path in ("/api/terminal/grid", "/api/terminal/grid/"):
@@ -603,10 +607,18 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 layout = str(body.get("layout", "tiled")) if isinstance(body, dict) else "tiled"
                 cols = int(body.get("cols", 0)) if isinstance(body, dict) and body.get("cols") else 0
                 rows = int(body.get("rows", 0)) if isinstance(body, dict) and body.get("rows") else 0
+                ws_id = str(body.get("workspace_id", "")).strip() if isinstance(body, dict) and body.get("workspace_id") else None
                 if cols > 0 and rows > 0 and is_tmux_available() and tmux_has_session("herder-grid"):
                     subprocess.run(["tmux", "resize-window", "-t", "herder-grid", "-x", str(cols), "-y", str(rows)], capture_output=True, check=False)
-                ok = tmux_select_layout(layout)
-                self._send_json(200, {"status": "ok" if ok else "warning", "layout": layout, "applied": ok})
+                herdr_ok = False
+                if is_herdr_available():
+                    from src.herdr_client import HerdrClient
+                    from src.herdr_layout import herdr_arrange_layout
+                    client = HerdrClient()
+                    if client.is_socket_available():
+                        herdr_ok = herdr_arrange_layout(client, layout, workspace_id=ws_id)
+                ok = herdr_ok or tmux_select_layout(layout)
+                self._send_json(200, {"status": "ok" if ok else "warning", "layout": layout, "applied": ok, "workspace_id": ws_id})
                 return True
             if parsed_path in ("/api/terminal/grid/sync", "/api/terminal/grid/sync/"):
                 res = sync_herder_grid()
@@ -619,11 +631,26 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 keys = str(body.get("keys", "")).strip() if isinstance(body, dict) else ""
                 cmd = str(body.get("command", "")).strip() if isinstance(body, dict) else ""
                 name = str(body.get("name", "")).strip() if isinstance(body, dict) else ""
+                ws_id = str(body.get("workspace_id", "")).strip() if isinstance(body, dict) and body.get("workspace_id") else None
                 ok = False
                 if act in ("new_tab", "create_tab"):
                     repo_param = body.get("repo") or body.get("repository") if isinstance(body, dict) else None
-                    res = create_terminal_tab(name=name or target, command=cmd if cmd else None, repo=repo_param)
+                    res = create_terminal_tab(name=name or target, command=cmd if cmd else None, repo=repo_param, workspace_id=ws_id)
                     self._send_json(200, res)
+                    return True
+                elif act == "focus_workspace":
+                    target_ws = ws_id or target
+                    if target_ws and is_herdr_available():
+                        from src.herdr_client import HerdrClient
+                        client = HerdrClient()
+                        if client.is_socket_available():
+                            snap = client.get_snapshot() or {}
+                            client.send_socket_request("workspace.focus", {"workspace_id": target_ws})
+                            tabs = [t for t in snap.get("tabs", []) if isinstance(t, dict) and str(t.get("workspace_id")) == target_ws]
+                            if tabs:
+                                client.send_socket_request("tab.focus", {"tab_id": str(tabs[0].get("tab_id"))})
+                            ok = True
+                    self._send_json(200, {"status": "ok" if ok else "warning", "action": act, "applied": ok, "workspace_id": target_ws})
                     return True
                 elif act in ("close_tab", "kill_worker") and target:
                     ok = close_terminal_tab(target)

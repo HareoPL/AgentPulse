@@ -1145,7 +1145,7 @@ def test_herdr_pytest_guard_and_max_concurrent_agents_limit(tmp_path: Path):
 
     # Test zapisu i odczytu własnych przycisków szybkich akcji (.apcfg/quick_actions.json)
     qa_file = apcfg_dir / "quick_actions.json"
-    with patch("src.terminal_bridge._resolve_quick_actions_file", return_value=qa_file):
+    with patch("src.terminal_bridge._get_quick_actions_file", return_value=qa_file):
         saved = save_quick_actions([{"id": "qa1", "label": "🚀 Deploy", "command": "git push", "enter": True}])
         assert len(saved) == 1
         assert saved[0]["label"] == "🚀 Deploy"
@@ -1204,3 +1204,132 @@ def test_herdr_pytest_guard_and_max_concurrent_agents_limit(tmp_path: Path):
     dup_client = DupSupervisorHerdrClient()
     repair_herdr_tab_labels(dup_client)
     assert any(r.get("tab_id") == "w1:t2Y" and r.get("label") == "AGP-029" for r in dup_client.renames)
+
+
+def test_agp087_terminal_agents_spaces_and_layout_actions(terminal_server: str) -> None:
+    """AGP-087 Wyrocznia (a, b, d): GET /api/terminal/agents z workspaces oraz POST layout i focus_workspace."""
+    fake_agents = [
+        {
+            "id": "1",
+            "name": "supervisor",
+            "title": "Zarządca",
+            "role": "supervisor",
+            "active": True,
+            "status": "ready",
+            "backend": "herdr",
+            "pane_count": 2,
+            "workspace_id": "w1",
+            "space": "Supervisor",
+        },
+        {
+            "id": "2",
+            "name": "AGP-087",
+            "title": "AGP-087",
+            "role": "worker",
+            "active": False,
+            "status": "ready",
+            "backend": "herdr",
+            "pane_count": 1,
+            "workspace_id": "w2",
+            "space": "AgentPulse",
+        },
+    ]
+    fake_workspaces = [
+        {"workspace_id": "w1", "label": "Supervisor", "active": True, "is_split": True, "pane_count": 2, "agent_count": 1},
+        {"workspace_id": "w2", "label": "AgentPulse", "active": False, "is_split": False, "pane_count": 1, "agent_count": 1},
+    ]
+
+    with patch("src.server.get_active_agents_list", return_value=fake_agents), \
+         patch("src.herdr_workers.get_workspaces_summary", return_value=(fake_workspaces, "w1")):
+        # 1. GET /api/terminal/agents
+        req = urllib.request.Request(f"{terminal_server}/api/terminal/agents")
+        with urllib.request.urlopen(req) as resp:
+            assert resp.status == 200
+            data = json.loads(resp.read().decode("utf-8"))
+
+        assert data["status"] == "ok"
+        assert data["active_workspace_id"] == "w1"
+        assert len(data["workspaces"]) == 2
+        assert data["workspaces"][0]["label"] == "Supervisor"
+        assert data["workspaces"][0]["is_split"] is True
+        assert data["workspaces"][1]["label"] == "AgentPulse"
+        assert data["workspaces"][1]["is_split"] is False
+        assert data["agents"][0]["workspace_id"] == "w1"
+        assert data["agents"][0]["space"] == "Supervisor"
+
+        # Walidacja ze schematem kontraktu pulse-api.schema.json
+        schema_full = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        agent_schema = schema_full["$defs"]["terminal_agents_response"]
+        jsonschema.validate(instance=data, schema=agent_schema)
+
+    # 2. POST /api/terminal/pane/action: focus_workspace
+    called_methods = []
+
+    class MockHerdrClient:
+        def is_socket_available(self) -> bool:
+            return True
+
+        def get_snapshot(self) -> dict:
+            return {
+                "tabs": [{"tab_id": "w2:t1", "workspace_id": "w2", "focused": True}],
+                "panes": [{"pane_id": "w2:p1", "tab_id": "w2:t1", "workspace_id": "w2"}],
+            }
+
+        def send_socket_request(self, method: str, params: dict | None = None) -> dict:
+            called_methods.append((method, params or {}))
+            return {"result": {"type": "ok"}}
+
+    mock_herdr = MockHerdrClient()
+    with patch("src.server.is_herdr_available", return_value=True), \
+         patch("src.herdr_client.HerdrClient", return_value=mock_herdr):
+        body = json.dumps({"action": "focus_workspace", "workspace_id": "w2"}).encode("utf-8")
+        req = urllib.request.Request(
+            f"{terminal_server}/api/terminal/pane/action",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req) as resp:
+            assert resp.status == 200
+            res = json.loads(resp.read().decode("utf-8"))
+            assert res["status"] == "ok"
+            assert res["action"] == "focus_workspace"
+            assert res["workspace_id"] == "w2"
+
+        assert any(m == "workspace.focus" and p.get("workspace_id") == "w2" for m, p in called_methods)
+        assert any(m == "tab.focus" and p.get("tab_id") == "w2:t1" for m, p in called_methods)
+
+    # 3. POST /api/terminal/pane/action: new_tab with workspace_id
+    with patch("src.server.create_terminal_tab", return_value={"status": "ok", "name": "git·AgentPulse"}) as mock_create:
+        body = json.dumps({"action": "new_tab", "workspace_id": "w2"}).encode("utf-8")
+        req = urllib.request.Request(
+            f"{terminal_server}/api/terminal/pane/action",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req) as resp:
+            assert resp.status == 200
+            res = json.loads(resp.read().decode("utf-8"))
+            assert res["status"] == "ok"
+        mock_create.assert_called_once_with(name="", command=None, repo=None, workspace_id="w2")
+
+    # 4. POST /api/terminal/layout with workspace_id
+    with patch("src.server.is_herdr_available", return_value=True), \
+         patch("src.herdr_client.HerdrClient", return_value=mock_herdr), \
+         patch("src.herdr_layout.herdr_arrange_layout", return_value=True) as mock_layout:
+        body = json.dumps({"layout": "tiled", "workspace_id": "w2"}).encode("utf-8")
+        req = urllib.request.Request(
+            f"{terminal_server}/api/terminal/layout",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req) as resp:
+            assert resp.status == 200
+            res = json.loads(resp.read().decode("utf-8"))
+            assert res["status"] == "ok"
+            assert res["layout"] == "tiled"
+        mock_layout.assert_called_once()
+        _, kwargs = mock_layout.call_args
+        assert kwargs.get("workspace_id") == "w2"

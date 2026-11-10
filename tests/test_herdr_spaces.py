@@ -121,6 +121,13 @@ class FakeHerdrServer(HerdrClient):
         next(t for t in self.tabs if t["tab_id"] == params["tab_id"])["label"] = params["label"]
         return {"type": "tab_info"}
 
+    def _workspace_focus(self, params: dict[str, Any]) -> dict[str, Any]:
+        self.focused_ws = params.get("workspace_id")
+        return {"type": "workspace_focused"}
+
+    def _tab_focus(self, params: dict[str, Any]) -> dict[str, Any]:
+        return {"type": "tab_focused"}
+
     def _pane_move(self, params: dict[str, Any]) -> dict[str, Any]:
         dest = params["destination"]
         pane = next(p for p in self.panes if p["pane_id"] == params["pane_id"])
@@ -579,3 +586,56 @@ def test_agp072_e_worker_repo_in_product_space_with_and_without_tile(ws: Path) -
     (ws / "repo_b" / "docs" / "tasks" / "RPB-005.md").write_text("# RPB-005\n", encoding="utf-8")
     card_without_tile = {"label": "RPB-005", "space": "moj_produkt", "worktree": ""}
     assert worker_repo(card_without_tile, ws) == (ws / "repo_b").resolve()
+
+
+# AGP-087: Niezależne układy per przestrzeń Herdr Spaces i podsumowanie przestrzeni
+def test_agp087_herdr_arrange_layout_explicit_workspace_id(herdr: FakeHerdrServer, ws: Path) -> None:
+    """AGP-087 Wyrocznia (c): herdr_arrange_layout z jawnym workspace_id rusza wyłącznie kafle wskazanego space."""
+    ids = _session(herdr, ws)
+    herdr.add_tab(ids["ap"], "AGP-087", f"{ws}/.worktrees/{AP}-AGP-087")
+    herdr.add_tab(ids["mr"], "MR-012", f"{ws}/.worktrees/{MR}-MR-012")
+    # Fokus ustawiony na inną przestrzeń (monthly_report)
+    herdr.focused_ws = ids["mr"]
+
+    ap_panes = {p["pane_id"] for p in herdr.panes if p["workspace_id"] == ids["ap"]}
+    mr_panes = {p["pane_id"] for p in herdr.panes if p["workspace_id"] == ids["mr"]}
+
+    # Wywołanie układu ze wskazaniem ids["ap"]
+    assert herdr_layout.herdr_arrange_layout(herdr, "tiled", workspace_id=ids["ap"]) is True
+
+    moves = herdr.requested("pane.move")
+    assert len(moves) >= 1
+    moved_panes = {m["pane_id"] for m in moves}
+    assert moved_panes <= ap_panes
+    assert not (moved_panes & mr_panes)
+    assert all(m["destination"].get("workspace_id", ids["ap"]) == ids["ap"] for m in moves)
+
+
+def test_agp087_get_workspaces_summary(herdr: FakeHerdrServer, ws: Path) -> None:
+    """AGP-087 Wyrocznia (a): get_workspaces_summary poprawnie wylicza stan per przestrzeń."""
+    ids = _session(herdr, ws)
+    herdr.focused_ws = ids["ap"]
+    agents = [
+        {"name": "supervisor", "workspace_id": ids["sup"], "space": herdr_spaces.SUPERVISOR_SPACE, "active": False, "pane_count": 1},
+        {"name": "AGP-001", "workspace_id": ids["ap"], "space": AP, "active": True, "pane_count": 1},
+        {"name": "MR-011", "workspace_id": ids["mr"], "space": MR, "active": False, "pane_count": 1},
+    ]
+    summary, active_ws = herdr_workers.get_workspaces_summary(agents, client=herdr)
+    assert active_ws == ids["ap"]
+    assert len(summary) >= 3
+
+    ws_ap = next(w for w in summary if w["workspace_id"] == ids["ap"])
+    assert ws_ap["label"] == AP
+    assert ws_ap["active"] is True
+    assert ws_ap["is_split"] is False
+    assert ws_ap["agent_count"] == 1
+
+    # Sprawdzenie fallbacku bez aktywnego klienta Herdr (brak snapshotu)
+    class DummyNoSnapshotClient:
+        def get_snapshot(self) -> None:
+            return None
+
+    fallback_summary, fallback_active = herdr_workers.get_workspaces_summary(agents, client=DummyNoSnapshotClient())
+    assert fallback_active == "default"
+    assert len(fallback_summary) == 1
+    assert fallback_summary[0]["workspace_id"] == "default"

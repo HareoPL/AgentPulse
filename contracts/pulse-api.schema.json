@@ -574,6 +574,51 @@
       },
       "additionalProperties": false
     },
+    "terminal_agents_response": {
+      "type": "object",
+      "required": ["status", "agents", "workspaces", "active_workspace_id"],
+      "properties": {
+        "status": { "type": "string", "const": "ok" },
+        "agents_count": { "type": "integer", "minimum": 0 },
+        "active_workspace_id": { "type": ["string", "null"] },
+        "workspaces": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["workspace_id", "label", "active", "is_split", "pane_count", "agent_count"],
+            "properties": {
+              "workspace_id": { "type": "string" },
+              "label": { "type": "string" },
+              "active": { "type": "boolean" },
+              "is_split": { "type": "boolean" },
+              "pane_count": { "type": "integer", "minimum": 0 },
+              "agent_count": { "type": "integer", "minimum": 0 }
+            },
+            "additionalProperties": false
+          }
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "name", "title", "role", "status", "active", "pane_count"],
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" },
+              "title": { "type": "string" },
+              "role": { "type": "string" },
+              "status": { "type": "string" },
+              "active": { "type": "boolean" },
+              "has_pending_question": { "type": "boolean" },
+              "pending_questions_count": { "type": "integer" },
+              "pane_count": { "type": "integer" },
+              "workspace_id": { "type": "string" },
+              "space": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
     "products_list_response": {
       "type": "object",
       "required": ["status", "products"],

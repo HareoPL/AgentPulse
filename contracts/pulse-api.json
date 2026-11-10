@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.22.0",
+  "version": "1.23.0",
   "updated": "2026-11-10",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -836,7 +836,35 @@
     {
       "path": "/api/terminal/agents",
       "method": "GET",
-      "description": "Lista aktywnych agentów i terminali Herdr/tmux ze statusem gotowości i buforem pytań",
+      "description": "Lista aktywnych agentów i terminali Herdr/tmux ze statusem gotowości, buforem pytań oraz podsumowaniem przestrzeni Herdr Spaces (AGP-087)",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/terminal_agents_response"
+      }
+    },
+    {
+      "path": "/api/terminal/layout",
+      "method": "POST",
+      "description": "Układanie otwartych okien i kafelków terminala (Herdr Socket API v22 / tmux) per przestrzeń robocza (AGP-087)",
+      "request": {
+        "content_type": "application/json",
+        "optional_fields": ["layout", "cols", "rows", "workspace_id"]
+      },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json"
+      }
+    },
+    {
+      "path": "/api/terminal/pane/action",
+      "method": "POST",
+      "description": "Wykonanie akcji na kafelku lub przestrzeni Herdr/tmux (focus, focus_workspace, new_tab, close_tab, send_keys, zoom) - AGP-087",
+      "request": {
+        "content_type": "application/json",
+        "required_fields": ["action"],
+        "optional_fields": ["target", "keys", "command", "name", "workspace_id", "direction", "enter", "repo"]
+      },
       "response": {
         "status_code": 200,
         "content_type": "application/json"

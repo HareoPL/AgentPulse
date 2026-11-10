@@ -173,7 +173,7 @@ def repair_herdr_tab_labels(client: Any) -> None:
             supervisor_seen = True
 
 
-def herdr_arrange_layout(client: Any, layout: str = "tiled") -> bool:
+def herdr_arrange_layout(client: Any, layout: str = "tiled", workspace_id: str | None = None) -> bool:
     """Układa aktualnie otwarte okna w Herdr (2D Auto-Siatka, Master-Detail, Proporcjonalne Kolumny/Wiersze, Przywrócenie Kart)."""
     if layout in ("zoom", "resize-pane -Z"):
         res = client.send_socket_request("pane.zoom", {"mode": "toggle"})
@@ -187,8 +187,14 @@ def herdr_arrange_layout(client: Any, layout: str = "tiled") -> bool:
     all_panes_info = snap.get("panes", [])
     if not all_panes_info:
         return True
-    ws_id = str(snap.get("focused_workspace_id") or herdr_spaces.space_of_tab(snap, str(snap.get("focused_tab_id") or "")) or "w1")
-    # AGP-061: układ wyłącznie w przestrzeni z fokusem — kafle innych przestrzeni zostają na miejscu.
+    ws_id = None
+    if workspace_id:
+        valid_ws = any(str(w.get("workspace_id")) == str(workspace_id) for w in snap.get("workspaces", [])) or any(str(t.get("workspace_id")) == str(workspace_id) for t in snap.get("tabs", []))
+        if valid_ws:
+            ws_id = str(workspace_id)
+    if not ws_id:
+        ws_id = str(snap.get("focused_workspace_id") or herdr_spaces.space_of_tab(snap, str(snap.get("focused_tab_id") or "")) or "w1")
+    # AGP-061: układ wyłącznie w przestrzeni z fokusem (lub wskazanej) — kafle innych przestrzeni zostają na miejscu.
     space_panes = herdr_spaces.panes_in_space(snap, ws_id)
     if not space_panes:
         return True

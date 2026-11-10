@@ -952,3 +952,34 @@ def test_agp073_g_daemon_settings_groups_and_persistence(app_js: str, styles_css
     assert "products: productsConfig" in save_body
     assert "repositories: reposConfig" in save_body
     assert "jsonStringify" in save_body or "JSON.stringify" in save_body
+
+
+# --- AGP-087: Niezależne działanie przycisków funkcyjnych Web Terminala per przestrzeń Herdr Spaces ---
+
+
+def test_agp087_spaces_bar_in_terminal_html_and_styles(terminal_html: str, styles_css: str) -> None:
+    """AGP-087 Wyrocznia (e): obecność Spaces Bar w terminal.html i reguł w styles.css."""
+    assert 'id="terminal-spaces-bar"' in terminal_html
+    assert 'id="spaces-list"' in terminal_html
+    assert 'class="spaces-label"' in terminal_html
+    assert ".terminal-spaces-bar" in styles_css
+    assert ".spaces-list" in styles_css
+    assert ".space-pill" in styles_css
+
+    assert "splitStatePerSpace" in terminal_html
+    assert "currentActiveWorkspaceId" in terminal_html
+    assert "renderSpacesList" in terminal_html
+    assert "focusWorkspace" in terminal_html
+
+
+def test_agp087_terminal_rebalance_per_space_scoping(terminal_html: str) -> None:
+    """AGP-087 Wyrocznia (e): brak globalnego zniekształcenia isSplitOpenActive i przekazywanie workspace_id."""
+    # Brak globalnego niesprawdzonego agents.some(a => (a.pane_count || 1) > 1)
+    assert "agents.some(a => (a.pane_count || 1) > 1);" not in terminal_html
+
+    # Przekazywanie workspace_id w sendLayout i createNewTab
+    send_layout_body = _function_body(terminal_html, "sendLayout")
+    assert "workspace_id" in send_layout_body
+
+    create_tab_body = _assigned_function_body(terminal_html, "window.createNewTab")
+    assert "workspace_id" in create_tab_body

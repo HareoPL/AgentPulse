@@ -571,6 +571,79 @@
       line-height: 1.35;
     }
 
+    /* Pasek przestrzeni Herdr Spaces (Spaces Bar) — AGP-087 */
+    .terminal-spaces-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 14px;
+      background: #060911;
+      border-bottom: 1px solid #1e293b;
+      min-height: 38px;
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+    .spaces-label {
+      color: #64748b;
+      font-weight: 700;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .spaces-list {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: 1;
+      overflow-x: auto;
+    }
+    .space-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 11px;
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      border-radius: 6px;
+      color: #94a3b8;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+      user-select: none;
+    }
+    .space-pill:hover {
+      background: #1e293b;
+      border-color: #38bdf888;
+      color: #f1f5f9;
+    }
+    .space-pill.active {
+      background: #0c2d48;
+      border-color: #0284c7;
+      color: #38bdf8;
+      box-shadow: 0 0 10px rgba(2, 132, 199, 0.25);
+    }
+    .space-pill .space-badge {
+      display: inline-block;
+      padding: 1px 5px;
+      border-radius: 8px;
+      font-size: 9px;
+      background: #1e293b;
+      color: #94a3b8;
+    }
+    .space-pill.active .space-badge {
+      background: #0284c7;
+      color: #f0f9ff;
+    }
+    .space-pill .space-split-indicator {
+      font-size: 10px;
+    }
+
     /* Pasek zakładek agentów (Agent Tabs Bar) */
     .terminal-tabs-bar {
       display: flex;
@@ -909,6 +982,12 @@
       </div>
     </div>
   </header>
+
+  <!-- Pasek przestrzeni Herdr Spaces (Spaces Bar) — AGP-087 -->
+  <div class="terminal-spaces-bar" id="terminal-spaces-bar" style="display: none;">
+    <div class="spaces-label">🏢 Przestrzenie:</div>
+    <div class="spaces-list" id="spaces-list"></div>
+  </div>
 
   <!-- Pasek zakładek agentów (Agent Tabs Bar) — bez zduplikowanych przycisków z menu -->
   <div class="terminal-tabs-bar" id="terminal-tabs-bar">
@@ -1748,30 +1827,72 @@
         });
       }
 
+      const spacesBarContainer = document.getElementById('terminal-spaces-bar');
+      const spacesList = document.getElementById('spaces-list');
       const btnTabRebalance = document.getElementById('btn-tab-rebalance');
       const btnTabZoom = document.getElementById('btn-tab-zoom');
       const btnAddTab = document.getElementById('btn-add-tab');
       let isSplitOpenActive = false;
+      let currentActiveWorkspaceId = null;
+      let currentWorkspaces = [];
+      let currentAgents = [];
+      const splitStatePerSpace = {};
+
+      function getSpaceIcon(label) {
+        if (!label) return '📁';
+        const l = label.toLowerCase();
+        if (l === 'supervisor') return '👑';
+        if (l.includes('report')) return '📊';
+        if (l.includes('brain') || l.includes('second')) return '🧠';
+        return '📦';
+      }
+
+      function getCurrentSpaceIsSplit() {
+        if (currentActiveWorkspaceId && splitStatePerSpace.hasOwnProperty(currentActiveWorkspaceId)) {
+          return Boolean(splitStatePerSpace[currentActiveWorkspaceId]);
+        }
+        const ws = currentWorkspaces.find(w => w.workspace_id === currentActiveWorkspaceId);
+        if (ws) return Boolean(ws.is_split);
+        return Boolean(isSplitOpenActive);
+      }
 
       function updateSplitRestoreButton(isSplit) {
         isSplitOpenActive = Boolean(isSplit);
-        if (!btnTabRebalance) return;
-        if (isSplitOpenActive) {
-          btnTabRebalance.innerHTML = '↩️ Przywróć';
-          btnTabRebalance.title = 'Przywróć podzielone okna z powrotem do osobnych kart';
-          btnTabRebalance.style.borderColor = '#f59e0b';
-          btnTabRebalance.style.color = '#fde68a';
-          btnTabRebalance.style.background = '#451a0366';
-        } else {
-          btnTabRebalance.innerHTML = '⚖️ Podziel Otwarte';
-          btnTabRebalance.title = 'Podziel ekran proporcjonalnie względem aktualnie otwartych okien';
-          btnTabRebalance.style.borderColor = '';
-          btnTabRebalance.style.color = '';
-          btnTabRebalance.style.background = '';
+        if (currentActiveWorkspaceId) {
+          splitStatePerSpace[currentActiveWorkspaceId] = isSplitOpenActive;
+        }
+        if (btnTabRebalance) {
+          if (isSplitOpenActive) {
+            btnTabRebalance.innerHTML = '↩️ Przywróć';
+            btnTabRebalance.title = 'Przywróć podzielone okna z powrotem do osobnych kart';
+            btnTabRebalance.style.borderColor = '#f59e0b';
+            btnTabRebalance.style.color = '#fde68a';
+            btnTabRebalance.style.background = '#451a0366';
+          } else {
+            btnTabRebalance.innerHTML = '⚖️ Podziel Otwarte';
+            btnTabRebalance.title = 'Podziel ekran proporcjonalnie względem aktualnie otwartych okien';
+            btnTabRebalance.style.borderColor = '';
+            btnTabRebalance.style.color = '';
+            btnTabRebalance.style.background = '';
+          }
+        }
+        const dRebalance = document.getElementById('drawer-layout-rebalance');
+        if (dRebalance) {
+          const icon = dRebalance.querySelector('.btn-icon');
+          const label = dRebalance.querySelector('.btn-label');
+          if (isSplitOpenActive) {
+            if (icon) icon.textContent = '↩️';
+            if (label) label.textContent = 'Przywróć Karty (1/N)';
+            dRebalance.title = 'Przywróć podzielone okna z powrotem do osobnych kart';
+          } else {
+            if (icon) icon.textContent = '⚖️';
+            if (label) label.textContent = 'Podziel Względem Otwartych (1/N)';
+            dRebalance.title = 'Podziel ekran proporcjonalnie (1/N) względem wszystkich aktualnie otwartych okien';
+          }
         }
       }
 
-      // Kontrola siatki i układania otwartych okien w Herdr (AGP-029)
+      // Kontrola siatki i układania otwartych okien w Herdr (AGP-029, AGP-087)
       function sendLayout(layout) {
         try { fitAddon.fit(); updateGeometry(); } catch (e) {}
         if (layout === 'disperse-tabs') {
@@ -1782,12 +1903,38 @@
         fetch('/api/terminal/layout', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ layout: layout, cols: term.cols, rows: term.rows })
+          body: JSON.stringify({
+            layout: layout,
+            cols: term.cols,
+            rows: term.rows,
+            workspace_id: currentActiveWorkspaceId || undefined
+          })
         })
           .then(() => setTimeout(loadActiveAgents, 200))
           .catch(() => {});
         term.focus();
       }
+
+      window.focusWorkspace = function (wsId) {
+        if (!wsId) return;
+        currentActiveWorkspaceId = wsId;
+        const activeWs = currentWorkspaces.find(w => w.workspace_id === wsId);
+        if (activeWs) {
+          updateSplitRestoreButton(Boolean(activeWs.is_split));
+        } else if (splitStatePerSpace.hasOwnProperty(wsId)) {
+          updateSplitRestoreButton(Boolean(splitStatePerSpace[wsId]));
+        }
+        renderSpacesList();
+        renderActiveTabsList();
+        fetch('/api/terminal/pane/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'focus_workspace', workspace_id: wsId })
+        })
+          .then(() => setTimeout(loadActiveAgents, 150))
+          .catch(() => {});
+        term.focus();
+      };
 
       // Logika wysuwanego bocznego panelu narzędzi (Right Drawer) — automatyczne chowanie po kliknięciu akcji
       const drawer = document.getElementById('terminal-drawer');
@@ -1829,7 +1976,7 @@
 
       if (btnTabRebalance) {
         btnTabRebalance.addEventListener('click', function () {
-          if (isSplitOpenActive) {
+          if (getCurrentSpaceIsSplit()) {
             sendLayout('disperse-tabs');
           } else {
             sendLayout('rebalance');
@@ -2028,6 +2175,18 @@
       window.focusAgent = function (agentId, closeDrawerAfter) {
         if (!agentId) return;
         currentActiveAgentId = agentId;
+        const ag = currentAgents.find(a => a.id === agentId);
+        if (ag && ag.workspace_id && ag.workspace_id !== currentActiveWorkspaceId) {
+          currentActiveWorkspaceId = ag.workspace_id;
+          const activeWs = currentWorkspaces.find(w => w.workspace_id === ag.workspace_id);
+          if (activeWs) {
+            updateSplitRestoreButton(Boolean(activeWs.is_split));
+          } else if (splitStatePerSpace.hasOwnProperty(ag.workspace_id)) {
+            updateSplitRestoreButton(Boolean(splitStatePerSpace[ag.workspace_id]));
+          }
+          renderSpacesList();
+          renderActiveTabsList();
+        }
 
         document.querySelectorAll('.agent-tab').forEach(t => {
           if (t.getAttribute('data-agent-id') === agentId) {
@@ -2055,7 +2214,11 @@
         fetch('/api/terminal/pane/action', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'new_tab', name: (name || '').trim() })
+          body: JSON.stringify({
+            action: 'new_tab',
+            name: (name || '').trim(),
+            workspace_id: currentActiveWorkspaceId || undefined
+          })
         })
           .then(res => res.json())
           .then(data => {
@@ -2176,7 +2339,61 @@
       function agentsSignature(agents, extra) {
         return JSON.stringify({
           extra: extra,
-          agents: agents.map(ag => [ag.id, ag.name, ag.title, ag.role, ag.status, ag.active, ag.pending_questions_count]),
+          agents: (agents || []).map(ag => [ag.id, ag.name, ag.title, ag.role, ag.status, ag.active, ag.pending_questions_count, ag.workspace_id, ag.space]),
+        });
+      }
+
+      function renderSpacesList() {
+        if (!spacesList) return;
+        if (!currentWorkspaces || currentWorkspaces.length <= 1) {
+          if (spacesBarContainer) spacesBarContainer.style.display = currentWorkspaces && currentWorkspaces.length === 1 ? 'flex' : 'none';
+        } else {
+          if (spacesBarContainer) spacesBarContainer.style.display = 'flex';
+        }
+        renderIfChanged(spacesList, JSON.stringify([currentWorkspaces, currentActiveWorkspaceId]), () => {
+          return currentWorkspaces.map(ws => {
+            const isActive = ws.workspace_id === currentActiveWorkspaceId;
+            const icon = getSpaceIcon(ws.label);
+            const splitIndicator = ws.is_split ? '<span class="space-split-indicator" title="Przestrzeń podzielona na kafelki">⚖️</span>' : '';
+            return `
+              <button class="space-pill ${isActive ? 'active' : ''}" data-workspace-id="${escapeHtml(ws.workspace_id)}" onclick="window.focusWorkspace('${escapeHtml(ws.workspace_id)}')" title="Przełącz do przestrzeni ${escapeHtml(ws.label)}">
+                <span class="space-icon">${icon}</span>
+                <span class="space-name">${escapeHtml(ws.label)}</span>
+                ${splitIndicator}
+                <span class="space-badge">${ws.agent_count || ws.pane_count || 1}</span>
+              </button>
+            `;
+          }).join('');
+        });
+      }
+
+      function renderActiveTabsList() {
+        if (!agentTabsList) return;
+        const visibleAgents = (currentWorkspaces.length > 1 && currentActiveWorkspaceId)
+          ? currentAgents.filter(a => !a.workspace_id || a.workspace_id === currentActiveWorkspaceId)
+          : currentAgents;
+
+        renderIfChanged(agentTabsList, agentsSignature(visibleAgents, currentActiveAgentId + ':' + currentActiveWorkspaceId), () => {
+          let tabsHtml = '';
+          visibleAgents.forEach(ag => {
+            const isSelected = Boolean(ag.active) || ag.id === currentActiveAgentId;
+            const dotClass = ag.status === 'blocked' ? 'dot-blocked' : (ag.status === 'working' ? 'dot-working' : 'dot-idle');
+            const pendingBadge = ag.pending_questions_count > 0 ? `<span class="tab-badge">${ag.pending_questions_count}</span>` : '';
+            const roleIcon = ag.role === 'supervisor' ? '👑' : '🤖';
+            const closeBtn = ag.role !== 'supervisor'
+              ? `<button class="btn-tab-close" title="Zamknij kartę ${escapeHtml(ag.name || ag.id)}" onclick="window.closeTab('${escapeHtml(ag.id)}', event)">✕</button>`
+              : '';
+
+            tabsHtml += `
+              <button class="agent-tab ${isSelected ? 'active' : ''} ${ag.status === 'blocked' ? 'has-pending' : ''}" data-agent-id="${escapeHtml(ag.id)}" onclick="window.focusAgent('${escapeHtml(ag.id)}', false)">
+                <span class="tab-dot ${dotClass}"></span>
+                <span class="tab-label">${roleIcon} ${escapeHtml(ag.name || ag.id)}</span>
+                ${pendingBadge}
+                ${closeBtn}
+              </button>
+            `;
+          });
+          return tabsHtml;
         });
       }
 
@@ -2186,41 +2403,46 @@
           .then(data => {
             if (data.status !== 'ok' || !Array.isArray(data.agents)) return;
             const agents = data.agents;
+            currentAgents = agents;
 
-            const hasSplitPanes = agents.some(a => (a.pane_count || 1) > 1);
-            updateSplitRestoreButton(hasSplitPanes);
+            if (Array.isArray(data.workspaces)) {
+              currentWorkspaces = data.workspaces;
+              data.workspaces.forEach(ws => {
+                if (ws && ws.workspace_id) {
+                  splitStatePerSpace[ws.workspace_id] = Boolean(ws.is_split);
+                }
+              });
+            }
+
+            if (data.active_workspace_id && (!currentActiveWorkspaceId || !currentWorkspaces.some(w => w.workspace_id === currentActiveWorkspaceId))) {
+              currentActiveWorkspaceId = data.active_workspace_id;
+            } else if (!currentActiveWorkspaceId && currentWorkspaces.length > 0) {
+              currentActiveWorkspaceId = currentWorkspaces[0].workspace_id;
+            }
+
+            const activeWs = currentWorkspaces.find(w => w.workspace_id === currentActiveWorkspaceId);
+            const isCurrentSpaceSplit = activeWs ? Boolean(activeWs.is_split) : (
+              splitStatePerSpace[currentActiveWorkspaceId] !== undefined
+                ? splitStatePerSpace[currentActiveWorkspaceId]
+                : agents.filter(a => !a.workspace_id || a.workspace_id === currentActiveWorkspaceId).some(a => (a.pane_count || 1) > 1)
+            );
+            updateSplitRestoreButton(isCurrentSpaceSplit);
+
+            renderSpacesList();
 
             const activeFromHerdr = agents.find(a => a.active);
             if (activeFromHerdr && activeFromHerdr.id) {
               currentActiveAgentId = activeFromHerdr.id;
+              if (activeFromHerdr.workspace_id && !currentActiveWorkspaceId) {
+                currentActiveWorkspaceId = activeFromHerdr.workspace_id;
+              }
             }
 
             if (drawerAgentsCount) {
               drawerAgentsCount.textContent = `${agents.length}`;
             }
 
-            renderIfChanged(agentTabsList, agentsSignature(agents, currentActiveAgentId), () => {
-              let tabsHtml = '';
-              agents.forEach(ag => {
-                const isSelected = Boolean(ag.active) || ag.id === currentActiveAgentId;
-                const dotClass = ag.status === 'blocked' ? 'dot-blocked' : (ag.status === 'working' ? 'dot-working' : 'dot-idle');
-                const pendingBadge = ag.pending_questions_count > 0 ? `<span class="tab-badge">${ag.pending_questions_count}</span>` : '';
-                const roleIcon = ag.role === 'supervisor' ? '👑' : '🤖';
-                const closeBtn = ag.role !== 'supervisor'
-                  ? `<button class="btn-tab-close" title="Zamknij kartę ${escapeHtml(ag.name || ag.id)}" onclick="window.closeTab('${escapeHtml(ag.id)}', event)">✕</button>`
-                  : '';
-
-                tabsHtml += `
-                  <button class="agent-tab ${isSelected ? 'active' : ''} ${ag.status === 'blocked' ? 'has-pending' : ''}" data-agent-id="${escapeHtml(ag.id)}" onclick="window.focusAgent('${escapeHtml(ag.id)}', false)">
-                    <span class="tab-dot ${dotClass}"></span>
-                    <span class="tab-label">${roleIcon} ${escapeHtml(ag.name || ag.id)}</span>
-                    ${pendingBadge}
-                    ${closeBtn}
-                  </button>
-                `;
-              });
-              return tabsHtml;
-            });
+            renderActiveTabsList();
 
             renderIfChanged(drawerAgentsList, agentsSignature(agents, null), () => {
               let drawerHtml = '';
@@ -2228,13 +2450,14 @@
                 const dotClass = ag.status === 'blocked' ? 'dot-blocked' : (ag.status === 'working' ? 'dot-working' : 'dot-idle');
                 const roleIcon = ag.role === 'supervisor' ? '👑' : '🤖';
                 const statusLabel = ag.status === 'blocked' ? 'Oczekuje na decyzję' : (ag.status === 'working' ? 'Aktywny' : 'Czeka');
+                const spaceBadge = ag.space ? `<span style="font-size: 9px; padding: 1px 4px; background: #1e3a8a44; color: #7dd3fc; border-radius: 4px; margin-left: 4px;">${escapeHtml(ag.space)}</span>` : '';
 
                 drawerHtml += `
                   <div class="agent-card-item">
                     <div class="agent-card-info" style="cursor: pointer;" onclick="window.focusAgent('${escapeHtml(ag.id)}', true)">
                       <span class="tab-dot ${dotClass}"></span>
                       <div style="min-width: 0;">
-                        <div class="agent-card-title">${roleIcon} ${escapeHtml(ag.title || ag.name || ag.id)}</div>
+                        <div class="agent-card-title">${roleIcon} ${escapeHtml(ag.title || ag.name || ag.id)} ${spaceBadge}</div>
                         <div style="font-size: 10px; color: ${ag.status === 'blocked' ? '#fde68a' : '#94a3b8'};">${statusLabel} (${escapeHtml(ag.id)})</div>
                       </div>
                     </div>
@@ -2282,7 +2505,15 @@
       const dLayoutDisperse = document.getElementById('drawer-layout-disperse');
       const dLayoutZoom = document.getElementById('drawer-layout-zoom');
 
-      if (dLayoutRebalance) dLayoutRebalance.addEventListener('click', () => sendLayout('rebalance'));
+      if (dLayoutRebalance) {
+        dLayoutRebalance.addEventListener('click', () => {
+          if (getCurrentSpaceIsSplit()) {
+            sendLayout('disperse-tabs');
+          } else {
+            sendLayout('rebalance');
+          }
+        });
+      }
       if (dLayoutTiled) dLayoutTiled.addEventListener('click', () => sendLayout('tiled'));
       if (dLayoutMaster) dLayoutMaster.addEventListener('click', () => sendLayout('main-vertical'));
       if (dLayoutHoriz) dLayoutHoriz.addEventListener('click', () => sendLayout('even-horizontal'));
