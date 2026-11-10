@@ -4,6 +4,17 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.18.0 — 2026-11-10 (AGP-085)
+
+### Dodano
+- Wizualne narzędzie do rozwiązywania konfliktów scalania Git (Merge / Rebase Conflict Resolver) bezpośrednio w interfejsie WWW: nadrzędne okno modalne `#conflict-resolver-modal` uruchamiane nowym przyciskiem `🛠️ Rozwiąż konflikt w przeglądarce` (`#btn-open-conflict-resolver`) w ramce błędu odbioru `#signoff-conflict-box`, bez zamykania okna odbioru (`AGP-085`).
+- Interaktywny moduł frontendu `web/conflict_resolver.js` (architektura zero-dependency, Vanilla JS wg D-01): dynamiczne zakładki skonfliktowanych plików ze wskaźnikami statusu `🔴` / `🟢`, wykrywanie w czasie rzeczywistym bloków `<<<<<<< HEAD` / `=======` / `>>>>>>>`, przyciski akcji masowej (`Akceptuj wszystkie HEAD`, `Akceptuj wszystkie przychodzące`), automatyczne przechodzenie do kolejnych nierozwiązanych plików, walidacja obecności markerów oraz skrót klawiszowy `Ctrl+S` / `Cmd+S` do atomowego zapisu (`AGP-085`).
+- Stylowanie edytora i okna modalnego w `web/styles.css`: ciemny motyw spójny z AgentPulse, pełnoekranowy układ `96vw × 94vh`, edytor o stałej szerokości znaków (monospace) z paskiem narzędziowym i informacją o stanie zapisu (`AGP-085`).
+- Dedykowany moduł backendu `src/conflict_api.py` oraz obsługa tras w `src/server.py` dla endpointów `/api/tasks/{repo_id}/{ticket}/conflicts/*`: inicjalizacja stanu kolizji w worktree (`POST .../prepare`), inspekcja pliku wraz ze strukturą bloków (`GET .../file`), atomowy zapis i automatyczny staging (`POST .../file`), zatwierdzenie i deterministyczna kontynuacja rebase (`POST .../continue`) z obsługą kolejnych fal konfliktów, oraz bezpieczne wycofanie rebase (`POST .../abort`) (`AGP-085`).
+- Kontrakt maszynowy `pulse-api` 1.21.0: formalna specyfikacja endpointów `/conflicts/*` w `contracts/pulse-api.json` oraz powiązane schematy odpowiedzi `task_conflict_*` w `contracts/pulse-api.schema.json` (`AGP-085`).
+- Płynny powrót do procedury odbioru: po udanym `continue` nakładka zamyka się, box konfliktu w modalu odbioru przekształca się w komunikat sukcesu z odblokowanym przyciskiem `Zatwierdź odbiór zadania` gotowym do bezkonfliktowego scalenia fast-forward (`AGP-085`).
+- Zestawy testów jednostkowych i statycznych w `tests/test_conflict_api.py` oraz `tests/test_web_static.py` pokrywające kryteria wyroczni (a)–(j) (`AGP-085`).
+
 ## AgentPulse Core 0.17.0 — 2026-11-10 (AGP-072)
 
 ### Dodano

@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.20.0",
+  "version": "1.21.0",
   "updated": "2026-11-10",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -896,6 +896,60 @@
             }
           }
         }
+      }
+    },
+    {
+      "path": "/api/tasks/{repo_id}/{ticket}/conflicts/prepare",
+      "method": "POST",
+      "description": "Inicjalizacja stanu zatrzymanego rebase z fizycznymi markerami konfliktu w plikach worktree (AGP-085)",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/task_conflict_prepare_response"
+      }
+    },
+    {
+      "path": "/api/tasks/{repo_id}/{ticket}/conflicts/file",
+      "method": "GET",
+      "description": "Odczyt pliku z worktree wraz ze sparsowanymi blokami markerów konfliktów (AGP-085)",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/task_conflict_file_response"
+      }
+    },
+    {
+      "path": "/api/tasks/{repo_id}/{ticket}/conflicts/file",
+      "method": "POST",
+      "description": "Zapis pliku na dysku worktree i auto-add do indeksu przy braku markerów (AGP-085)",
+      "request": {
+        "content_type": "application/json",
+        "required_fields": ["path", "content"]
+      },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/task_conflict_save_response"
+      }
+    },
+    {
+      "path": "/api/tasks/{repo_id}/{ticket}/conflicts/continue",
+      "method": "POST",
+      "description": "Zatwierdzenie rozwiązanych konfliktów przez git add i git rebase --continue (AGP-085)",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/task_conflict_continue_response"
+      }
+    },
+    {
+      "path": "/api/tasks/{repo_id}/{ticket}/conflicts/abort",
+      "method": "POST",
+      "description": "Przerwanie operacji rebase i wycofanie do stanu pierwotnego gałęzi (AGP-085)",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/task_conflict_abort_response"
       }
     }
   ]

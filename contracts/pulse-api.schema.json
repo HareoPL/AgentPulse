@@ -810,6 +810,78 @@
         "prompt": { "type": "string" }
       },
       "additionalProperties": false
+    },
+    "task_conflict_prepare_response": {
+      "type": "object",
+      "required": ["status", "rebased", "conflicted_files", "base_branch", "task_branch", "message"],
+      "properties": {
+        "status": { "type": "string", "enum": ["ok", "conflict"] },
+        "rebased": { "type": "boolean" },
+        "conflicted_files": { "type": "array", "items": { "type": "string" } },
+        "base_branch": { "type": "string" },
+        "task_branch": { "type": "string" },
+        "message": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "task_conflict_file_response": {
+      "type": "object",
+      "required": ["status", "path", "content", "conflicts", "remaining_markers_count"],
+      "properties": {
+        "status": { "type": "string", "const": "ok" },
+        "path": { "type": "string" },
+        "content": { "type": "string" },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "start_line", "end_line", "current_marker", "incoming_marker", "current_change", "incoming_change"],
+            "properties": {
+              "id": { "type": "integer" },
+              "start_line": { "type": "integer" },
+              "end_line": { "type": "integer" },
+              "current_marker": { "type": "string" },
+              "incoming_marker": { "type": "string" },
+              "current_change": { "type": "string" },
+              "incoming_change": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "remaining_markers_count": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "task_conflict_save_response": {
+      "type": "object",
+      "required": ["status", "path", "remaining_markers_count", "staged"],
+      "properties": {
+        "status": { "type": "string", "const": "ok" },
+        "path": { "type": "string" },
+        "remaining_markers_count": { "type": "integer", "minimum": 0 },
+        "staged": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "task_conflict_continue_response": {
+      "type": "object",
+      "required": ["status", "rebased", "conflicted_files", "message"],
+      "properties": {
+        "status": { "type": "string", "enum": ["ok", "conflict"] },
+        "rebased": { "type": "boolean" },
+        "conflicted_files": { "type": "array", "items": { "type": "string" } },
+        "message": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "task_conflict_abort_response": {
+      "type": "object",
+      "required": ["status", "message"],
+      "properties": {
+        "status": { "type": "string", "const": "ok" },
+        "message": { "type": "string" }
+      },
+      "additionalProperties": false
     }
   }
 }

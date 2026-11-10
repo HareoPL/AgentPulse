@@ -238,6 +238,11 @@
                 <div class="conflict-guide">
                   <strong>Instrukcja dla człowieka:</strong> Przejdź do katalogu repozytorium/worktree, rozwiąż konflikty w plikach kodu, zatwierdź zmiany (<code>git add &lt;pliki&gt;</code> i <code>git rebase --continue</code>), a następnie ponownie kliknij zatwierdzenie odbioru.
                 </div>
+                <div class="conflict-actions" style="margin-top: 12px; display: flex; gap: 8px;">
+                  <button type="button" id="btn-open-conflict-resolver" class="btn btn-primary btn-sm">
+                    🛠️ Rozwiąż konflikt w przeglądarce
+                  </button>
+                </div>
               </div>
               <div class="form-actions">
                 <button type="submit" id="btn-submit-signoff" class="btn btn-success">
@@ -685,6 +690,53 @@
   </div>
   </main>
 
+  <!-- Nadrzędny modal rozwiązywania konfliktów (AGP-085) -->
+  <div id="conflict-resolver-modal" class="modal-overlay hidden" style="z-index: 1200;">
+    <div class="conflict-modal-window">
+      <header class="conflict-modal-header">
+        <div class="conflict-header-title">
+          <span class="conflict-icon">⚔️</span>
+          <h2 id="conflict-modal-title">Rozwiązywanie konfliktów Git</h2>
+          <span id="conflict-files-count" class="badge">0 plików</span>
+        </div>
+        <div class="conflict-header-actions">
+          <button type="button" id="btn-conflict-prev" class="btn btn-sm btn-ghost" title="Poprzedni plik">⬅ Poprzedni</button>
+          <button type="button" id="btn-conflict-next" class="btn btn-sm btn-ghost" title="Następny plik">Następny ➡</button>
+          <button type="button" id="btn-conflict-save" class="btn btn-sm btn-primary" title="Zapisz plik (Ctrl+S)">💾 Zapisz</button>
+          <button type="button" id="btn-conflict-continue" class="btn btn-sm btn-success" disabled title="Zatwierdź i kontynuuj (git rebase --continue)">✅ Zatwierdź i kontynuuj</button>
+          <button type="button" id="btn-conflict-close" class="btn btn-sm btn-ghost" title="Zamknij okno">✖</button>
+        </div>
+      </header>
+      <nav id="conflict-file-tabs" class="conflict-file-tabs">
+        <!-- Dynamiczne zakładki plików -->
+      </nav>
+      <div class="conflict-editor-toolbar">
+        <div class="conflict-file-info">
+          <span id="conflict-current-filename" class="conflict-current-filename">-</span>
+          <span id="conflict-save-status" class="conflict-save-status text-muted">Zapisano</span>
+          <span id="conflict-markers-badge" class="badge badge-warning">0 markerów</span>
+        </div>
+        <div class="conflict-quick-actions">
+          <button type="button" id="btn-accept-all-head" class="btn btn-xs btn-outline">Akceptuj wszystkie HEAD</button>
+          <button type="button" id="btn-accept-all-incoming" class="btn btn-xs btn-outline">Akceptuj wszystkie przychodzące</button>
+        </div>
+      </div>
+      <main class="conflict-editor-container">
+        <div class="conflict-editor-wrapper">
+          <textarea id="conflict-editor-textarea" class="conflict-editor-textarea" spellcheck="false" wrap="off"></textarea>
+        </div>
+      </main>
+      <footer class="conflict-modal-footer">
+        <div class="conflict-footer-hints">
+          <span>Wskazówka: Edytuj plik w polu tekstowym lub użyj przycisków pomocniczych. Skrót <code>Ctrl+S</code> zapisuje zmiany.</span>
+        </div>
+        <div class="conflict-footer-actions">
+          <button type="button" id="btn-conflict-abort" class="btn btn-sm btn-danger btn-outline">Przerwij rebase</button>
+        </div>
+      </footer>
+    </div>
+  </div>
+
   <footer class="app-footer">
     <div class="footer-container">
       <span>AgentPulse — Architektura Zero-Dependency (Standard 1.8.5 / D-01)</span>
@@ -697,6 +749,7 @@
   <script src="vendor/mermaid/mermaid.min.js"></script>
   <script src="markdown_preview.js"></script>
   <script src="scrum_board.js"></script>
+  <script src="conflict_resolver.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

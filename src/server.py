@@ -58,6 +58,7 @@ from src.db import build_pulse_payload, init_schema, open_db
 from src.fence_parser import ACTIVE_STATUSES, compute_task_status
 from src.cli_tool import SUPPORTED_TOOLS, resolve_cli_tool, tool_capabilities, validate_tool_settings
 from src.io_utils import atomic_write_json, resolve_apcfg_path  # noqa: F401  re-eksport zgodności wstecznej (AGP-032)
+from src.conflict_api import handle_conflicts_api
 from src.product_api import handle_products_api
 from src.git_runner import GIT_IDENTITY_KEYS, apply_global_git_identity, read_global_git_identity, validate_git_identity
 from src.launcher import TerminalUnavailableError, discover_available_models
@@ -384,10 +385,16 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             if m := re.match(r"^/api/tasks/([^/]+)/assets/?$", parsed_path):
                 self._handle_get_task_asset(m.group(1))
                 return True
+            if m := re.match(r"^/api/tasks/([^/]+)/([^/]+)/conflicts(?:/([^/]+))?/?$", parsed_path):
+                self._handle_conflicts_api(m.group(1), m.group(2), m.group(3), method="GET")
+                return True
             if m := re.match(r"^/api/tasks/([^/]+)/([^/]+)/?$", parsed_path):
                 self._handle_get_task(m.group(1), m.group(2))
                 return True
         elif method == "POST":
+            if m := re.match(r"^/api/tasks/([^/]+)/([^/]+)/conflicts(?:/([^/]+))?/?$", parsed_path):
+                self._handle_conflicts_api(m.group(1), m.group(2), m.group(3), method="POST")
+                return True
             if m := re.match(r"^/api/tasks/([^/]+)/([^/]+)/signoff/?$", parsed_path):
                 self._handle_task_signoff(m.group(1), m.group(2))
                 return True
@@ -1182,6 +1189,29 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         except Exception as e:
             logger.exception("Błąd weryfikacji QA zadania %s w %s: %s", ticket, repo_id, e)
             self._send_json(500, {"status": "error", "message": str(e), "ticket": ticket})
+
+    def _handle_conflicts_api(self, repo_id: str, ticket: str, action: str | None, method: str) -> None:
+        """Obsługuje żądania REST do /api/tasks/{repo_id}/{ticket}/conflicts/* (AGP-085)."""
+        repo_path = self._resolve_repo_path(repo_id)
+        if not repo_path:
+            self._send_json(404, {"status": "error", "message": f"Repozytorium '{repo_id}' nie zostało znalezione."})
+            return
+        query = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
+        body = self._read_json_body() if method == "POST" else None
+        try:
+            status_code, data = handle_conflicts_api(
+                repo_id=repo_id,
+                ticket=ticket,
+                action=action,
+                method=method,
+                query=query,
+                body=body,
+                main_repo=repo_path,
+            )
+            self._send_json(status_code, data)
+        except Exception as e:
+            logger.exception("Błąd w obsłudze konfliktów dla %s/%s (%s): %s", repo_id, ticket, action, e)
+            self._send_json(500, {"status": "error", "message": str(e)})
 
     def _handle_list_ideas(self, repo_id: str) -> None:
         """Obsługuje GET /api/ideas/{repo_id}."""

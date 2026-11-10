@@ -3267,8 +3267,22 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  const btnResolveConflict = document.getElementById('btn-open-conflict-resolver');
+  if (btnResolveConflict) {
+    btnResolveConflict.addEventListener('click', () => {
+      if (currentTask && window.ConflictResolver) {
+        window.ConflictResolver.open(currentTask.repoName, currentTask.ticket);
+      }
+    });
+  }
+
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      const conflictModal = document.getElementById('conflict-resolver-modal');
+      if (conflictModal && !conflictModal.classList.contains('hidden')) {
+        if (window.ConflictResolver) window.ConflictResolver.close();
+        return;
+      }
       closeTaskModal();
       closeTaskPreviewModal();
       closePlannerModal();

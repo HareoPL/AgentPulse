@@ -91,6 +91,11 @@ def index_html() -> str:
     return _read("index.html")
 
 
+@pytest.fixture(scope="module")
+def conflict_resolver_js() -> str:
+    return _read("conflict_resolver.js")
+
+
 # a) setInterval wyłącznie w pomocniku odpytywania widocznej karty
 @pytest.mark.parametrize("file_name", ["app.js", "terminal.html"])
 def test_a_set_interval_only_inside_visible_poll_helper(file_name: str) -> None:
@@ -869,3 +874,37 @@ def test_agp070_f_copy_planning_prompt_button_in_scrum_board(scrum_board_js: str
     assert "/planning-prompt" in copy_body
     assert "navigator.clipboard.writeText" in copy_body
     assert "copyPlanningPrompt" in scrum_board_js
+
+
+# --- AGP-085: Wizualne rozwiązywanie konfliktów Git (Merge/Rebase) ------------
+
+
+def test_agp085_f_conflict_button_in_signoff_box(index_html: str, app_js: str) -> None:
+    """(f) obecność przycisku #btn-open-conflict-resolver w strukturze #signoff-conflict-box."""
+    assert 'id="btn-open-conflict-resolver"' in index_html
+    assert "btn-open-conflict-resolver" in app_js
+    assert "ConflictResolver.open" in app_js
+
+
+def test_agp085_g_conflict_resolver_modal_structure(index_html: str) -> None:
+    """(g) obecność nadrzędnego kontenera #conflict-resolver-modal w web/index.html z klasą hidden."""
+    assert 'id="conflict-resolver-modal"' in index_html
+    assert 'id="conflict-resolver-modal" class="modal-overlay hidden"' in index_html
+    assert 'id="conflict-file-tabs"' in index_html
+    assert 'id="conflict-editor-textarea"' in index_html
+    assert 'id="btn-conflict-continue"' in index_html
+
+
+def test_agp085_h_conflict_resolver_script_included_offline(index_html: str) -> None:
+    """(h) dołączenie skryptu conflict_resolver.js w web/index.html bez zewnętrznych CDN."""
+    assert '<script src="conflict_resolver.js"></script>' in index_html
+    assert "http://" not in _read("conflict_resolver.js")
+    assert "https://" not in _read("conflict_resolver.js")
+
+
+def test_agp085_i_keyboard_shortcut_ctrl_s(conflict_resolver_js: str) -> None:
+    """(i) weryfikacja obsługi skrótu klawiszowego Ctrl+S / Cmd+S w conflict_resolver.js."""
+    assert "saveCurrentFile" in conflict_resolver_js
+    assert "ctrlKey" in conflict_resolver_js
+    assert "metaKey" in conflict_resolver_js
+    assert "preventDefault" in conflict_resolver_js
