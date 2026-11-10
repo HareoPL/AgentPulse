@@ -2376,3 +2376,59 @@ def test_server_herdr_questions_rest_persistence(test_server: dict[str, Any], tm
         # Pytanie zostało rozwiązane, więc nie ma go już w pending_human
         assert "AGP-043" not in data_after.get("pending_human", {})
         assert data_after["total_pending_human_count"] == 0
+
+
+def test_server_products_endpoints_http_lifecycle(test_server: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """AGP-068: Weryfikacja endpointów GET /api/products oraz GET /api/products/{id} przez serwer HTTP."""
+    sb_dir = tmp_path / "test_sb"
+    proj_dir = sb_dir / "01_Projects" / "http_prod"
+    proj_dir.mkdir(parents=True)
+    (proj_dir / "product.json").write_text(
+        json.dumps({
+            "schema_version": "1.0.0",
+            "product": "http_prod",
+            "title": "Produkt HTTP",
+            "layout": "flat",
+            "root": None,
+            "repos": [{"name": "AgentPulse", "key": "AGP", "domain": "SRV"}],
+            "contracts": [],
+            "epics": [],
+            "sprints": [],
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("SECOND_BRAIN_DIR", str(sb_dir))
+    monkeypatch.setenv("AGENTPULSE_WORKSPACE_ROOT", str(tmp_path))
+
+    # 1. GET /api/products
+    req = urllib.request.Request(f"{test_server['url']}/api/products")
+    with urllib.request.urlopen(req, timeout=3.0) as resp:
+        assert resp.status == 200
+        etag = resp.headers.get("ETag")
+        assert etag is not None
+        data = json.loads(resp.read().decode("utf-8"))
+        assert data["status"] == "ok"
+        assert any(p["id"] == "http_prod" for p in data["products"])
+
+    # 2. ETag 304 dla /api/products
+    req_304 = urllib.request.Request(f"{test_server['url']}/api/products", headers={"If-None-Match": etag})
+    try:
+        urllib.request.urlopen(req_304, timeout=3.0)
+    except urllib.error.HTTPError as exc:
+        assert exc.code == 304
+
+    # 3. GET /api/products/http_prod
+    req_detail = urllib.request.Request(f"{test_server['url']}/api/products/http_prod")
+    with urllib.request.urlopen(req_detail, timeout=10.0) as resp_det:
+        assert resp_det.status == 200
+        detail_data = json.loads(resp_det.read().decode("utf-8"))
+        assert detail_data["status"] == "ok"
+        assert detail_data["product"]["id"] == "http_prod"
+
+    # 4. GET /api/products/nonexistent -> 404
+    req_404 = urllib.request.Request(f"{test_server['url']}/api/products/nonexistent")
+    try:
+        urllib.request.urlopen(req_404, timeout=10.0)
+        assert False, "Oczekiwano HTTP 404"
+    except urllib.error.HTTPError as exc:
+        assert exc.code == 404

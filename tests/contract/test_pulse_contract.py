@@ -887,3 +887,20 @@ def test_repository_agent_slots_and_git_locked_launch_contract_parity(contract, 
     assert "reason=GIT_LOCKED_REASON" in launcher
     consumer = CONSUMER_PATH.read_text(encoding="utf-8")
     assert "repo.agent_slots" in consumer and "git_locked:" in consumer
+
+
+def test_products_api_and_daemon_sprint_contract_parity(contract, schema):
+    """AGP-068: endpointy /api/products, /api/products/{id} oraz pole outside_sprint_skipped w daemon/status."""
+    endpoints = {e["path"]: e for e in contract.get("additional_endpoints", [])}
+    assert "/api/products" in endpoints, "Brak endpointu /api/products w additional_endpoints"
+    assert "/api/products/{id}" in endpoints, "Brak endpointu /api/products/{id} w additional_endpoints"
+    assert "outside_sprint_skipped" in endpoints["/api/daemon/status"]["response"]["fields"]
+
+    assert "products_list_response" in schema["$defs"]
+    assert "product_detail_response" in schema["$defs"]
+
+    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    assert "_handle_products" in server_source or "handle_products_api" in server_source
+
+    daemon_source = (ROOT / "src" / "daemon.py").read_text(encoding="utf-8")
+    assert "outside_sprint_skipped" in daemon_source

@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.0.0",
+  "product": "two_active_sprints",
+  "title": "Produkt Dwa Aktywne Sprinty",
+  "layout": "flat",
+  "root": null,
+  "repos": [
+    { "name": "repo_a", "key": "RA", "domain": "SRV" }
+  ],
+  "contracts": [],
+  "epics": [],
+  "sprints": [
+    {
+      "id": "SPRINT-1",
+      "goal": "Pierwszy",
+      "state": "active",
+      "start": "2026-11-01",
+      "end": "2026-11-15",
+      "items": []
+    },
+    {
+      "id": "SPRINT-2",
+      "goal": "Drugi",
+      "state": "active",
+      "start": "2026-11-16",
+      "end": "2026-11-30",
+      "items": []
+    }
+  ]
+}

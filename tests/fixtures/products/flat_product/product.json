@@ -1,0 +1,27 @@
+{
+  "schema_version": "1.0.0",
+  "product": "flat_product",
+  "title": "Produkt Płaski",
+  "layout": "flat",
+  "root": null,
+  "repos": [
+    { "name": "repo_flat_a", "key": "RFA", "domain": "SRV" },
+    { "name": "repo_flat_b", "key": "RFB", "domain": "UI" }
+  ],
+  "contracts": [],
+  "epics": [
+    { "id": "EPIC-1", "title": "Inicjalizacja", "kind": "product" }
+  ],
+  "sprints": [
+    {
+      "id": "SPRINT-1",
+      "goal": "Start",
+      "state": "active",
+      "start": "2026-11-01",
+      "end": "2026-11-15",
+      "items": [
+        { "ticket": "RFA-001", "epic": "EPIC-1" }
+      ]
+    }
+  ]
+}

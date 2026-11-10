@@ -58,6 +58,7 @@ from src.db import build_pulse_payload, init_schema, open_db
 from src.fence_parser import ACTIVE_STATUSES, compute_task_status
 from src.cli_tool import SUPPORTED_TOOLS, resolve_cli_tool, tool_capabilities, validate_tool_settings
 from src.io_utils import atomic_write_json, resolve_apcfg_path  # noqa: F401  re-eksport zgodności wstecznej (AGP-032)
+from src.product_api import handle_products_api
 from src.git_runner import GIT_IDENTITY_KEYS, apply_global_git_identity, read_global_git_identity, validate_git_identity
 from src.launcher import TerminalUnavailableError, discover_available_models
 from src.scan_cache import invalidate as invalidate_scan_cache, peek_cached_tasks
@@ -338,6 +339,8 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             return
         if self._handle_models("GET", parsed_path):
             return
+        if self._handle_products("GET", parsed_path):
+            return
         if self._handle_tasks("GET", parsed_path):
             return
         if self._handle_ideas("GET", parsed_path):
@@ -439,6 +442,10 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 self._handle_save_config()
                 return True
         return False
+
+    def _handle_products(self, method: str, parsed_path: str) -> bool:
+        """Endpointy produktów GET /api/products i GET /api/products/{id} (AGP-068)."""
+        return handle_products_api(self, method, parsed_path)
 
     def _ai_switch_service(self) -> AiSwitchService:
         """Przełącznik AI serwera (AGP-035); bez wstrzykniętego — usługa dla `.apcfg` w repo_root."""

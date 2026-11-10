@@ -1,0 +1,129 @@
+{
+  "$schema": "./product-manifest.schema.json",
+  "name": "product-manifest",
+  "description": "Maszynowy kontrakt manifestu produktu D-11 w Second Brain (01_Projects/<produkt>/product.json)",
+  "version": "1.0.0",
+  "updated": "2026-11-10",
+  "producer": "Planista w Second Brain (01_Projects/<produkt>/product.json)",
+  "consumer": "src/product_registry.py",
+  "example": {
+    "schema_version": "1.0.0",
+    "product": "ekosystem",
+    "title": "Ekosystem AgentPulse",
+    "layout": "flat",
+    "root": null,
+    "repos": [
+      {
+        "name": "AgentPulse",
+        "key": "AGP",
+        "domain": "SRV"
+      },
+      {
+        "name": "secound-brain",
+        "key": "SB",
+        "domain": "KB"
+      },
+      {
+        "name": "mcp_srv",
+        "key": "MCP",
+        "domain": "SRV"
+      }
+    ],
+    "contracts": [
+      {
+        "name": "pulse-api",
+        "owner": "AgentPulse",
+        "path": "contracts/pulse-api.json",
+        "consumers": [
+          {
+            "repo": "mcp_srv",
+            "path": "contracts/vendor/pulse-api.json"
+          }
+        ]
+      }
+    ],
+    "epics": [
+      {
+        "id": "EPIC-1",
+        "title": "Multirepo Agile Scrum",
+        "kind": "product"
+      }
+    ],
+    "sprints": [
+      {
+        "id": "SPRINT-1",
+        "goal": "Manifest produktu i API w AgentPulse",
+        "state": "active",
+        "start": "2026-11-08",
+        "end": "2026-11-22",
+        "items": [
+          {
+            "ticket": "AGP-068",
+            "epic": "EPIC-1"
+          },
+          {
+            "ticket": "SB-001",
+            "epic": "EPIC-1"
+          }
+        ]
+      }
+    ]
+  },
+  "fields": [
+    {
+      "id": "schema_version",
+      "name": "schema_version",
+      "type": "string",
+      "description": "Wersja semantyczna schematu manifestu produktu"
+    },
+    {
+      "id": "product",
+      "name": "product",
+      "type": "string",
+      "description": "Identyfikator produktu zgodny z nazwą katalogu w 01_Projects/"
+    },
+    {
+      "id": "title",
+      "name": "title",
+      "type": "string",
+      "description": "Czytelny dla człowieka tytuł produktu"
+    },
+    {
+      "id": "layout",
+      "name": "layout",
+      "type": "string",
+      "description": "Układ repozytoriów w przestrzeni roboczej: flat lub nested"
+    },
+    {
+      "id": "root",
+      "name": "root",
+      "type": "string | null",
+      "description": "Katalog produktu w workspace dla layout=nested lub null dla layout=flat"
+    },
+    {
+      "id": "repos",
+      "name": "repos",
+      "type": "array",
+      "description": "Lista repozytoriów wchodzących w skład produktu"
+    },
+    {
+      "id": "contracts",
+      "name": "contracts",
+      "type": "array",
+      "description": "Kontrakty maszynowe na stykach repozytoriów produktu"
+    },
+    {
+      "id": "epics",
+      "name": "epics",
+      "type": "array",
+      "description": "Epiki biznesowe i techniczne produktu"
+    },
+    {
+      "id": "sprints",
+      "name": "sprints",
+      "type": "array",
+      "description": "Sprinty projektowe wraz z zakresem zadań"
+    }
+  ],
+  "deviations": []
+}

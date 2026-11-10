@@ -33,6 +33,31 @@ from src.terminal_bridge import sweep_orphan_worker_tabs
 logger = logging.getLogger("agentpulse.daemon")
 
 
+def _active_sprint_tickets_by_repo() -> dict[str, set[str]]:
+    """Zwraca mapowanie repo -> tickety jedynego aktywnego Sprintu (AGP-068)."""
+    try:
+        from src.product_registry import load_all_products
+        products = load_all_products()
+    except Exception as exc:
+        logger.warning("Demon: błąd odczytu produktów dla filtra Sprintu: %s", exc)
+        return {}
+
+    mapping: dict[str, set[str]] = {}
+    for p in products:
+        if not p.valid:
+            continue
+        act_sprint = p.active_sprint()
+        if act_sprint is not None:
+            s_tickets = {
+                str(it.get("ticket"))
+                for it in act_sprint.get("items", [])
+                if it.get("ticket")
+            }
+            for r in p.repos:
+                mapping[str(r.get("name"))] = s_tickets
+    return mapping
+
+
 class AiSwitchControl(Protocol):
     """Port przełącznika AI widziany przez Demona (implementacja: `src.ai_switch.AiSwitchService`)."""
 
@@ -359,9 +384,11 @@ class TaskDaemon(threading.Thread):
             tasks_by_repo[repo_path.name] = scan_tasks(repo_path)
 
         apply_cross_repo_overlay(tasks_by_repo)
+        active_sprint_by_repo = _active_sprint_tickets_by_repo()
 
         for repo_path in repos:
             repo_name = repo_path.name
+            sprint_tickets = active_sprint_by_repo.get(repo_name)
             repo_cfg = self._get_repo_config(cfg, repo_name)
             is_enabled = bool(repo_cfg.get("enabled", True))
             exec_mode = repo_cfg.get("execution_mode", "sequential")
@@ -376,6 +403,14 @@ class TaskDaemon(threading.Thread):
             total_active_agents += num_active
             clean = self.git_clean_checker(repo_path)
 
+            outside_sprint_skipped: list[str] = []
+            if sprint_tickets is not None:
+                outside_sprint_skipped = [
+                    str(t["ticket"])
+                    for t in tasks
+                    if t.get("status") == "FENCED" and t.get("ticket") not in sprint_tickets
+                ]
+
             repo_statuses[repo_name] = {
                 "enabled": is_enabled,
                 "execution_mode": exec_mode,
@@ -383,6 +418,7 @@ class TaskDaemon(threading.Thread):
                 "active_tasks_count": num_active,
                 "active_tasks": [t["ticket"] for t in active_tasks],
                 "is_clean": clean,
+                "outside_sprint_skipped": outside_sprint_skipped,
             }
 
             if global_pause or mode != "auto" or not is_enabled:
@@ -423,6 +459,8 @@ class TaskDaemon(threading.Thread):
 
                 for t in tasks:
                     if t.get("status") == "FENCED" and not t.get("is_blocked") and not t.get("has_dependency_cycle"):
+                        if sprint_tickets is not None and t.get("ticket") not in sprint_tickets:
+                            continue
                         disp = self._try_dispatch(repo_path, t, use_worktree=(exec_mode == "worktree"))
                         if disp is not None:
                             dispatched_in_tick.append(disp)
@@ -457,6 +495,8 @@ class TaskDaemon(threading.Thread):
                     if slots <= 0:
                         break
                     if t.get("status") != "FENCED" or t.get("is_blocked") or t.get("has_dependency_cycle"):
+                        continue
+                    if sprint_tickets is not None and t.get("ticket") not in sprint_tickets:
                         continue
                     if t.get("path_conflicts_with"):
                         continue

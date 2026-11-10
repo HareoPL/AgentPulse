@@ -4,6 +4,17 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.14.0 — 2026-11-10 (AGP-068)
+
+### Dodano
+- Maszynowy kontrakt manifestu produktu D-11 `contracts/product-manifest.json` wraz ze schematem walidującym `contracts/product-manifest.schema.json` weryfikującym strukturę `01_Projects/<produkt>/product.json` w Second Brain, deklaracje repozytoriów, kontraktów, Epików i pozycji Sprintów z bezwzględnym odrzucaniem nieznanych pól i pól statusu (`additionalProperties: false`) (`AGP-068`).
+- Moduł rejestru produktów `src/product_registry.py` wczytujący manifesty z Second Brain, walidujący ich strukturę bez zewnętrznych bibliotek (stdlib), rozwiązujący położenie repozytoriów (`flat` i `nested`) przez `find_repo` oraz generujący ostrzeżenia o brakujących repozytoriach, repozytoriach w katalogu root spoza manifestu, rozjazdach z `gates.conf`, zdublowanych kluczach oraz niespójnościach Sprintów; niepoprawne pliki dają obiekt produktu z `valid: false` bez wyjątku w serwerze (`AGP-068`).
+- Moduł parzystości kontraktów maszynowych `src/contract_parity.py` obliczający sumy SHA-256 plików producenta i konsumenta oraz zwracający stany `CLEAN`, `DRIFT` i `MISSING` (`AGP-068`).
+- Moduł `src/product_api.py` oraz obsługa tras w `src/server.py` dla endpointów `GET /api/products` i `GET /api/products/{id}`: obliczanie postępu aktywnego Sprintu i Epików z żywych statusów zadań i nakładki cross-repo (AGP-067), mapowanie statusu na kolumnę tablicy (`BACKLOG`, `READY`, `IN_PROGRESS`, `REVIEW`, `DONE`), wyznaczanie listy zadań spoza aktywnego Sprintu (`outside_sprint`), zwracanie kodu 404 dla nieznanego produktu oraz obsługa nagłówków `ETag` i odpowiedzi `304 Not Modified` (`AGP-068`).
+- Weryfikacja zakresu aktywnego Sprintu w cyklu demona `src/daemon.py`: dla repozytoriów produktu posiadającego dokładnie jeden aktywny Sprint demon w trybie `auto` startuje wyłącznie pozycje tego Sprintu, a pominięte zadania `FENCED` rejestruje w liście `outside_sprint_skipped` statusu repozytorium demona; produkty bez aktywnego Sprintu oraz repozytoria spoza produktów zachowują dotychczasowe reguły startu (`AGP-068`).
+- Kontrakt `pulse-api` 1.19.0: definicje endpointów `GET /api/products` i `GET /api/products/{id}` w `additional_endpoints`, pole `outside_sprint_skipped` w statusie demona oraz schematy odpowiedzi `products_list_response` i `product_detail_response` w `contracts/pulse-api.schema.json` (`AGP-068`).
+- Zestawy testów jednostkowych i kontraktowych w `tests/contract/test_product_manifest_contract.py`, `tests/test_product_registry.py`, `tests/test_contract_parity.py`, `tests/test_product_api.py` oraz rozszerzenia w `tests/test_daemon.py`, `tests/test_server.py` i `tests/contract/test_pulse_contract.py` (`AGP-068`).
+
 ## AgentPulse Core 0.13.3 — 2026-11-09 (AGP-051)
 
 ### Dodano

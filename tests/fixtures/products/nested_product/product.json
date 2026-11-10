@@ -1,0 +1,14 @@
+{
+  "schema_version": "1.0.0",
+  "product": "nested_product",
+  "title": "Produkt Zagnieżdżony",
+  "layout": "nested",
+  "root": "stacja",
+  "repos": [
+    { "name": "stacja_srv", "key": "SSRV", "domain": "SRV" },
+    { "name": "stacja_ui", "key": "SUI", "domain": "UI" }
+  ],
+  "contracts": [],
+  "epics": [],
+  "sprints": []
+}

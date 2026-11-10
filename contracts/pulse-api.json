@@ -2,8 +2,8 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.18.0",
-  "updated": "2026-11-09",
+  "version": "1.19.0",
+  "updated": "2026-11-10",
   "endpoint": "/api/pulse",
   "method": "GET",
   "producer": "src/server.py",
@@ -785,7 +785,8 @@
         "schema_ref": "#/$defs/daemon_status_response",
         "fields": {
           "last_cycle_started_at": "string | null — znacznik czasu ISO 8601 UTC startu ostatniego cyklu (null przed pierwszym cyklem)",
-          "last_cycle_duration_ms": "integer | null — czas trwania ostatniego cyklu w milisekundach (null przed pierwszym cyklem)"
+          "last_cycle_duration_ms": "integer | null — czas trwania ostatniego cyklu w milisekundach (null przed pierwszym cyklem)",
+          "outside_sprint_skipped": "array of string — tickety zadań FENCED w repozytorium produktu pominięte przy dyspozycji z powodu braku przypisania do jedynego aktywnego Sprintu (AGP-068)"
         }
       }
     },
@@ -845,6 +846,35 @@
       "response": {
         "status_code": 200,
         "content_type": "application/json"
+      }
+    },
+    {
+      "path": "/api/products",
+      "method": "GET",
+      "description": "Lista produktów wczytana z manifestów Second Brain (01_Projects/<produkt>/product.json) wraz ze stanem aktywnego Sprintu (AGP-068)",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/products_list_response"
+      }
+    },
+    {
+      "path": "/api/products/{id}",
+      "method": "GET",
+      "description": "Szczegóły produktu: parzystość kontraktów, Epiki, pozycje Sprintów z żywymi statusami i kolumnami oraz zadania spoza aktywnego Sprintu (AGP-068)",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/product_detail_response",
+        "error_responses": {
+          "404": {
+            "description": "Nieznany identyfikator produktu",
+            "example": {
+              "status": "error",
+              "message": "Produkt 'unknown' nie istnieje"
+            }
+          }
+        }
       }
     }
   ]

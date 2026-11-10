@@ -755,3 +755,148 @@ def test_daemon_qa_failed_round_2_does_not_dispatch(dummy_repo: Path, tmp_path: 
 
     status = daemon.tick()
     assert len(qa_dispatched) == 0
+
+
+def test_daemon_active_sprint_skips_outside_tasks(dummy_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """(l) Zadanie FENCED spoza aktywnego Sprintu nie startuje i trafia do outside_sprint_skipped (AGP-068)."""
+    sb_dir = tmp_path / "second_brain"
+    proj_dir = sb_dir / "01_Projects" / "moj_prod"
+    proj_dir.mkdir(parents=True)
+    manifest = {
+        "schema_version": "1.0.0",
+        "product": "moj_prod",
+        "title": "Mój Produkt",
+        "layout": "flat",
+        "root": None,
+        "repos": [{"name": dummy_repo.name, "key": "AGP", "domain": "SRV"}],
+        "contracts": [],
+        "epics": [],
+        "sprints": [
+            {
+                "id": "SPRINT-1",
+                "goal": "Aktywny Sprint",
+                "state": "active",
+                "start": "2026-11-01",
+                "end": "2026-11-15",
+                "items": [{"ticket": "AGP-101", "epic": "EPIC-1"}],
+            }
+        ],
+    }
+    (proj_dir / "product.json").write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setenv("SECOND_BRAIN_DIR", str(sb_dir))
+    monkeypatch.setenv("AGENTPULSE_WORKSPACE_ROOT", str(dummy_repo.parent))
+
+    control_file = tmp_path / "daemon_control.json"
+    save_daemon_control({"mode": "auto", "global_pause": False}, control_file)
+
+    tasks_dir = dummy_repo / "docs" / "tasks"
+    # Tylko AGP-102 (FENCED, ale poza aktywnym sprintem SPRINT-1)
+    (tasks_dir / "AGP-102.md").write_text(
+        "# AGP-102 — Zadanie poza Sprintem\n\n> **Rola:** fw-core-developer\n> **Wymaga:** brak\n\n## Cel\nCel 102\n\n## Dozwolone ścieżki\n- `src/`\n",
+        encoding="utf-8",
+    )
+
+    dispatched = []
+
+    daemon = TaskDaemon(
+        target_repos=[dummy_repo],
+        control_file=control_file,
+        launcher_func=lambda **kw: dispatched.append(kw) or {"status": "ok"},
+        git_clean_checker=lambda _: True,
+        dry_run=True,
+    )
+
+    status = daemon.tick()
+    # AGP-102 nie powinien wystartować
+    assert len(dispatched) == 0
+    repo_st = status["repositories"][dummy_repo.name]
+    assert "AGP-102" in repo_st["outside_sprint_skipped"]
+
+
+def test_daemon_product_without_active_sprint_dispatches_normally(dummy_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """(m) Produkt bez aktywnego Sprintu → demon dysponuje zadania jak dotychczas (AGP-068)."""
+    sb_dir = tmp_path / "second_brain"
+    proj_dir = sb_dir / "01_Projects" / "prod_planned"
+    proj_dir.mkdir(parents=True)
+    manifest = {
+        "schema_version": "1.0.0",
+        "product": "prod_planned",
+        "title": "Produkt Planowany",
+        "layout": "flat",
+        "root": None,
+        "repos": [{"name": dummy_repo.name, "key": "AGP", "domain": "SRV"}],
+        "contracts": [],
+        "epics": [],
+        "sprints": [
+            {
+                "id": "SPRINT-1",
+                "goal": "Planowany Sprint",
+                "state": "planned",
+                "start": "2026-11-01",
+                "end": "2026-11-15",
+                "items": [{"ticket": "AGP-101", "epic": "EPIC-1"}],
+            }
+        ],
+    }
+    (proj_dir / "product.json").write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setenv("SECOND_BRAIN_DIR", str(sb_dir))
+    monkeypatch.setenv("AGENTPULSE_WORKSPACE_ROOT", str(dummy_repo.parent))
+
+    control_file = tmp_path / "daemon_control.json"
+    save_daemon_control({"mode": "auto", "global_pause": False}, control_file)
+
+    tasks_dir = dummy_repo / "docs" / "tasks"
+    (tasks_dir / "AGP-102.md").write_text(
+        "# AGP-102 — Zadanie\n\n> **Rola:** fw-core-developer\n> **Wymaga:** brak\n\n## Cel\nCel 102\n\n## Dozwolone ścieżki\n- `src/`\n",
+        encoding="utf-8",
+    )
+
+    dispatched = []
+
+    daemon = TaskDaemon(
+        target_repos=[dummy_repo],
+        control_file=control_file,
+        launcher_func=lambda **kw: dispatched.append(kw) or {"status": "ok", "ticket": kw.get("ticket")},
+        git_clean_checker=lambda _: True,
+        dry_run=True,
+    )
+
+    status = daemon.tick()
+    # AGP-102 startuje normalnie
+    assert len(dispatched) == 1
+    assert dispatched[0]["ticket"] == "AGP-102"
+    repo_st = status["repositories"][dummy_repo.name]
+    assert repo_st["outside_sprint_skipped"] == []
+
+
+def test_daemon_repository_outside_products_dispatches_normally(dummy_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """(n) Repozytorium spoza produktów → demon dysponuje zadania jak dotychczas (AGP-068)."""
+    sb_dir = tmp_path / "second_brain"
+    (sb_dir / "01_Projects").mkdir(parents=True)
+    monkeypatch.setenv("SECOND_BRAIN_DIR", str(sb_dir))
+    monkeypatch.setenv("AGENTPULSE_WORKSPACE_ROOT", str(dummy_repo.parent))
+
+    control_file = tmp_path / "daemon_control.json"
+    save_daemon_control({"mode": "auto", "global_pause": False}, control_file)
+
+    tasks_dir = dummy_repo / "docs" / "tasks"
+    (tasks_dir / "AGP-102.md").write_text(
+        "# AGP-102 — Zadanie\n\n> **Rola:** fw-core-developer\n> **Wymaga:** brak\n\n## Cel\nCel 102\n\n## Dozwolone ścieżki\n- `src/`\n",
+        encoding="utf-8",
+    )
+
+    dispatched = []
+
+    daemon = TaskDaemon(
+        target_repos=[dummy_repo],
+        control_file=control_file,
+        launcher_func=lambda **kw: dispatched.append(kw) or {"status": "ok", "ticket": kw.get("ticket")},
+        git_clean_checker=lambda _: True,
+        dry_run=True,
+    )
+
+    status = daemon.tick()
+    assert len(dispatched) == 1
+    assert dispatched[0]["ticket"] == "AGP-102"
+    repo_st = status["repositories"][dummy_repo.name]
+    assert repo_st["outside_sprint_skipped"] == []
