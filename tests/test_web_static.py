@@ -81,6 +81,16 @@ def styles_css() -> str:
     return _read("styles.css")
 
 
+@pytest.fixture(scope="module")
+def scrum_board_js() -> str:
+    return _read("scrum_board.js")
+
+
+@pytest.fixture(scope="module")
+def index_html() -> str:
+    return _read("index.html")
+
+
 # a) setInterval wyłącznie w pomocniku odpytywania widocznej karty
 @pytest.mark.parametrize("file_name", ["app.js", "terminal.html"])
 def test_a_set_interval_only_inside_visible_poll_helper(file_name: str) -> None:
@@ -261,7 +271,7 @@ def test_f_supervisor_preview_keeps_closed_modal_guard(terminal_html: str) -> No
 
 
 # g) higiena białych znaków
-@pytest.mark.parametrize("file_name", ["app.js", "terminal.html", "styles.css", "markdown_preview.js", "index.html"])
+@pytest.mark.parametrize("file_name", ["app.js", "terminal.html", "styles.css", "markdown_preview.js", "index.html", "scrum_board.js"])
 def test_g_no_trailing_whitespace(file_name: str) -> None:
     lines = _read(file_name).split("\n")
     bad = [number for number, line in enumerate(lines, start=1) if line != line.rstrip()]
@@ -745,3 +755,102 @@ def test_agp067_blocked_by_repo_rendering_in_task_row_and_modal(app_js: str) -> 
     modal_body = _function_body(app_js, "openTaskModal")
     assert "currentTask.blocked_by_repo" in modal_body
     assert "↗" in modal_body
+
+
+# --- AGP-069: Zakładki „🎯 Produkty & Scrum” i „🔧 Repozytoria & Infrastruktura” ----------------
+
+
+def test_agp069_a_tabs_in_index_html_and_local_scrum_board_no_cdn(index_html: str) -> None:
+    """(a) zakładki w index.html, web/scrum_board.js dołączony lokalnie, brak CDN."""
+    assert 'id="tab-btn-scrum"' in index_html or "🎯 Produkty & Scrum" in index_html
+    assert 'id="tab-btn-infra"' in index_html or "🔧 Repozytoria & Infrastruktura" in index_html
+    assert 'id="tab-view-scrum"' in index_html
+    assert 'id="tab-view-infra"' in index_html
+
+    assert re.search(r'<script\s+src="scrum_board\.js">\s*</script>', index_html)
+
+    script_srcs = re.findall(r'<script[^>]+src=["\']([^"\']+)["\']', index_html)
+    for src in script_srcs:
+        assert not src.startswith(("http://", "https://", "//")), f"Wykryto CDN w skrypcie: {src}"
+    link_hrefs = re.findall(r'<link[^>]+href=["\']([^"\']+)["\']', index_html)
+    for href in link_hrefs:
+        assert not href.startswith(("http://", "https://", "//")), f"Wykryto CDN w linku: {href}"
+
+
+def test_agp069_b_scrum_board_poll_only_via_start_visible_poll_and_when_active(scrum_board_js: str) -> None:
+    """(b) odpytywanie tablicy tylko przez startVisiblePoll i tylko przy aktywnej zakładce."""
+    assert "startVisiblePoll(" in scrum_board_js
+
+    set_intervals = [m.start() for m in re.finditer(r"\bsetInterval\s*\(", scrum_board_js)]
+    assert set_intervals == [], "scrum_board.js nie może używać setInterval bezpośrednio (tylko startVisiblePoll)"
+
+    poll_body = _function_body(scrum_board_js, "pollScrumBoard")
+    assert "isScrumTabActive()" in poll_body
+    guard_pos = poll_body.find("if (!isScrumTabActive()) return;")
+    fetch_pos = poll_body.find("fetchProductsList(")
+    assert -1 < guard_pos < fetch_pos, "sprawdzenie aktywnej zakładki musi poprzedzać odpytywanie"
+
+
+def test_agp069_c_scrum_board_compares_signature_before_inner_html(scrum_board_js: str) -> None:
+    """(c) sygnatura danych przed innerHTML w scrum_board.js."""
+    body_render = _function_body(scrum_board_js, "renderScrumBoard")
+    assert "computeBoardSignature()" in body_render or "signature" in body_render
+    assert "renderIfChanged(" in body_render
+
+    helper_body = _function_body(scrum_board_js, "renderIfChanged")
+    compare_pos = helper_body.find("renderedSignatures.get(el) === signature")
+    assign_pos = helper_body.find(".innerHTML =")
+    assert -1 < compare_pos < assign_pos, "porównanie sygnatury musi poprzedzać innerHTML"
+
+
+def test_agp069_d_columns_strictly_from_column_field_no_js_status_mapping(scrum_board_js: str) -> None:
+    """(d) kolumny wyłącznie z pola column, bez mapowania statusów w JS."""
+    assert "item.column" in scrum_board_js
+
+    forbidden_mappings = [
+        "NEED_FENCE: 'BACKLOG'",
+        'NEED_FENCE: "BACKLOG"',
+        "FENCED: 'READY'",
+        'FENCED: "READY"',
+        "status === 'NEED_FENCE'",
+        'status === "NEED_FENCE"',
+        "status === 'FENCED'",
+        'status === "FENCED"',
+        "mapStatusToColumn",
+        "STATUS_TO_COLUMN",
+    ]
+    for pattern in forbidden_mappings:
+        assert pattern not in scrum_board_js, f"Zabronione mapowanie statusu w JS: {pattern}"
+
+    for col in ("BACKLOG", "READY", "IN_PROGRESS", "REVIEW", "DONE"):
+        assert col in scrum_board_js
+
+
+def test_agp069_e_blocked_by_repo_renders_arrow_symbol(scrum_board_js: str) -> None:
+    """(e) ↗ dla blocked_by_repo na karcie tablicy scrum."""
+    card_body = _function_body(scrum_board_js, "renderCardHtml")
+    assert "item.blocked_by_repo" in card_body
+    assert "↗" in card_body
+    assert "scrum-cross-repo-badge" in card_body or "title=" in card_body
+
+
+def test_agp069_f_card_click_invokes_open_task_modal(scrum_board_js: str) -> None:
+    """(f) kliknięcie karty wywołuje openTaskModal bez duplikacji modalu."""
+    card_body = _function_body(scrum_board_js, "renderCardHtml")
+    assert "openCardTask" in card_body
+    assert "item.repo" in card_body
+    assert "item.ticket" in card_body
+
+    handler_body = _function_body(scrum_board_js, "openCardTask")
+    assert "openTaskModal" in handler_body
+
+
+def test_agp069_g_local_storage_wrapped_in_try_catch(app_js: str, scrum_board_js: str) -> None:
+    """(g) localStorage w try/catch we frontendzie."""
+    for file_name, source in [("app.js", app_js), ("scrum_board.js", scrum_board_js)]:
+        matches = list(re.finditer(r"\blocalStorage\.(getItem|setItem|removeItem)\b", source))
+        assert len(matches) > 0, f"{file_name}: brak odwołań do localStorage"
+        for m in matches:
+            idx = m.start()
+            prefix = source[max(0, idx - 400):idx]
+            assert "try {" in prefix or "try{" in prefix, f"{file_name}: localStorage poza try/catch w linii {source.count(chr(10), 0, idx) + 1}"

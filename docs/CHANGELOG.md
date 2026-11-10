@@ -4,6 +4,18 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.15.0 — 2026-11-10 (AGP-069)
+
+### Dodano
+- Pasek zakładek głównych pod nagłówkiem pulpitu `web/index.html` z dwoma widokami: „🎯 Produkty & Scrum” oraz „🔧 Repozytoria & Infrastruktura”, z zapamiętywaniem aktywnego wyboru w `localStorage` (w `try/catch`) oraz domyślnym przełączaniem na widok repozytoriów, gdy lista produktów z `GET /api/products` jest pusta (`AGP-069`).
+- Moduł `web/scrum_board.js` realizujący pełną logikę tablicy Agile Scrum: selektor produktu i Sprintu (domyślnie aktywny), baner Sprintu (Sprint Goal, daty trwania, postęp zamkniętych zadań z paskiem procentowym, wskaźniki parzystości kontraktów producent ↔ konsument `CLEAN` / `DRIFT` / `MISSING` oraz ostrzeżenia manifestu), filtry repozytoriów (plakietki domen), Epików, długu technicznego (`kind: maintenance` / `debt`) oraz mapy zależności Mermaid (`AGP-069`).
+- Tablica 5 kolumn w widoku Scrum oparta wyłącznie na polu `column` z backendu (`BACKLOG`: Do zaplanowania, `READY`: Gotowe (płot), `IN_PROGRESS`: W realizacji, `REVIEW`: Do odbioru, `DONE`: Zamknięte) bez jakiegokolwiek mapowania statusów w JavaScript (GUI tylko do odczytu wg D-11) (`AGP-069`).
+- Karty zadań z plakietkami domeny i repozytorium, identyfikatorem ticketa, tytułem, rolą agenta, Epikiem, znacznikami blokad `🔒`, strzałką `↗ <repo>` dla blokad z innego repozytorium (`blocked_by_repo`) oraz ostrzeżeniami zależności `⚠`, z obsługą otwierania istniejącego modalu zadania `openTaskModal` bez duplikowania logiki (`AGP-069`).
+- Pasek postępu Epików (`done/total` z mikro-paskiem) oraz zwijana lista zadań poza Sprintem (`outside_sprint`) z akordeonem (`AGP-069`).
+- Lokalny diagram Mermaid offline (`web/vendor/mermaid`) wizualizujący graf zależności zadań Sprintu bez odwołań do CDN (`AGP-069`).
+- Grupowanie akordeonów repozytoriów w zakładce „🔧 Repozytoria & Infrastruktura” pod nagłówkami produktów, z repozytoriami spoza produktów zgrupowanymi w sekcji „Pozostałe” (`AGP-069`).
+- Zestaw testów statycznych frontendu w `tests/test_web_static.py` pokrywający kryteria (a)–(g) wyroczni: obecność zakładek i brak CDN, odpytywanie tablicy przez `startVisiblePoll` wyłącznie przy aktywnej zakładce, sygnatura danych przed `innerHTML`, kolumny wyłącznie z pola `column` (kontrola mutacyjna), symbol `↗` dla cross-repo, wywołanie `openTaskModal` oraz zabezpieczenie `localStorage` w blokach `try/catch` (`AGP-069`).
+
 ## AgentPulse Core 0.14.0 — 2026-11-10 (AGP-068)
 
 ### Dodano

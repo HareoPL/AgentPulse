@@ -127,6 +127,81 @@ function renderIfChanged(el, signature, buildHtml) {
   return true;
 }
 
+window.startVisiblePoll = startVisiblePoll;
+window.renderIfChanged = renderIfChanged;
+
+// AGP-069: obsługa zakładek głównych („🎯 Produkty & Scrum” / „🔧 Repozytoria & Infrastruktura”)
+let activeMainTab = 'infra';
+let loadedProducts = [];
+
+function getStoredMainTab() {
+  try {
+    return localStorage.getItem('agentpulse_active_tab');
+  } catch (e) {
+    return null;
+  }
+}
+
+function setStoredMainTab(tabName) {
+  try {
+    localStorage.setItem('agentpulse_active_tab', tabName);
+  } catch (e) {
+    // ignorujemy błędy localStorage
+  }
+}
+
+function switchMainTab(tabName) {
+  activeMainTab = tabName;
+  setStoredMainTab(tabName);
+
+  const btnScrum = document.getElementById('tab-btn-scrum');
+  const btnInfra = document.getElementById('tab-btn-infra');
+  const viewScrum = document.getElementById('tab-view-scrum');
+  const viewInfra = document.getElementById('tab-view-infra');
+
+  if (btnScrum) btnScrum.classList.toggle('active', tabName === 'scrum');
+  if (btnInfra) btnInfra.classList.toggle('active', tabName === 'infra');
+  if (viewScrum) viewScrum.classList.toggle('hidden', tabName !== 'scrum');
+  if (viewInfra) viewInfra.classList.toggle('hidden', tabName !== 'infra');
+
+  if (tabName === 'scrum' && window.ScrumBoard && typeof window.ScrumBoard.onTabActivated === 'function') {
+    window.ScrumBoard.onTabActivated();
+  } else if (tabName === 'infra') {
+    fetchPulse();
+  }
+}
+window.switchMainTab = switchMainTab;
+
+window.onScrumProductsUpdated = function (newProducts) {
+  loadedProducts = newProducts || [];
+  renderTasksAccordion(loadedRepositories);
+};
+
+async function initMainTabs() {
+  let products = [];
+  try {
+    const resp = await fetch('/api/products');
+    if (resp.ok) {
+      const data = await resp.json();
+      products = data.products || [];
+      loadedProducts = products;
+      if (window.ScrumBoard && typeof window.ScrumBoard.setProducts === 'function') {
+        window.ScrumBoard.setProducts(products);
+      }
+    }
+  } catch (e) {
+    console.warn('Nie udało się pobrać listy produktów przy starcie:', e);
+  }
+
+  let savedTab = getStoredMainTab();
+  if (!products || products.length === 0) {
+    savedTab = 'infra';
+  } else if (savedTab !== 'scrum' && savedTab !== 'infra') {
+    savedTab = 'scrum';
+  }
+  switchMainTab(savedTab);
+}
+
 let daemonState = {
   mode: 'manual',
   global_pause: false,
@@ -371,6 +446,7 @@ async function fetchPulse() {
 
 /** Cykliczny puls (AGP-064): bez znaczka „Pobieranie...”, bez blokady „Odśwież”, bez dymków przy błędzie. */
 async function refreshPulseQuietly() {
+  if (activeMainTab !== 'infra') return;
   try {
     const headers = pulseEtag ? { 'If-None-Match': pulseEtag } : {};
     const response = await fetch(API_ENDPOINT, { headers });
@@ -766,9 +842,64 @@ function renderTasksAccordion(repositories) {
     expanded: [...expandedRepos].sort(),
     launching: [...launchingTickets].sort(),
     awaiting: [...awaitingLaunchStatus.keys()].sort(),
+    products: (loadedProducts || []).map(p => [p.id, p.title, (p.repos || []).map(r => r.name)]),
     repos: repos.map(repo => [repo.name, repo.branch, repo.execution_mode, repo.agent_slots || null, repo.tasks || []]),
   });
   renderIfChanged(container, signature, () => buildTasksAccordionHtml(repos));
+}
+
+function buildSingleRepoAccordionHtml(repo) {
+  const repoTasks = repo.tasks || [];
+  const totalCount = repoTasks.length;
+  const activeCount = repoTasks.filter(t => t.status !== 'CLOSED').length;
+  const isExpanded = expandedRepos.has(repo.name);
+  const chevronIcon = isExpanded ? '▼' : '▶';
+
+  const visibleTasks = repoTasks.filter(t => matchesTaskStatusFilter(t, currentTaskStatusFilter));
+
+  let tableRows = '';
+  if (visibleTasks.length === 0) {
+    const emptyNote = currentTaskStatusFilter === 'ALL'
+      ? (totalCount > 0 ? 'Brak aktywnych zadań w tym projekcie (zadania zamknięte są ukryte).' : 'Brak zadań w backlogu tego projektu.')
+      : 'Brak zadań spełniających wybrane kryteria filtru.';
+    tableRows = `<tr><td colspan="6" class="empty-state">${emptyNote}</td></tr>`;
+  } else {
+    tableRows = visibleTasks.map(t => renderTaskRowHtml({ ...t, repoName: repo.name })).join('');
+  }
+
+  return `
+    <div class="accordion-item" data-repo="${escapeHtml(repo.name)}">
+      <div class="accordion-header" onclick="toggleRepoAccordion('${escapeHtml(repo.name)}')">
+        <div class="accordion-header-left">
+          <span class="accordion-chevron">${chevronIcon}</span>
+          <span class="accordion-repo-title">📂 ${escapeHtml(repo.name)}</span>
+          <span class="pill pill-branch" style="font-size: 0.72rem;">⎇ ${escapeHtml(repo.branch)}</span>
+        </div>
+        <div class="accordion-header-right">
+          <span class="accordion-task-count">${formatTaskCount(totalCount, activeCount)}</span>
+        </div>
+      </div>
+      <div class="accordion-body ${isExpanded ? '' : 'hidden'}">
+        <div class="table-responsive">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Ticket</th>
+                <th>Tytuł zadania</th>
+                <th>Rola agenta</th>
+                <th>Status</th>
+                <th>Dozwolone ścieżki płotu</th>
+                <th>Akcje</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${tableRows}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 function buildTasksAccordionHtml(repositories) {
@@ -776,59 +907,47 @@ function buildTasksAccordionHtml(repositories) {
     return '<div class="empty-state">Brak monitorowanych repozytoriów.</div>';
   }
 
-  return repositories.map(repo => {
-    const repoTasks = repo.tasks || [];
-    const totalCount = repoTasks.length;
-    const activeCount = repoTasks.filter(t => t.status !== 'CLOSED').length;
-    const isExpanded = expandedRepos.has(repo.name);
-    const chevronIcon = isExpanded ? '▼' : '▶';
+  if (!loadedProducts || loadedProducts.length === 0) {
+    return repositories.map(buildSingleRepoAccordionHtml).join('');
+  }
 
-    const visibleTasks = repoTasks.filter(t => matchesTaskStatusFilter(t, currentTaskStatusFilter));
+  const sectionsHtml = [];
+  const assignedRepoNames = new Set();
 
-    let tableRows = '';
-    if (visibleTasks.length === 0) {
-      const emptyNote = currentTaskStatusFilter === 'ALL'
-        ? (totalCount > 0 ? 'Brak aktywnych zadań w tym projekcie (zadania zamknięte są ukryte).' : 'Brak zadań w backlogu tego projektu.')
-        : 'Brak zadań spełniających wybrane kryteria filtru.';
-      tableRows = `<tr><td colspan="6" class="empty-state">${emptyNote}</td></tr>`;
-    } else {
-      tableRows = visibleTasks.map(t => renderTaskRowHtml({ ...t, repoName: repo.name })).join('');
+  loadedProducts.forEach(product => {
+    const pRepos = repositories.filter(r => (product.repos || []).some(pr => pr.name === r.name));
+    if (pRepos.length > 0) {
+      pRepos.forEach(r => assignedRepoNames.add(r.name));
+      sectionsHtml.push(`
+        <div class="product-accordion-group">
+          <div class="product-group-header">
+            <span class="product-group-icon">🎯</span>
+            <span class="product-group-title">${escapeHtml(product.title || product.id)}</span>
+          </div>
+          ${pRepos.map(buildSingleRepoAccordionHtml).join('')}
+        </div>
+      `);
     }
+  });
 
-    return `
-      <div class="accordion-item" data-repo="${escapeHtml(repo.name)}">
-        <div class="accordion-header" onclick="toggleRepoAccordion('${escapeHtml(repo.name)}')">
-          <div class="accordion-header-left">
-            <span class="accordion-chevron">${chevronIcon}</span>
-            <span class="accordion-repo-title">📂 ${escapeHtml(repo.name)}</span>
-            <span class="pill pill-branch" style="font-size: 0.72rem;">⎇ ${escapeHtml(repo.branch)}</span>
+  const remainingRepos = repositories.filter(r => !assignedRepoNames.has(r.name));
+  if (remainingRepos.length > 0) {
+    if (sectionsHtml.length > 0) {
+      sectionsHtml.push(`
+        <div class="product-accordion-group">
+          <div class="product-group-header">
+            <span class="product-group-icon">🔧</span>
+            <span class="product-group-title">Pozostałe</span>
           </div>
-          <div class="accordion-header-right">
-            <span class="accordion-task-count">${formatTaskCount(totalCount, activeCount)}</span>
-          </div>
+          ${remainingRepos.map(buildSingleRepoAccordionHtml).join('')}
         </div>
-        <div class="accordion-body ${isExpanded ? '' : 'hidden'}">
-          <div class="table-responsive">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Ticket</th>
-                  <th>Tytuł zadania</th>
-                  <th>Rola agenta</th>
-                  <th>Status</th>
-                  <th>Dozwolone ścieżki płotu</th>
-                  <th>Akcje</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${tableRows}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    `;
-  }).join('');
+      `);
+    } else {
+      sectionsHtml.push(remainingRepos.map(buildSingleRepoAccordionHtml).join(''));
+    }
+  }
+
+  return sectionsHtml.join('');
 }
 
 let currentTaskPreviewContent = '';
@@ -992,6 +1111,8 @@ function buildContractsHtml(allContracts) {
     `;
   }).join('');
 }
+
+window.openTaskModal = openTaskModal;
 
 async function openTaskModal(repoName, ticket) {
   const modal = document.getElementById('task-modal');
@@ -3131,6 +3252,11 @@ document.addEventListener('DOMContentLoaded', () => {
   startVisiblePoll(fetchDaemonStatus, DAEMON_STATUS_POLL_MS);
   startVisiblePoll(fetchAiSwitchStatus, AI_SWITCH_POLL_MS);
   startVisiblePoll(refreshPulseQuietly, PULSE_POLL_MS);
+
+  if (window.ScrumBoard && typeof window.ScrumBoard.init === 'function') {
+    window.ScrumBoard.init();
+  }
+  initMainTabs();
 
   const plannerDesc = document.getElementById('planner-feature-desc');
   if (plannerDesc) {

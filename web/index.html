@@ -27,8 +27,22 @@
     </div>
   </header>
 
+  <nav class="app-tabs-nav" id="app-tabs-nav">
+    <div class="tabs-container">
+      <button type="button" class="tab-btn" id="tab-btn-scrum" onclick="switchMainTab('scrum')">🎯 Produkty & Scrum</button>
+      <button type="button" class="tab-btn active" id="tab-btn-infra" onclick="switchMainTab('infra')">🔧 Repozytoria & Infrastruktura</button>
+    </div>
+  </nav>
+
   <main class="main-container">
-    <!-- Metryki sumaryczne -->
+    <!-- Widok: 🎯 Produkty & Scrum -->
+    <section id="tab-view-scrum" class="tab-view hidden">
+      <div id="scrum-board-root"></div>
+    </section>
+
+    <!-- Widok: 🔧 Repozytoria & Infrastruktura -->
+    <div id="tab-view-infra" class="tab-view">
+      <!-- Metryki sumaryczne -->
     <section class="metrics-grid">
       <div class="metric-card">
         <div class="metric-icon">📂</div>
@@ -154,6 +168,8 @@
         </table>
       </div>
     </section>
+    </div>
+
     <!-- Modal Szczegółów Zadania i Formularza Odbioru (AGP-007) -->
     <div id="task-modal" class="modal-backdrop hidden" onclick="handleBackdropClick(event)">
       <div class="modal-card">
@@ -680,6 +696,7 @@
   <script src="vendor/dompurify/purify.min.js"></script>
   <script src="vendor/mermaid/mermaid.min.js"></script>
   <script src="markdown_preview.js"></script>
+  <script src="scrum_board.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
