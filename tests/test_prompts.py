@@ -9,6 +9,7 @@ CLAUDE.md reguła 10): prompt bez końcowego `\n` ma go dopisanego w pliku.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -52,6 +53,11 @@ def render_cases(tmp: Path) -> dict[str, str]:
             "AGP-070", "feat/AGP-070-planista-w-kontekscie-produktu", "python-backend-developer",
             ".claude/agents/python-backend-developer.md", "GEMINI.md", ["src/prompts\\.py", "docs/CHANGELOG\\.md"],
             sprint_context={"sprint": "SPRINT-1", "goal": "Wdrożenie modułu produktów i planisty", "epic": "EPIC-1 (Produkty & Scrum)"},
+        ),
+        "agent_with_verifier": build_agent_prompt(
+            "AGP-088", "feat/AGP-088-automatyczna-stopka-etap-implementa", "python-backend-developer",
+            ".claude/agents/python-backend-developer.md", "GEMINI.md", ["src/prompts\\.py", "src/launcher\\.py"],
+            verifier_role="contract-fence-reviewer",
         ),
         "idea": build_idea_prompt("AgentPulse", "Eksport PDF", "2026-11-07-eksport-pdf.md"),
         "consultation_with_context": build_planner_consultation_prompt(
@@ -313,3 +319,101 @@ def test_agp073_h_product_idea_prompt_contains_all_repo_paths(tmp_path: Path) ->
         workspace=tmp_path,
     )
     assert "Repozytorium docelowe dla realizacji: 'repo2'." in prompt_single
+
+
+# --- AGP-088: Stopka Etap: implementacja-gotowa dla zadań z recenzentem -------
+
+
+def test_build_agent_prompt_with_verifier_adds_stage_ready() -> None:
+    """AGP-088: gdy verifier_role jest podana, prompt zawiera stopkę 'Etap: implementacja-gotowa'."""
+    prompt = build_agent_prompt(
+        "AGP-088",
+        "feat/AGP-088-automatyczna-stopka-etap-implementa",
+        "python-backend-developer",
+        ".claude/agents/python-backend-developer.md",
+        "GEMINI.md",
+        ["src/prompts\\.py", "src/launcher\\.py"],
+        verifier_role="contract-fence-reviewer",
+    )
+    expected_line = (
+        "   - Etap: implementacja-gotowa (zadanie posiada recenzenta 'contract-fence-reviewer' "
+        "— stopka przekazuje zadanie do weryfikacji QA; w treści commita wpisz dokładnie 'Etap: implementacja-gotowa' w osobnej linii)"
+    )
+    assert expected_line in prompt
+    assert "- Mutacja:" in prompt
+    idx_mutacja = prompt.index("- Mutacja:")
+    idx_etap = prompt.index("- Etap: implementacja-gotowa")
+    assert idx_mutacja < idx_etap
+
+
+def test_build_agent_prompt_without_verifier_omits_stage_ready() -> None:
+    """AGP-088: gdy verifier_role brak lub pusta, prompt nie zawiera stopki 'Etap: implementacja-gotowa'."""
+    prompt_none = build_agent_prompt(
+        "AGP-088",
+        "feat/AGP-088-automatyczna-stopka-etap-implementa",
+        "python-backend-developer",
+        ".claude/agents/python-backend-developer.md",
+        "GEMINI.md",
+        ["src/prompts\\.py"],
+        verifier_role=None,
+    )
+    assert "Etap: implementacja-gotowa" not in prompt_none
+
+    prompt_empty = build_agent_prompt(
+        "AGP-088",
+        "feat/AGP-088-automatyczna-stopka-etap-implementa",
+        "python-backend-developer",
+        ".claude/agents/python-backend-developer.md",
+        "GEMINI.md",
+        ["src/prompts\\.py"],
+        verifier_role="",
+    )
+    assert "Etap: implementacja-gotowa" not in prompt_empty
+
+
+def test_launcher_passes_verifier_role_to_prompt_builder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """AGP-088: launcher pobiera verifier_role z task_data i przekazuje do build_agent_prompt."""
+    from src import launcher
+
+    captured: dict[str, Any] = {}
+
+    def mock_build_agent_prompt(*args: Any, **kwargs: Any) -> str:
+        captured["kwargs"] = kwargs
+        return "mock prompt"
+
+    monkeypatch.setattr(launcher, "build_agent_prompt", mock_build_agent_prompt)
+    monkeypatch.setattr(launcher, "_prepare_workspace", lambda *a, **kw: (tmp_path, None, "feat/AGP-088"))
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+    task_content = (
+        "# AGP-088 — Test\n\n"
+        "> **Rola:** python-backend-developer ➔ contract-fence-reviewer\n"
+        "> **Wymaga:** brak\n\n"
+        "## Cel\nTest\n\n"
+        "## Dozwolone ścieżki\n- `src/prompts\\.py`\n\n"
+        "## Wyrocznia\npytest\n\n"
+        "## Odbiór (po zmianie, pisze człowiek)\n- zmieniono:\n"
+    )
+    (tasks_dir / "AGP-088.md").write_text(task_content, encoding="utf-8")
+    (tmp_path / "GEMINI.md").write_text("# Canon\n", encoding="utf-8")
+
+    launcher._launch_agent_locked(
+        repo=tmp_path,
+        ticket="AGP-088",
+        role="",
+        ai_tool="agy",
+        model="",
+        mode="",
+        effort="",
+        interactive=False,
+        sandbox=False,
+        skip_permissions=False,
+        second_brain_dir=None,
+        dry_run=True,
+        use_worktree=False,
+        use_tmux=False,
+        ai_runtime_root=None,
+    )
+
+    assert captured.get("kwargs", {}).get("verifier_role") == "contract-fence-reviewer"

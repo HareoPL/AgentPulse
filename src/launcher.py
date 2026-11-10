@@ -257,6 +257,7 @@ def _launch_agent_locked(
     task_role = role or task_data.get("role") or extract_task_role(task_file.read_text(encoding="utf-8"), allowed_paths) or "ui-developer"
     effective_role, agent_file = resolve_agent_file(repo, task_role, second_brain_dir=second_brain_dir)
     base_branch = detect_base_branch(repo)
+    verifier_role = task_data.get("verifier_role")
 
     should_use_herdr = is_herdr_available()
     if should_use_herdr and not dry_run and herdr_focus_task_tab(ticket, _expected_worktree(repo, ticket, use_worktree)):
@@ -273,6 +274,7 @@ def _launch_agent_locked(
         return _launch_reserved(
             repo, ticket, title, allowed_paths, effective_role, agent_file, base_branch, ai_tool, model, mode, effort,
             interactive, sandbox, skip_permissions, dry_run, use_worktree, use_tmux, should_use_herdr, max_agents,
+            verifier_role=verifier_role,
         )
     finally:
         if reservation is not None:
@@ -312,6 +314,7 @@ def _launch_reserved(
     repo: Path, ticket: str, title: str, allowed_paths: list[str], effective_role: str, agent_file: str, base_branch: str,
     ai_tool: str, model: str, mode: str, effort: str, interactive: bool, sandbox: bool, skip_permissions: bool,
     dry_run: bool, use_worktree: bool, use_tmux: bool | None, should_use_herdr: bool, max_agents: int | None,
+    verifier_role: str | None = None,
 ) -> dict[str, Any]:
     """Gałąź, worktree i terminal agenta po zajęciu miejsca w limicie (AGP-079)."""
     snapshot = snapshot_task_workspace(repo, ticket) if not dry_run else {}
@@ -323,7 +326,9 @@ def _launch_reserved(
     canon = "GEMINI.md" if (cli_tool == "agy" and (target_dir / "GEMINI.md").is_file()) else ("CLAUDE.md" if (target_dir / "CLAUDE.md").is_file() else "GEMINI.md")
 
     sprint_ctx = find_ticket_sprint_context(ticket, workspace=repo.parent if repo else None)
-    prompt_text = build_agent_prompt(ticket, target_branch, effective_role, agent_file, canon, allowed_paths, sprint_context=sprint_ctx)
+    prompt_text = build_agent_prompt(
+        ticket, target_branch, effective_role, agent_file, canon, allowed_paths, sprint_context=sprint_ctx, verifier_role=verifier_role
+    )
     builder = AgentCommandBuilder(cli_tool).with_model(model).with_effort(effort).with_mode(mode).with_sandbox(sandbox).with_skip_permissions(skip_permissions).with_interactive(interactive).with_prompt(prompt_text).with_work_dir(target_dir).with_settings_file(trust.settings_file)
 
     cmd = builder.build_terminal_command()

@@ -23,6 +23,7 @@ def build_agent_prompt(
     canon_file: str,
     allowed_paths: list[str] | None = None,
     sprint_context: dict[str, Any] | None = None,
+    verifier_role: str | None = None,
 ) -> str:
     """Buduje ustrukturyzowany prompt dla agenta wykonawczego zgodny ze Standardem 1.8.5."""
     paths_str = ", ".join(f"`{p}`" for p in allowed_paths) if allowed_paths else f"zadeklarowanych w docs/tasks/{ticket}.md"
@@ -42,6 +43,14 @@ def build_agent_prompt(
         if parts:
             sprint_section = "KONTEKST SPRINTU:\n" + "\n".join(parts) + "\n\n"
 
+    stage_footer = ""
+    clean_verifier = (verifier_role or "").strip()
+    if clean_verifier:
+        stage_footer = (
+            f"   - Etap: implementacja-gotowa (zadanie posiada recenzenta '{clean_verifier}' "
+            f"— stopka przekazuje zadanie do weryfikacji QA; w treści commita wpisz dokładnie 'Etap: implementacja-gotowa' w osobnej linii)\n"
+        )
+
     return (
         f"Zrealizuj zadanie zdefiniowane w płocie docs/tasks/{ticket}.md zgodnie ze Standardem 1.8.5.\n\n"
         f"{sprint_section}"
@@ -53,7 +62,8 @@ def build_agent_prompt(
         f"4. Dokumentacja i Changelog: Przed wykonaniem commita bezwzględnie zaktualizuj `docs/CHANGELOG.md`, opisując wprowadzone zmiany wraz z identyfikatorem ticketu ({ticket}).\n"
         f"5. Commit: Wykonaj commit zmian na gałęzi {target_branch} ze sprawdzalnymi stopkami:\n"
         f"   - Refs: {ticket}\n   - Wyrocznia: <kontrakt | pomiar | norma | specyfikacja>\n"
-        f"   - Mutacja: <opis próby zepsucia kodu i zachowania testu> (jeśli dodano lub zmodyfikowano testy)\n\n"
+        f"   - Mutacja: <opis próby zepsucia kodu i zachowania testu> (jeśli dodano lub zmodyfikowano testy)\n"
+        f"{stage_footer}\n"
         f"BEZWZGLĘDNE ZAKAZY DLA AGENTA WYKONAWCZEGO (STANDARD 1.8.5, REGUŁA 8):\n"
         f"- ZAKAZ wypełniania sekcji '## Odbiór (po zmianie, pisze człowiek)' w docs/tasks/{ticket}.md — tę sekcję wypełnia WYŁĄCZNIE CZŁOWIEK w panelu GUI AgentPulse!\n"
         f"- ZAKAZ oznaczania zadania jako ZAMKNIĘTY w docs/plans/backlog.md — zamknięcia dokonuje wyłącznie Właściciel podczas odbioru technicznego w AgentPulse!\n"

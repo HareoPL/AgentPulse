@@ -4,6 +4,15 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.20.1 — 2026-11-10 (AGP-088)
+
+### Dodano
+- Dynamiczne przekazywanie roli recenzenta (`verifier_role`) w generatorze promptu `build_agent_prompt` w `src/prompts.py`: gdy zadanie posiada zadeklarowanego recenzenta (format wielorolowy D-09), w sekcji `5. Commit:` promptu po stopce `Mutacja:` dołączana jest obowiązkowa stopka `Etap: implementacja-gotowa` z instrukcją dla agenta wykonawczego, umożliwiająca maszynie stanów (`fence_parser.py`) automatyczne przejście zadania w stan weryfikacji QA (`AGP-088`).
+- Nową migawkę promptu `tests/snapshots/prompts/agent_with_verifier.txt` oraz testy jednostkowe i regresyjne w `tests/test_prompts.py`, weryfikujące obecność stopki dla zadań wielorolowych oraz jej brak i pełną zgodność bajt w bajt dla zadań jednorolowych (`AGP-088`).
+
+### Zmieniono
+- Integracja w module `src/launcher.py`: funkcje `_launch_agent_locked()` oraz `_launch_reserved()` odczytują `verifier_role` z metadanych zadania (`task_data`) i przekazują parametr do `build_agent_prompt()` (`AGP-088`).
+
 ## AgentPulse Core 0.19.0 — 2026-11-10 (AGP-073)
 
 ### Dodano
