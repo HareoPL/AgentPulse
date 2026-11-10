@@ -142,8 +142,20 @@ migrate_ownership_once() {
   log "migracja właściciela zakończona: ${count} plików/katalogów; znacznik ${OWNERSHIP_MARKER}"
 }
 
+heal_worktrees_ownership() {
+  # Idempotentna korekta uprawnień katalogu .worktrees (AGP-086).
+  worktrees_dir="${WORKSPACE_ROOT_DIR}/.worktrees"
+  [ -d "${worktrees_dir}" ] || return 0
+  count="$(find "${worktrees_dir}" -xdev -uid "${OWNERSHIP_FROM_UID}" \
+    -exec chown -h "${AGENT_UID}:${AGENT_GID}" {} + -print 2>/dev/null | wc -l | tr -d ' ')"
+  if [ "${count}" -gt 0 ]; then
+    log "korekta uprawnień .worktrees: przekazano ${count} plików/katalogów (uid ${OWNERSHIP_FROM_UID} -> ${AGENT_UID}:${AGENT_GID})"
+  fi
+}
+
 if [ "$(id -u)" = 0 ]; then
   migrate_ownership_once
+  heal_worktrees_ownership
   command -v setpriv >/dev/null 2>&1 || fail "brak setpriv (util-linux) — nie można przejść na użytkownika agent."
   exec setpriv --reuid "${AGENT_UID}" --regid "${AGENT_GID}" --init-groups -- "${BASH:-/bin/bash}" "$0" "$@"
 fi

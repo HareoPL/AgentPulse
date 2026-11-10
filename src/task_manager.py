@@ -8,6 +8,7 @@ Zgodny ze Standardem Architektury Second Brain (Python_Architecture_Standards.md
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import time
 from pathlib import Path
@@ -28,6 +29,7 @@ from src.git_ops import (
     SignoffError,
     SubprocessGitAdapter,
     WorktreePathMismatchError,
+    WorktreePermissionError,
     abort_rebase,
     branch_checked_out_elsewhere,
     ensure_worktree_usable,
@@ -154,6 +156,13 @@ def _remove_merged_worktree(main_repo: Path, worktree_path: Path, task_branch: s
     return ""
 
 
+def _is_signoff_commit(repo_path: Path, ticket: str) -> bool:
+    """Sprawdza czy HEAD gałęzi roboczej/worktree zawiera stopki commita odbioru (AGP-086)."""
+    res = run_git_read(repo_path, ["log", "-1", "--format=%B", "HEAD"])
+    body = (res.stdout or "").strip()
+    return bool(re.search(rf"^Refs:\s*{re.escape(ticket)}\b", body, re.MULTILINE)) and "Wyrocznia: odbior wlasciciela" in body
+
+
 def signoff_task(
     repo_path: Path,
     ticket: str,
@@ -275,6 +284,10 @@ def signoff_task(
                 logger.info("Zadanie %s w worktree ma status CLOSED, ale nie jest scalone — uruchomienie Recovery Mode.", ticket)
                 recovery_mode = True
 
+        signoff_committed_on_task_branch = False
+        preserved_task_content: str | None = None
+        preserved_backlog_content: str | None = None
+
         if not recovery_mode:
             # 1. Synchronizacja gałęzi zadania z bazą (rebase) w worktree przed odbiorem (AGP-017)
             t_step = time.perf_counter()
@@ -289,17 +302,31 @@ def signoff_task(
             logger.debug("Odbiór krok [rebase] %s: %.1f ms", ticket, rebase_ms)
 
             # 2. Zapis sekcji ## Odbiór w pliku zadania
-            write_task_signoff(
-                task_file,
-                zmieniono=zmieniono,
-                zmierzono=zmierzono,
-                nie_uruchomiono=nie_uruchomiono,
-                co_by_to_obaliło=co_by_to_obaliło,
-            )
+            try:
+                write_task_signoff(
+                    task_file,
+                    zmieniono=zmieniono,
+                    zmierzono=zmierzono,
+                    nie_uruchomiono=nie_uruchomiono,
+                    co_by_to_obaliło=co_by_to_obaliło,
+                )
+            except PermissionError as exc:
+                hint_p = str(getattr(exc, "filename", None) or task_file)
+                raise WorktreePermissionError(
+                    f"Brak uprawnień do zapisu w pliku zadania '{hint_p}'. "
+                    f"Napraw uprawnienia poleceniem:\ndocker exec -u 0 agentpulse-appliance chown -R agent:agent {hint_p}"
+                ) from exc
 
             # 3. Aktualizacja docs/plans/backlog.md
             backlog_path = task_worktree_path / "docs" / "plans" / "backlog.md"
-            backlog_updated = update_backlog(backlog_path, ticket, date_str=date_str)
+            try:
+                backlog_updated = update_backlog(backlog_path, ticket, date_str=date_str)
+            except PermissionError as exc:
+                hint_p = str(getattr(exc, "filename", None) or backlog_path)
+                raise WorktreePermissionError(
+                    f"Brak uprawnień do zapisu w backlogu '{hint_p}'. "
+                    f"Napraw uprawnienia poleceniem:\ndocker exec -u 0 agentpulse-appliance chown -R agent:agent {hint_p}"
+                ) from exc
 
             # 4. Commit wewnątrz worktree
             rel_task_path = task_file.relative_to(task_worktree_path).as_posix()
@@ -307,15 +334,22 @@ def signoff_task(
             if backlog_path.is_file():
                 extra_paths.append(backlog_path.relative_to(task_worktree_path).as_posix())
 
-            commit_sha = commit_task_signoff(
-                task_worktree_path,
-                ticket,
-                task_rel_path=rel_task_path,
-                extra_paths=extra_paths,
-            )
+            try:
+                commit_sha = commit_task_signoff(
+                    task_worktree_path,
+                    ticket,
+                    task_rel_path=rel_task_path,
+                    extra_paths=extra_paths,
+                )
+                signoff_committed_on_task_branch = True
+            except PermissionError as exc:
+                hint_p = str(getattr(exc, "filename", None) or task_worktree_path)
+                raise WorktreePermissionError(
+                    f"Brak uprawnień do wykonania commita w worktree '{hint_p}'. "
+                    f"Napraw uprawnienia poleceniem:\ndocker exec -u 0 agentpulse-appliance chown -R agent:agent {hint_p}"
+                ) from exc
         else:
-            # Tryb Recovery Mode: pomijamy ponowny zapis odbioru do pliku i commit,
-            # wykonujemy automatyczną synchronizację bazy (rebase_onto_base)
+            # Tryb Recovery Mode: zadanie w worktree posiada już wypełnioną sekcję odbioru
             t_step = time.perf_counter()
             if task_branch and task_branch != base_branch:
                 rebase_onto_base(
@@ -327,8 +361,12 @@ def signoff_task(
             rebase_ms = (time.perf_counter() - t_step) * 1000.0
             logger.debug("Odbiór krok [rebase] %s: %.1f ms", ticket, rebase_ms)
 
+            signoff_committed_on_task_branch = _is_signoff_commit(task_worktree_path, ticket)
             commit_sha = head_short_sha(task_worktree_path)
             backlog_updated = True
+            preserved_task_content = task_file.read_text(encoding="utf-8") if task_file.is_file() else None
+            wt_backlog = task_worktree_path / "docs" / "plans" / "backlog.md"
+            preserved_backlog_content = wt_backlog.read_text(encoding="utf-8") if wt_backlog.is_file() else None
 
         # 5. Bezpieczne scalenie do gałęzi bazowej w głównym repozytorium
         t_step = time.perf_counter()
@@ -349,6 +387,36 @@ def signoff_task(
             raise SignoffError(f"Błąd 'git merge --ff-only {task_branch}': {err_mg}", reason="merge_failed")
         merge_ms = (time.perf_counter() - t_step) * 1000.0
         logger.debug("Odbiór krok [merge] %s: %.1f ms", ticket, merge_ms)
+
+        # AGP-086: Jeśli w trybie recovery commit odbioru nie został utrwalony na gałęzi zadania,
+        # upewniamy się, że zmiany w docs/tasks/<ticket>.md oraz docs/plans/backlog.md zostają zapisane i scommitowane na gałęzi bazowej.
+        if recovery_mode and not signoff_committed_on_task_branch:
+            main_task_file = main_repo / "docs" / "tasks" / task_file.name
+            if preserved_task_content:
+                atomic_write_text(main_task_file, preserved_task_content)
+            else:
+                write_task_signoff(
+                    main_task_file,
+                    zmieniono=zmieniono,
+                    zmierzono=zmierzono,
+                    nie_uruchomiono=nie_uruchomiono,
+                    co_by_to_obaliło=co_by_to_obaliło,
+                )
+
+            main_backlog = main_repo / "docs" / "plans" / "backlog.md"
+            if preserved_backlog_content and "ZAMKNIĘTY" in preserved_backlog_content:
+                atomic_write_text(main_backlog, preserved_backlog_content)
+            else:
+                update_backlog(main_backlog, ticket, date_str=date_str)
+
+            extra_paths = [main_backlog.relative_to(main_repo).as_posix()] if main_backlog.is_file() else []
+            commit_sha = commit_task_signoff(
+                main_repo,
+                ticket,
+                task_rel_path=main_task_file.relative_to(main_repo).as_posix(),
+                extra_paths=extra_paths,
+            )
+            logger.info("AGP-086: Recovery Mode utrwalił commit odbioru zadania %s na gałęzi bazowej: %s", ticket, commit_sha)
 
         # 6. Zamknięcie karty zadania (kończy proces agenta, zwalnia katalog) — dopiero po udanym scaleniu (AGP-039)
         t_step = time.perf_counter()

@@ -83,6 +83,7 @@ from src.task_manager import (
     RebaseConflictError,
     SignoffError,
     TaskBlockedError,
+    WorktreePermissionError,
     cleanup_task_worktree,
     delete_idea,
     launch_agent_cli,
@@ -976,6 +977,32 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             )
             result["rescan_ok"] = self._rescan_repo_now(repo_path)
             self._send_json(200, result)
+        except WorktreePermissionError as e:
+            logger.warning("Brak uprawnień do worktree podczas odbioru dla zadania %s w %s: %s", ticket, repo_id, e)
+            self._send_json(
+                403,
+                {
+                    "status": "error",
+                    "is_conflict": False,
+                    "reason": "worktree_permission_denied",
+                    "ticket": ticket,
+                    "message": str(e),
+                },
+            )
+        except PermissionError as e:
+            logger.warning("Błąd uprawnień PermissionError podczas odbioru dla zadania %s w %s: %s", ticket, repo_id, e)
+            hint_path = str(getattr(e, "filename", None) or repo_path)
+            msg = f"Brak uprawnień do zapisu ({e}). Napraw uprawnienia poleceniem: docker exec -u 0 agentpulse-appliance chown -R agent:agent {hint_path}"
+            self._send_json(
+                403,
+                {
+                    "status": "error",
+                    "is_conflict": False,
+                    "reason": "worktree_permission_denied",
+                    "ticket": ticket,
+                    "message": msg,
+                },
+            )
         except RebaseConflictError as e:
             logger.warning("Konflikt merge/rebase podczas odbioru dla zadania %s w %s: %s", ticket, repo_id, e)
             self._send_json(
@@ -989,6 +1016,10 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 },
             )
         except RuntimeError as e:
+            if isinstance(e, SignoffError) and e.reason == "worktree_permission_denied":
+                logger.warning("Brak uprawnień do worktree podczas odbioru dla zadania %s w %s: %s", ticket, repo_id, e)
+                self._send_json(403, {"status": "error", "is_conflict": False, "reason": "worktree_permission_denied", "ticket": ticket, "message": str(e)})
+                return
             # AGP-036: błąd inny niż konflikt rebase — `signoff_error_response` z przyczyną, bez `is_conflict`.
             reason = e.reason if isinstance(e, SignoffError) else SIGNOFF_GENERIC_REASON
             logger.warning("Odbiór zadania %s w %s nie powiódł się (%s): %s", ticket, repo_id, reason, e)
@@ -1094,6 +1125,32 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             )
             result["rescan_ok"] = self._rescan_repo_now(repo_path)
             self._send_json(200, result)
+        except WorktreePermissionError as e:
+            logger.warning("launch-agent %s w %s -> 403 (worktree_permission_denied): %s", ticket, repo_id, e)
+            self._send_json(
+                403,
+                {
+                    "status": "error",
+                    "message": str(e),
+                    "is_blocked": True,
+                    "reason": "worktree_permission_denied",
+                    "ticket": ticket,
+                },
+            )
+        except PermissionError as e:
+            logger.warning("launch-agent %s w %s -> 403 (PermissionError): %s", ticket, repo_id, e)
+            hint_path = str(getattr(e, "filename", None) or repo_path)
+            msg = f"Brak uprawnień do zapisu ({e}). Napraw uprawnienia poleceniem: docker exec -u 0 agentpulse-appliance chown -R agent:agent {hint_path}"
+            self._send_json(
+                403,
+                {
+                    "status": "error",
+                    "message": msg,
+                    "is_blocked": True,
+                    "reason": "worktree_permission_denied",
+                    "ticket": ticket,
+                },
+            )
         except TaskBlockedError as e:
             logger.warning("launch-agent %s w %s -> 409 (%s): %s", ticket, repo_id, e.reason, e)
             self._send_json(409, {"status": "error", "message": str(e), "is_blocked": True, "reason": e.reason, "ticket": ticket})

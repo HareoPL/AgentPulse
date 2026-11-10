@@ -642,9 +642,12 @@ def test_signoff_error_response_contract_parity(contract, schema):
     assert response["error_schema_ref"] == "#/$defs/signoff_error_response"
 
     error_schema = schema["$defs"]["signoff_error_response"]
-    documented = set(response["error_responses"]["409"]["reasons"])
-    assert documented == set(error_schema["properties"]["reason"]["enum"]), "Powody w kontrakcie i enum reason w schemacie muszą być identyczne"
+    documented_409 = set(response["error_responses"]["409"]["reasons"])
+    documented_all = documented_409 | set(response["error_responses"].get("403", {}).get("reasons", []))
+    assert documented_all == set(error_schema["properties"]["reason"]["enum"]), "Powody w kontrakcie i enum reason w schemacie muszą być identyczne"
     jsonschema.validate(instance=response["error_responses"]["409"]["example"], schema=_defs_validator(schema, "signoff_error_response"))
+    if "403" in response["error_responses"]:
+        jsonschema.validate(instance=response["error_responses"]["403"]["example"], schema=_defs_validator(schema, "signoff_error_response"))
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(instance={**response["conflict_response"], "conflicted_files": []}, schema=_defs_validator(schema, "signoff_error_response"))
 
@@ -653,7 +656,7 @@ def test_signoff_error_response_contract_parity(contract, schema):
     app_source = CONSUMER_PATH.read_text(encoding="utf-8")
     assert "data.is_conflict === true" in app_source, "web/app.js musi pokazywać ramkę konfliktu tylko przy is_conflict"
     assert "res.status === 409 ||" not in app_source, "web/app.js nie może traktować każdego 409 jako konfliktu"
-    for reason in documented:
+    for reason in documented_409:
         assert reason in app_source, f"web/app.js nie opisuje powodu {reason}"
 
 

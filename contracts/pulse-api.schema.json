@@ -511,7 +511,7 @@
       "properties": {
         "status": { "type": "string", "const": "error" },
         "is_conflict": { "type": "boolean", "const": false },
-        "reason": { "type": "string", "enum": ["worktree_path_mismatch", "dirty_main_tree", "already_closed", "branch_checkout_failed", "merge_failed", "signoff_failed", "rebase_failed", "git_locked", "git_identity_missing"] },
+        "reason": { "type": "string", "enum": ["worktree_path_mismatch", "dirty_main_tree", "already_closed", "branch_checkout_failed", "merge_failed", "signoff_failed", "rebase_failed", "git_locked", "git_identity_missing", "worktree_permission_denied"] },
         "ticket": { "type": "string" },
         "message": { "type": "string" }
       },

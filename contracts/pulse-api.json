@@ -503,6 +503,17 @@
         },
         "error_schema_ref": "#/$defs/signoff_error_response",
         "error_responses": {
+          "403": {
+            "description": "Brak uprawnień do zapisu w katalogu worktree lub metadanych gita .git/worktrees (AGP-086): is_conflict false, reason worktree_permission_denied; message zawiera komendę naprawczą docker exec -u 0 agentpulse-appliance chown -R agent:agent <ścieżka>",
+            "reasons": ["worktree_permission_denied"],
+            "example": {
+              "status": "error",
+              "is_conflict": false,
+              "reason": "worktree_permission_denied",
+              "ticket": "AGP-086",
+              "message": "Brak uprawnień do zapisu w katalogu worktree '/workspace/.worktrees/AgentPulse-AGP-086'. Napraw uprawnienia poleceniem:\ndocker exec -u 0 agentpulse-appliance chown -R agent:agent /workspace/.worktrees/AgentPulse-AGP-086"
+            }
+          },
           "409": {
             "description": "Błąd odbioru inny niż konflikt rebase (AGP-036): is_conflict false, przyczyna w reason; GUI pokazuje ramkę konfliktu wyłącznie przy is_conflict true i niepustej liście conflicted_files. AGP-056: rebase_failed — rebase zatrzymany bez skonfliktowanych plików (np. brak tożsamości gita), wycofany przez abort, message z treścią gita; git_locked — blokada .git/*.lock innego procesu po wyczerpaniu ponowień (AgentPulse nie usuwa index.lock); git_identity_missing — git nie zna autora/zatwierdzającego (git var GIT_AUTHOR_IDENT / GIT_COMMITTER_IDENT) w repozytorium zadania, sprawdzane przed pierwszą operacją git odbioru, repozytorium bez zmian; rebase_failed zostaje dla innych przyczyn",
             "reasons": ["worktree_path_mismatch", "dirty_main_tree", "already_closed", "branch_checkout_failed", "merge_failed", "signoff_failed", "rebase_failed", "git_locked", "git_identity_missing"],

@@ -2553,6 +2553,113 @@ def test_signoff_task_recovery_mode_multiline_receipt_agp082(tmp_path: Path):
             subprocess.run(["git", "worktree", "remove", "--force", str(wt_dir)], cwd=str(tmp_path), capture_output=True)
 
 
+def test_signoff_recovery_mode_preserves_task_fence_and_backlog(tmp_path: Path):
+    """(e) W trybie recovery, gdy commit odbioru nie istnieje, treść pliku zadania i stan backlogu zostają utrwalone w commicie gałęzi docelowej (AGP-086)."""
+    _init_git_repo(tmp_path)
+
+    # Przygotowanie docs/plans/backlog.md
+    plans_dir = tmp_path / "docs" / "plans"
+    plans_dir.mkdir(parents=True, exist_ok=True)
+    backlog_path = plans_dir / "backlog.md"
+    backlog_path.write_text(
+        "# Backlog\n"
+        "| Ticket | Temat | Zakres | Kryterium |\n"
+        "|---|---|---|---|\n"
+        "| `AGP-086` | Defensywna obsługa uprawnień worktree | src/ | Kryterium |\n",
+        encoding="utf-8",
+    )
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    task_file = tasks_dir / "AGP-086.md"
+    task_file.write_text(
+        "# AGP-086 — Defensywna obsługa uprawnień\n\n"
+        "## Cel\nCel\n\n"
+        "## Dozwolone ścieżki\n- `src/`\n\n"
+        "## Odbiór\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: setup repo"], cwd=str(tmp_path), check=True)
+
+    # Utworzenie worktree dla zadania AGP-086
+    worktrees_parent = tmp_path.parent / ".worktrees"
+    worktrees_parent.mkdir(parents=True, exist_ok=True)
+    wt_dir = worktrees_parent / f"{tmp_path.name}-AGP-086"
+
+    subprocess.run(
+        ["git", "worktree", "add", "-b", "feat/AGP-086-recovery-preserve", str(wt_dir), "main"],
+        cwd=str(tmp_path),
+        check=True,
+    )
+
+    try:
+        # Commit ze zmianą funkcjonalną w worktree (ostatni commit na gałęzi)
+        src_wt = wt_dir / "src"
+        src_wt.mkdir(parents=True, exist_ok=True)
+        (src_wt / "feature.py").write_text("# new feature", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=str(wt_dir), check=True)
+        subprocess.run(["git", "commit", "-m", "feat: implementacja AGP-086\n\nRefs: AGP-086\nWyrocznia: test"], cwd=str(wt_dir), check=True)
+
+        # Symulacja: plik zadania w worktree ma sekcję Odbiór (czyli status CLOSED),
+        # a backlog ma status ZAMKNIĘTY, ALE NIE ZOSTAŁ UTWORZONY COMMIT ODBIORU na gałęzi zadania!
+        (wt_dir / "docs" / "tasks" / "AGP-086.md").write_text(
+            "# AGP-086 — Defensywna obsługa uprawnień\n\n"
+            "## Cel\nCel\n\n"
+            "## Dozwolone ścieżki\n- `src/`\n\n"
+            "## Odbiór (po zmianie, pisze człowiek)\n"
+            "- zmieniono: naprawa recovery mode\n"
+            "- zmierzono: test e zielony\n"
+            "- nie uruchomiono: nic\n"
+            "- co by to obaliło: brak commitu na main\n",
+            encoding="utf-8",
+        )
+        (wt_dir / "docs" / "plans" / "backlog.md").write_text(
+            "# Backlog\n"
+            "| Ticket | Temat | Zakres | Kryterium |\n"
+            "|---|---|---|---|\n"
+            "| `AGP-086` | Defensywna obsługa uprawnień worktree | src/ | **ZAMKNIĘTY 2026-11-10** (commit 1234567) |\n",
+            encoding="utf-8",
+        )
+
+        # Wywołanie signoff_task w trybie recovery musi wykryć brak commita odbioru
+        # i scommitować zmiany na gałęzi bazowej (main)
+        res = signoff_task(
+            repo_path=tmp_path,
+            ticket="AGP-086",
+            zmieniono="naprawa recovery mode",
+            zmierzono="test e zielony",
+            nie_uruchomiono="nic",
+            co_by_to_obaliło="brak commitu na main",
+        )
+
+        assert res["status"] == "ok"
+        assert res["ticket"] == "AGP-086"
+        assert res["branch"] == "main"
+        assert not wt_dir.exists(), "worktree powinno zostać posprzątane"
+
+        # Weryfikacja: na gałęzi main treść zadania i backlogu została utrwalona!
+        main_task_content = (tmp_path / "docs" / "tasks" / "AGP-086.md").read_text(encoding="utf-8")
+        assert "## Odbiór (po zmianie, pisze człowiek)" in main_task_content
+        assert "- zmieniono: naprawa recovery mode" in main_task_content
+
+        main_backlog_content = (tmp_path / "docs" / "plans" / "backlog.md").read_text(encoding="utf-8")
+        assert "ZAMKNIĘTY" in main_backlog_content
+
+        # Weryfikacja: HEAD na main to commit odbioru z odpowiednimi stopkami
+        head_log = subprocess.run(
+            ["git", "-C", str(tmp_path), "log", "-1", "--format=%B"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        assert "Refs: AGP-086" in head_log
+        assert "Wyrocznia: odbior wlasciciela" in head_log
+    finally:
+        if wt_dir.exists():
+            subprocess.run(["git", "worktree", "remove", "--force", str(wt_dir)], cwd=str(tmp_path), capture_output=True)
+
+
 def test_agent_command_builder_posix_uses_shell_instead_of_powershell(monkeypatch, tmp_path: Path):
     """AGP-030: w kontenerze Linux (brak wt.exe) terminal startuje przez `$SHELL -c`, nie powershell.exe."""
     import shutil

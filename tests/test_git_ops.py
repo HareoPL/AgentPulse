@@ -9,8 +9,11 @@ import pytest
 
 from src.git_ops import (
     RebaseConflictError,
+    WorktreePermissionError,
     abort_rebase,
+    check_worktree_permissions,
     detect_base_branch,
+    ensure_worktree_usable,
     find_task_branch,
     get_conflicted_files,
     is_ancestor,
@@ -616,3 +619,59 @@ def test_agp079_e_prepare_branch_real_index_lock_raises_git_locked(tmp_path: Pat
     assert AGP079_TICKET not in _branches(repo)
     head = subprocess.run(["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
     assert head == "main"
+
+
+# --- AGP-086: Testy uprawnień worktree i defensywnej obsługi ---
+
+
+def _setup_repo_with_worktree(tmp_path: Path, ticket: str = "AGP-086") -> tuple[Path, Path]:
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    (repo / "README.md").write_text("# Repo\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], check=True)
+    subprocess.run(["git", "-C", str(repo), "branch", "-M", "main"], check=True)
+
+    wt_parent = tmp_path / ".worktrees"
+    wt_parent.mkdir(parents=True, exist_ok=True)
+    wt_dir = wt_parent / f"{repo.name}-{ticket}"
+    subprocess.run(["git", "-C", str(repo), "worktree", "add", "-b", f"feat/{ticket}-work", str(wt_dir), "main"], check=True)
+    return repo, wt_dir
+
+
+def test_check_worktree_permissions_valid(tmp_path: Path) -> None:
+    """(a) Poprawny, zapisywalny katalog worktree zwraca (True, '') (AGP-086)."""
+    repo, wt_dir = _setup_repo_with_worktree(tmp_path)
+    ok, msg = check_worktree_permissions(wt_dir, repo)
+    assert ok is True
+    assert msg == ""
+
+
+def test_check_worktree_permissions_denied(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """(b) Symulacja braku praw zapisu do worktree lub .git/worktrees/<wt> zwraca (False, komunikat_z_chown) (AGP-086)."""
+    repo, wt_dir = _setup_repo_with_worktree(tmp_path)
+
+    orig_access = os.access
+    monkeypatch.setattr(os, "access", lambda p, m: False if Path(p).resolve() == wt_dir.resolve() and m == os.W_OK else orig_access(p, m))
+    ok, msg = check_worktree_permissions(wt_dir, repo)
+    assert ok is False
+    assert "docker exec -u 0 agentpulse-appliance chown -R agent:agent" in msg
+    assert str(wt_dir.as_posix()) in msg
+
+    monkeypatch.setattr(os, "access", lambda p, m: False if "worktrees" in str(p) and m == os.W_OK else orig_access(p, m))
+    ok2, msg2 = check_worktree_permissions(wt_dir, repo)
+    assert ok2 is False
+    assert "docker exec -u 0 agentpulse-appliance chown -R agent:agent" in msg2
+
+
+def test_ensure_worktree_usable_raises_on_permission_denied(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """(c) Wywołanie ensure_worktree_usable na katalogu bez uprawnień zapisu rzuca WorktreePermissionError (AGP-086)."""
+    repo, wt_dir = _setup_repo_with_worktree(tmp_path)
+
+    orig_access = os.access
+    monkeypatch.setattr(os, "access", lambda p, m: False if Path(p).resolve() == wt_dir.resolve() and m == os.W_OK else orig_access(p, m))
+    with pytest.raises(WorktreePermissionError) as exc_info:
+        ensure_worktree_usable(repo, wt_dir)
+
+    assert exc_info.value.reason == "worktree_permission_denied"
+    assert "docker exec -u 0 agentpulse-appliance chown -R agent:agent" in str(exc_info.value)

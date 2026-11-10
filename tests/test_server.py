@@ -2169,6 +2169,46 @@ def test_k_signoff_git_errors_map_to_signoff_error_response(test_server, monkeyp
     jsonschema.validate(instance=data, schema=_schema_defs_validator("signoff_error_response"))
 
 
+def test_signoff_permission_denied_returns_403(test_server, monkeypatch: pytest.MonkeyPatch):
+    """(d) Błąd uprawnień zwraca kod HTTP 403 z polem reason: 'worktree_permission_denied' (AGP-086)."""
+    import jsonschema
+
+    import src.server as srv
+    from src.git_ops import WorktreePermissionError
+
+    # 1. Symulacja rzucenia WorktreePermissionError przez signoff_task
+    def failing_signoff_wt(**_kwargs):
+        raise WorktreePermissionError(
+            "Brak uprawnień do zapisu w katalogu worktree '/workspace/.worktrees/AgentPulse-AGP-086'. "
+            "Napraw uprawnienia poleceniem:\ndocker exec -u 0 agentpulse-appliance chown -R agent:agent /workspace/.worktrees/AgentPulse-AGP-086"
+        )
+
+    monkeypatch.setattr(srv, "signoff_task", failing_signoff_wt)
+    body = {"zmieniono": "z", "zmierzono": "m", "nie_uruchomiono": "n", "co_by_to_obaliło": "o"}
+    status, data = _post_json(f"{test_server['url']}/api/tasks/AgentPulse/AGP-001/signoff", body)
+
+    assert status == 403
+    assert data["status"] == "error"
+    assert data["is_conflict"] is False
+    assert data["reason"] == "worktree_permission_denied"
+    assert "docker exec -u 0 agentpulse-appliance chown -R agent:agent" in data["message"]
+    jsonschema.validate(instance=data, schema=_schema_defs_validator("signoff_error_response"))
+
+    # 2. Symulacja rzucenia surowego PermissionError podczas signoff
+    def failing_signoff_perm(**_kwargs):
+        raise PermissionError(13, "Permission denied", "/workspace/.worktrees/AgentPulse-AGP-086/docs/tasks/AGP-086.md")
+
+    monkeypatch.setattr(srv, "signoff_task", failing_signoff_perm)
+    status2, data2 = _post_json(f"{test_server['url']}/api/tasks/AgentPulse/AGP-001/signoff", body)
+
+    assert status2 == 403
+    assert data2["status"] == "error"
+    assert data2["is_conflict"] is False
+    assert data2["reason"] == "worktree_permission_denied"
+    assert "docker exec -u 0 agentpulse-appliance chown -R agent:agent" in data2["message"]
+    jsonschema.validate(instance=data2, schema=_schema_defs_validator("signoff_error_response"))
+
+
 
 def _isolated_global_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str | None = None) -> Path:
     home = tmp_path / "home-agp056-c"

@@ -218,6 +218,33 @@ def test_ownership_migration_runs_only_without_marker(tmp_path: Path) -> None:
 
 
 @needs_bash
+@pytest.mark.skipif(sys.platform != "linux", reason="find -uid wymaga uid Linuksa; Git Bash na Windows ich nie widzi (AGP-038)")
+def test_entrypoint_heals_worktrees_ownership(tmp_path: Path) -> None:
+    """(f) Skrypt startowy kontenera koryguje pliki z UID 0 w katalogu .worktrees (AGP-086)."""
+    apcfg = tmp_path / ".apcfg"
+    worktrees = tmp_path / ".worktrees" / "AgentPulse-AGP-086"
+    worktrees.mkdir(parents=True)
+    initial_file = worktrees / "initial.txt"
+    initial_file.write_text("initial", encoding="utf-8")
+
+    # Pierwszy start z ogólną migracją praw (tworzy znacznik .ownership_migrated)
+    first = _run_entrypoint(apcfg, apcfg / "home", uid="0")
+    assert first.returncode == 0, first.stderr
+    assert (apcfg / ".ownership_migrated").is_file()
+
+    # Symulacja incydentalnego utworzenia nowego pliku przez roota w .worktrees
+    new_root_file = worktrees / "index.lock"
+    new_root_file.write_text("lock", encoding="utf-8")
+
+    # Drugi start (znacznik .ownership_migrated istnieje, migracja ogólna pomijana, ale leczenie .worktrees działa)
+    second = _run_entrypoint(apcfg, apcfg / "home", uid="0")
+    assert second.returncode == 0, second.stderr
+    chowned = _fake_log(tmp_path, "chown")
+    assert any(str(new_root_file) in line for line in chowned), "nowy plik w .worktrees nie został skorygowany przez heal_worktrees_ownership"
+    assert "korekta uprawnień .worktrees" in second.stderr
+
+
+@needs_bash
 def test_d_entrypoint_creates_missing_and_never_overwrites(tmp_path: Path) -> None:
     apcfg = tmp_path / ".apcfg"
     home = apcfg / "home"

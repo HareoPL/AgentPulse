@@ -11,6 +11,7 @@ Zgodny ze Standardem Architektury Second Brain (Python_Architecture_Standards.md
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -47,6 +48,8 @@ __all__ = [
     "REBASE_FAILED_REASON",
     "IDENTITY_HINT",
     "WorktreePathMismatchError",
+    "WorktreePermissionError",
+    "check_worktree_permissions",
     "list_worktrees",
     "ensure_worktree_usable",
     "resolve_task_worktree",
@@ -259,6 +262,11 @@ def prepare_worktree(repo: Path, ticket: str, title: str, base_branch: str, dry_
     """
     worktrees_parent = repo.parent / ".worktrees"
     worktree_path = worktrees_parent / f"{repo.name}-{ticket}"
+    if not dry_run and worktrees_parent.exists() and not os.access(worktrees_parent, os.W_OK):
+        raise WorktreePermissionError(
+            f"Brak uprawnień do zapisu w katalogu drzew roboczych '{worktrees_parent}'. "
+            f"Napraw uprawnienia poleceniem:\ndocker exec -u 0 agentpulse-appliance chown -R agent:agent {worktrees_parent.as_posix()}"
+        )
     worktrees_parent.mkdir(parents=True, exist_ok=True)
 
     target_branch = find_task_branch(repo, ticket) or f"feat/{ticket}-{slugify(title)}"
@@ -398,11 +406,77 @@ def _registered_here(repo: Path, worktree: Path) -> bool:
     return any(_same_path(e["path"], worktree) and not e["prunable"] for e in list_worktrees(repo))
 
 
+class WorktreePermissionError(SignoffError):
+    """Brak uprawnień do zapisu w worktree lub metadanych gita w .git/worktrees (AGP-086)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, reason="worktree_permission_denied")
+
+
+def check_worktree_permissions(worktree_path: Path | str, repo_path: Path | str) -> tuple[bool, str]:
+    """Weryfikuje prawa zapisu (os.W_OK) do katalogu drzewa roboczego oraz skojarzonego katalogu .git/worktrees/<wt> (AGP-086).
+
+    Zwraca (True, "") gdy katalogi są zapisywalne, lub (False, komunikat_z_chown) przy braku praw zapisu.
+    """
+    wt = Path(worktree_path).resolve()
+    repo = Path(repo_path).resolve()
+
+    if wt.exists() and not os.access(wt, os.W_OK):
+        msg = (
+            f"Brak uprawnień do zapisu w katalogu worktree '{wt}'. "
+            f"Napraw uprawnienia poleceniem:\ndocker exec -u 0 agentpulse-appliance chown -R agent:agent {wt.as_posix()}"
+        )
+        return False, msg
+
+    wt_git_dir: Path | None = None
+    git_file = wt / ".git"
+    if git_file.is_file():
+        try:
+            content = git_file.read_text(encoding="utf-8", errors="replace").strip()
+            if content.startswith("gitdir:"):
+                raw = content.split("gitdir:", 1)[1].strip()
+                cand = Path(raw)
+                if not cand.is_absolute():
+                    cand = (wt / cand).resolve()
+                if cand.exists():
+                    wt_git_dir = cand
+        except OSError:
+            pass
+
+    if wt_git_dir is None:
+        common_dir = repo / ".git"
+        if common_dir.is_file():
+            try:
+                res = run_git_read(repo, ["rev-parse", "--git-common-dir"])
+                if res.returncode == 0 and res.stdout:
+                    gcd = Path(res.stdout.strip())
+                    if not gcd.is_absolute():
+                        gcd = (repo / gcd).resolve()
+                    common_dir = gcd
+            except OSError:
+                pass
+        cand2 = common_dir / "worktrees" / wt.name
+        if cand2.exists():
+            wt_git_dir = cand2
+
+    if wt_git_dir and wt_git_dir.exists() and not os.access(wt_git_dir, os.W_OK):
+        msg = (
+            f"Brak uprawnień do zapisu w katalogu metadanych gita '{wt_git_dir}'. "
+            f"Napraw uprawnienia poleceniem:\ndocker exec -u 0 agentpulse-appliance chown -R agent:agent {wt_git_dir.as_posix()}"
+        )
+        return False, msg
+
+    return True, ""
+
+
 def ensure_worktree_usable(repo: Path | str, worktree: Path | str, repair: bool = True) -> bool:
     """True, gdy worktree działa w bieżącym środowisku; przy rozjeździe metadanych wykonuje `git worktree repair`."""
     repo_p, wt = Path(repo).resolve(), Path(worktree).resolve()
     if not (wt / ".git").is_file():
         return False
+    ok_perm, perm_msg = check_worktree_permissions(wt, repo_p)
+    if not ok_perm:
+        raise WorktreePermissionError(perm_msg)
     if _worktree_head(wt) and _registered_here(repo_p, wt):
         return True
     if not repair:

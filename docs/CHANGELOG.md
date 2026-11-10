@@ -4,6 +4,20 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.19.0 — 2026-11-10 (AGP-086)
+
+### Dodano
+- Pre-flight uprawnień worktree w `src/git_ops.py`: funkcja `check_worktree_permissions(worktree_path, repo_path)` sprawdzająca prawa zapisu (`os.W_OK`) do katalogu drzewa roboczego oraz skojarzonego katalogu `.git/worktrees/<wt>` w nadrzędnym repozytorium (`AGP-086`).
+- Dedykowaną klasę wyjątku `WorktreePermissionError` dziedziczącą po `SignoffError` z kodem `reason="worktree_permission_denied"` oraz komendą naprawczą dla użytkownika kontenera (`docker exec -u 0 agentpulse-appliance chown -R agent:agent <ścieżka>`) (`AGP-086`).
+- Idempotentną procedurę leczenia uprawnień `heal_worktrees_ownership` w fazie root `docker/entrypoint.sh`, każdorazowo korygującą pliki z UID 0 w katalogu `.worktrees/` do `1000:1000` niezależnie od wcześniejszej migracji ogólnej (`AGP-086`).
+- Rozszerzenie schematu kontraktu `contracts/pulse-api.schema.json` i `contracts/pulse-api.json` o kod błędu `worktree_permission_denied` w schemacie `signoff_error_response` oraz dokumentację odpowiedzi HTTP 403 w endpointach odbioru (`AGP-086`).
+
+### Zmieniono
+- `ensure_worktree_usable` w `src/git_ops.py` integruje sprawdzenie uprawnień `check_worktree_permissions`, natychmiast zgłaszając `WorktreePermissionError` w przypadku braku praw zapisu (`AGP-086`).
+- Defensywna obsługa błędów odbioru i uruchamiania agenta w `src/server.py`: przechwytywanie `WorktreePermissionError` oraz `PermissionError` i mapowanie ich na kontrolowaną odpowiedź HTTP 403 z polem `reason: "worktree_permission_denied"` zamiast nieobsłużonego błędu HTTP 500 (`AGP-086`).
+- Niezawodny Recovery Mode w `src/task_manager.py`: weryfikacja obecności stopek commita odbioru na HEAD gałęzi roboczej; w przypadku wznowienia odbioru po błędzie commita w worktree treść płotu zadania `docs/tasks/<ticket>.md` oraz backlogu `docs/plans/backlog.md` jest trwale utrwalana i commitowana na gałęzi bazowej (`main`) przed zakończeniem procedury i usunięciem worktree (`AGP-086`).
+- Zestawy testów jednostkowych, kontraktowych i konfiguracyjnych w `tests/test_git_ops.py`, `tests/test_task_manager.py`, `tests/test_server.py`, `tests/test_appliance_config.py` oraz `tests/contract/test_pulse_contract.py` pokrywające kryteria wyroczni (a)–(g) (`AGP-086`).
+
 ## AgentPulse Core 0.18.0 — 2026-11-10 (AGP-085)
 
 ### Dodano
