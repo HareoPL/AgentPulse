@@ -8,6 +8,7 @@ Atrapa `FakeHerdrServer` odtwarza te odpowiedzi; reszta logiki klienta (`HerdrCl
 """
 from __future__ import annotations
 
+import json
 import logging
 import threading
 from pathlib import Path
@@ -475,3 +476,106 @@ def test_agp066_sync_opens_nested_worktree_in_repository_space(herdr: FakeHerdrS
 
     assert herdr_supervisor_mod.sync_active_worktrees_to_herdr(ws) == 1
     assert herdr.space_of("PFW-001") == "prod_fw"
+
+
+def _setup_product(ws: Path, product_id: str = "moj_produkt", repos: tuple[str, ...] = ("repo_a", "repo_b")) -> Path:
+    sb = ws / "secound-brain"
+    pdir = sb / "01_Projects" / product_id
+    pdir.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "schema_version": "1.0.0",
+        "product": product_id,
+        "title": "Produkt Testowy",
+        "layout": "flat",
+        "root": None,
+        "repos": [{"name": r, "key": r.upper()[:3], "domain": "CORE"} for r in repos],
+        "contracts": [],
+        "epics": [],
+        "sprints": [],
+    }
+    (pdir / "product.json").write_text(json.dumps(manifest), encoding="utf-8")
+    for r in repos:
+        (ws / r / ".git").mkdir(parents=True, exist_ok=True)
+    workspace_repos.clear_cache()
+    return pdir
+
+
+# AGP-072 Wyrocznia (a): karty dwóch repozytoriów produktu w jednej przestrzeni produktu, bez duplikatu przestrzeni
+def test_agp072_a_cards_of_product_repos_open_in_same_product_space(herdr: FakeHerdrServer, ws: Path, no_supervisor_start: None) -> None:
+    _setup_product(ws, "moj_produkt", ("repo_a", "repo_b"))
+    _session(herdr, ws)
+
+    wt_a = ws / ".worktrees" / "repo_a-RPA-001"
+    wt_b = ws / ".worktrees" / "repo_b-RPB-001"
+    wt_a.mkdir(parents=True)
+    wt_b.mkdir(parents=True)
+
+    assert herdr_workers.herdr_open_worker("RPA-001", wt_a, max_agents=5) is True
+    assert herdr_workers.herdr_open_worker("RPB-001", wt_b, max_agents=5) is True
+
+    assert herdr.space_of("RPA-001") == "moj_produkt"
+    assert herdr.space_of("RPB-001") == "moj_produkt"
+    prod_spaces = [w for w in herdr.workspaces if w["label"] == "moj_produkt"]
+    assert len(prod_spaces) == 1
+
+
+# AGP-072 Wyrocznia (b): repozytorium spoza produktu we własnej przestrzeni
+def test_agp072_b_standalone_repo_opens_in_own_space(herdr: FakeHerdrServer, ws: Path, no_supervisor_start: None) -> None:
+    _setup_product(ws, "moj_produkt", ("repo_a", "repo_b"))
+    (ws / "repo_standalone" / ".git").mkdir(parents=True)
+    _session(herdr, ws)
+
+    wt = ws / ".worktrees" / "repo_standalone-STA-001"
+    wt.mkdir(parents=True)
+
+    assert herdr_workers.herdr_open_worker("STA-001", wt, max_agents=5) is True
+    assert herdr.space_of("STA-001") == "repo_standalone"
+
+
+# AGP-072 Wyrocznia (c): przywracanie kart po restarcie do przestrzeni produktu (herdr_supervisor)
+def test_agp072_c_sync_active_worktrees_restores_to_product_space(herdr: FakeHerdrServer, ws: Path, no_supervisor_start: None) -> None:
+    _setup_product(ws, "moj_produkt", ("repo_a", "repo_b"))
+    _session(herdr, ws)
+
+    (ws / ".worktrees" / "repo_a-RPA-010").mkdir(parents=True)
+    (ws / ".worktrees" / "repo_b-RPB-020").mkdir(parents=True)
+    (ws / ".apcfg" / "daemon_control.json").write_text(
+        '{"repositories": {"default": {"execution_mode": "worktree", "max_concurrent_agents": 5}}}', encoding="utf-8"
+    )
+
+    assert herdr_supervisor_mod.sync_active_worktrees_to_herdr(ws) == 2
+    assert herdr.space_of("RPA-010") == "moj_produkt"
+    assert herdr.space_of("RPB-020") == "moj_produkt"
+
+
+# AGP-072 Wyrocznia (d): Terminal Gita z nazwą repozytorium (git·repo_a) i ignorowanie przez workery
+def test_agp072_d_git_terminal_label_contains_repo_and_ignored_by_workers(herdr: FakeHerdrServer, ws: Path) -> None:
+    _setup_product(ws, "moj_produkt", ("repo_a", "repo_b"))
+    _session(herdr, ws)
+
+    out = herdr_workers.create_terminal_tab(repo=ws / "repo_a")
+    assert out["status"] == "ok"
+    assert out["name"] == "git·repo_a"
+    assert herdr.space_of("git·repo_a") == "moj_produkt"
+
+    from src.agent_limits import list_repo_workers
+    assert "git·repo_a" not in list_repo_workers(ws / "repo_a", client=herdr)
+    assert not herdr_layout.is_worker_tab("git·repo_a", [{"cwd": str(ws / "repo_a")}])
+
+
+# AGP-072 Wyrocznia (e): worker_repo dla karty w przestrzeni produktu, z kaflem i bez
+def test_agp072_e_worker_repo_in_product_space_with_and_without_tile(ws: Path) -> None:
+    _setup_product(ws, "moj_produkt", ("repo_a", "repo_b"))
+    from src.agent_limits import worker_repo
+
+    # 1. Z kaflem worktree
+    wt_a = ws / ".worktrees" / "repo_a-RPA-001"
+    wt_a.mkdir(parents=True, exist_ok=True)
+    card_with_tile = {"label": "RPA-001", "space": "moj_produkt", "worktree": str(wt_a)}
+    assert worker_repo(card_with_tile, ws) == (ws / "repo_a").resolve()
+
+    # 2. Bez kafla worktree — wyszukiwanie płotu w repozytoriach produktu
+    (ws / "repo_b" / "docs" / "tasks").mkdir(parents=True, exist_ok=True)
+    (ws / "repo_b" / "docs" / "tasks" / "RPB-005.md").write_text("# RPB-005\n", encoding="utf-8")
+    card_without_tile = {"label": "RPB-005", "space": "moj_produkt", "worktree": ""}
+    assert worker_repo(card_without_tile, ws) == (ws / "repo_b").resolve()

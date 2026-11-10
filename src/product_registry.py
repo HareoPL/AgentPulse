@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -262,13 +263,28 @@ def parse_product_manifest(
     )
 
 
+def _resolve_sb_dir(second_brain_dir: Path | str | None, ws: Path) -> Path | None:
+    if second_brain_dir is not None:
+        return resolve_second_brain_dir(second_brain_dir)
+    if (ws / "secound-brain").is_dir():
+        return (ws / "secound-brain").resolve()
+    env_sb = os.environ.get("SECOND_BRAIN_DIR")
+    if env_sb and env_sb != "/workspace/secound-brain":
+        return resolve_second_brain_dir()
+    if ws == Path("/workspace").resolve():
+        return resolve_second_brain_dir()
+    return None
+
+
 def load_all_products(
     second_brain_dir: Path | str | None = None,
     workspace: Path | str | None = None,
 ) -> list[Product]:
     """Wczytuje wszystkie produkty z katalogu `01_Projects/*/product.json` w Second Brain."""
-    sb_dir = resolve_second_brain_dir(second_brain_dir)
     ws = Path(workspace).resolve() if workspace else get_workspace_root()
+    sb_dir = _resolve_sb_dir(second_brain_dir, ws)
+    if sb_dir is None:
+        return []
 
     projects_dir = sb_dir / "01_Projects"
     if not projects_dir.is_dir():
@@ -297,10 +313,44 @@ def get_product(
     workspace: Path | str | None = None,
 ) -> Product | None:
     """Zwraca produkt o podanym identyfikatorze lub None, gdy manifest nie istnieje."""
-    sb_dir = resolve_second_brain_dir(second_brain_dir)
     ws = Path(workspace).resolve() if workspace else get_workspace_root()
+    sb_dir = _resolve_sb_dir(second_brain_dir, ws)
+    if sb_dir is None:
+        return None
 
     manifest_file = sb_dir / "01_Projects" / product_id / "product.json"
     if not manifest_file.is_file():
         return None
     return parse_product_manifest(manifest_file, product_id, ws)
+
+
+def product_for_label(
+    label: str | None,
+    second_brain_dir: Path | str | None = None,
+    workspace: Path | str | None = None,
+) -> Product | None:
+    """Zwraca Product o identyfikatorze `label` albo None."""
+    if not label or "/" in label or "\\" in label or label.startswith("."):
+        return None
+    return get_product(label, second_brain_dir=second_brain_dir, workspace=workspace)
+
+
+def product_for_repo(
+    repo: Path | str,
+    second_brain_dir: Path | str | None = None,
+    workspace: Path | str | None = None,
+) -> Product | None:
+    """Zwraca Product, do którego należy repozytorium, albo None."""
+    from src.git_ops import resolve_base_repo
+
+    base = resolve_base_repo(repo)
+    base_res = base.resolve()
+    base_name = base.name
+    for prod in load_all_products(second_brain_dir=second_brain_dir, workspace=workspace):
+        for r in prod.repos:
+            p = r.get("path")
+            if p and Path(p).resolve() == base_res:
+                return prod
+            if r.get("name") == base_name:
+                return prod
+    return None

@@ -1459,6 +1459,45 @@ def test_daemon_status_and_control_endpoints(test_server: dict):
     assert updated_status["poll_interval_sec"] == 7
 
 
+def test_agp072_j_daemon_control_preserves_repositories(test_server: dict[str, Any]) -> None:
+    """AGP-072 Wyrocznia (j): POST /api/daemon/control z sekcją products zachowuje istniejące repositories."""
+    base_url = test_server["url"]
+    # 1. Konfiguracja początkowa z sekcją repositories
+    init_payload = {
+        "repositories": {
+            "AgentPulse": {"enabled": True, "execution_mode": "worktree", "max_concurrent_agents": 3}
+        }
+    }
+    req1 = urllib.request.Request(
+        f"{base_url}/api/daemon/control",
+        data=json.dumps(init_payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req1) as resp:
+        assert resp.status == 200
+
+    # 2. Aktualizacja tylko sekcji products (bez repositories)
+    prod_payload = {
+        "products": {
+            "ekosystem": {"enabled": True, "max_concurrent_agents": 4}
+        }
+    }
+    req2 = urllib.request.Request(
+        f"{base_url}/api/daemon/control",
+        data=json.dumps(prod_payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req2) as resp:
+        assert resp.status == 200
+        data2 = json.loads(resp.read().decode("utf-8"))
+
+    # Weryfikacja: repositories zachowane, products dodane
+    assert data2["control"]["repositories"]["AgentPulse"]["max_concurrent_agents"] == 3
+    assert data2["control"]["products"]["ekosystem"]["max_concurrent_agents"] == 4
+
+
 def test_daemon_ui_elements_and_styles():
     """Weryfikuje AGP-016: obecność wskaźnika nagłówka, nowej zakładki Demon w modalu ustawień i stylów CSS."""
     web_dir = Path(__file__).resolve().parents[1] / "web"

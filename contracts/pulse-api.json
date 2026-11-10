@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.19.0",
+  "version": "1.20.0",
   "updated": "2026-11-10",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -786,7 +786,8 @@
         "fields": {
           "last_cycle_started_at": "string | null — znacznik czasu ISO 8601 UTC startu ostatniego cyklu (null przed pierwszym cyklem)",
           "last_cycle_duration_ms": "integer | null — czas trwania ostatniego cyklu w milisekundach (null przed pierwszym cyklem)",
-          "outside_sprint_skipped": "array of string — tickety zadań FENCED w repozytorium produktu pominięte przy dyspozycji z powodu braku przypisania do jedynego aktywnego Sprintu (AGP-068)"
+          "outside_sprint_skipped": "array of string — tickety zadań FENCED w repozytorium produktu pominięte przy dyspozycji z powodu braku przypisania do jedynego aktywnego Sprintu (AGP-068)",
+          "products": "object — stan i limity współbieżności produktów (WIP produktu) z daemon_control.json (AGP-072)"
         }
       }
     },
@@ -800,7 +801,8 @@
           "mode",
           "global_pause",
           "poll_interval_sec",
-          "repositories"
+          "repositories",
+          "products"
         ]
       },
       "response": {

@@ -279,11 +279,17 @@ def _launch_agent_locked(
             LAUNCH_SLOTS.release(reservation)
 
 
-def reserve_launch_slot(repo: Path, ticket: str, max_agents: int) -> SlotReservation:
-    """Zajmuje miejsce w limicie repozytorium bazowego albo rzuca 409 `agent_limit` z liczbą startów w toku (AGP-079)."""
-    check = LAUNCH_SLOTS.try_reserve(repo, ticket, max_agents, lambda: list_repo_workers(repo, exclude_ticket=ticket))
+def reserve_launch_slot(repo: Path, ticket: str, max_agents: int | None = None) -> SlotReservation:
+    """Zajmuje miejsce w limicie repozytorium/produktu albo rzuca 409 `agent_limit` (AGP-072/AGP-079)."""
+    from src.agent_limits import can_start
+
+    decision = can_start(repo, ticket=ticket, slots=LAUNCH_SLOTS)
+    if not decision.allowed:
+        raise TaskBlockedError(decision.message, reason=decision.reason or "agent_limit")
+    limit = max_agents if max_agents is not None else (decision.repo_limit or 1)
+    check = LAUNCH_SLOTS.try_reserve(repo, ticket, limit, lambda: list_repo_workers(repo, exclude_ticket=ticket))
     if check.reservation is None:
-        raise TaskBlockedError(agent_limit_message(repo.name, check.cards, max_agents, check.starting), reason="agent_limit")
+        raise TaskBlockedError(agent_limit_message(repo.name, check.cards, limit, check.starting, level="repozytorium"), reason="agent_limit")
     return check.reservation
 
 

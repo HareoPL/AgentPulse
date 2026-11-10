@@ -82,7 +82,48 @@ def sweep_orphans(target_repos: list[Path], closed_tickets: set[str], retention_
     sessions: list[str] = []
     for root in sorted({r.parent / ".worktrees" for r in target_repos}):
         sessions.extend(purge_agent_sessions(root, retention_days))
+    _sweep_empty_product_repo_spaces(target_repos)
     return {"tabs_closed": tabs, "trust_removed": trust, "sessions_removed": sessions}
+
+
+def _sweep_empty_product_repo_spaces(target_repos: Iterable[Path]) -> list[str]:
+    """AGP-072: usuwa puste przestrzenie Herdr repozytoriów należących do produktu."""
+    from src.herdr_ops import is_herdr_available, get_herdr_bin
+
+    if not is_herdr_available() or get_herdr_bin() != "herdr":
+        return []
+    from src.herdr_client import HerdrClient
+    from src.product_registry import product_for_repo
+    from src.herdr_spaces import _dicts, ROOT_TAB_LABELS, SUPERVISOR_SPACE
+
+    client = HerdrClient()
+    if not client.is_socket_available():
+        return []
+    snap = client.get_snapshot() or {}
+    workspaces = _dicts(snap, "workspaces")
+    tabs = _dicts(snap, "tabs")
+    panes = _dicts(snap, "panes")
+    removed: list[str] = []
+
+    for w in workspaces:
+        lbl = str(w.get("label") or "").strip()
+        ws_id = str(w.get("workspace_id") or "")
+        if not lbl or lbl == SUPERVISOR_SPACE:
+            continue
+        prod = product_for_repo(lbl)
+        if prod is None:
+            continue
+        w_tabs = [t for t in tabs if str(t.get("workspace_id") or "") == ws_id]
+        if len(w_tabs) == 1:
+            t0 = w_tabs[0]
+            t_lbl = str(t0.get("label") or "").strip()
+            if t_lbl in ROOT_TAB_LABELS:
+                t_panes = [p for p in panes if str(p.get("tab_id")) == str(t0.get("tab_id"))]
+                if len(t_panes) <= 1:
+                    client.send_socket_request("tab.close", {"tab_id": str(t0["tab_id"])})
+                    removed.append(lbl)
+                    logger.info("Zamiatanie: zamknięto pustą przestrzeń repozytorium produktu %s (%s).", lbl, ws_id)
+    return removed
 
 
 DEFAULT_DAEMON_CONFIG: dict[str, Any] = {
@@ -90,6 +131,7 @@ DEFAULT_DAEMON_CONFIG: dict[str, Any] = {
     "global_pause": False,
     "poll_interval_sec": 5,
     "repositories": {},
+    "products": {},
 }
 
 DEFAULT_REPO_CONFIG: dict[str, Any] = {
@@ -119,6 +161,13 @@ def load_daemon_control(control_path: Path | str | None = None) -> dict[str, Any
                 if isinstance(item, dict) and "name" in item:
                     repo_map[item["name"]] = item
             merged["repositories"] = repo_map
+        prods = merged.get("products", {})
+        if isinstance(prods, list):
+            prod_map: dict[str, Any] = {}
+            for item in prods:
+                if isinstance(item, dict) and "name" in item:
+                    prod_map[item["name"]] = item
+            merged["products"] = prod_map
     return merged
 
 
@@ -141,6 +190,16 @@ def save_daemon_control(
                 if isinstance(item, dict) and "name" in item:
                     existing_repos[item["name"]] = item
             existing["repositories"] = existing_repos
+        elif k == "products" and isinstance(v, dict):
+            existing_prods = dict(existing.get("products", {}))
+            existing_prods.update(v)
+            existing["products"] = existing_prods
+        elif k == "products" and isinstance(v, list):
+            existing_prods = dict(existing.get("products", {}))
+            for item in v:
+                if isinstance(item, dict) and "name" in item:
+                    existing_prods[item["name"]] = item
+            existing["products"] = existing_prods
         else:
             existing[k] = v
 
@@ -461,6 +520,12 @@ class TaskDaemon(threading.Thread):
                     if t.get("status") == "FENCED" and not t.get("is_blocked") and not t.get("has_dependency_cycle"):
                         if sprint_tickets is not None and t.get("ticket") not in sprint_tickets:
                             continue
+                        from src.agent_limits import can_start
+
+                        dec = can_start(repo_path, ticket=t["ticket"])
+                        if not dec.allowed:
+                            logger.info("Demon [%s]: wstrzymano start %s: %s", repo_name, t["ticket"], dec.message)
+                            break
                         disp = self._try_dispatch(repo_path, t, use_worktree=(exec_mode == "worktree"))
                         if disp is not None:
                             dispatched_in_tick.append(disp)
@@ -506,6 +571,13 @@ class TaskDaemon(threading.Thread):
                     if has_overlap:
                         continue
 
+                    from src.agent_limits import can_start
+
+                    dec = can_start(repo_path, ticket=t["ticket"])
+                    if not dec.allowed:
+                        logger.info("Demon [%s]: wstrzymano start %s: %s", repo_name, t["ticket"], dec.message)
+                        break
+
                     disp = self._try_dispatch(repo_path, t, use_worktree=True)
                     if disp is None:
                         break
@@ -529,6 +601,14 @@ class TaskDaemon(threading.Thread):
             "active_agents_count": total_active_agents,
             "max_concurrent_agents": total_max_concurrent,
             "repositories": repo_statuses,
+            "products": {
+                p_name: {
+                    "enabled": bool(p_cfg.get("enabled", True)),
+                    "max_concurrent_agents": max(1, int(p_cfg["max_concurrent_agents"])) if p_cfg.get("max_concurrent_agents") is not None else None,
+                }
+                for p_name, p_cfg in (cfg.get("products") or {}).items()
+                if isinstance(p_cfg, dict)
+            },
             "last_tick": now_str,
             "last_cycle_started_at": started_at_str,
             "last_cycle_duration_ms": duration_ms,
@@ -582,6 +662,14 @@ class TaskDaemon(threading.Thread):
             "active_agents_count": 0,
             "max_concurrent_agents": total_max_concurrent,
             "repositories": repo_statuses,
+            "products": {
+                p_name: {
+                    "enabled": bool(p_cfg.get("enabled", True)),
+                    "max_concurrent_agents": max(1, int(p_cfg["max_concurrent_agents"])) if p_cfg.get("max_concurrent_agents") is not None else None,
+                }
+                for p_name, p_cfg in (cfg.get("products") or {}).items()
+                if isinstance(p_cfg, dict)
+            },
             "last_tick": None,
             "last_cycle_started_at": None,
             "last_cycle_duration_ms": None,

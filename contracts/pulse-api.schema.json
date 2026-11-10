@@ -544,6 +544,7 @@
         "active_agents_count": { "type": "integer" },
         "max_concurrent_agents": { "type": "integer" },
         "repositories": { "type": "object" },
+        "products": { "type": "object" },
         "last_tick": { "type": ["string", "null"] },
         "last_cycle_started_at": { "type": ["string", "null"] },
         "last_cycle_duration_ms": { "type": ["integer", "null"], "minimum": 0 },
@@ -556,7 +557,8 @@
         "mode": { "type": "string", "enum": ["manual", "auto"] },
         "global_pause": { "type": "boolean" },
         "poll_interval_sec": { "type": "integer" },
-        "repositories": { "type": "object" }
+        "repositories": { "type": "object" },
+        "products": { "type": "object" }
       }
     },
     "terminal_status_response": {

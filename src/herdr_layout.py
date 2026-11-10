@@ -21,6 +21,7 @@ logger = logging.getLogger("agentpulse.terminal_bridge")  # nazwa sprzed AGP-040
 
 # AGP-039: worker = kafel w `.worktrees/` albo etykieta ticketu; karty `SYSTEM_TABS` nigdy.
 WORKER_LABEL_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d{3}(-qa)?$")
+GIT_TAB_RE = re.compile(r"^git([·-].+)?$", re.IGNORECASE)
 DELETED_SUFFIX = " (deleted)"
 
 
@@ -44,9 +45,9 @@ def _pane_worktree_dirs(pane: dict[str, Any]) -> list[str]:
 
 
 def is_worker_tab(label: str, panes: list[dict[str, Any]]) -> bool:
-    """Jedno kryterium workera (AGP-039): kafel w `.worktrees/` albo etykieta ticketu; nigdy `SYSTEM_TABS`."""
+    """Jedno kryterium workera (AGP-039): kafel w `.worktrees/` albo etykieta ticketu; nigdy `SYSTEM_TABS` ani Terminal Gita."""
     name = str(label or "").strip()
-    if name.lower() in SYSTEM_TABS:
+    if name.lower() in SYSTEM_TABS or bool(GIT_TAB_RE.match(name)):
         return False
     if any(_pane_worktree_dirs(p) for p in panes):
         return True

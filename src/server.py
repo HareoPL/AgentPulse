@@ -599,7 +599,8 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 name = str(body.get("name", "")).strip() if isinstance(body, dict) else ""
                 ok = False
                 if act in ("new_tab", "create_tab"):
-                    res = create_terminal_tab(name=name or target, command=cmd if cmd else None)
+                    repo_param = body.get("repo") or body.get("repository") if isinstance(body, dict) else None
+                    res = create_terminal_tab(name=name or target, command=cmd if cmd else None, repo=repo_param)
                     self._send_json(200, res)
                     return True
                 elif act in ("close_tab", "kill_worker") and target:

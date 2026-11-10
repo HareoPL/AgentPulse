@@ -266,12 +266,10 @@ def sync_active_worktrees_to_herdr(workspace: Path | str | None = None, skip_pat
     cleanup_orphaned_herdr_panes(client)
     snap = client.get_snapshot() or {}
     existing_labels = {str(t.get("label", "")).strip().lower() for t in snap.get("tabs", [])}
-    from src.agent_limits import get_repo_agent_limit, repo_workers, snapshot_workers
+    from src.agent_limits import can_start, snapshot_workers
     from src.git_ops import resolve_base_repo
 
-    # AGP-059: limit i licznik per repozytorium bazowe każdego worktree (+ karty otwarte w tym przebiegu).
-    workers = snapshot_workers(client)
-    slots: dict[Path, tuple[int, int]] = {}
+    workers = list(snapshot_workers(client))
     skipped = _skipped_worktrees(skip_paths)
     opened = 0
     for item in [entry for root in wt_roots for entry in sorted(root.iterdir())]:
@@ -286,18 +284,17 @@ def sync_active_worktrees_to_herdr(workspace: Path | str | None = None, skip_pat
         if ticket_label.lower() in existing_labels or item.name.lower() in existing_labels:
             continue
         base = resolve_base_repo(item)
-        if base not in slots:
-            slots[base] = (get_repo_agent_limit(base), len(repo_workers(workers, base)))
-        limit, active = slots[base]
-        if active >= limit:
-            logger.info("Pominięto kartę %s: limit Max agentów %s osiągnięty (%d/%d).", ticket_label, base.name, active, limit)
+        decision = can_start(item, ticket=ticket_label, client=client, workers=workers)
+        if not decision.allowed:
+            logger.info("Pominięto kartę %s: %s", ticket_label, decision.message)
             continue
         w_cwd = str(item.resolve())
-        result = herdr_spaces.open_tab_in_space(client, ticket_label, w_cwd, base.name, focus=False)
+        space = herdr_spaces.space_label_for_repo(base)
+        result = herdr_spaces.open_tab_in_space(client, ticket_label, w_cwd, space, focus=False)
         if result is not None:
             existing_labels.add(ticket_label.lower())
             opened += 1
-            slots[base] = (limit, active + 1)
+            workers.append({"label": ticket_label, "ticket": ticket_label, "space": space, "worktree": w_cwd})
             pane_id = herdr_spaces.root_pane_id(result)
             if pane_id:
                 banner_cmd = (

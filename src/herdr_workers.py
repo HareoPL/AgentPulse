@@ -201,20 +201,12 @@ def _herdr_open_worker_locked(
             logger.info("Agent %s uruchomiony w istniejącej karcie (panel %s z bezczynną powłoką).", ticket, idle_pane)
         client.send_socket_request("tab.focus", {"tab_id": existing_tab_id})
         return True
-    # 2. Limit „Max agentów” i licznik kart liczone dla repozytorium bazowego `work_dir` (AGP-059)
-    from src.agent_limits import get_repo_agent_limit, list_repo_workers
+    # 2. Limit „Max agentów” i licznik kart (AGP-059/AGP-072: can_start)
+    from src.agent_limits import can_start
 
-    if max_agents is None:
-        max_agents = get_repo_agent_limit(work_dir)
-    repo_labels = list_repo_workers(work_dir, exclude_ticket=ticket, client=client)
-    if len(repo_labels) >= max_agents:
-        logger.warning(
-            "Zablokowano powołanie workera %s w Herdr: osiągnięto limit max_concurrent_agents (%d/%d) repozytorium: %s.",
-            ticket,
-            len(repo_labels),
-            max_agents,
-            ", ".join(repo_labels),
-        )
+    decision = can_start(work_dir, ticket=ticket, client=client, max_agents=max_agents)
+    if not decision.allowed:
+        logger.warning("Zablokowano powołanie workera %s w Herdr: %s", ticket, decision.message)
         return False
     # 3. AGP-061: karta w przestrzeni repozytorium bazowego worktree (nigdy w `Supervisor`)
     result = herdr_spaces.open_tab_in_space(client, ticket, wpath, herdr_spaces.space_label_for_repo(work_dir), focus=True)
@@ -254,16 +246,27 @@ def herdr_close_worker(ticket: str) -> bool:
         return False
 
 
-def create_terminal_tab(name: str | None = None, command: str | None = None, session_name: str = "herder-grid") -> dict[str, Any]:
+def create_terminal_tab(
+    name: str | None = None, command: str | None = None, session_name: str = "herder-grid", repo: Path | str | None = None
+) -> dict[str, Any]:
     """Tworzy nowy Terminal Gita / kartę w Herdr (tab.create) lub w siatce tmux."""
     ws = herdr_ops.get_workspace_root()
-    git_cwd = ws
-    if not (ws / ".git").exists():
-        for cand in ("AgentPulse", "secound-brain"):
-            if (ws / cand / ".git").exists():
-                git_cwd = ws / cand
-                break
-    gen_id = f"git-{int(time.time() * 10) % 10000}"
+    if repo:
+        from src.workspace_repos import find_repo
+
+        found = find_repo(str(repo), ws) if isinstance(repo, str) and not Path(repo).is_dir() else Path(repo).resolve()
+        git_cwd = found if (found and (found / ".git").exists()) else ws
+    else:
+        git_cwd = ws
+        if not (ws / ".git").exists():
+            for cand in ("AgentPulse", "secound-brain"):
+                if (ws / cand / ".git").exists():
+                    git_cwd = ws / cand
+                    break
+    from src.git_ops import resolve_base_repo
+
+    repo_name = resolve_base_repo(git_cwd).name
+    gen_id = f"git·{repo_name}"
     tab_name = name.strip() if name and name.strip() else gen_id
 
     if herdr_ops.is_herdr_available():

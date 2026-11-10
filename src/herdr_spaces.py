@@ -47,9 +47,19 @@ class SpaceClient(Protocol):
     def send_socket_request(self, method: str, params: dict[str, Any] | None = None, req_id: str = "req-1") -> dict[str, Any] | None: ...
 
 
-def space_label_for_repo(repo: Path | str) -> str:
-    """Etykieta przestrzeni repozytorium: nazwa katalogu repozytorium bazowego (worktree ⇒ repozytorium bazowe)."""
-    return resolve_base_repo(repo).name
+def space_label_for_repo(
+    repo: Path | str,
+    second_brain_dir: Path | str | None = None,
+    workspace: Path | str | None = None,
+) -> str:
+    """Etykieta przestrzeni: nazwa produktu (rejestr AGP-068), gdy repo należy do produktu, inaczej nazwa katalogu."""
+    from src.product_registry import product_for_repo
+
+    base = resolve_base_repo(repo)
+    prod = product_for_repo(base, second_brain_dir=second_brain_dir, workspace=workspace)
+    if prod is not None:
+        return prod.id
+    return base.name
 
 
 def _dicts(snap: dict[str, Any] | None, key: str) -> list[dict[str, Any]]:
@@ -100,12 +110,41 @@ def panes_in_space(snap: dict[str, Any] | None, workspace_id: str | None) -> lis
     return [p for p in panes if str(p.get("workspace_id") or tab_space.get(str(p.get("tab_id")), "")) == workspace_id]
 
 
+def product_for_label(
+    label: str | None,
+    workspace_root: Path | str | None = None,
+    second_brain_dir: Path | str | None = None,
+) -> Any | None:
+    """Zwraca Product o etykiecie przestrzeni produktu albo None."""
+    if not label or label == SUPERVISOR_SPACE or "/" in label or "\\" in label or label.startswith("."):
+        return None
+    from src.product_registry import product_for_label as _pfl
+
+    return _pfl(label, second_brain_dir=second_brain_dir, workspace=workspace_root)
+
+
+def space_cwd_for_label(label: str, fallback_cwd: Path | str, workspace_root: Path | str | None = None) -> Path:
+    """Katalog startowy przestrzeni: dla produktu <ws>/<root> (nested) lub <ws> (flat), inaczej fallback_cwd."""
+    prod = product_for_label(label, workspace_root=workspace_root)
+    if prod is not None:
+        from src.herdr_ops import get_workspace_root
+
+        ws = Path(workspace_root).resolve() if workspace_root else get_workspace_root()
+        if getattr(prod, "layout", "flat") == "nested" and getattr(prod, "root", None):
+            return (ws / prod.root).resolve()
+        return ws
+    return Path(fallback_cwd).resolve()
+
+
 def repo_for_label(label: str | None, workspace_root: Path | str) -> Path | None:
-    """Repozytorium monitorowane o nazwie przestrzeni `label` albo None (`Supervisor`, „~”, brak repozytorium).
+    """Repozytorium monitorowane o nazwie przestrzeni `label` albo None (`Supervisor`, „~”, brak repozytorium, przestrzeń produktu).
 
     AGP-066: także repozytorium zagnieżdżone `<workspace>/<produkt>/<label>` (`workspace_repos.find_repo`).
+    AGP-072: przestrzeń produktu zwraca None (dla przestrzeni produktu użyj `product_for_label`).
     """
     if not label or label == SUPERVISOR_SPACE or "/" in label or "\\" in label or label.startswith("."):
+        return None
+    if product_for_label(label, workspace_root=workspace_root) is not None:
         return None
     return find_repo(label, workspace_root)
 
@@ -145,7 +184,8 @@ def ensure_space(client: SpaceClient, label: str, cwd: Path | str) -> str | None
         existing = find_space(client.get_snapshot(), label)
         if existing:
             return existing
-        created = _create_space(client, label, cwd)
+        scwd = space_cwd_for_label(label, cwd)
+        created = _create_space(client, label, scwd)
         return str(created["workspace"]["workspace_id"]) if created else None
 
 
@@ -168,7 +208,8 @@ def _open_in_space(client: SpaceClient, snap: dict[str, Any] | None, tab_label: 
     """Karta w przestrzeni `space` (istniejącej albo nowej); wołana wyłącznie pod `_SPACE_LOCK`."""
     ws_id = find_space(snap, space)
     if ws_id is None:
-        created = _create_space(client, space, cwd, focus)
+        scwd = space_cwd_for_label(space, cwd)
+        created = _create_space(client, space, scwd, focus)
         return _adopt_root_tab(client, created, tab_label) if created else None
     res = client.send_socket_request("tab.create", {"label": tab_label, "cwd": str(cwd), "focus": focus, "workspace_id": ws_id})
     result = _result(res)

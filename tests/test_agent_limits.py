@@ -19,10 +19,11 @@ import pytest
 import src.herdr_client as herdr_client_mod
 import src.herdr_ops as herdr_ops_mod
 import src.herdr_supervisor as herdr_supervisor_mod
+import src.herdr_workers as herdr_workers
 import src.launcher as launcher_mod
 import src.terminal_bridge as bridge
 from src import workspace_repos
-from src.agent_limits import effective_repo_config, get_repo_agent_limit, get_repo_execution_mode, list_repo_workers, worker_repo
+from src.agent_limits import can_start, effective_repo_config, get_repo_agent_limit, get_repo_execution_mode, list_repo_workers, worker_repo
 from src.daemon import TaskDaemon
 from src.git_ops import find_task_branch
 from src.launcher import TaskBlockedError, launch_agent_cli
@@ -407,3 +408,115 @@ def test_agp079_agent_slots_counts_cards_and_reservations(ws: Path) -> None:
     assert agent_slots(repo, control, workers, slots) == {"limit": 3, "used": 1, "starting": 1}
     assert agent_slots(repo, {}, [], slots) == {"limit": 1, "used": 0, "starting": 2}
     assert agent_slots(repo, control, None, slots) is None, "Herdr niedostępny ⇒ null"
+
+
+def _control_full(ws: Path, config: dict[str, Any]) -> None:
+    data = {"mode": "manual", **config}
+    (ws / ".apcfg" / "daemon_control.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+def _setup_product_limits(ws: Path, product_id: str = "prod_x", repos: tuple[str, ...] = (AP, MR)) -> None:
+    sb = ws / "secound-brain"
+    pdir = sb / "01_Projects" / product_id
+    pdir.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "schema_version": "1.0.0",
+        "product": product_id,
+        "title": "Produkt X",
+        "layout": "flat",
+        "root": None,
+        "repos": [{"name": r, "key": r[:3].upper(), "domain": "CORE"} for r in repos],
+        "contracts": [],
+        "epics": [],
+        "sprints": [],
+    }
+    (pdir / "product.json").write_text(json.dumps(manifest), encoding="utf-8")
+    workspace_repos.clear_cache()
+
+
+# AGP-072 Wyrocznia (f): WIP produktu 2 → trzecia karta w innym repozytorium produktu dostaje 409 agent_limit z poziomem „produkt”
+def test_agp072_f_product_wip_exceeded_blocks_with_level_produkt(ws: Path, herdr: FakeHerdr, monkeypatch: pytest.MonkeyPatch) -> None:
+    _setup_product_limits(ws, "prod_x", (AP, MR))
+    _control_full(ws, {
+        "products": {"prod_x": {"enabled": True, "max_concurrent_agents": 2}},
+        "repositories": {AP: {"execution_mode": "worktree", "max_concurrent_agents": 5}, MR: {"execution_mode": "worktree", "max_concurrent_agents": 5}},
+    })
+    herdr.add("AGP-001", _wt(ws, AP, "AGP-001"))
+    herdr.add("AGP-002", _wt(ws, AP, "AGP-002"))
+    monkeypatch.setattr(herdr_ops_mod, "is_herdr_available", lambda: True)
+    monkeypatch.setattr(herdr_workers, "_live_herdr_client", lambda: herdr)
+
+    decision = can_start(ws / MR, ticket="MR-001", client=herdr)
+    assert decision.allowed is False
+    assert decision.level == "produkt"
+    assert decision.product_limit == 2
+    assert "produkt" in decision.message.lower()
+
+    with pytest.raises(TaskBlockedError) as exc_info:
+        launcher_mod.reserve_launch_slot(ws / MR, "MR-001")
+    assert exc_info.value.reason == "agent_limit"
+    assert "produkt" in str(exc_info.value).lower()
+
+
+# AGP-072 Wyrocznia (g): limit repozytorium 1 przy WIP 3 → druga karta w tym repozytorium dostaje 409 z poziomem „repozytorium”, a start w innym przechodzi
+def test_agp072_g_repo_limit_blocks_with_level_repozytorium_while_other_repo_passes(ws: Path, herdr: FakeHerdr) -> None:
+    _setup_product_limits(ws, "prod_x", (AP, MR))
+    _control_full(ws, {
+        "products": {"prod_x": {"enabled": True, "max_concurrent_agents": 3}},
+        "repositories": {AP: {"execution_mode": "worktree", "max_concurrent_agents": 1}, MR: {"execution_mode": "worktree", "max_concurrent_agents": 5}},
+    })
+    herdr.add("AGP-001", _wt(ws, AP, "AGP-001"))
+
+    dec_ap = can_start(ws / AP, ticket="AGP-002", client=herdr)
+    assert dec_ap.allowed is False
+    assert dec_ap.level == "repozytorium"
+    assert dec_ap.repo_limit == 1
+
+    dec_mr = can_start(ws / MR, ticket="MR-001", client=herdr)
+    assert dec_mr.allowed is True
+
+
+# AGP-072 Wyrocznia (h): brak wpisu products → zachowanie jak dziś
+def test_agp072_h_absence_of_products_entry_preserves_legacy_repo_limits(ws: Path, herdr: FakeHerdr) -> None:
+    _setup_product_limits(ws, "prod_x", (AP, MR))
+    _control_full(ws, {
+        "repositories": {AP: {"execution_mode": "worktree", "max_concurrent_agents": 2}, MR: {"execution_mode": "worktree", "max_concurrent_agents": 2}},
+    })
+    herdr.add("AGP-001", _wt(ws, AP, "AGP-001"))
+    herdr.add("AGP-002", _wt(ws, AP, "AGP-002"))
+
+    assert can_start(ws / AP, ticket="AGP-003", client=herdr).allowed is False
+    assert can_start(ws / MR, ticket="MR-001", client=herdr).allowed is True
+
+
+# AGP-072 Wyrocznia (i): ta sama decyzja w launcherze, _herdr_open_worker_locked, sync_active_worktrees_to_herdr i demonie
+def test_agp072_i_same_decision_across_launcher_workers_sync_and_daemon(ws: Path, herdr: FakeHerdr, monkeypatch: pytest.MonkeyPatch) -> None:
+    _setup_product_limits(ws, "prod_x", (AP, MR))
+    _control_full(ws, {
+        "products": {"prod_x": {"enabled": True, "max_concurrent_agents": 1}},
+        "repositories": {AP: {"execution_mode": "worktree", "max_concurrent_agents": 5}, MR: {"execution_mode": "worktree", "max_concurrent_agents": 5}},
+    })
+    herdr.add("AGP-001", _wt(ws, AP, "AGP-001"))
+    monkeypatch.setattr(herdr_ops_mod, "is_herdr_available", lambda: True)
+    monkeypatch.setattr(herdr_workers, "_live_herdr_client", lambda: herdr)
+
+    # 1. can_start
+    dec = can_start(ws / MR, ticket="MR-001", client=herdr)
+    assert dec.allowed is False
+    assert dec.level == "produkt"
+
+    # 2. launcher
+    with pytest.raises(TaskBlockedError) as exc:
+        launcher_mod.reserve_launch_slot(ws / MR, "MR-001")
+    assert exc.value.reason == "agent_limit"
+    assert "produkt" in str(exc.value).lower()
+
+    # 3. _herdr_open_worker_locked / herdr_open_worker
+    wt_mr = ws / ".worktrees" / f"{MR}-MR-001"
+    wt_mr.mkdir(parents=True, exist_ok=True)
+    assert herdr_workers.herdr_open_worker("MR-001", wt_mr) is False
+
+    # 4. sync_active_worktrees_to_herdr
+    monkeypatch.setattr(herdr_client_mod, "HerdrClient", lambda *a, **k: herdr)
+    monkeypatch.setattr(herdr_supervisor_mod, "ensure_herdr_supervisor", lambda *a, **k: True)
+    assert herdr_supervisor_mod.sync_active_worktrees_to_herdr(ws) == 0

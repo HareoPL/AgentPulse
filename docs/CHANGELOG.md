@@ -4,6 +4,18 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.17.0 — 2026-11-10 (AGP-072)
+
+### Dodano
+- Przestrzeń Herdr per produkt (D-12, AGP-068): `space_label_for_repo(repo)` zwraca identyfikator produktu z rejestru produktów `src/product_registry.py` dla repozytoriów należących do produktu (lub nazwę katalogu dla repozytoriów standalone); funkcja `product_for_label(label)` pobiera definicję produktu dla etykiety przestrzeni; katalog startowy przestrzeni produktu ustawiany na `<workspace>/<root>` dla layoutu `nested` oraz katalog workspace dla layoutu `flat` (`AGP-072`).
+- Etykieta Terminala Gita zawiera nazwę repozytorium bazowego (`git·<repo>`), otwierana w przestrzeni produktu i ignorowana przez sprawdzanie workerów, układy i zamiatanie sierot (`AGP-072`).
+- Rozpoznawanie repozytorium bazowego karty w przestrzeni produktu (`worker_repo` w `src/agent_limits.py`): analiza kafla worktree (`resolve_base_repo`), a bez kafla przeszukiwanie płotów zadań `docs/tasks/<TICKET>.md` w repozytoriach powiązanego produktu (`AGP-072`).
+- Dwupoziomowe limity współbieżności agentów w konfiguracji demona `.apcfg/daemon_control.json`: sekcja `products.<produkt>` z polami `enabled` oraz `max_concurrent_agents` (WIP produktu); sekcja `repositories.<repo>` z opcjonalnym limitem (brak limitu repozytorium oznacza ograniczenie wyłącznie limitem WIP produktu); brak sekcji produktu oznacza zachowanie dotychczasowe (`AGP-072`).
+- Jedna uniwersalna funkcja decyzyjna `can_start(repo) -> LimitDecision` w `src/agent_limits.py`, wyznaczająca dopuszczalność startu z podaniem poziomu blokady (`produkt` lub `repozytorium`), współdzielona przez launcher (HTTP 409 `agent_limit`), `_herdr_open_worker_locked`, `sync_active_worktrees_to_herdr` oraz pętlę demona (`TaskDaemon`); in-flight rezerwacje startów (`LAUNCH_SLOTS`, AGP-079) współdzielone na poziomie całego produktu (`AGP-072`).
+- Zamiatanie pustych przestrzeni Herdr repozytoriów należących do produktu w cyklu demona (`_sweep_empty_product_repo_spaces`), bez ingerencji w przestrzeń `Supervisor` (`AGP-072`).
+- Kontrakt `pulse-api` 1.20.0: obsługa sekcji `products` w `GET /api/daemon/status` oraz `POST /api/daemon/control`, z aktualizacją schematu w `contracts/pulse-api.schema.json` oraz zachowywaniem dotychczasowej konfiguracji `repositories` przy modyfikacji produktów (`AGP-072`).
+- Zestawy testów jednostkowych i kontraktowych w `tests/test_herdr_spaces.py`, `tests/test_agent_limits.py`, `tests/test_server.py` oraz `tests/contract/test_pulse_contract.py` pokrywające kryteria wyroczni (a)–(j) (`AGP-072`).
+
 ## AgentPulse Core 0.16.0 — 2026-11-10 (AGP-070)
 
 ### Dodano
