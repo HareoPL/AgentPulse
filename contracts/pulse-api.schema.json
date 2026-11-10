@@ -799,6 +799,15 @@
         }
       },
       "additionalProperties": false
+    },
+    "product_planning_prompt_response": {
+      "type": "object",
+      "required": ["status", "prompt"],
+      "properties": {
+        "status": { "type": "string", "const": "ok" },
+        "prompt": { "type": "string" }
+      },
+      "additionalProperties": false
     }
   }
 }

@@ -2432,3 +2432,20 @@ def test_server_products_endpoints_http_lifecycle(test_server: dict[str, Any], m
         assert False, "Oczekiwano HTTP 404"
     except urllib.error.HTTPError as exc:
         assert exc.code == 404
+
+    # 5. GET /api/products/http_prod/planning-prompt -> 200 (AGP-070)
+    req_prompt = urllib.request.Request(f"{test_server['url']}/api/products/http_prod/planning-prompt")
+    with urllib.request.urlopen(req_prompt, timeout=10.0) as resp_prompt:
+        assert resp_prompt.status == 200
+        prompt_data = json.loads(resp_prompt.read().decode("utf-8"))
+        assert prompt_data["status"] == "ok"
+        assert "Produkt HTTP" in prompt_data["prompt"]
+        assert "http_prod" in prompt_data["prompt"]
+
+    # 6. GET /api/products/nonexistent/planning-prompt -> 404 (AGP-070)
+    req_prompt_404 = urllib.request.Request(f"{test_server['url']}/api/products/nonexistent/planning-prompt")
+    try:
+        urllib.request.urlopen(req_prompt_404, timeout=10.0)
+        assert False, "Oczekiwano HTTP 404"
+    except urllib.error.HTTPError as exc:
+        assert exc.code == 404

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from src.product_api import (
     build_product_detail_response,
+    build_product_planning_prompt_response,
     build_products_list_response,
     compute_json_etag,
     is_etag_matched,
@@ -218,3 +219,30 @@ def test_product_api_etag_and_304(tmp_path: Path) -> None:
     assert is_etag_matched("*", etag) is True
     assert is_etag_matched('"different"', etag) is False
     assert is_etag_matched(None, etag) is False
+
+
+def test_product_api_planning_prompt_200_and_404(tmp_path: Path) -> None:
+    """(e) planning-prompt zwraca 200 dla znanego produktu i 404 dla nieznanego (AGP-070)."""
+    sb_dir = tmp_path / "secound-brain"
+    proj_dir = sb_dir / "01_Projects" / "znany_prod"
+    proj_dir.mkdir(parents=True)
+    manifest_data = {
+        "schema_version": "1.0.0",
+        "product": "znany_prod",
+        "title": "Znany Produkt",
+        "layout": "flat",
+        "root": None,
+        "repos": [{"name": "MyRepo", "key": "MYR", "domain": "SRV"}],
+        "contracts": [],
+        "epics": [{"id": "EPIC-1", "title": "E1", "kind": "product"}],
+        "sprints": [{"id": "SPRINT-1", "goal": "Cel Sprintu", "state": "active", "start": "2026-11-01", "end": "2026-11-15", "items": []}],
+    }
+    (proj_dir / "product.json").write_text(json.dumps(manifest_data), encoding="utf-8")
+
+    res = build_product_planning_prompt_response("znany_prod", second_brain_dir=sb_dir, workspace=tmp_path)
+    assert res is not None
+    assert res["status"] == "ok"
+    assert "Znany Produkt" in res["prompt"]
+    assert "Cel Sprintu" in res["prompt"]
+
+    assert build_product_planning_prompt_response("nieznany", second_brain_dir=sb_dir, workspace=tmp_path) is None

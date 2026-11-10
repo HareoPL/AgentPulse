@@ -4,6 +4,18 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.16.0 — 2026-11-10 (AGP-070)
+
+### Dodano
+- Moduł `src/product_prompts.py` z funkcją `build_sprint_planning_prompt` generującą ustrukturyzowany prompt planowania kolejnego Sprintu dla Głównego Architekta i Planisty Second Brain (`.claude/agents/architect-planner.md`) w kontekście produktu: ścieżki bezwzględne parasola `01_Projects/<produkt>/` (`README.md`, `product.json`) oraz repozytoriów składowych (`docs/tasks/`, `docs/plans/backlog.md`, `contracts/`), aktualny stan aktywnego Sprintu (Goal, daty, postęp, niezamknięte pozycje), pozycje poza Sprintem, postęp Epików, stan kontraktów na stykach domen, ostrzeżenia rejestru, reguły Scrum (Story w `## Cel`, Given-When-Then w `## Wyrocznia`, płoty Just-in-Time na gałęzi `main`, pole `Wymaga`, zakaz zapisu statusów w manifeście, zakaz Odbioru, obustronny commit po zatwierdzeniu) oraz warunkowe odwołanie do `00_System/Product_Scrum_Procedure.md` (`AGP-070`).
+- Funkcję `find_ticket_sprint_context` w `src/product_prompts.py` wyszukującą kontekst aktywnego Sprintu (Sprint, Sprint Goal, Epik) dla zadania na podstawie rejestru produktów (`AGP-070`).
+- Sekcję „KONTEKST SPRINTU” (Sprint, Sprint Goal, Epik) w generatorze promptu agenta wykonawczego `build_agent_prompt` w `src/prompts.py` oraz integrację w `src/launcher.py` przy uruchamianiu zadań (`AGP-070`).
+- Endpoint REST `GET /api/products/{id}/planning-prompt` w `src/product_api.py` zwracający wygenerowany prompt planowania Sprintu w formacie `{status: "ok", prompt: "..."}` z obsługą nagłówków ETag i 404 dla nieznanego produktu (`AGP-070`).
+- Kontrakt maszynowy `pulse-api`: endpoint `GET /api/products/{id}/planning-prompt` w `contracts/pulse-api.json` oraz schemat `product_planning_prompt_response` w `contracts/pulse-api.schema.json` (`AGP-070`).
+- Przycisk „📋 Prompt planowania Sprintu” w pasku `scrum-top-bar` tablicy Agile Scrum w `web/scrum_board.js` kopiujący prompt planowania do schowka systemowego (`navigator.clipboard`) z komunikatem zwrotnym (`AGP-070`).
+- Nową migawkę promptu wykonawcy ze Sprintem `tests/snapshots/prompts/agent_with_sprint_context.txt` przy zachowaniu dotychczasowych migawek bajt w bajt (`AGP-070`).
+- Testy jednostkowe, kontraktowe i statyczne weryfikujące kryteria wyroczni: obecność ścieżek bezwzględnych i manifestu w prompcie planowania, reguły Story/Given-When-Then/Just-in-Time/Wymaga/zakaz statusów i Odbioru, obecność sekcji Sprintu w prompcie wykonawcy tylko dla zadań ze Sprintu, endpoint HTTP 200/404 oraz obecność przycisku w JS (`AGP-070`).
+
 ## AgentPulse Core 0.15.0 — 2026-11-10 (AGP-069)
 
 ### Dodano

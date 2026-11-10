@@ -35,6 +35,7 @@ from src.model_catalog import (  # noqa: F401  reeksport fasady (AGP-040)
     fetch_available_models, merge_models,
 )
 from src.planner_launch import launch_planner_cli  # noqa: F401  reeksport fasady (AGP-040)
+from src.product_prompts import find_ticket_sprint_context
 from src.prompts import build_agent_prompt
 from src.scanner import extract_task_role
 from src.second_brain_sync import resolve_second_brain_dir
@@ -315,7 +316,8 @@ def _launch_reserved(
     trust = trust_task_dir(cli_tool, worktree_path, repo, ticket) if not dry_run else TrustResult(tool=cli_tool)
     canon = "GEMINI.md" if (cli_tool == "agy" and (target_dir / "GEMINI.md").is_file()) else ("CLAUDE.md" if (target_dir / "CLAUDE.md").is_file() else "GEMINI.md")
 
-    prompt_text = build_agent_prompt(ticket, target_branch, effective_role, agent_file, canon, allowed_paths)
+    sprint_ctx = find_ticket_sprint_context(ticket, workspace=repo.parent if repo else None)
+    prompt_text = build_agent_prompt(ticket, target_branch, effective_role, agent_file, canon, allowed_paths, sprint_context=sprint_ctx)
     builder = AgentCommandBuilder(cli_tool).with_model(model).with_effort(effort).with_mode(mode).with_sandbox(sandbox).with_skip_permissions(skip_permissions).with_interactive(interactive).with_prompt(prompt_text).with_work_dir(target_dir).with_settings_file(trust.settings_file)
 
     cmd = builder.build_terminal_command()

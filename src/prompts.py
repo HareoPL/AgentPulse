@@ -10,14 +10,41 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from src.product_prompts import build_sprint_planning_prompt
+
 TOKEN_NO_KNOWLEDGE = "[BRAK_WIEDZY_W_SECOND_BRAIN]"
 
 
-def build_agent_prompt(ticket: str, target_branch: str, effective_role: str, agent_file_path: str, canon_file: str, allowed_paths: list[str] | None = None) -> str:
+def build_agent_prompt(
+    ticket: str,
+    target_branch: str,
+    effective_role: str,
+    agent_file_path: str,
+    canon_file: str,
+    allowed_paths: list[str] | None = None,
+    sprint_context: dict[str, Any] | None = None,
+) -> str:
     """Buduje ustrukturyzowany prompt dla agenta wykonawczego zgodny ze Standardem 1.8.5."""
     paths_str = ", ".join(f"`{p}`" for p in allowed_paths) if allowed_paths else f"zadeklarowanych w docs/tasks/{ticket}.md"
+
+    sprint_section = ""
+    if sprint_context:
+        s_id = str(sprint_context.get("sprint") or sprint_context.get("id") or sprint_context.get("sprint_id") or "").strip()
+        s_goal = str(sprint_context.get("goal") or sprint_context.get("sprint_goal") or "").strip()
+        s_epic = str(sprint_context.get("epic") or sprint_context.get("epic_title") or sprint_context.get("epic_id") or "").strip()
+        parts: list[str] = []
+        if s_id:
+            parts.append(f"- Sprint: {s_id}")
+        if s_goal:
+            parts.append(f"- Sprint Goal: {s_goal}")
+        if s_epic:
+            parts.append(f"- Epik: {s_epic}")
+        if parts:
+            sprint_section = "KONTEKST SPRINTU:\n" + "\n".join(parts) + "\n\n"
+
     return (
         f"Zrealizuj zadanie zdefiniowane w płocie docs/tasks/{ticket}.md zgodnie ze Standardem 1.8.5.\n\n"
+        f"{sprint_section}"
         f"INSTRUKCJE ROLI I ZASADY:\n"
         f"0. PRE-FLIGHT PŁOTU (przed pierwszą zmianą pliku): przeczytaj cały `docs/tasks/{ticket}.md` i porównaj z kodem gałęzi; gdy (a) wymaganie potrzebuje pliku spoza „Dozwolonych ścieżek”, (b) „Decyzje, których asystent nie podejmuje” zabraniają tego, czego wymaga „Zachowanie po zmianie” albo „Wyrocznia”, (c) „Stan obecny” opisuje inne zachowanie niż kod (inne numery linii to nie rozbieżność), (d) zadanie z „Wymaga” nie jest zamknięte — zatrzymaj się bez zmian w plikach, opisz rozbieżność i zapytaj Właściciela; płot zmienia tylko człowiek. Brak rozbieżności ⇒ jedno zdanie „Pre-flight: płot spójny” i praca jak dziś.\n"
         f"1. Twoja rola to '{effective_role}'. Bezwzględnie załaduj i stosuj instrukcje z pliku profilu agenta: {agent_file_path} oraz nadrzędne zasady z pliku kanonu: {canon_file}.\n"

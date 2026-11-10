@@ -876,6 +876,25 @@
           }
         }
       }
+    },
+    {
+      "path": "/api/products/{id}/planning-prompt",
+      "method": "GET",
+      "description": "Prompt planowania kolejnego Sprintu dla Architekta/Planisty w Second Brain (AGP-070)",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/product_planning_prompt_response",
+        "error_responses": {
+          "404": {
+            "description": "Nieznany identyfikator produktu",
+            "example": {
+              "status": "error",
+              "message": "Produkt 'unknown' nie istnieje"
+            }
+          }
+        }
+      }
     }
   ]
 }

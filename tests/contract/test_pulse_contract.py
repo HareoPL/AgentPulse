@@ -890,14 +890,16 @@ def test_repository_agent_slots_and_git_locked_launch_contract_parity(contract, 
 
 
 def test_products_api_and_daemon_sprint_contract_parity(contract, schema):
-    """AGP-068: endpointy /api/products, /api/products/{id} oraz pole outside_sprint_skipped w daemon/status."""
+    """AGP-068 / AGP-070: endpointy /api/products, /api/products/{id}, /planning-prompt oraz pole outside_sprint_skipped w daemon/status."""
     endpoints = {e["path"]: e for e in contract.get("additional_endpoints", [])}
     assert "/api/products" in endpoints, "Brak endpointu /api/products w additional_endpoints"
     assert "/api/products/{id}" in endpoints, "Brak endpointu /api/products/{id} w additional_endpoints"
+    assert "/api/products/{id}/planning-prompt" in endpoints, "Brak endpointu /api/products/{id}/planning-prompt w additional_endpoints"
     assert "outside_sprint_skipped" in endpoints["/api/daemon/status"]["response"]["fields"]
 
     assert "products_list_response" in schema["$defs"]
     assert "product_detail_response" in schema["$defs"]
+    assert "product_planning_prompt_response" in schema["$defs"]
 
     server_source = PRODUCER_PATH.read_text(encoding="utf-8")
     assert "_handle_products" in server_source or "handle_products_api" in server_source

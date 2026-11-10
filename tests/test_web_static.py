@@ -854,3 +854,18 @@ def test_agp069_g_local_storage_wrapped_in_try_catch(app_js: str, scrum_board_js
             idx = m.start()
             prefix = source[max(0, idx - 400):idx]
             assert "try {" in prefix or "try{" in prefix, f"{file_name}: localStorage poza try/catch w linii {source.count(chr(10), 0, idx) + 1}"
+
+
+# --- AGP-070: Planista w kontekście produktu ---------------------------------
+
+
+def test_agp070_f_copy_planning_prompt_button_in_scrum_board(scrum_board_js: str) -> None:
+    """(f) przycisk kopiowania promptu planowania w web/scrum_board.js (AGP-070)."""
+    banner_body = _function_body(scrum_board_js, "buildBannerHtml")
+    assert "Prompt planowania Sprintu" in banner_body
+    assert "ScrumBoard.copyPlanningPrompt" in banner_body
+
+    copy_body = _function_body(scrum_board_js, "copyPlanningPrompt")
+    assert "/planning-prompt" in copy_body
+    assert "navigator.clipboard.writeText" in copy_body
+    assert "copyPlanningPrompt" in scrum_board_js

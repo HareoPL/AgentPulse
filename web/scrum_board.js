@@ -316,6 +316,11 @@
             </select>
           </label>
         </div>
+        <div class="scrum-actions">
+          <button type="button" id="btn-copy-sprint-prompt" class="btn btn-secondary btn-sm" onclick="ScrumBoard.copyPlanningPrompt()">
+            📋 Prompt planowania Sprintu
+          </button>
+        </div>
       </div>
       <div class="sprint-banner-box">
         ${bannerBody}
@@ -728,7 +733,42 @@
     openCardTask(repo, ticket) {
       openCardTask(repo, ticket);
     },
+
+    copyPlanningPrompt() {
+      return copyPlanningPrompt();
+    },
   };
+
+  async function copyPlanningPrompt() {
+    if (!selectedProductId) return;
+    try {
+      const res = await fetch(`/api/products/${encodeURIComponent(selectedProductId)}/planning-prompt`);
+      if (!res.ok) {
+        throw new Error(`Błąd HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      if (!data || !data.prompt) {
+        throw new Error('Brak treści promptu w odpowiedzi');
+      }
+      try {
+        await navigator.clipboard.writeText(data.prompt);
+        const feedback = document.getElementById('planner-feedback');
+        if (feedback) {
+          feedback.textContent = '📋 Skopiowano prompt planowania Sprintu do schowka! Wklej go w czacie Second Brain.';
+          feedback.className = 'feedback-msg alert-success';
+          feedback.classList.remove('hidden');
+          setTimeout(() => feedback.classList.add('hidden'), 5000);
+        } else {
+          alert('📋 Skopiowano prompt planowania Sprintu do schowka! Wklej go w czacie Second Brain.');
+        }
+      } catch (clipErr) {
+        prompt('Skopiuj poniższy prompt i wklej w czacie Second Brain:', data.prompt);
+      }
+    } catch (err) {
+      console.error('Błąd pobierania promptu planowania:', err);
+      alert(`Nie udało się pobrać promptu planowania: ${err.message}`);
+    }
+  }
 
   function openCardTask(repo, ticket) {
     if (typeof window.openTaskModal === 'function') {
