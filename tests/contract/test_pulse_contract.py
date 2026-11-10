@@ -909,3 +909,29 @@ def test_products_api_and_daemon_sprint_contract_parity(contract, schema):
 
     daemon_source = (ROOT / "src" / "daemon.py").read_text(encoding="utf-8")
     assert "outside_sprint_skipped" in daemon_source
+
+
+def test_repo_archive_and_restore_contract_parity(contract, schema):
+    """AGP-077: endpointy /api/repos/{repo_id}/archive i /restore, schematy odpowiedzi oraz obsługa w src/server.py."""
+    endpoints = {e["path"]: e for e in contract.get("additional_endpoints", [])}
+    assert "/api/repos/{repo_id}/archive" in endpoints, "Brak endpointu /api/repos/{repo_id}/archive w additional_endpoints"
+    assert "/api/repos/{repo_id}/restore" in endpoints, "Brak endpointu /api/repos/{repo_id}/restore w additional_endpoints"
+
+    archive_ep = endpoints["/api/repos/{repo_id}/archive"]
+    assert archive_ep["method"] == "POST"
+    assert "repo_archive_response" in schema["$defs"]
+    assert "repo_archive_error_response" in schema["$defs"]
+
+    restore_ep = endpoints["/api/repos/{repo_id}/restore"]
+    assert restore_ep["method"] == "POST"
+    assert "repo_restore_response" in schema["$defs"]
+
+    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    assert "_handle_repos" in server_source
+    assert "_handle_repo_archive" in server_source
+    assert "_handle_repo_restore" in server_source
+
+    archive_source = (ROOT / "src" / "archive_api.py").read_text(encoding="utf-8")
+    assert "archive_repository" in archive_source
+    assert "restore_repository" in archive_source
+    assert "validate_archive_preconditions" in archive_source

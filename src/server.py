@@ -367,6 +367,8 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             return
         if self._handle_tasks("POST", parsed_path):
             return
+        if self._handle_repos("POST", parsed_path):
+            return
         if self._handle_launch("POST", parsed_path):
             return
         if self._handle_ideas("POST", parsed_path):
@@ -438,6 +440,18 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             if m := re.match(r"^/api/tasks/([^/]+)/([^/]+)/launch-agent/?$", parsed_path):
                 self._handle_launch_agent(m.group(1), m.group(2))
                 return True
+        return False
+
+    def _handle_repos(self, method: str, parsed_path: str) -> bool:
+        """Dedykowany handler domenowy dla operacji na repozytoriach (/api/repos/...)."""
+        if method != "POST":
+            return False
+        if m := re.match(r"^/api/repos/([^/]+)/archive/?$", parsed_path):
+            self._handle_repo_archive(urllib.parse.unquote(m.group(1)))
+            return True
+        if m := re.match(r"^/api/repos/([^/]+)/restore/?$", parsed_path):
+            self._handle_repo_restore(urllib.parse.unquote(m.group(1)))
+            return True
         return False
 
     def _handle_config(self, method: str, parsed_path: str) -> bool:
@@ -1365,6 +1379,65 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 self._send_json(404, {"status": "error", "message": f"Nie znaleziono pomysłu '{idea_id}'."})
         except Exception as e:
             logger.exception("Błąd usuwania pomysłu %s dla %s: %s", idea_id, proj_name, e)
+            self._send_json(500, {"status": "error", "message": str(e)})
+
+    def _handle_repo_archive(self, repo_id: str) -> None:
+        """Obsługuje POST /api/repos/{repo_id}/archive (AGP-077)."""
+        from urllib.parse import parse_qs, urlsplit
+        from src.archive_api import archive_repository, ArchivePreconditionsError
+
+        query = parse_qs(urlsplit(self.path).query)
+        dry_run_str = query.get("dry_run", ["false"])[0].lower()
+        dry_run = dry_run_str in ("true", "1", "yes")
+
+        body = self._read_json_body()
+        if "dry_run" in body:
+            dry_run = bool(body["dry_run"])
+        reason = body.get("reason") or query.get("reason", ["zarchiwizowany"])[0]
+
+        ws_root = self.repo_root.parent if self.repo_root else None
+        db_path = self.db_path or (getattr(self, "db_conn", None))
+        try:
+            result = archive_repository(
+                repo_name=repo_id,
+                workspace_root=ws_root,
+                dry_run=dry_run,
+                reason=reason,
+                db=db_path,
+            )
+            self._send_json(200, result)
+        except FileNotFoundError as e:
+            self._send_json(404, {"status": "error", "reason": "repo_not_found", "message": str(e)})
+        except ArchivePreconditionsError as e:
+            self._send_json(409, {
+                "status": "error",
+                "reason": "archive_preconditions_failed",
+                "message": "Nie spełniono warunków wstępnych archiwizacji repozytorium.",
+                "blockers": e.blockers,
+            })
+        except FileExistsError as e:
+            self._send_json(409, {"status": "error", "reason": "archive_destination_exists", "message": str(e)})
+        except Exception as e:
+            logger.exception("Błąd archiwizacji repozytorium %s: %s", repo_id, e)
+            self._send_json(500, {"status": "error", "message": str(e)})
+
+    def _handle_repo_restore(self, repo_id: str) -> None:
+        """Obsługuje POST /api/repos/{repo_id}/restore (AGP-077)."""
+        from src.archive_api import restore_repository
+
+        ws_root = self.repo_root.parent if self.repo_root else None
+        try:
+            result = restore_repository(
+                repo_name=repo_id,
+                workspace_root=ws_root,
+            )
+            self._send_json(200, result)
+        except FileNotFoundError as e:
+            self._send_json(404, {"status": "error", "reason": "repo_not_found_in_archive", "message": str(e)})
+        except FileExistsError as e:
+            self._send_json(409, {"status": "error", "reason": "repo_already_exists", "message": str(e)})
+        except Exception as e:
+            logger.exception("Błąd przywracania repozytorium %s: %s", repo_id, e)
             self._send_json(500, {"status": "error", "message": str(e)})
 
     def _handle_pulse(self) -> None:

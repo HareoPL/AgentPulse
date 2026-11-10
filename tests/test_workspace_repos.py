@@ -224,3 +224,26 @@ def test_agp084_scan_workspace_handles_permission_error(tmp_path: Path, monkeypa
 
     assert good_repo.resolve() in found
     assert any("Pominięto niedostępny podkatalog" in r.message for r in caplog.records)
+
+
+def test_workspace_repos_ignores_dot_archive(ws: Path) -> None:
+    """AGP-077: katalog .archive oraz znajdujące się w nim repozytoria są w 100% pomijane przy skanowaniu."""
+    archived_repo = ws / ".archive" / "archived_project"
+    (archived_repo / ".git").mkdir(parents=True)
+    nested_archived = ws / "prod" / ".archive" / "nested_archived"
+    (nested_archived / ".git").mkdir(parents=True)
+
+    repos = workspace_repos.workspace_monitored_repos(ws)
+    assert archived_repo not in repos
+    assert nested_archived not in repos
+
+    monitored = workspace_repos.monitored_repos(discover=[str(ws)], default_root=ws)
+    assert archived_repo not in monitored
+    assert nested_archived not in monitored
+
+    assert workspace_repos.find_repo("archived_project", ws) is None
+    assert workspace_repos.find_repo("nested_archived", ws) is None
+
+    # Nawet przy jawnej próbie przekazania w repositories z .archive
+    cfg = {"repositories": [str(archived_repo)]}
+    assert archived_repo not in workspace_repos.monitored_repos(config=cfg, default_root=ws)

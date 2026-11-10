@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.21.0",
+  "version": "1.22.0",
   "updated": "2026-11-10",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -964,6 +964,94 @@
         "status_code": 200,
         "content_type": "application/json",
         "schema_ref": "#/$defs/task_conflict_abort_response"
+      }
+    },
+    {
+      "path": "/api/repos/{repo_id}/archive",
+      "method": "POST",
+      "description": "Bezpieczna archiwizacja repozytorium do .archive/{repo} z walidacją 4 warunków wstępnych (karty Herdr, worktrees, czyste drzewo, brak otwartych zadań), czyszczeniem bazy SQLite i zaufania oraz synchronizacją Second Brain (AGP-077)",
+      "request": {
+        "content_type": "application/json",
+        "optional_fields": [
+          "dry_run",
+          "reason"
+        ]
+      },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "success_schema_ref": "#/$defs/repo_archive_response",
+        "success_fields": {
+          "status": "string (ok)",
+          "dry_run": "boolean | null — informacja, czy wywołanie było podglądem planu",
+          "archived": "boolean | null — informacja o faktycznym przeniesieniu repozytorium",
+          "repo": "string — identyfikator repozytorium",
+          "archived_path": "string | null — docelowa ścieżka w .archive",
+          "last_sha": "string | null — krótki hash ostatniego zatwierdzenia",
+          "plan": "array of string | null — lista kroków w trybie dry_run",
+          "preconditions": "object | null — stan walidacji warunków wstępnych",
+          "message": "string — podsumowanie operacji"
+        },
+        "error_schema_ref": "#/$defs/repo_archive_error_response",
+        "error_responses": {
+          "400": {
+            "description": "Błędne zapytanie (brak nazwy repozytorium)",
+            "reasons": [
+              "invalid_request"
+            ]
+          },
+          "404": {
+            "description": "Repozytorium nie zostało znalezione w przestrzeni roboczej",
+            "reasons": [
+              "repo_not_found"
+            ]
+          },
+          "409": {
+            "description": "Niespełnione warunki wstępne archiwizacji (aktywne karty Herdr, aktywne worktree, brudne drzewo robocze, otwarte zadania) lub katalog docelowy już istnieje",
+            "reasons": [
+              "archive_preconditions_failed",
+              "archive_destination_exists"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/repos/{repo_id}/restore",
+      "method": "POST",
+      "description": "Przywrócenie zarchiwizowanego repozytorium z .archive/{repo} do przestrzeni roboczej wraz z przywróceniem statusu aktywnego w Second Brain (AGP-077)",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "success_schema_ref": "#/$defs/repo_restore_response",
+        "success_fields": {
+          "status": "string (ok)",
+          "restored": "boolean — potwierdzenie przywrócenia repozytorium",
+          "repo": "string — identyfikator repozytorium",
+          "restored_path": "string — ścieżka przywróconego repozytorium",
+          "message": "string — podsumowanie operacji"
+        },
+        "error_schema_ref": "#/$defs/repo_archive_error_response",
+        "error_responses": {
+          "400": {
+            "description": "Błędne zapytanie (brak nazwy repozytorium)",
+            "reasons": [
+              "invalid_request"
+            ]
+          },
+          "404": {
+            "description": "Repozytorium nie zostało znalezione w katalogu .archive/",
+            "reasons": [
+              "repo_not_found_in_archive"
+            ]
+          },
+          "409": {
+            "description": "Katalog docelowy repozytorium już istnieje w przestrzeni roboczej",
+            "reasons": [
+              "repo_already_exists"
+            ]
+          }
+        }
       }
     }
   ]

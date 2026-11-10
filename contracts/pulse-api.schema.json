@@ -882,6 +882,62 @@
         "message": { "type": "string" }
       },
       "additionalProperties": false
+    },
+    "repo_archive_response": {
+      "type": "object",
+      "required": ["status", "repo", "message"],
+      "properties": {
+        "status": { "type": "string", "enum": ["ok"] },
+        "dry_run": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "repo": { "type": "string" },
+        "archived_path": { "type": "string" },
+        "last_sha": { "type": "string" },
+        "plan": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "preconditions": {
+          "type": "object",
+          "required": ["passed", "blockers"],
+          "properties": {
+            "passed": { "type": "boolean" },
+            "blockers": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          },
+          "additionalProperties": false
+        },
+        "message": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "repo_restore_response": {
+      "type": "object",
+      "required": ["status", "restored", "repo", "restored_path", "message"],
+      "properties": {
+        "status": { "type": "string", "enum": ["ok"] },
+        "restored": { "type": "boolean" },
+        "repo": { "type": "string" },
+        "restored_path": { "type": "string" },
+        "message": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "repo_archive_error_response": {
+      "type": "object",
+      "required": ["status", "reason", "message"],
+      "properties": {
+        "status": { "type": "string", "enum": ["error"] },
+        "reason": { "type": "string" },
+        "message": { "type": "string" },
+        "blockers": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

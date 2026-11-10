@@ -57,6 +57,11 @@ def _is_repo(path: Path) -> bool:
     return path.is_dir() and (path / ".git").exists()
 
 
+def _is_ignored_path(path: Path) -> bool:
+    """True dla katalogów .archive, które nigdy nie są monitorowane (AGP-077)."""
+    return any(part == ".archive" for part in path.parts)
+
+
 def _resolve_sources(
     repos: Iterable[str] | None,
     discover: Iterable[str] | None,
@@ -67,11 +72,11 @@ def _resolve_sources(
     resolved: set[Path] = set()
     for r in repos or []:
         p = Path(r).resolve()
-        if p.is_dir():
+        if p.is_dir() and not _is_ignored_path(p):
             resolved.add(p)
     for r in config.get("repositories", []):
         p = Path(r).resolve()
-        if _is_repo(p):
+        if _is_repo(p) and not _is_ignored_path(p):
             resolved.add(p)
         elif p.is_dir():
             logger.warning("Pominięto wpis repositories '%s' (%s): katalog nie jest repozytorium Git (brak .git).", r, p)
@@ -79,11 +84,11 @@ def _resolve_sources(
         resolved.update(discover_repositories(d))
     if not resolved:
         fallback = (default_root or Path.cwd()).resolve()
-        if _is_repo(fallback):
+        if _is_repo(fallback) and not _is_ignored_path(fallback):
             resolved.add(fallback)
         else:
             logger.warning("Brak repozytoriów do monitorowania: katalog bieżący %s nie jest repozytorium Git.", fallback)
-    result = sorted(resolved)
+    result = sorted(p for p in resolved if not _is_ignored_path(p))
     log_workspace_warnings(result)
     return result
 
