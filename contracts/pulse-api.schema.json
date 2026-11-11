@@ -1011,6 +1011,77 @@
         }
       },
       "additionalProperties": false
+    },
+    "terminal_bottom_action_item": {
+      "type": "object",
+      "required": ["id", "label", "kind", "command", "enter", "variant", "title"],
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "kind": { "type": "string", "enum": ["command", "ctrl_c", "restart_pty"] },
+        "command": { "type": "string" },
+        "enter": { "type": "boolean" },
+        "variant": { "type": "string", "enum": ["default", "purple", "danger", "action"] },
+        "title": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "terminal_bottom_action_input": {
+      "type": "object",
+      "required": ["label"],
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "kind": { "type": "string", "enum": ["command", "ctrl_c", "restart_pty"] },
+        "command": { "type": "string" },
+        "enter": { "type": "boolean" },
+        "variant": { "type": "string", "enum": ["default", "purple", "danger", "action"] },
+        "title": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "terminal_ui_config": {
+      "type": "object",
+      "required": ["hide_spaces_bar", "bottom_actions"],
+      "properties": {
+        "hide_spaces_bar": { "type": "boolean" },
+        "bottom_actions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/terminal_bottom_action_item" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "terminal_ui_config_payload": {
+      "type": "object",
+      "properties": {
+        "hide_spaces_bar": { "type": "boolean" },
+        "bottom_actions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/terminal_bottom_action_input" }
+        },
+        "reset_defaults": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "terminal_ui_config_response": {
+      "type": "object",
+      "required": ["status", "config"],
+      "properties": {
+        "status": { "type": "string", "enum": ["ok"] },
+        "config": { "$ref": "#/$defs/terminal_ui_config" }
+      },
+      "additionalProperties": false
+    },
+    "terminal_ui_config_error_response": {
+      "type": "object",
+      "required": ["status", "reason", "message"],
+      "properties": {
+        "status": { "type": "string", "enum": ["error"] },
+        "reason": { "type": "string", "enum": ["invalid_terminal_config"] },
+        "message": { "type": "string" }
+      },
+      "additionalProperties": false
     }
   }
 }

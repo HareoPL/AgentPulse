@@ -1009,3 +1009,50 @@ def test_signoff_progress_dom_elements(index_html: str, styles_css: str, app_js:
     assert "renderSignoffStepper" in app_js
     assert "signoff-progress" in app_js
     assert "SIGNOFF_STEPS" in app_js
+
+
+# --- AGP-090: Naprawa dolnego ucięcia terminala, przewijania panelu i konfiguracja UI ---
+
+
+def test_agp090_terminal_layout_and_config_elements(terminal_html: str, styles_css: str) -> None:
+    """AGP-090 Wyrocznia (c): obecność reguł CSS i kontrolek DOM zapobiegających ucinaniu terminala."""
+    # 1. Reguły Flex i wymiarów w styles.css / terminal.html
+    assert "min-height: 0" in styles_css
+    assert ".terminal-main-container" in styles_css
+    assert ".terminal-status-bar" in styles_css
+    assert "flex-shrink: 0" in styles_css
+
+    # Brak sztywnego height: 40px na .terminal-status-bar (zastąpione przez min-height: 40px; height: auto)
+    assert not re.search(r"\.terminal-status-bar\s*\{[^}]*(?<!-)height:\s*40px;", styles_css)
+    assert re.search(r"\.terminal-status-bar\s*\{[^}]*min-height:\s*40px;", styles_css)
+
+    # flex-shrink: 0 na kontenerach pasków i panelu bocznego
+    for selector in (".terminal-spaces-bar", ".terminal-tabs-bar", ".terminal-quick-actions-bar"):
+        assert selector in terminal_html
+        assert "flex-shrink: 0" in terminal_html
+
+    assert "drawer-collapsible" in terminal_html
+    assert "scrollbar-gutter: stable" in terminal_html
+
+    # 2. Kontrolki DOM sekcji „Konfiguracja dodatkowa” i modala
+    assert 'id="drawer-section-extra-config"' in terminal_html
+    assert 'id="chk-hide-spaces-bar"' in terminal_html
+    assert 'id="btn-open-bottom-buttons-modal"' in terminal_html
+    assert 'id="bottom-actions-list"' in terminal_html
+    assert 'id="bottom-buttons-modal"' in terminal_html
+
+    # 3. Rozdzielenie odpowiedzialności: ResizeObserver, refitTerminal, updateGeometry
+    assert "ResizeObserver" in terminal_html
+    assert "function refitTerminal()" in terminal_html
+    assert "function updateGeometry()" in terminal_html
+    # updateGeometry nie wywołuje bezpośrednio fitAddon.fit (rozdzielenie ról)
+    geom_body = _function_body(terminal_html, "updateGeometry")
+    assert "fitAddon.fit" not in geom_body
+
+    # Wspólna funkcja restartu sesji PTY
+    assert "window.restartPtySession" in terminal_html
+
+    # Delegacja na bottom-actions-list z respektowaniem data-enter
+    assert "bottom-actions-list" in terminal_html
+    assert "data-enter" in terminal_html
+

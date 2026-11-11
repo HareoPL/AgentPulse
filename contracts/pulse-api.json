@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.24.0",
+  "version": "1.25.0",
   "updated": "2026-11-11",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -1149,6 +1149,118 @@
             "description": "Katalog docelowy repozytorium już istnieje w przestrzeni roboczej",
             "reasons": [
               "repo_already_exists"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/terminal/config",
+      "method": "GET",
+      "description": "Odczyt trwałej konfiguracji UI Web Terminala (stan paska Przestrzenie oraz stałe dolne przyciski stopki) z .apcfg/terminal_ui_config.json (AGP-090)",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/terminal_ui_config_response",
+        "example": {
+          "status": "ok",
+          "config": {
+            "hide_spaces_bar": false,
+            "bottom_actions": [
+              {
+                "id": "git-graph",
+                "label": "🌿 Git Graph",
+                "kind": "command",
+                "command": "tig --all || git log --graph --all --decorate --oneline",
+                "enter": true,
+                "variant": "purple",
+                "title": "🌿 Git Graph"
+              },
+              {
+                "id": "pytest-q",
+                "label": "▶ pytest -q",
+                "kind": "command",
+                "command": "pytest -q",
+                "enter": true,
+                "variant": "default",
+                "title": "▶ pytest -q"
+              },
+              {
+                "id": "git-status",
+                "label": "🔍 git status",
+                "kind": "command",
+                "command": "git status",
+                "enter": true,
+                "variant": "default",
+                "title": "🔍 git status"
+              },
+              {
+                "id": "git-diff",
+                "label": "📝 git diff",
+                "kind": "command",
+                "command": "git diff",
+                "enter": true,
+                "variant": "default",
+                "title": "📝 git diff"
+              },
+              {
+                "id": "ctrl-c",
+                "label": "🛑 Przerwij (Ctrl+C)",
+                "kind": "ctrl_c",
+                "command": "",
+                "enter": false,
+                "variant": "danger",
+                "title": "🛑 Przerwij (Ctrl+C)"
+              },
+              {
+                "id": "restart-pty",
+                "label": "🔄 Restart Sesji",
+                "kind": "restart_pty",
+                "command": "",
+                "enter": false,
+                "variant": "action",
+                "title": "🔄 Restart Sesji"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/terminal/config",
+      "method": "POST",
+      "description": "Aktualizacja lub reset trwałej konfiguracji UI Web Terminala w .apcfg/terminal_ui_config.json (AGP-090)",
+      "request": {
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/terminal_ui_config_payload"
+      },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/terminal_ui_config_response",
+        "example": {
+          "status": "ok",
+          "config": {
+            "hide_spaces_bar": true,
+            "bottom_actions": [
+              {
+                "id": "git-graph",
+                "label": "🌿 Git Graph",
+                "kind": "command",
+                "command": "tig --all || git log --graph --all --decorate --oneline",
+                "enter": true,
+                "variant": "purple",
+                "title": "🌿 Git Graph"
+              }
+            ]
+          }
+        },
+        "error_schema_ref": "#/$defs/terminal_ui_config_error_response",
+        "error_responses": {
+          "400": {
+            "description": "Błędne dane konfiguracyjne (uszkodzony JSON, niepoprawny format pól)",
+            "reasons": [
+              "invalid_terminal_config"
             ]
           }
         }

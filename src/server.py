@@ -538,6 +538,11 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             if parsed_path in ("/api/terminal/status", "/api/terminal/status/"):
                 self._send_json(200, get_terminal_status())
                 return True
+            if parsed_path in ("/api/terminal/config", "/api/terminal/config/"):
+                from src.terminal_config import get_terminal_ui_config
+                cfg = get_terminal_ui_config()
+                self._send_json(200, {"status": "ok", "config": cfg})
+                return True
             if parsed_path in ("/api/terminal/agents", "/api/terminal/agents/"):
                 from src.herdr_workers import get_workspaces_summary
                 agents = get_active_agents_list()
@@ -606,6 +611,48 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 self.send_error(400, "Wymagany protokół WebSocket (nagłówek Upgrade: websocket)")
                 return True
         elif method == "POST":
+            if parsed_path in ("/api/terminal/config", "/api/terminal/config/"):
+                content_len_header = self.headers.get("Content-Length", "").strip()
+                try:
+                    content_len = int(content_len_header) if content_len_header else 0
+                except ValueError:
+                    content_len = 0
+                if content_len <= 0:
+                    self._send_json(400, {
+                        "status": "error",
+                        "reason": "invalid_terminal_config",
+                        "message": "Missing or empty request body",
+                    })
+                    return True
+                raw_body = self.rfile.read(content_len)
+                try:
+                    payload = json.loads(raw_body.decode("utf-8"))
+                except Exception as e:
+                    self._send_json(400, {
+                        "status": "error",
+                        "reason": "invalid_terminal_config",
+                        "message": f"Malformed JSON: {e}",
+                    })
+                    return True
+                if not isinstance(payload, dict):
+                    self._send_json(400, {
+                        "status": "error",
+                        "reason": "invalid_terminal_config",
+                        "message": "JSON body must be an object",
+                    })
+                    return True
+                from src.terminal_config import save_terminal_ui_config
+                try:
+                    saved = save_terminal_ui_config(payload)
+                except ValueError as e:
+                    self._send_json(400, {
+                        "status": "error",
+                        "reason": "invalid_terminal_config",
+                        "message": str(e),
+                    })
+                    return True
+                self._send_json(200, {"status": "ok", "config": saved})
+                return True
             if parsed_path in ("/api/terminal/layout", "/api/terminal/layout/"):
                 body = self._read_json_body()
                 layout = str(body.get("layout", "tiled")) if isinstance(body, dict) else "tiled"

@@ -2470,21 +2470,32 @@ select:disabled {
 .terminal-main-container {
   flex: 1;
   min-height: 0;
+  overflow: hidden;
+  box-sizing: border-box;
   position: relative;
   background-color: #0d1117;
-  padding: 0.5rem 0.75rem 0 0.75rem;
+  padding: 0.5rem 0.75rem 4px 0.75rem;
 }
 
 .terminal-screen {
   width: 100%;
   height: 100%;
+  min-height: 0;
   overflow: hidden;
   outline: none;
 }
 
+#terminal-container {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .terminal-status-bar {
   flex-shrink: 0;
-  height: 40px;
+  min-height: 40px;
+  height: auto;
   background-color: #161b22;
   border-top: 1px solid #30363d;
   display: flex;
@@ -3397,9 +3408,10 @@ select:disabled {
   color: var(--text-muted);
 }
 
-/* AGP-087: Pasek przestrzeni Herdr Spaces (Spaces Bar) w Web Terminalu */
+/* AGP-087 / AGP-090: Pasek przestrzeni Herdr Spaces (Spaces Bar) w Web Terminalu */
 .terminal-spaces-bar {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 10px;
   padding: 6px 14px;
@@ -3408,6 +3420,29 @@ select:disabled {
   min-height: 38px;
   overflow-x: auto;
   white-space: nowrap;
+}
+
+.terminal-tabs-bar {
+  flex-shrink: 0;
+}
+
+.terminal-quick-actions-bar {
+  flex-shrink: 0;
+}
+
+.drawer-content {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+}
+
+details.drawer-collapsible {
+  flex-shrink: 0;
+}
+
+.decision-summary-card {
+  flex-shrink: 0;
 }
 
 .spaces-label {

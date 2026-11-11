@@ -4,6 +4,21 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.23.0 — 2026-11-11 (AGP-090)
+
+### Dodano
+- Współdzielony moduł konfiguracji interfejsu terminala `src/terminal_config.py` zarządzający trwałym plikiem `.apcfg/terminal_ui_config.json` z domyślnymi akcjami dolnego paska (`🌿 Git Graph`, `📦 Git Status`, `📜 Ostatni commit`, `🔄 Restart PTY`), walidacją typów, częściowymi aktualizacjami i atomowym zapisem (`AGP-090`).
+- Nowe endpointy REST API `GET /api/terminal/config` oraz `POST /api/terminal/config` w `src/server.py` umożliwiające odczyt i zapis konfiguracji UI terminala z walidacją JSON i błędów HTTP 400 (`AGP-090`).
+- Rozszerzenie maszynowego kontraktu REST API w `contracts/pulse-api.json` (wersja 1.25.0) oraz schematu `contracts/pulse-api.schema.json` o definicje `$defs/terminal_ui_config*` i specyfikację endpointów `/api/terminal/config` (`AGP-090`).
+- Nową sekcję „Konfiguracja dodatkowa” w prawym wysuwanym panelu bocznym (`web/terminal.html`) zawierającą checkbox `Ukryj pasek Przestrzenie` (`#chk-hide-spaces-bar`) oraz przycisk `Opcje` (`#btn-open-bottom-buttons-modal`) otwierający modal konfiguracji przycisków stopki (`AGP-090`).
+- Modal konfiguracji przycisków dolnego paska (`#bottom-buttons-modal`) w `web/terminal.html` umożliwiający dodawanie nowych przycisków z komendami, edycję etykiet i poleceń, zmianę kolejności (góra/dół), usuwanie oraz reset do wartości domyślnych (`AGP-090`).
+- Pamięć podręczną `localStorage` (`agentpulse_terminal_ui_config`) w `web/terminal.html` synchronizowaną z backendem API, zapobiegającą mignięciu (FOUC) paska Przestrzeni podczas inicjalnego ładowania strony (`AGP-090`).
+- Pokrycie testami jednostkowymi, integracyjnymi, statycznymi i kontraktowymi w `tests/test_terminal_config.py`, `tests/test_terminal_pty.py`, `tests/test_web_static.py` oraz `tests/contract/test_pulse_contract.py` (`AGP-090`).
+
+### Naprawiono
+- Eliminacja ucinania dolnego wiersza terminala przy otwartym pasku Herdr Spaces lub zwinięciu przycisków do nowego wiersza poprzez elastyczny pasek stanu (`min-height: 40px; height: auto; flex-wrap: wrap`), `min-height: 0` dla kontenera terminala oraz throttlowany `ResizeObserver` z dedykowaną funkcją `refitTerminal()` (`AGP-090`).
+- Eliminacja zniekształcania i zgniatania kart w wysuwanym prawym panelu bocznym terminala (`web/styles.css`) dzięki `flex-shrink: 0` na kartach (`details.drawer-collapsible`, `.decision-summary-card`) oraz włączeniu niezależnego przewijania pionowego zawartości panelu (`.drawer-content`) (`AGP-090`).
+
 ## AgentPulse Core 0.22.0 — 2026-11-11 (AGP-089)
 
 ### Dodano

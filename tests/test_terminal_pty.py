@@ -1333,3 +1333,131 @@ def test_agp087_terminal_agents_spaces_and_layout_actions(terminal_server: str) 
         mock_layout.assert_called_once()
         _, kwargs = mock_layout.call_args
         assert kwargs.get("workspace_id") == "w2"
+
+
+def test_agp090_terminal_ui_config_endpoints(terminal_server: str, tmp_path: Path) -> None:
+    """AGP-090 Wyrocznia (b): GET/POST /api/terminal/config z izolowanym AGENTPULSE_WORKSPACE_ROOT."""
+    import jsonschema
+
+    apcfg_dir = tmp_path / ".apcfg"
+    apcfg_dir.mkdir(parents=True, exist_ok=True)
+
+    with patch.dict(os.environ, {"AGENTPULSE_WORKSPACE_ROOT": str(tmp_path)}):
+        # 1. GET /api/terminal/config -> stan domyślny 200 ok
+        url = f"{terminal_server}/api/terminal/config"
+        req = urllib.request.Request(url)
+        with urllib.request.urlopen(req) as resp:
+            assert resp.status == 200
+            data = json.loads(resp.read().decode("utf-8"))
+
+        assert data["status"] == "ok"
+        assert "config" in data
+        cfg = data["config"]
+        assert cfg["hide_spaces_bar"] is False
+        assert len(cfg["bottom_actions"]) == 6
+
+        # Walidacja ze schematem kontraktu
+        schema_data = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        target_schema = {
+            "$schema": schema_data.get("$schema"),
+            "$defs": schema_data.get("$defs"),
+            "$ref": "#/$defs/terminal_ui_config_response",
+        }
+        jsonschema.validate(instance=data, schema=target_schema)
+
+        # 2. POST /api/terminal/config -> zapis nowej konfiguracji
+        payload = {
+            "hide_spaces_bar": True,
+            "bottom_actions": [
+                {
+                    "label": "Nowa Akcja",
+                    "kind": "command",
+                    "command": "echo test",
+                    "enter": True,
+                    "variant": "purple",
+                }
+            ],
+        }
+        post_req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(post_req) as resp:
+            assert resp.status == 200
+            saved = json.loads(resp.read().decode("utf-8"))
+
+        assert saved["status"] == "ok"
+        assert saved["config"]["hide_spaces_bar"] is True
+        assert len(saved["config"]["bottom_actions"]) == 1
+        assert saved["config"]["bottom_actions"][0]["id"] == "nowa-akcja"
+
+        # Ponowny GET -> utrwalone wartości
+        with urllib.request.urlopen(req) as resp:
+            assert resp.status == 200
+            persisted = json.loads(resp.read().decode("utf-8"))
+        assert persisted["config"]["hide_spaces_bar"] is True
+        assert len(persisted["config"]["bottom_actions"]) == 1
+
+        # 3. Błędne wejście: pusty body -> HTTP 400 invalid_terminal_config
+        empty_req = urllib.request.Request(
+            url,
+            data=b"",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(empty_req)
+            pytest.fail("Oczekiwano błędu HTTP 400 dla pustego ciała")
+        except urllib.error.HTTPError as e:
+            assert e.code == 400
+            err_data = json.loads(e.read().decode("utf-8"))
+            assert err_data["status"] == "error"
+            assert err_data["reason"] == "invalid_terminal_config"
+
+        # Błędne wejście: niepoprawny JSON
+        bad_json_req = urllib.request.Request(
+            url,
+            data=b"not a json{",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(bad_json_req)
+            pytest.fail("Oczekiwano błędu HTTP 400 dla uszkodzonego JSON")
+        except urllib.error.HTTPError as e:
+            assert e.code == 400
+            err_data = json.loads(e.read().decode("utf-8"))
+            assert err_data["reason"] == "invalid_terminal_config"
+
+        # Błędne wejście: pusta komenda dla command
+        bad_cmd_req = urllib.request.Request(
+            url,
+            data=json.dumps({"bottom_actions": [{"label": "Zła", "kind": "command", "command": "  "}]}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(bad_cmd_req)
+            pytest.fail("Oczekiwano błędu HTTP 400 dla pustej komendy")
+        except urllib.error.HTTPError as e:
+            assert e.code == 400
+            err_data = json.loads(e.read().decode("utf-8"))
+            assert err_data["reason"] == "invalid_terminal_config"
+
+        # Błędne wejście: zły typ bool (int zamiast bool)
+        bad_bool_req = urllib.request.Request(
+            url,
+            data=json.dumps({"hide_spaces_bar": 1}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(bad_bool_req)
+            pytest.fail("Oczekiwano błędu HTTP 400 dla int zamiast bool")
+        except urllib.error.HTTPError as e:
+            assert e.code == 400
+            err_data = json.loads(e.read().decode("utf-8"))
+            assert err_data["reason"] == "invalid_terminal_config"
+

@@ -955,3 +955,41 @@ def test_signoff_progress_contract_parity(contract, schema):
     server_source = PRODUCER_PATH.read_text(encoding="utf-8")
     assert "signoff-progress" in server_source
     assert "_handle_get_signoff_progress" in server_source
+
+
+def test_terminal_ui_config_contract_parity(contract, schema):
+    """AGP-090: endpointy GET i POST /api/terminal/config, schematy $defs oraz obsługa w src/server.py."""
+    endpoints = {f"{e.get('method')} {e.get('path')}": e for e in contract.get("additional_endpoints", [])}
+    assert "GET /api/terminal/config" in endpoints, "Brak GET /api/terminal/config w additional_endpoints"
+    assert "POST /api/terminal/config" in endpoints, "Brak POST /api/terminal/config w additional_endpoints"
+
+    # Walidacja $defs w schemacie
+    defs = schema["$defs"]
+    assert "terminal_bottom_action_item" in defs
+    assert "terminal_bottom_action_input" in defs
+    assert "terminal_ui_config" in defs
+    assert "terminal_ui_config_payload" in defs
+    assert "terminal_ui_config_response" in defs
+    assert "terminal_ui_config_error_response" in defs
+
+    # Walidacja przykładu odpowiedzi GET
+    target_schema = {
+        "$schema": schema.get("$schema"),
+        "$defs": schema.get("$defs"),
+        "$ref": "#/$defs/terminal_ui_config_response",
+    }
+    get_ep = endpoints["GET /api/terminal/config"]
+    get_example = get_ep["response"]["example"]
+    jsonschema.validate(instance=get_example, schema=target_schema)
+
+    # Walidacja przykładu odpowiedzi POST
+    post_ep = endpoints["POST /api/terminal/config"]
+    post_example = post_ep["response"]["example"]
+    jsonschema.validate(instance=post_example, schema=target_schema)
+
+    # Sprawdzenie obecności handlera w src/server.py
+    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    assert "/api/terminal/config" in server_source
+    assert "get_terminal_ui_config" in server_source
+    assert "save_terminal_ui_config" in server_source
+
