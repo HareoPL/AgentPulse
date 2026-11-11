@@ -4,6 +4,20 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.22.0 — 2026-11-11 (AGP-089)
+
+### Dodano
+- Wątkowo bezpieczny serwis rejestru postępu procedury odbioru `SignoffProgressTracker` w nowym module `src/signoff_progress.py` z automatycznym czasem życia TTL (60 s) oraz śledzeniem 6 etapów procedury signoff (`pre_check`, `worktree_commit`, `git_merge`, `herdr_cleanup`, `worktree_remove`, `second_brain_sync`) z dokładnymi pomiarami czasu trwania w milisekundach (`AGP-089`).
+- Nowy endpoint REST API `GET /api/tasks/{repo_id}/{ticket}/signoff-progress` w `src/server.py` zwracający aktualny stan kroków, trwający etap, czasy trwania oraz ewentualne komunikaty błędów trwającej lub niedawno zakończonej procedury odbioru (`AGP-089`).
+- Rozszerzenie maszynowego kontraktu REST API w `contracts/pulse-api.json` (wersja 1.24.0) oraz schematu `contracts/pulse-api.schema.json` o specyfikację endpointu `/signoff-progress` oraz definicję schematu `$defs/signoff_progress_response` (`AGP-089`).
+- Dynamiczny stepper postępu w interfejsie graficznym modala odbioru (`web/index.html`, `web/styles.css`, `web/app.js`): dedykowany kontener `#signoff-progress-box` z nagłówkiem, licznikiem łącznego czasu `#signoff-total-time` oraz listą kroków `#signoff-stepper` prezentujący czytelne statusy (✔ ukończony z czasem trwania, ⏳ w toku z animacją obrotu i licznikiem, ○ oczekujący, ❌ błąd) odpytywany w pętli co ~400 ms (`AGP-089`).
+- Dedykowane ostrzeżenie wizualne `#signoff-sb-warning` w oknie modala odbioru informujące człowieka o braku commita w repozytorium Second Brain (np. przy blokadzie `index.lock`) z instrukcją dalszego postępowania (`AGP-089`).
+- Zestaw testów jednostkowych, integracyjnych i kontraktowych w `tests/test_signoff_progress.py`, `tests/test_server.py`, `tests/test_task_manager.py`, `tests/test_web_static.py` oraz `tests/contract/test_pulse_contract.py` weryfikujący cykl życia postępu, współbieżność wątkową, TTL cleanup, asynchroniczny skan, parzystość kontraktu i elementy DOM (`AGP-089`).
+
+### Zmieniono
+- Integracja w `src/task_manager.py`: procedura `signoff_task` rejestruje początek i zakończenie każdego z 6 kroków w trackerze postępu oraz zwraca `second_brain_committed: bool`, `step_durations_ms` i `steps` w wyniku operacji (`AGP-089`).
+- Asynchroniczny ponowny skan repozytorium po odbiorze w `src/server.py`: przeniesienie wywołania `_rescan_repo_now` do asynchronicznego wątku tła (`threading.Thread`) po odesłaniu odpowiedzi HTTP 200, eliminujące zbędne 5–8 sekund oczekiwania przeglądarki na operacje `git log` i SQLite (`AGP-089`).
+
 ## AgentPulse Core 0.20.1 — 2026-11-10 (AGP-088)
 
 ### Dodano

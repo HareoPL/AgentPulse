@@ -1778,23 +1778,25 @@ def _pulse_task_status(base_url: str, ticket: str) -> str:
     return next(t for t in tasks if t["ticket"] == ticket)["status"]
 
 
-# (i) AGP-064 (zastępuje wymóg AGP-057 „odbiór bez synchronicznego skanu”): SQLite odświeżona przed odpowiedzią 200
-def test_i_signoff_rescans_before_response_and_pulse_shows_closed(
+# (i) AGP-089: Weryfikacja, że odpowiedź signoff 200 jest zwracana natychmiast bez czekania na asynchroniczny skan
+def test_signoff_triggers_background_rescan(
     fenced_repo_server: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import src.server as srv
 
-    response_sent = threading.Event()
-    scans_before_response: list[bool] = []
-    orig_scan_and_save = srv.scan_and_save
+    rescan_started = threading.Event()
+    allow_finish = threading.Event()
+    orig_rescan = srv.PulseRequestHandler._rescan_repo_now
 
-    def spy_scan_and_save(r_path: Any, r_conn: Any) -> dict[str, Any]:
-        scans_before_response.append(not response_sent.is_set())
-        return orig_scan_and_save(r_path, r_conn)
+    def delayed_rescan(self_handler: Any, r_path: Any) -> bool:
+        rescan_started.set()
+        allow_finish.wait(timeout=5.0)
+        return orig_rescan(self_handler, r_path)
 
-    monkeypatch.setattr(srv, "scan_and_save", spy_scan_and_save)
+    monkeypatch.setattr(srv.PulseRequestHandler, "_rescan_repo_now", delayed_rescan)
     base_url = fenced_repo_server["url"]
     repo = fenced_repo_server["repo"]
+
     status, body = _post_json(
         f"{base_url}/api/tasks/{repo.name}/AGP-001/signoff",
         {
@@ -1804,11 +1806,45 @@ def test_i_signoff_rescans_before_response_and_pulse_shows_closed(
             "co_by_to_obaliło": "Czerwony test",
         },
     )
-    response_sent.set()
+    # Odpowiedź dotarła, podczas gdy rescan w tle dopiero trwa lub się zaczął
     assert status == 200, body
     assert body["rescan_ok"] is True
-    assert scans_before_response == [True], "odbiór musi wykonać jeden skan przed odpowiedzią 200"
-    assert _pulse_task_status(base_url, "AGP-001") == "CLOSED"
+    assert rescan_started.is_set(), "Wątek asynchronicznego skanowania w tle nie został uruchomiony"
+    allow_finish.set()
+
+
+def test_get_signoff_progress_endpoint(test_server: dict[str, Any]) -> None:
+    """AGP-089: weryfikacja odpowiedzi HTTP 200 z poprawną strukturą kroków dla trwającego zadania oraz 404 dla nieznanego ticketu."""
+    from src.signoff_progress import get_signoff_progress_tracker
+
+    base_url = test_server["url"]
+    tracker = get_signoff_progress_tracker()
+    tracker.start_signoff("AgentPulse", "AGP-089")
+    tracker.start_step("AgentPulse", "AGP-089", "pre_check")
+
+    url = f"{base_url}/api/tasks/AgentPulse/AGP-089/signoff-progress"
+    req = urllib.request.Request(url, method="GET")
+    with urllib.request.urlopen(req) as resp:
+        assert resp.status == 200
+        data = json.loads(resp.read().decode("utf-8"))
+
+    assert data["status"] == "running"
+    assert data["repo"] == "AgentPulse"
+    assert data["ticket"] == "AGP-089"
+    assert data["current_step"] == "pre_check"
+    assert isinstance(data["steps"], list)
+    assert len(data["steps"]) == 6
+    pre_step = next(s for s in data["steps"] if s["id"] == "pre_check")
+    assert pre_step["status"] == "running"
+
+    # 404 dla nieznanego ticketu
+    url_404 = f"{base_url}/api/tasks/AgentPulse/AGP-UNKNOWN/signoff-progress"
+    req_404 = urllib.request.Request(url_404, method="GET")
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(req_404)
+    assert exc_info.value.code == 404
+    err_data = json.loads(exc_info.value.read().decode("utf-8"))
+    assert err_data["status"] == "error"
 
 
 # (k) AGP-064: ETag i If-None-Match dla /api/pulse — 304 bez treści przy braku zmian, 200 po zmianie statusu

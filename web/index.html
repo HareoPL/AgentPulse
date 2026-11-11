@@ -252,6 +252,18 @@
                   🧹 Dokończ sprzątanie worktree
                 </button>
               </div>
+
+              <!-- AGP-089: Stepper postępu procedury odbioru technicznego na żywo -->
+              <div id="signoff-progress-box" class="signoff-progress-box hidden" aria-live="polite">
+                <div class="signoff-progress-header">
+                  <span class="signoff-progress-title">Postęp zatwierdzania odbioru</span>
+                  <span id="signoff-total-time" class="signoff-total-time">0.0s</span>
+                </div>
+                <ul id="signoff-stepper" class="signoff-stepper"></ul>
+                <div id="signoff-sb-warning" class="alert-box alert-warning hidden" style="margin-top: 10px;">
+                  ⚠️ Ostrzeżenie: zmiany zadania nie zostały zatwierdzone w repozytorium Second Brain (błąd commita lub blokada pliku index.lock). Uzupełnij wpis w Second Brain ręcznie.
+                </div>
+              </div>
             </form>
           </div>
 

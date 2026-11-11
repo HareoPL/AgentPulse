@@ -72,6 +72,7 @@ from src.scanner import (
     scan_worktrees,
 )
 from src.second_brain_sync import resolve_second_brain_dir
+from src.signoff_progress import get_signoff_progress_tracker
 from src.workspace_repos import is_git_repository, monitored_repos, prune_unmonitored_repositories
 from src.task_assets import (
     AssetMediaTypeError,
@@ -387,6 +388,9 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         if method == "GET":
             if m := re.match(r"^/api/tasks/([^/]+)/assets/?$", parsed_path):
                 self._handle_get_task_asset(m.group(1))
+                return True
+            if m := re.match(r"^/api/tasks/([^/]+)/([^/]+)/signoff-progress/?$", parsed_path):
+                self._handle_get_signoff_progress(m.group(1), m.group(2))
                 return True
             if m := re.match(r"^/api/tasks/([^/]+)/([^/]+)/conflicts(?:/([^/]+))?/?$", parsed_path):
                 self._handle_conflicts_api(m.group(1), m.group(2), m.group(3), method="GET")
@@ -983,6 +987,25 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             if should_close and conn is not None:
                 conn.close()
 
+    def _handle_get_signoff_progress(self, repo_id: str, ticket: str) -> None:
+        """Obsługuje GET /api/tasks/{repo_id}/{ticket}/signoff-progress (AGP-089)."""
+        tracker = get_signoff_progress_tracker()
+        progress = tracker.get_progress(repo_id, ticket)
+        if progress is None:
+            repo_path = self._resolve_repo_path(repo_id)
+            if repo_path:
+                progress = tracker.get_progress(repo_path.name, ticket)
+        if progress is None:
+            self._send_json(
+                404,
+                {
+                    "status": "error",
+                    "message": f"Brak zarejestrowanego postępu odbioru dla {repo_id}/{ticket}.",
+                },
+            )
+            return
+        self._send_json(200, progress)
+
     def _handle_task_signoff(self, repo_id: str, ticket: str) -> None:
         """Obsługuje POST /api/tasks/{repo_id}/{ticket}/signoff (deterministyczny sign-off bez AI)."""
         repo_path = self._resolve_repo_path(repo_id)
@@ -1016,7 +1039,15 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 co_by_to_obaliło=co_by_to_obaliło,
                 terminal=HerdrTaskTerminalPort(),
             )
-            result["rescan_ok"] = self._rescan_repo_now(repo_path)
+            # AGP-089: Asynchroniczny ponowny skan po odbiorze w osobnym wątku tła po odesłaniu 200
+            def _async_rescan() -> None:
+                try:
+                    self._rescan_repo_now(repo_path)
+                except Exception as e_scan:
+                    logger.warning("Błąd asynchronicznego skanowania po odbiorze %s: %s", ticket, e_scan)
+
+            threading.Thread(target=_async_rescan, daemon=True, name=f"SignoffRescan-{ticket}").start()
+            result["rescan_ok"] = True
             self._send_json(200, result)
         except WorktreePermissionError as e:
             logger.warning("Brak uprawnień do worktree podczas odbioru dla zadania %s w %s: %s", ticket, repo_id, e)

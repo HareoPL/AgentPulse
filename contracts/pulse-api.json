@@ -2,8 +2,8 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.23.0",
-  "updated": "2026-11-10",
+  "version": "1.24.0",
+  "updated": "2026-11-11",
   "endpoint": "/api/pulse",
   "method": "GET",
   "producer": "src/server.py",
@@ -523,6 +523,78 @@
               "reason": "worktree_path_mismatch",
               "ticket": "AGP-035",
               "message": "Gałąź 'feat/AGP-035-globalne-przelaczenie-ai' jest wybrana w worktree 'C:/.Code/0_AI_Workspace/.worktrees/AgentPulse-AGP-035', którego nie ma w tym środowisku."
+            }
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/tasks/{repo_id}/{ticket}/signoff-progress",
+      "method": "GET",
+      "description": "AGP-089: Pobranie aktualnego stanu etapów procedury odbioru technicznego (pre_check, worktree_commit, git_merge, herdr_cleanup, worktree_remove, second_brain_sync) dla trwającego lub niedawno zakończonego zadania",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/signoff_progress_response",
+        "example": {
+          "status": "running",
+          "repo": "AgentPulse",
+          "ticket": "AGP-089",
+          "current_step": "worktree_commit",
+          "total_duration_ms": 1250.0,
+          "error": null,
+          "second_brain_committed": null,
+          "steps": [
+            {
+              "id": "pre_check",
+              "label": "Sprawdzenie stanu i tożsamości Gita",
+              "status": "done",
+              "duration_ms": 120.0,
+              "error": null
+            },
+            {
+              "id": "worktree_commit",
+              "label": "Zapis sekcji Odbiór, backlogu i commit w worktree",
+              "status": "running",
+              "duration_ms": 1130.0,
+              "error": null
+            },
+            {
+              "id": "git_merge",
+              "label": "Scalenie gałęzi z gałęzią główną (main)",
+              "status": "pending",
+              "duration_ms": 0.0,
+              "error": null
+            },
+            {
+              "id": "herdr_cleanup",
+              "label": "Zamknięcie karty i procesu agenta w Herdr",
+              "status": "pending",
+              "duration_ms": 0.0,
+              "error": null
+            },
+            {
+              "id": "worktree_remove",
+              "label": "Usunięcie dedykowanego worktree i gałęzi",
+              "status": "pending",
+              "duration_ms": 0.0,
+              "error": null
+            },
+            {
+              "id": "second_brain_sync",
+              "label": "Synchronizacja notatki i commit w Second Brain",
+              "status": "pending",
+              "duration_ms": 0.0,
+              "error": null
+            }
+          ]
+        },
+        "error_responses": {
+          "404": {
+            "description": "Brak aktywnego lub zapamiętanego postępu odbioru dla danego repozytorium i ticketu",
+            "example": {
+              "status": "error",
+              "message": "Brak zarejestrowanego postępu odbioru dla AgentPulse/AGP-099."
             }
           }
         }

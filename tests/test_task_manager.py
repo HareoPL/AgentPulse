@@ -2979,3 +2979,91 @@ def test_n_signoff_without_identity_reports_git_identity_missing(tmp_path: Path,
     assert _git_state(repo) == repo_before and _git_state(wt) == wt_before, "żadnej zmiany w repozytorium ani worktree"
     assert task_file.read_text(encoding="utf-8") == task_before, "sekcja Odbiór niezapisana"
     assert not is_rebase_in_progress(wt) and wt.exists()
+
+
+# --- AGP-089: Rejestr postępu procedury odbioru technicznego na żywo ---
+
+
+def test_signoff_reports_all_steps_to_progress(tmp_path: Path):
+    """Weryfikuje AGP-089: udany signoff przechodzi przez wszystkie 6 etapów i raportuje do trackera."""
+    from src.signoff_progress import SignoffProgressTracker
+
+    tracker = SignoffProgressTracker()
+    repo, wt = _repo_with_task_worktree(tmp_path, "AGP-089")
+    sb_dir = tmp_path / "second_brain"
+    sb_dir.mkdir()
+
+    res = signoff_task(
+        repo_path=repo,
+        ticket="AGP-089",
+        zmieniono="Wprowadzono moduł postępu",
+        zmierzono="100% testów OK",
+        nie_uruchomiono="Brak",
+        co_by_to_obaliło="Brak",
+        second_brain_dir=sb_dir,
+        tracker=tracker,
+    )
+
+    assert res["status"] == "ok"
+    assert "second_brain_committed" in res
+    assert "step_durations_ms" in res
+    assert "steps" in res
+
+    progress = tracker.get_progress(repo.name, "AGP-089")
+    assert progress is not None
+    assert progress["status"] == "done"
+    assert progress["total_duration_ms"] > 0
+
+    expected_steps = [
+        "pre_check",
+        "worktree_commit",
+        "git_merge",
+        "herdr_cleanup",
+        "worktree_remove",
+        "second_brain_sync",
+    ]
+    step_ids = [s["id"] for s in progress["steps"]]
+    assert step_ids == expected_steps
+
+    for s in progress["steps"]:
+        assert s["status"] == "done", f"Krok {s['id']} nie ma statusu done: {s['status']}"
+        assert s["duration_ms"] >= 0.0
+
+    sb_step = next(s for s in progress["steps"] if s["id"] == "second_brain_sync")
+    assert sb_step["status"] == "done"
+
+
+def test_signoff_reports_failed_step_on_error(tmp_path: Path):
+    """Weryfikuje AGP-089: błąd na danym etapie (dirty main) oznacza krok jako failed z opisem błędu."""
+    from src.signoff_progress import SignoffProgressTracker
+    from src.git_ops import SignoffError
+
+    tracker = SignoffProgressTracker()
+    repo, wt = _repo_with_task_worktree(tmp_path, "AGP-089")
+    sb_dir = tmp_path / "second_brain"
+    sb_dir.mkdir()
+
+    (repo / "dirty_file.txt").write_text("niezatwierdzona zmiana", encoding="utf-8")
+
+    with pytest.raises(SignoffError) as exc_info:
+        signoff_task(
+            repo_path=repo,
+            ticket="AGP-089",
+            zmieniono="zmiana",
+            zmierzono="pomiar",
+            nie_uruchomiono="brak",
+            co_by_to_obaliło="brak",
+            second_brain_dir=sb_dir,
+            tracker=tracker,
+        )
+
+    assert exc_info.value.reason == "dirty_main_tree"
+
+    progress = tracker.get_progress(repo.name, "AGP-089")
+    assert progress is not None
+    assert progress["status"] == "failed"
+    assert "dirty" in (progress["error"] or "").lower() or "niezatwierdzone" in (progress["error"] or "")
+
+    pre_check = next(s for s in progress["steps"] if s["id"] == "pre_check")
+    assert pre_check["status"] == "failed"
+    assert pre_check["error"] is not None

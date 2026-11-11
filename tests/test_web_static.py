@@ -983,3 +983,29 @@ def test_agp087_terminal_rebalance_per_space_scoping(terminal_html: str) -> None
 
     create_tab_body = _assigned_function_body(terminal_html, "window.createNewTab")
     assert "workspace_id" in create_tab_body
+
+
+# --- AGP-089: Postęp odbioru na żywo w GUI ---
+
+
+def test_signoff_progress_dom_elements(index_html: str, styles_css: str, app_js: str) -> None:
+    """AGP-089 Wyrocznia: obecność #signoff-progress-box i klas stylów stepper w HTML i CSS."""
+    assert 'id="signoff-progress-box"' in index_html
+    assert 'id="signoff-stepper"' in index_html
+    assert 'id="signoff-total-time"' in index_html
+    assert 'id="signoff-sb-warning"' in index_html
+
+    assert ".signoff-progress-box" in styles_css
+    assert ".signoff-stepper" in styles_css
+    assert ".stepper-item" in styles_css
+    assert ".stepper-pending" in styles_css
+    assert ".stepper-running" in styles_css
+    assert ".stepper-done" in styles_css
+    assert ".stepper-failed" in styles_css
+    assert ".stepper-icon" in styles_css
+    assert ".stepper-label" in styles_css
+    assert ".stepper-time" in styles_css
+
+    assert "renderSignoffStepper" in app_js
+    assert "signoff-progress" in app_js
+    assert "SIGNOFF_STEPS" in app_js

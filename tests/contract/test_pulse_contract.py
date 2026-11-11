@@ -935,3 +935,23 @@ def test_repo_archive_and_restore_contract_parity(contract, schema):
     assert "archive_repository" in archive_source
     assert "restore_repository" in archive_source
     assert "validate_archive_preconditions" in archive_source
+
+
+def test_signoff_progress_contract_parity(contract, schema):
+    """AGP-089: endpoint /api/tasks/{repo_id}/{ticket}/signoff-progress, schemat odpowiedzi oraz obsługa w src/server.py."""
+    endpoints = {e["path"]: e for e in contract.get("additional_endpoints", [])}
+    assert "/api/tasks/{repo_id}/{ticket}/signoff-progress" in endpoints, "Brak endpointu signoff-progress w additional_endpoints"
+
+    ep = endpoints["/api/tasks/{repo_id}/{ticket}/signoff-progress"]
+    assert ep["method"] == "GET"
+    assert "signoff_progress_response" in schema["$defs"]
+
+    example = ep["response"]["example"]
+    jsonschema.validate(instance=example, schema=schema["$defs"]["signoff_progress_response"])
+    assert example["status"] == "running"
+    assert example["ticket"] == "AGP-089"
+    assert len(example["steps"]) == 6
+
+    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    assert "signoff-progress" in server_source
+    assert "_handle_get_signoff_progress" in server_source
