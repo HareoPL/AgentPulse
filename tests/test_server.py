@@ -621,6 +621,7 @@ def test_agp009_ui_ux_launch_agent_and_4_states():
     index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
     styles_css = (root / "web" / "styles.css").read_text(encoding="utf-8")
     app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
+    qa_pipeline_js = (root / "web" / "qa_pipeline.js").read_text(encoding="utf-8")
 
     # 1. Kolumna roli w tabeli oraz pole w modalu
     assert "<th>Rola agenta</th>" in index_html
@@ -640,10 +641,11 @@ def test_agp009_ui_ux_launch_agent_and_4_states():
     assert "async function launchPlannerForTask" in app_js
     assert "function launchAgentFromModal" in app_js
     assert "function launchPlannerFromModal" in app_js
-    assert "🛡️ ZAPŁOTOWANE" in app_js
-    assert "⏳ DO ZAPLANOWANIA" in app_js
-    assert "🟡 DO ODBIORU" in app_js
-    assert "✓ ZAMKNIĘTE" in app_js
+    # AGP-052: etykiety stanów definiuje wyłącznie web/qa_pipeline.js
+    assert "🛡️ ZAPŁOTOWANE" in qa_pipeline_js
+    assert "⏳ DO ZAPLANOWANIA" in qa_pipeline_js
+    assert "🟡 DO ODBIORU" in qa_pipeline_js
+    assert "✓ ZAMKNIĘTE" in qa_pipeline_js
 
 
 def test_server_task_signoff_already_closed_returns_409(test_server):

@@ -4,6 +4,20 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.24.1 — 2026-11-13 (AGP-052)
+
+### Dodano
+- Moduł `web/qa_pipeline.js` (`window.QaPipeline`, całość w IIFE, ładowany przed `app.js`, w `node` przez `module.exports`): jedno źródło etykiet, klas plakietek i akcji dla **każdego** stanu zadania z kontraktu; stan nieznany pulpitowi pokazuje się jako `❔ <STAN>` z „👁 Szczegóły”, nigdy jako „⏳ DO ZAPLANOWANIA” z „🧠 Zaplanuj płot” (ten przycisk tylko dla `NEED_FENCE`/`OPEN`) (`AGP-052`).
+- Plakietki potoku ról: „🟣 W WERYFIKACJI QA (runda N/2)” i „🔴 ODRZUCONE PRZEZ QA (runda N/2)”, w rundzie 2 z dopiskiem „— eskalacja do Właściciela”; bez `verification_round` (dymek zmiany stanu) etykieta bez rundy (`AGP-052`).
+- Stan nadzoru recenzenta z `qa_dispatch` jednym zdaniem pod plakietką i w oknie szczegółów (np. „recenzent pracuje”, „recenzent czeka na odpowiedź — Centrum Decyzji”, „ponowienie po HH:MM”, „wyczerpano próby (3/3): <błąd>”, „czeka na poprawkę wykonawcy”; brak wpisu ⇒ „recenzent nie został uruchomiony”) (`AGP-052`).
+- Przycisk „🔍 Uruchom weryfikację QA” (`qa_dispatch` brak albo `cooldown`) i „🔁 Wznów weryfikację QA” (`exhausted`, `config_error`; `force: true` po potwierdzeniu z ostatnim błędem) na liście i w oknie szczegółów — `POST /api/tasks/{repo}/{ticket}/verify`, działa niezależnie od pauzy globalnej i trybu demona; po `202` przycisk zostaje zablokowany, dopóki puls nie pokaże pracy recenzenta, `409` pokazuje powód i komunikat serwera (`AGP-052`).
+- Okno szczegółów dla `IN_VERIFICATION`/`QA_FAILED`: oś `wykonawca ➔ recenzent ➔ Odbiór` z zaznaczonym bieżącym etapem i komunikat etapu (w rundzie 1 po odrzuceniu: wykonawca poprawia i ponownie oznacza `Etap: implementacja-gotowa`); cichy puls odświeża w otwartym oknie tylko przycisk QA i stan nadzoru (`refreshModalQaPanel`), bez przebudowy okna i formularza Odbioru (`AGP-052`).
+- Filtr „🟣 Weryfikacja QA” wybierający `IN_VERIFICATION` i `QA_FAILED` (`AGP-052`).
+
+### Zmieniono
+- Formularz Odbioru w oknie szczegółów jest dla `IN_VERIFICATION` i `QA_FAILED` ukryty i zablokowany jak dla `IN_PROGRESS` (wcześniej widoczny i edytowalny przy plakietce „DO ZAPLANOWANIA”) (`AGP-052`).
+- Kontrakt `pulse-api` 1.26.1: zamknięte oba odstępstwa konsumenta AGP-052 (`repositories[].tasks[].status`, `repositories[].tasks[].qa_dispatch`) — `"deviations": []` (`AGP-052`).
+
 ## AgentPulse Core 0.24.0 — 2026-11-13 (AGP-092)
 
 ### Dodano

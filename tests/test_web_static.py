@@ -276,7 +276,9 @@ def test_f_supervisor_preview_keeps_closed_modal_guard(terminal_html: str) -> No
 
 
 # g) higiena białych znaków
-@pytest.mark.parametrize("file_name", ["app.js", "terminal.html", "styles.css", "markdown_preview.js", "index.html", "scrum_board.js"])
+@pytest.mark.parametrize(
+    "file_name", ["app.js", "terminal.html", "styles.css", "markdown_preview.js", "index.html", "scrum_board.js", "qa_pipeline.js"]
+)
 def test_g_no_trailing_whitespace(file_name: str) -> None:
     lines = _read(file_name).split("\n")
     bad = [number for number, line in enumerate(lines, start=1) if line != line.rstrip()]
@@ -1075,3 +1077,108 @@ def test_agp090_restart_pty_has_single_trigger_path(terminal_html: str) -> None:
     assert "addEventListener('click', window.restartPtySession)" not in terminal_html
     assert "btn.id === 'btn-restart'" not in terminal_html
     assert "kind === 'restart_pty'" in terminal_html
+
+
+# --- AGP-052: GUI potoku ról — stany QA, stan nadzoru recenzenta i przycisk weryfikacji ----------------------
+
+TOP_LEVEL_NAME = re.compile(r"^(?:async\s+)?(?:function\*?|const|let|var|class)\s+([A-Za-z_$][\w$]*)", re.M)
+QA_REFRESH_FORBIDDEN = ("openTaskModal(", "updateModalViewByStatus(", "closeTaskModal(", "setVal(", ".value =", ".innerHTML")
+
+
+@pytest.fixture(scope="module")
+def qa_pipeline_js() -> str:
+    return _read("qa_pipeline.js")
+
+
+def test_agp052_index_loads_qa_pipeline_before_app(index_html: str) -> None:
+    qa = index_html.find('<script src="qa_pipeline.js"></script>')
+    app = index_html.find('<script src="app.js"></script>')
+    assert -1 < qa < app, "qa_pipeline.js musi być załadowany przed app.js"
+
+
+def test_agp052_status_labels_only_in_qa_pipeline(app_js: str, qa_pipeline_js: str) -> None:
+    assert "DO ZAPLANOWANIA" not in app_js, "etykietę stanu definiuje wyłącznie web/qa_pipeline.js"
+    assert "DO ZAPLANOWANIA" in qa_pipeline_js
+    assert "STATUS_LABELS" not in app_js
+    assert "QaPipeline.taskStatusPresentation(" in _function_body(app_js, "statusLabel")
+    assert "QaPipeline.taskStatusPresentation(task)" in _function_body(app_js, "renderTaskRowHtml")
+    assert "QaPipeline.taskStatusPresentation({ ...currentTask, status })" in _function_body(app_js, "openTaskModal")
+
+
+def test_agp052_qa_filter_selects_verification_and_qa_failed(index_html: str, app_js: str, qa_pipeline_js: str) -> None:
+    assert re.search(r'data-filter="QA_VERIFICATION"[^>]*>🟣 Weryfikacja QA</button>', index_html)
+    assert "const QA_STATUS_FILTER = 'QA_VERIFICATION';" in app_js
+    body = _function_body(app_js, "matchesTaskStatusFilter")
+    assert re.search(r"if \(filter === QA_STATUS_FILTER\) \{\s*return QaPipeline\.isQaStatus\(task\.status\);", body)
+    assert "QA_STATUSES = { IN_VERIFICATION: true, QA_FAILED: true }" in qa_pipeline_js
+
+
+@pytest.mark.parametrize("needle", ["qaDispatchText(", "qa_dispatch.last_error"])
+def test_agp052_api_text_escaped_or_text_content(app_js: str, needle: str) -> None:
+    for line in (ln for ln in app_js.split("\n") if needle in ln):
+        before = line[: line.find(needle)]
+        assert "escapeHtml(" in before or ".textContent = " in before, f"tekst z API bez kodowania: {line.strip()}"
+
+
+def test_agp052_qa_pipeline_returns_plain_text_only(qa_pipeline_js: str) -> None:
+    assert "innerHTML" not in qa_pipeline_js
+    assert "insertAdjacentHTML" not in qa_pipeline_js and "document.write" not in qa_pipeline_js
+
+
+def test_agp052_modal_qa_panel_refreshed_by_pulse_without_rebuild(app_js: str) -> None:
+    apply_body = _function_body(app_js, "applyPulseData")
+    assert "refreshModalQaPanel(modalPulseTask(data.repositories || []))" in apply_body
+    assert "settleQaVerifyRequests(data.repositories || [])" in apply_body
+    for name in ("refreshModalQaPanel", "modalPulseTask", "settleQaVerifyRequests"):
+        body = _function_body(app_js, name)
+        for forbidden in QA_REFRESH_FORBIDDEN:
+            assert forbidden not in body, f"{name}: cichy puls nie może wywoływać {forbidden}"
+        for field_id in SIGNOFF_FIELD_IDS:
+            assert field_id not in body, f"{name}: dotyka pola Odbioru {field_id}"
+    refresh = _function_body(app_js, "refreshModalQaPanel")
+    assert "QaPipeline.verifyButtonState(task)" in refresh and "btn.classList.toggle('hidden', !state.visible)" in refresh
+
+
+def test_agp052_no_shared_top_level_names(app_js: str, qa_pipeline_js: str) -> None:
+    assert TOP_LEVEL_NAME.findall(qa_pipeline_js) == [], "web/qa_pipeline.js deklaruje nazwy poza IIFE"
+    iife_names = set(re.findall(r"^  (?:async\s+)?(?:function|var|const|let|class)\s+([A-Za-z_$][\w$]*)", qa_pipeline_js, re.M))
+    shared = set(TOP_LEVEL_NAME.findall(app_js)) & iife_names
+    assert not shared, f"wspólne nazwy web/qa_pipeline.js i web/app.js: {sorted(shared)}"
+    assert "root.QaPipeline = api" in qa_pipeline_js and "window.QaPipeline =" not in app_js
+
+
+def test_agp052_modal_qa_stage_hides_signoff_and_planner(app_js: str, index_html: str) -> None:
+    modal = _function_body(app_js, "updateModalViewByStatus")
+    assert "const isSignoffLocked = isInProgress || isQaStage;" in modal
+    assert "if (el) el.disabled = isClosed || isSignoffLocked;" in modal
+    assert "grp.style.display = isSignoffLocked ? 'none' : '';" in modal
+    assert "applySignoffIdentityGuard(isReadyForReview);" in modal
+    qa_branch = modal[modal.find("} else if (isQaStage) {"):]
+    assert "btnLaunchPlanner.classList.add('hidden')" in qa_branch[: qa_branch.find("} else {")]
+    assert "renderModalQaPipeline(currentTask, isQaStage);" in modal and "refreshModalQaPanel(currentTask);" in modal
+    assert 'id="btn-modal-verify-qa"' in index_html and 'onclick="verifyQaFromModal()"' in index_html
+    assert "const QA_VERIFY_BUTTON_ID = 'btn-modal-verify-qa';" in app_js
+    for element_id in ("modal-qa-pipeline", "modal-qa-stages", "modal-qa-dispatch-text"):
+        assert f'id="{element_id}"' in index_html
+    assert ".innerHTML" not in _function_body(app_js, "renderModalQaPipeline")
+
+
+def test_agp052_verify_button_from_shared_rules_and_busy_until_pulse(app_js: str) -> None:
+    row_button = _function_body(app_js, "buildQaVerifyButtonHtml")
+    assert "QaPipeline.verifyButtonState(task)" in row_button
+    assert 'data-qa-verify-ticket="${escapeHtml(task.ticket)}"' in row_button
+    assert "startQaVerificationFromButton(this)" in row_button, "ticket z API nie trafia do literału JS w onclick"
+    start = _function_body(app_js, "startQaVerification")
+    confirm_at = start.find("if (state.force && !confirm(QaPipeline.verifyConfirmText(task))) return;")
+    busy_at = start.find("setQaVerifyButtonsBusy(repoName, ticket, true);")
+    request_at = start.find("await QaPipeline.verifyTask(repoName, ticket, state.force)")
+    assert -1 < confirm_at < busy_at < request_at, "potwierdzenie ⇒ blokada przycisku ⇒ żądanie"
+    assert re.search(r"if \(!result\.ok\) \{\s*qaVerifyPending\.delete\(key\);", start), "po 202 blokada trwa do pulsu"
+    settle = _function_body(app_js, "settleQaVerifyRequests")
+    assert "if (!QaPipeline.verifyButtonState(tasks.get(key)).visible) qaVerifyPending.delete(key);" in settle
+    assert "qaVerifying" in _function_body(app_js, "renderTasksAccordion")
+
+
+def test_agp052_styles_for_qa_states(styles_css: str) -> None:
+    for selector in (".pill-verification", ".pill-qa-failed", ".pill-unknown", ".qa-pipeline"):
+        assert re.search(rf"^{re.escape(selector)}\s*\{{", styles_css, re.M), f"brak reguły {selector}"

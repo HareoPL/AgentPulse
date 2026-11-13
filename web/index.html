@@ -124,6 +124,7 @@
           <button type="button" class="filter-pill hidden" id="filter-task-ready-signoff" data-filter="READY_FOR_SIGNOFF" onclick="setTaskStatusFilter('READY_FOR_REVIEW')" style="display:none;" aria-hidden="true"></button>
           <button type="button" class="filter-pill" id="filter-task-closed" data-filter="CLOSED" onclick="setTaskStatusFilter('CLOSED')">✓ Odebrane (CLOSED)</button>
           <button type="button" class="filter-pill" id="filter-task-need-fence" data-filter="NEED_FENCE" onclick="setTaskStatusFilter('NEED_FENCE')">⏳ Brak płotu (NEED_FENCE)</button>
+          <button type="button" class="filter-pill" id="filter-task-qa-verification" data-filter="QA_VERIFICATION" onclick="setTaskStatusFilter('QA_VERIFICATION')">🟣 Weryfikacja QA</button>
         </div>
       </div>
       <div id="tasks-accordion-container" class="tasks-accordion-container">
@@ -196,6 +197,14 @@
           <div id="modal-agent-actions" class="modal-agent-actions hidden">
             <button type="button" id="btn-modal-launch-agent" class="btn btn-action-launch hidden" onclick="launchAgentFromModal()">🚀 Realizuj zadanie w terminalu</button>
             <button type="button" id="btn-modal-launch-planner" class="btn btn-action-plan hidden" onclick="launchPlannerFromModal()">🧠 Zaplanuj płot w terminalu</button>
+            <button type="button" id="btn-modal-verify-qa" class="btn btn-action-review hidden" onclick="verifyQaFromModal()">🔍 Uruchom weryfikację QA</button>
+          </div>
+
+          <!-- Oś potoku ról i stan nadzoru recenzenta QA (AGP-052) -->
+          <div id="modal-qa-pipeline" class="qa-pipeline hidden">
+            <div class="info-label">Potok ról:</div>
+            <div id="modal-qa-stages" class="qa-pipeline-stages"></div>
+            <div id="modal-qa-dispatch-text" class="qa-dispatch-text" role="status"></div>
           </div>
 
           <!-- Formularz Odbioru Technicznego (D-05) -->
@@ -768,6 +777,7 @@
   <script src="markdown_preview.js"></script>
   <script src="scrum_board.js"></script>
   <script src="conflict_resolver.js"></script>
+  <script src="qa_pipeline.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

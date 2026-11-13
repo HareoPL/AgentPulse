@@ -394,19 +394,14 @@ async function resetSupervisorSession() {
 
 // AGP-064: lista zadań odświeżana sama przy widocznej karcie; brak zmian ⇒ 304 bez przebudowy DOM.
 const PULSE_POLL_MS = 3000;
-const STATUS_LABELS = {
-  CLOSED: '✓ ZAMKNIĘTE',
-  READY_FOR_REVIEW: '🟡 DO ODBIORU',
-  IN_PROGRESS: '🔵 W REALIZACJI',
-  FENCED: '🛡️ ZAPŁOTOWANE',
-};
 let pulseEtag = null;
 let lastPulseStatus = null;
 // Klucz `repo::ticket` → status z ostatniego pulsu; `null` do pierwszego załadowania (bez dymków przy starcie).
 let knownTaskStatuses = null;
 
+/** AGP-052: etykieta stanu z `web/qa_pipeline.js`; bez rundy (dymek zmiany stanu nie zna `verification_round`). */
 function statusLabel(status) {
-  return STATUS_LABELS[status] || '⏳ DO ZAPLANOWANIA';
+  return QaPipeline.taskStatusPresentation({ status }).label;
 }
 
 function showPulseConnectionError() {
@@ -479,8 +474,10 @@ function applyPulseData(data) {
   notifyReadyForReview(knownTaskStatuses, statuses);
   knownTaskStatuses = statuses;
   settleAwaitingLaunches(statuses);
+  settleQaVerifyRequests(data.repositories || []);
   renderDashboard(data);
   noteModalStatusChange(statuses);
+  refreshModalQaPanel(modalPulseTask(data.repositories || []));
 }
 
 function collectTaskStatuses(repositories) {
@@ -640,6 +637,9 @@ function matchesTaskStatusFilter(task, filter) {
   if (filter === 'NEED_FENCE') {
     return task.status === 'NEED_FENCE' || task.status === 'OPEN';
   }
+  if (filter === QA_STATUS_FILTER) {
+    return QaPipeline.isQaStatus(task.status);
+  }
   return true;
 }
 
@@ -736,21 +736,135 @@ const launchingTickets = new Set();
 // Klucz `repo::ticket` → identyfikator timera limitu oczekiwania na zmianę statusu po starcie.
 const awaitingLaunchStatus = new Map();
 
+// AGP-052: stan nadzoru recenzenta (`qa_dispatch`) i przycisk „Uruchom / Wznów weryfikację QA” (`POST /verify`).
+const QA_STATUS_FILTER = 'QA_VERIFICATION';
+const QA_VERIFY_BUTTON_ID = 'btn-modal-verify-qa';
+// Klucze `repo::ticket` przyjętych weryfikacji: przycisk zablokowany, dopóki puls nie pokaże stanu bez przycisku.
+const qaVerifyPending = new Set();
+
+function buildQaDispatchNote(task) {
+  if (task.status !== 'IN_VERIFICATION' && !(task.status === 'QA_FAILED' && task.qa_dispatch)) return '';
+  return `<div class="qa-dispatch-text">${escapeHtml(QaPipeline.qaDispatchText(task.qa_dispatch))}</div>`;
+}
+
+/** Repozytorium i ticket w `data-*` (nie w literale JS w `onclick`) — tekst z API nie trafia do kodu skryptu. */
+function buildQaVerifyButtonHtml(task) {
+  const state = QaPipeline.verifyButtonState(task);
+  if (!state.visible) return '';
+  const busyAttr = qaVerifyPending.has(launchKey(task.repoName, task.ticket)) ? 'disabled aria-busy="true"' : '';
+  return `<button type="button" class="btn btn-sm btn-action-review" data-qa-verify-repo="${escapeHtml(task.repoName)}" data-qa-verify-ticket="${escapeHtml(task.ticket)}" ${busyAttr} onclick="event.stopPropagation(); startQaVerificationFromButton(this)">${escapeHtml(state.label)}</button>`;
+}
+
+function startQaVerificationFromButton(btn) {
+  startQaVerification(btn.dataset.qaVerifyRepo, btn.dataset.qaVerifyTicket);
+}
+
+function verifyQaFromModal() {
+  if (currentTask) startQaVerification(currentTask.repoName, currentTask.ticket);
+}
+
+function qaVerifyButtonsFor(repoName, ticket) {
+  const buttons = Array.from(document.querySelectorAll('[data-qa-verify-ticket]'))
+    .filter(b => b.dataset.qaVerifyTicket === ticket && b.dataset.qaVerifyRepo === repoName);
+  const modalBtn = document.getElementById(QA_VERIFY_BUTTON_ID);
+  if (modalBtn && currentTask && currentTask.ticket === ticket && currentTask.repoName === repoName) buttons.push(modalBtn);
+  return buttons;
+}
+
+function setQaVerifyButtonsBusy(repoName, ticket, busy) {
+  qaVerifyButtonsFor(repoName, ticket).forEach(btn => {
+    btn.disabled = busy;
+    if (busy) btn.setAttribute('aria-busy', 'true');
+    else btn.removeAttribute('aria-busy');
+  });
+}
+
+/** Reguły przycisku z `QaPipeline.verifyButtonState`; `force` (wznowienie) dopiero po potwierdzeniu z ostatnim błędem. */
+async function startQaVerification(repoName, ticket) {
+  const key = launchKey(repoName, ticket);
+  if (qaVerifyPending.has(key)) return;
+  const isModalTask = currentTask && currentTask.repoName === repoName && currentTask.ticket === ticket;
+  const task = loadedTasks.find(t => t.repoName === repoName && t.ticket === ticket) || (isModalTask ? currentTask : null);
+  const state = QaPipeline.verifyButtonState(task);
+  if (!state.visible) return;
+  if (state.force && !confirm(QaPipeline.verifyConfirmText(task))) return;
+  qaVerifyPending.add(key);
+  setQaVerifyButtonsBusy(repoName, ticket, true);
+  const result = await QaPipeline.verifyTask(repoName, ticket, state.force);
+  showToast(result.message, result.kind, result.ok ? TOAST_SUCCESS_MS : 0);
+  if (!result.ok) {
+    qaVerifyPending.delete(key);
+    setQaVerifyButtonsBusy(repoName, ticket, false);
+  }
+}
+
+/** Po pulsie: zlecenie kończy się, gdy zadanie przestało wymagać przycisku (recenzent ruszył albo zmienił się stan). */
+function settleQaVerifyRequests(repositories) {
+  if (qaVerifyPending.size === 0) return;
+  const tasks = new Map();
+  repositories.forEach(repo => (repo.tasks || []).forEach(t => tasks.set(launchKey(repo.name, t.ticket), t)));
+  [...qaVerifyPending].forEach(key => {
+    if (!QaPipeline.verifyButtonState(tasks.get(key)).visible) qaVerifyPending.delete(key);
+  });
+}
+
+/** Zadanie otwartego modalu w danych pulsu (z `repoName`); modal zamknięty albo brak zadania ⇒ null. */
+function modalPulseTask(repositories) {
+  const modal = document.getElementById('task-modal');
+  if (!modal || modal.classList.contains('hidden') || !currentTask) return null;
+  const repo = repositories.find(r => r.name === currentTask.repoName);
+  const task = repo ? (repo.tasks || []).find(t => t.ticket === currentTask.ticket) : null;
+  return task ? { ...task, repoName: repo.name } : null;
+}
+
+/** Cichy puls zmienia w modalu tylko przycisk QA i tekst stanu nadzoru — bez przebudowy modalu i formularza Odbioru. */
+function refreshModalQaPanel(task) {
+  const btn = document.getElementById(QA_VERIFY_BUTTON_ID);
+  const text = document.getElementById('modal-qa-dispatch-text');
+  if (!btn || !text || !task) return;
+  const state = QaPipeline.verifyButtonState(task);
+  const isBusy = qaVerifyPending.has(launchKey(task.repoName, task.ticket));
+  btn.classList.toggle('hidden', !state.visible);
+  if (state.visible) btn.textContent = state.label;
+  btn.disabled = isBusy;
+  if (isBusy) btn.setAttribute('aria-busy', 'true');
+  else btn.removeAttribute('aria-busy');
+  text.textContent = QaPipeline.qaDispatchText(task.qa_dispatch);
+}
+
+/** Oś potoku ról `primary_role ➔ verifier_role ➔ Odbiór` z zaznaczonym bieżącym etapem (DOM przez `textContent`). */
+function renderModalQaPipeline(task, isVisible) {
+  const panel = document.getElementById('modal-qa-pipeline');
+  const stagesBox = document.getElementById('modal-qa-stages');
+  if (!panel || !stagesBox) return;
+  panel.classList.toggle('hidden', !isVisible || !task);
+  stagesBox.replaceChildren();
+  if (!isVisible || !task) return;
+  QaPipeline.pipelineStages(task).forEach((stage, index) => {
+    if (index > 0) {
+      const arrow = document.createElement('span');
+      arrow.className = 'qa-stage-arrow';
+      arrow.setAttribute('aria-hidden', 'true');
+      arrow.textContent = '➔';
+      stagesBox.appendChild(arrow);
+    }
+    const item = document.createElement('span');
+    item.className = stage.current ? 'qa-stage qa-stage-current' : 'qa-stage';
+    if (stage.current) item.setAttribute('aria-current', 'step');
+    item.textContent = `${stage.label}: ${stage.role}`;
+    stagesBox.appendChild(item);
+  });
+}
+
 function renderTaskRowHtml(task) {
-  let statusBadge = '';
+  const presentation = QaPipeline.taskStatusPresentation(task);
+  const actionKind = presentation.action.kind;
+  const statusBadge = `<span class="pill ${escapeHtml(presentation.pillClass)}">${escapeHtml(presentation.label)}</span>${buildQaDispatchNote(task)}`;
   let actionBtn = '';
 
-  if (task.status === 'CLOSED') {
-    statusBadge = '<span class="pill pill-closed">✓ ZAMKNIĘTE</span>';
-    actionBtn = `<button type="button" class="btn btn-sm btn-inspect" onclick="event.stopPropagation(); openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">👁 Szczegóły</button>`;
-  } else if (task.status === 'READY_FOR_REVIEW') {
-    statusBadge = '<span class="pill pill-review">🟡 DO ODBIORU</span>';
-    actionBtn = `<button type="button" class="btn btn-sm btn-action-review" onclick="event.stopPropagation(); openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">✍️ Odbierz zadanie</button>`;
-  } else if (task.status === 'IN_PROGRESS') {
-    statusBadge = '<span class="pill pill-in-progress">🔵 W REALIZACJI</span>';
-    actionBtn = `<button type="button" class="btn btn-sm btn-inspect" onclick="event.stopPropagation(); openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">👁 Szczegóły</button>`;
-  } else if (task.status === 'FENCED') {
-    statusBadge = '<span class="pill pill-fenced">🛡️ ZAPŁOTOWANE</span>';
+  if (actionKind === 'review') {
+    actionBtn = `<button type="button" class="btn btn-sm btn-action-review" onclick="event.stopPropagation(); openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">${escapeHtml(presentation.action.label)}</button>`;
+  } else if (actionKind === 'launch') {
     const isBlocked = Boolean(task.is_blocked);
     const conflictBlock = sequentialConflictBlockTitle(task);
     const limitBlock = agentLimitBlockTitle(task.repoName);
@@ -773,9 +887,11 @@ function renderTaskRowHtml(task) {
     const launchAttr = (isLaunching || isAwaitingStatus) ? 'disabled aria-busy="true"' : disabledAttr;
     const launchLabel = isLaunching ? LAUNCH_BUSY_LABEL : (isAwaitingStatus ? LAUNCH_STARTED_LABEL : LAUNCH_IDLE_LABEL);
     actionBtn = `<button type="button" class="btn btn-sm btn-action-launch" data-launch-ticket="${escapeHtml(task.ticket)}" ${launchAttr} onclick="event.stopPropagation(); launchAgentForTask('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">${launchLabel}</button>`;
+  } else if (actionKind === 'plan') {
+    actionBtn = `<button type="button" class="btn btn-sm btn-action-plan" onclick="event.stopPropagation(); launchPlannerForTask('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">${escapeHtml(presentation.action.label)}</button>`;
   } else {
-    statusBadge = '<span class="pill pill-need-fence">⏳ DO ZAPLANOWANIA</span>';
-    actionBtn = `<button type="button" class="btn btn-sm btn-action-plan" onclick="event.stopPropagation(); launchPlannerForTask('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">🧠 Zaplanuj płot</button>`;
+    actionBtn = buildQaVerifyButtonHtml(task)
+      || `<button type="button" class="btn btn-sm btn-inspect" onclick="event.stopPropagation(); openTaskModal('${escapeHtml(task.repoName)}', '${escapeHtml(task.ticket)}')">${escapeHtml(presentation.action.label)}</button>`;
   }
 
   const roleBadge = task.role
@@ -842,6 +958,7 @@ function renderTasksAccordion(repositories) {
     expanded: [...expandedRepos].sort(),
     launching: [...launchingTickets].sort(),
     awaiting: [...awaitingLaunchStatus.keys()].sort(),
+    qaVerifying: [...qaVerifyPending].sort(),
     products: (loadedProducts || []).map(p => [p.id, p.title, (p.repos || []).map(r => r.name)]),
     repos: repos.map(repo => [repo.name, repo.branch, repo.execution_mode, repo.agent_slots || null, repo.tasks || []]),
   });
@@ -1138,22 +1255,9 @@ async function openTaskModal(repoName, ticket) {
   const statusBadge = document.getElementById('modal-status-badge');
   const updateBadge = (status) => {
     if (!statusBadge) return;
-    if (status === 'CLOSED') {
-      statusBadge.className = 'pill pill-closed';
-      statusBadge.textContent = '✓ ZAMKNIĘTE';
-    } else if (status === 'READY_FOR_REVIEW') {
-      statusBadge.className = 'pill pill-review';
-      statusBadge.textContent = '🟡 DO ODBIORU';
-    } else if (status === 'IN_PROGRESS') {
-      statusBadge.className = 'pill pill-in-progress';
-      statusBadge.textContent = '🔵 W REALIZACJI';
-    } else if (status === 'FENCED') {
-      statusBadge.className = 'pill pill-fenced';
-      statusBadge.textContent = '🛡️ ZAPŁOTOWANE';
-    } else {
-      statusBadge.className = 'pill pill-need-fence';
-      statusBadge.textContent = '⏳ DO ZAPLANOWANIA';
-    }
+    const presentation = QaPipeline.taskStatusPresentation({ ...currentTask, status });
+    statusBadge.className = `pill ${presentation.pillClass}`;
+    statusBadge.textContent = presentation.label;
   };
   updateBadge(task.status);
 
@@ -1241,6 +1345,9 @@ function updateModalViewByStatus(status) {
   const isClosed = status === 'CLOSED';
   const isInProgress = status === 'IN_PROGRESS';
   const isReadyForReview = status === 'READY_FOR_REVIEW';
+  const isQaStage = QaPipeline.isQaStatus(status);
+  // AGP-052: w weryfikacji QA i po odrzuceniu formularz Odbioru jest ukryty i zablokowany jak w realizacji.
+  const isSignoffLocked = isInProgress || isQaStage;
 
   const submitBtn = document.getElementById('btn-submit-signoff');
   const cleanupBtn = document.getElementById('btn-cleanup-worktree');
@@ -1263,13 +1370,13 @@ function updateModalViewByStatus(status) {
 
   textareas.forEach(id => {
     const el = document.getElementById(id);
-    if (el) el.disabled = isClosed || isInProgress;
+    if (el) el.disabled = isClosed || isSignoffLocked;
   });
 
   // Ukrycie lub pokazanie pól formularza odbioru w zależności od stanu
   const signoffFormGroups = document.querySelectorAll('#signoff-form .form-group');
   signoffFormGroups.forEach(grp => {
-    grp.style.display = isInProgress ? 'none' : '';
+    grp.style.display = isSignoffLocked ? 'none' : '';
   });
 
   if (submitBtn) {
@@ -1325,11 +1432,18 @@ function updateModalViewByStatus(status) {
       agentActions.classList.remove('hidden');
       if (btnLaunchAgent) btnLaunchAgent.classList.add('hidden');
       if (btnLaunchPlanner) btnLaunchPlanner.classList.add('hidden');
+    } else if (isQaStage) {
+      // AGP-052: pasek akcji niesie tylko przycisk weryfikacji QA (widoczność z refreshModalQaPanel).
+      agentActions.classList.remove('hidden');
+      if (btnLaunchAgent) btnLaunchAgent.classList.add('hidden');
+      if (btnLaunchPlanner) btnLaunchPlanner.classList.add('hidden');
     } else {
       agentActions.classList.add('hidden');
     }
   }
   refreshRelaunchButton(currentTask);
+  renderModalQaPipeline(currentTask, isQaStage);
+  refreshModalQaPanel(currentTask);
 
   const feedback = document.getElementById('signoff-feedback');
   if (feedback && !isClosed) {
@@ -1355,9 +1469,15 @@ function updateModalViewByStatus(status) {
         feedback.className = 'feedback-msg alert-info';
         feedback.textContent = `🛡️ Zadanie posiada zdefiniowany płot i rolę (${currentTask?.role || 'agent'}). Użyj przycisku, aby uruchomić realizację w terminalu.`;
       }
-    } else {
+    } else if (isQaStage) {
+      feedback.className = status === 'QA_FAILED' ? 'feedback-msg alert-warning' : 'feedback-msg alert-info';
+      feedback.textContent = QaPipeline.modalStageNote(currentTask ? { ...currentTask, status } : { status });
+    } else if (status === 'NEED_FENCE' || status === 'OPEN') {
       feedback.className = 'feedback-msg alert-info';
       feedback.textContent = `⏳ Zadanie wymaga zaplanowania płotu w docs/tasks/${currentTask?.ticket || ''}.md.`;
+    } else {
+      feedback.className = 'feedback-msg alert-warning';
+      feedback.textContent = `${statusLabel(status)} — nieznany stan zadania; sprawdź wersję AgentPulse Core.`;
     }
   }
 }

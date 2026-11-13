@@ -400,6 +400,69 @@ body {
   font-weight: 600;
 }
 
+/* AGP-052: stany potoku ról — weryfikacja QA, odrzucenie przez QA, stan nieznany pulpitowi. */
+/* Fiolet bez nowej zmiennej motywu: mieszanka --accent-blue i --accent-red (suma < 100% ⇒ przezroczystość). */
+.pill-verification {
+  background-color: color-mix(in srgb, var(--accent-blue) 10%, var(--accent-red) 10%);
+  color: color-mix(in srgb, color-mix(in srgb, var(--accent-blue), var(--accent-red)) 60%, var(--text-main));
+  border: 1px solid color-mix(in srgb, var(--accent-blue) 25%, var(--accent-red) 25%);
+  font-weight: 600;
+}
+
+.pill-qa-failed {
+  background-color: color-mix(in srgb, var(--accent-red) 20%, transparent);
+  color: var(--accent-red);
+  border: 1px solid color-mix(in srgb, var(--accent-red) 45%, transparent);
+  font-weight: 600;
+}
+
+.pill-unknown {
+  background-color: var(--badge-bg);
+  color: var(--text-muted);
+  border: 1px dashed var(--border-color);
+}
+
+.qa-dispatch-text {
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.qa-pipeline {
+  margin-bottom: 1.25rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-secondary);
+}
+
+.qa-pipeline-stages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+}
+
+.qa-stage {
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  font-family: monospace;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.qa-stage-current {
+  border-color: var(--accent-cyan);
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.qa-stage-arrow {
+  color: var(--text-muted);
+}
+
 .task-deps-badge {
   margin-top: 0.35rem;
   display: flex;
