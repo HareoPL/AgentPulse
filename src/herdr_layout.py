@@ -23,6 +23,7 @@ logger = logging.getLogger("agentpulse.terminal_bridge")  # nazwa sprzed AGP-040
 WORKER_LABEL_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d{3}(-qa)?$")
 GIT_TAB_RE = re.compile(r"^git([·-].+)?$", re.IGNORECASE)
 DELETED_SUFFIX = " (deleted)"
+QA_LABEL_SUFFIX = "-qa"
 
 
 def strip_deleted_suffix(path: str) -> str:
@@ -77,11 +78,17 @@ def worker_tabs_from_snapshot(snap: dict[str, Any]) -> list[dict[str, Any]]:
     return workers
 
 
+def is_qa_label(label: str) -> bool:
+    """Karta recenzenta ma etykietę `<TICKET>-qa` (AGP-092); relaunch wykonawcy i recenzent nie dzielą karty."""
+    return str(label or "").strip().lower().endswith(QA_LABEL_SUFFIX)
+
+
 def find_worker_tab(snap: dict[str, Any] | None, ticket: str, worktree_path: Path | str | None = None) -> str | None:
     """`tab_id` karty zadania: najpierw kafel z `cwd` równym katalogowi worktree, potem etykieta ticketu."""
     if not snap:
         return None
-    workers = worker_tabs_from_snapshot(snap)
+    want_qa = is_qa_label(ticket)
+    workers = [w for w in worker_tabs_from_snapshot(snap) if is_qa_label(str(w["label"])) == want_qa]
     if worktree_path:
         want = strip_deleted_suffix(str(worktree_path)).lower()
         for w in workers:
@@ -108,12 +115,20 @@ def _extract_worktree_ticket(pane_info: dict[str, Any]) -> str:
     return ""
 
 
+def _keep_qa_label(wt_ticket: str, *known_labels: str) -> str:
+    """Etykieta `<TICKET>-qa` (z karty albo z pamięci kafla po `herdr_arrange_layout`) zostaje; inaczej ticket z worktree (AGP-092)."""
+    qa_label = f"{wt_ticket}{QA_LABEL_SUFFIX}".lower()
+    return next((lbl for lbl in known_labels if lbl.lower() == qa_label), wt_ticket)
+
+
 def _infer_pane_label(pane_info: dict[str, Any], tabs_by_id: dict[str, dict[str, Any]], tab_pane_counts: dict[str, int]) -> str:
     """Wyznacza oryginalną etykietę karty dla kafelka (priorytet: ścieżka worktree -> pojedyncza karta -> pamięć)."""
     pid = str(pane_info.get("pane_id") or "")
     tid = str(pane_info.get("tab_id") or "")
     wt_ticket = _extract_worktree_ticket(pane_info)
     if wt_ticket:
+        tab_label = str(tabs_by_id.get(tid, {}).get("label") or "").strip()
+        wt_ticket = _keep_qa_label(wt_ticket, tab_label, _PANE_TAB_LABELS.get(pid, ""))
         _PANE_TAB_LABELS[pid] = wt_ticket
         return wt_ticket
     if tid in tabs_by_id and tab_pane_counts.get(tid, 1) == 1:
@@ -151,6 +166,7 @@ def repair_herdr_tab_labels(client: Any) -> None:
             pid = str(p0.get("pane_id") or "")
             wt_ticket = _extract_worktree_ticket(p0)
             if wt_ticket:
+                wt_ticket = _keep_qa_label(wt_ticket, cur_lbl, _PANE_TAB_LABELS.get(pid, ""))
                 _PANE_TAB_LABELS[pid] = wt_ticket
                 if cur_lbl != wt_ticket:
                     client.send_socket_request("tab.rename", {"tab_id": t_id, "label": wt_ticket})

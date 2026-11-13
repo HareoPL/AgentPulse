@@ -268,6 +268,9 @@
                     },
                     "worktree_path": {
                       "type": ["string", "null"]
+                    },
+                    "qa_dispatch": {
+                      "oneOf": [{ "$ref": "#/$defs/qa_dispatch" }, { "type": "null" }]
                     }
                   },
                   "additionalProperties": false
@@ -428,19 +431,53 @@
       },
       "additionalProperties": false
     },
-    "task_verify_response": {
+    "qa_dispatch": {
       "type": "object",
-      "description": "AGP-051: odpowiedź 200 weryfikacji QA (execute_qa_review)",
-      "required": ["status", "ticket", "verdict", "round"],
+      "description": "AGP-092: stan nadzoru przekazania zadania recenzentowi QA (QASupervisor.snapshot); pole tylko przy zadaniach z verifier_role, null bez wpisu nadzoru",
+      "required": ["state", "round", "attempts", "max_attempts", "reviewer_status", "last_error", "next_retry_at", "started_at", "updated_at"],
       "properties": {
-        "status": { "type": "string" },
+        "state": {
+          "type": "string",
+          "enum": ["queued", "starting", "running", "blocked", "cooldown", "exhausted", "awaiting_fix", "escalated", "config_error"]
+        },
+        "round": { "type": "integer", "minimum": 0 },
+        "attempts": { "type": "integer", "minimum": 0 },
+        "max_attempts": { "type": "integer", "minimum": 1 },
+        "reviewer_status": { "type": ["string", "null"], "enum": ["working", "idle", "done", "blocked", "missing", null] },
+        "last_error": { "type": ["string", "null"] },
+        "next_retry_at": { "type": ["string", "null"], "format": "date-time" },
+        "started_at": { "type": ["string", "null"], "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "additionalProperties": false
+    },
+    "task_verify_accepted": {
+      "type": "object",
+      "description": "AGP-092: odpowiedź 202 POST /verify — próba recenzji przyjęta do wykonania w wątku roboczym (QASupervisor.request)",
+      "required": ["status", "ticket", "state", "attempt"],
+      "properties": {
+        "status": { "type": "string", "const": "accepted" },
         "ticket": { "type": "string" },
-        "verdict": { "type": ["string", "null"] },
-        "round": { "type": "integer" },
-        "commit_hash": { "type": ["string", "null"] },
-        "message": { "type": "string" },
-        "output": { "type": "string" }
-      }
+        "state": { "type": "string" },
+        "attempt": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "task_verify_rejected": {
+      "type": "object",
+      "description": "AGP-092: odpowiedź 409 POST /verify; state to stan nadzoru (qa_dispatch.state) albo status zadania, gdy brak wpisu nadzoru",
+      "required": ["status", "ticket", "reason", "state", "message"],
+      "properties": {
+        "status": { "type": "string", "const": "rejected" },
+        "ticket": { "type": "string" },
+        "reason": {
+          "type": "string",
+          "enum": ["already_running", "invalid_state", "awaiting_fix", "escalated", "exhausted"]
+        },
+        "state": { "type": "string" },
+        "message": { "type": "string" }
+      },
+      "additionalProperties": false
     },
     "launch_agent_success": {
       "type": "object",
@@ -567,6 +604,7 @@
         "status": { "type": "string" },
         "mode": { "type": "string", "enum": ["manual", "auto"] },
         "global_pause": { "type": "boolean" },
+        "auto_qa_handoff": { "type": "boolean" },
         "poll_interval_sec": { "type": "integer" },
         "running": { "type": "boolean" },
         "active_agents_count": { "type": "integer" },
@@ -584,6 +622,7 @@
       "properties": {
         "mode": { "type": "string", "enum": ["manual", "auto"] },
         "global_pause": { "type": "boolean" },
+        "auto_qa_handoff": { "type": "boolean" },
         "poll_interval_sec": { "type": "integer" },
         "repositories": { "type": "object" },
         "products": { "type": "object" }

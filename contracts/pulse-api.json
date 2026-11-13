@@ -2,8 +2,8 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.25.0",
-  "updated": "2026-11-11",
+  "version": "1.26.0",
+  "updated": "2026-11-13",
   "endpoint": "/api/pulse",
   "method": "GET",
   "producer": "src/server.py",
@@ -461,6 +461,14 @@
       "consumer_property": "worktree_path"
     },
     {
+      "id": "repositories[].tasks[].qa_dispatch",
+      "name": "qa_dispatch",
+      "type": "object",
+      "description": "AGP-092: stan nadzoru przekazania zadania recenzentowi QA (state, round, attempts, max_attempts, reviewer_status, last_error, next_retry_at, started_at, updated_at); obiekt albo null przy zadaniu z verifier_role, brak pola przy zadaniu bez recenzenta",
+      "producer_key": "qa_dispatch",
+      "consumer_property": "qa_dispatch"
+    },
+    {
       "id": "repositories[].contracts",
       "name": "contracts",
       "type": "array",
@@ -475,6 +483,12 @@
       "side": "consumer",
       "ticket": "AGP-052",
       "note": "web/app.js nie obsługuje jeszcze stanów IN_VERIFICATION i QA_FAILED ani pól primary_role, verifier_role, verifier_kind, verification_round (plakietki i oś potoku ról — GUI w AGP-052)"
+    },
+    {
+      "id": "repositories[].tasks[].qa_dispatch",
+      "side": "consumer",
+      "ticket": "AGP-052",
+      "note": "web/app.js nie czyta jeszcze pola qa_dispatch (plakietka „W weryfikacji QA”, stan nadzoru i przycisk ponowienia — GUI w AGP-052)"
     }
   ],
   "additional_endpoints": [
@@ -667,21 +681,54 @@
         "success_schema_ref": "#/$defs/task_terminal_release",
         "success_fields": {
           "terminal_closed": "boolean — karta zadania w Herdr zamknięta (AGP-039)"
+        },
+        "error_responses": {
+          "409": {
+            "description": "AGP-092: recenzja QA zadania trwa (próba w wątku roboczym albo żywy recenzent) — sprzątanie worktree wstrzymane do zapisu werdyktu; reason qa_in_progress",
+            "reasons": ["qa_in_progress"],
+            "example": {
+              "status": "error",
+              "reason": "qa_in_progress",
+              "message": "Recenzja QA zadania AGP-052 trwa — poczekaj na werdykt przed sprzątaniem worktree."
+            }
+          }
         }
       }
     },
     {
       "path": "/api/tasks/{repo_id}/{ticket}/verify",
       "method": "POST",
-      "description": "Manualne lub automatyczne uruchomienie weryfikacji QA zadania w worktree przez dedykowanego recenzenta (D-09, D-15)",
+      "description": "Ręczne (klik Właściciela) żądanie weryfikacji QA zadania IN_VERIFICATION przez dedykowanego recenzenta (D-09, D-15, D-16); próba biegnie w wątku roboczym QASupervisor — odpowiedź 202 oznacza przyjęcie do wykonania, werdykt zapisuje pusty commit, a postęp widać w qa_dispatch (AGP-092). Działa także w trybie manual i przy global_pause; force true wznawia zadanie ze stanem exhausted",
       "request": {
         "content_type": "application/json",
-        "optional_fields": ["timeout_s"]
+        "optional_fields": ["force"]
       },
       "response": {
-        "status_code": 200,
+        "status_code": 202,
         "content_type": "application/json",
-        "success_schema_ref": "#/$defs/task_verify_response"
+        "success_schema_ref": "#/$defs/task_verify_accepted",
+        "error_schema_ref": "#/$defs/task_verify_rejected",
+        "error_responses": {
+          "400": {
+            "description": "Zadanie nie ma recenzenta (brak verifier_role w płocie)",
+            "example": { "status": "error", "message": "Zadanie 'AGP-052' nie wymaga weryfikacji (brak verifier_role)." }
+          },
+          "404": {
+            "description": "Nieznane repozytorium albo zadanie",
+            "example": { "status": "error", "message": "Zadanie 'AGP-999' nie zostało znalezione." }
+          },
+          "409": {
+            "description": "AGP-092: recenzja w toku (already_running), status zadania inny niż IN_VERIFICATION (invalid_state), QA_FAILED w rundzie 1 — poprawkę robi wykonawca (awaiting_fix), runda 2 — eskalacja do człowieka (escalated), wyczerpane próby bez force (exhausted)",
+            "reasons": ["already_running", "invalid_state", "awaiting_fix", "escalated", "exhausted"],
+            "example": {
+              "status": "rejected",
+              "ticket": "AGP-052",
+              "reason": "already_running",
+              "state": "running",
+              "message": "Recenzja tego zadania jest już w toku."
+            }
+          }
+        }
       }
     },
     {
@@ -873,19 +920,21 @@
           "last_cycle_started_at": "string | null — znacznik czasu ISO 8601 UTC startu ostatniego cyklu (null przed pierwszym cyklem)",
           "last_cycle_duration_ms": "integer | null — czas trwania ostatniego cyklu w milisekundach (null przed pierwszym cyklem)",
           "outside_sprint_skipped": "array of string — tickety zadań FENCED w repozytorium produktu pominięte przy dyspozycji z powodu braku przypisania do jedynego aktywnego Sprintu (AGP-068)",
-          "products": "object — stan i limity współbieżności produktów (WIP produktu) z daemon_control.json (AGP-072)"
+          "products": "object — stan i limity współbieżności produktów (WIP produktu) z daemon_control.json (AGP-072)",
+          "auto_qa_handoff": "boolean — czy demon sam przekazuje zadanie IN_VERIFICATION recenzentowi QA, także w trybie manual (D-16, AGP-092)"
         }
       }
     },
     {
       "path": "/api/daemon/control",
       "method": "POST",
-      "description": "Aktualizacja parametrów sterujących demona nadzorującego w daemon_control.json (tryb manual/auto, global_pause, poll_interval_sec, limity repozytoriów)",
+      "description": "Aktualizacja parametrów sterujących demona nadzorującego w daemon_control.json (tryb manual/auto, global_pause, auto_qa_handoff — automatyczne przekazanie zadania recenzentowi QA, domyślnie true, poll_interval_sec, limity repozytoriów)",
       "request": {
         "content_type": "application/json",
         "optional_fields": [
           "mode",
           "global_pause",
+          "auto_qa_handoff",
           "poll_interval_sec",
           "repositories",
           "products"

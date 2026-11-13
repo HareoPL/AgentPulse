@@ -46,6 +46,7 @@ class AgentInfo:
     tab_id: str | None = None
     workspace_id: str | None = None
     terminal_id: str | None = None
+    cwd: str | None = None
     state_change_seq: int = 0
     raw: dict[str, Any] = field(default_factory=dict)
 
@@ -61,6 +62,7 @@ class AgentInfo:
             tab_id=data.get("tab_id"),
             workspace_id=data.get("workspace_id"),
             terminal_id=data.get("terminal_id"),
+            cwd=data.get("cwd") or data.get("foreground_cwd"),
             state_change_seq=int(data.get("state_change_seq") or 0),
             raw=data,
         )
@@ -98,6 +100,8 @@ class AgentChannel(Protocol):
     def answer(self, target: str, keys: Sequence[str]) -> bool: ...
 
     def list_agents(self) -> list[AgentInfo]: ...
+
+    def get(self, target: str) -> AgentInfo | None: ...
 
 
 @runtime_checkable
@@ -172,6 +176,15 @@ class HerdrAgentChannel:
         except Exception as e:
             logger.debug("Błąd list_agents: %s", e)
             return []
+
+    def get(self, target: str) -> AgentInfo | None:
+        """Metadane agenta panelu `target` (`pane_id`); brak agenta albo błąd gniazda ⇒ None."""
+        try:
+            info, _status, _msg = self._fetch_agent(target)
+        except Exception as e:
+            logger.debug("Błąd get dla %s: %s", target, e)
+            return None
+        return info
 
     def read(self, target: str, *, lines: int = 25, source: str = "recent") -> str:
         """Odczytuje wyjście terminala agenta (agent.read z planem zapasowym pane.read)."""

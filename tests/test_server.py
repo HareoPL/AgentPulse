@@ -2602,3 +2602,113 @@ def test_server_products_endpoints_http_lifecycle(test_server: dict[str, Any], m
         assert False, "Oczekiwano HTTP 404"
     except urllib.error.HTTPError as exc:
         assert exc.code == 404
+
+
+# ---------------------------------------------------------------- AGP-092: nadzór QA w serwerze
+
+@pytest.fixture
+def qa_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Serwer nad repozytorium z zadaniem A ➔ recenzent w IN_VERIFICATION i wstrzykniętym `QASupervisor`."""
+    import src.server as srv
+    from src.qa_supervisor import QASupervisor
+    from tests.test_qa_handoff import build_repo
+
+    fake_sb = tmp_path / "sb"
+    fake_sb.mkdir()
+    monkeypatch.setenv("SECOND_BRAIN_DIR", str(fake_sb))
+    repo = build_repo(tmp_path / "QARepo")
+    db_file = tmp_path / "qa.db"
+    conn = open_db(db_file)
+    init_schema(conn)
+    srv.scan_and_save(repo, conn)
+    conn.close()
+    release = threading.Event()
+    calls: list[Any] = []
+
+    def review(**kwargs: Any) -> dict[str, Any]:
+        calls.append(kwargs)
+        assert release.wait(10.0)
+        return {"status": "ok", "verdict": "PASS"}
+
+    server = create_server(host="127.0.0.1", port=0, db_path=db_file, repo_root=repo)
+    server.qa_supervisor = QASupervisor(tmp_path / "qa_dispatch.json", review_fn=review)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield {"url": f"http://127.0.0.1:{server.server_address[1]}", "repo": repo, "sup": server.qa_supervisor, "release": release, "calls": calls}
+    finally:
+        release.set()
+        server.qa_supervisor.wait_idle(5.0)
+        server.shutdown()
+        server.server_close()
+
+
+def _pulse(url: str) -> tuple[dict[str, Any], str | None]:
+    with urllib.request.urlopen(f"{url}/api/pulse", timeout=5.0) as resp:
+        return json.loads(resp.read().decode("utf-8")), resp.headers.get("ETag")
+
+
+def test_agp092_verify_accepts_then_rejects_duplicate_while_running(qa_server: dict[str, Any]) -> None:
+    url = f"{qa_server['url']}/api/tasks/QARepo/AGP-201/verify"
+    status, body = _post_json(url, {})
+    assert status == 202 and body["status"] == "accepted" and body["ticket"] == "AGP-201" and body["attempt"] == 1
+    status2, body2 = _post_json(url, {})
+    assert status2 == 409 and body2["status"] == "rejected" and body2["reason"] == "already_running"
+    assert body2["ticket"] == "AGP-201" and body2["message"]
+    qa_server["release"].set()
+    assert qa_server["sup"].wait_idle(10.0) and len(qa_server["calls"]) == 1
+
+
+def test_agp092_verify_error_statuses(qa_server: dict[str, Any]) -> None:
+    base = qa_server["url"]
+    assert _post_json(f"{base}/api/tasks/QARepo/AGP-999/verify", {})[0] == 404
+    assert _post_json(f"{base}/api/tasks/Nieznane/AGP-201/verify", {})[0] == 404
+
+
+def test_agp092_pulse_exposes_qa_dispatch_with_stable_etag_and_cleanup_conflict(qa_server: dict[str, Any]) -> None:
+    from tests.test_qa_handoff import SCHEMA_PATH
+    import jsonschema
+
+    pulse, etag1 = _pulse(qa_server["url"])
+    task = next(t for r in pulse["repositories"] for t in r["tasks"] if t["ticket"] == "AGP-201")
+    assert "qa_dispatch" in task and task["qa_dispatch"] is None, "zadanie z recenzentem: pole jest, bez wpisu null"
+    assert all("qa_dispatch" not in t for r in pulse["repositories"] for t in r["tasks"] if not t.get("verifier_role"))
+
+    qa_server["sup"].store.update("QARepo", "AGP-201", round=1, state="running", attempts=1, reviewer_status="working", started_at="2026-11-13T12:00:00Z")
+    pulse2, etag2 = _pulse(qa_server["url"])
+    dispatch = next(t for r in pulse2["repositories"] for t in r["tasks"] if t["ticket"] == "AGP-201")["qa_dispatch"]
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    jsonschema.Draft202012Validator({"$ref": "#/$defs/qa_dispatch", "$defs": schema["$defs"]}).validate(dispatch)
+    assert dispatch["state"] == "running" and dispatch["max_attempts"] == 3 and etag2 != etag1
+    validate_pulse_response(pulse2)
+
+    _pulse3, etag3 = _pulse(qa_server["url"])
+    assert etag3 == etag2, "(o3) kolejne odczyty bez zmiany stanu ⇒ ten sam ETag"
+
+    status, body = _post_json(f"{qa_server['url']}/api/tasks/QARepo/AGP-201/cleanup-worktree", {})
+    assert status == 409 and body["reason"] == "qa_in_progress"
+
+
+def test_agp092_daemon_control_get_exposes_auto_qa_handoff(qa_server: dict[str, Any]) -> None:
+    with urllib.request.urlopen(f"{qa_server['url']}/api/daemon/control", timeout=5.0) as resp:
+        control = json.loads(resp.read().decode("utf-8"))["control"]
+    assert control["auto_qa_handoff"] is True
+    status, body = _post_json(f"{qa_server['url']}/api/daemon/control", {"auto_qa_handoff": False})
+    assert status == 200 and body["control"]["auto_qa_handoff"] is False
+
+
+def test_agp092_create_server_shares_daemon_supervisor(tmp_path: Path) -> None:
+    from src.qa_supervisor import QASupervisor
+
+    sup = QASupervisor(tmp_path / "qa_dispatch.json")
+    daemon = type("D", (), {"qa_supervisor": sup})()
+    server = create_server(host="127.0.0.1", port=0, repo_root=tmp_path, daemon=daemon)
+    try:
+        assert server.qa_supervisor is sup
+    finally:
+        server.server_close()
+    alone = create_server(host="127.0.0.1", port=0, repo_root=tmp_path)
+    try:
+        assert isinstance(alone.qa_supervisor, QASupervisor)
+    finally:
+        alone.server_close()

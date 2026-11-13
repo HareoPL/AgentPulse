@@ -251,3 +251,39 @@ def test_list_agents_parsing() -> None:
     assert agents[0].status == "idle"
     assert agents[1].name == "worker"
     assert agents[1].status == "blocked"
+
+
+def test_agp092_get_returns_agent_info_with_cwd_and_terminal_id() -> None:
+    """(f) `AgentChannel.get(pane_id)` niesie `cwd` (a bez niego `foreground_cwd`) i `terminal_id`; zapytanie po `target`."""
+    client = FakeSocketClient({"agent.get": {"result": {"agent": {
+        "pane_id": "w4:p2", "agent_status": "WORKING", "agent": "claude", "terminal_id": "term-7",
+        "cwd": "/workspace/.worktrees/AgentPulse-AGP-090", "foreground_cwd": "/inne",
+    }}}})
+    channel = HerdrAgentChannel(client)
+    info = channel.get("w4:p2")
+    assert info is not None and info.status == "working" and info.terminal_id == "term-7"
+    assert info.cwd == "/workspace/.worktrees/AgentPulse-AGP-090" and info.agent == "claude"
+    assert client.calls == [("agent.get", {"target": "w4:p2"})]
+
+    fallback = HerdrAgentChannel(FakeSocketClient({"agent.get": {"result": {"agent": {"pane_id": "p", "foreground_cwd": "/fg"}}}}))
+    assert fallback.get("p").cwd == "/fg"
+
+
+@pytest.mark.parametrize("response", [
+    {"error": {"code": "agent_not_found", "message": "brak"}}, None, {"result": {}}, {"error": {"code": "internal"}},
+])
+def test_agp092_get_gives_none_for_not_found_or_socket_failure(response: Any) -> None:
+    assert HerdrAgentChannel(FakeSocketClient({"agent.get": response})).get("AGP-090-qa") is None
+
+
+def test_agp092_get_swallows_client_exception() -> None:
+    class Broken:
+        def send_socket_request(self, *_a: Any, **_k: Any) -> Any:
+            raise OSError("gniazdo zamknięte")
+
+    assert HerdrAgentChannel(Broken()).get("p") is None
+
+
+def test_agp092_port_declares_get_for_protocol_conformance() -> None:
+    assert callable(getattr(AgentChannel, "get", None))
+    assert isinstance(HerdrAgentChannel(FakeSocketClient()), AgentChannel)

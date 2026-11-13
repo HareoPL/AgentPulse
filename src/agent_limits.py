@@ -133,6 +133,13 @@ def _fence_ticket(worker: dict[str, Any]) -> str:
     return ticket[: -len(QA_LABEL_SUFFIX)] if ticket.endswith(QA_LABEL_SUFFIX) else ticket
 
 
+def _slot_key(label: str) -> str:
+    """Klucz slotu: karty `<TICKET>` i `<TICKET>-qa` zajmują jeden slot limitu (AGP-092)."""
+    name = label.strip().lower()
+    suffix = QA_LABEL_SUFFIX.lower()
+    return name[: -len(suffix)] if name.endswith(suffix) else name
+
+
 def worker_repo(worker: dict[str, Any], workspace: Path | str) -> Path | None:
     """Repozytorium bazowe karty workera albo None (przestrzeń produktu: AGP-072; repozytorium: AGP-061)."""
     label, space = str(worker.get("label") or ""), str(worker.get("space") or "")
@@ -173,14 +180,16 @@ def worker_repo(worker: dict[str, Any], workspace: Path | str) -> Path | None:
 def repo_workers(workers: list[dict[str, Any]], repo: Path | str, exclude_ticket: str | None = None) -> list[str]:
     """Etykiety kart workerów przypisanych do repozytorium bazowego `repo` (albo nieprzypisanych)."""
     base = resolve_base_repo(repo)
-    excl = (exclude_ticket or "").strip().lower()
+    excl = _slot_key(exclude_ticket or "")
     labels: list[str] = []
+    seen: set[str] = set()
     for w in workers:
         label = str(w.get("label") or "").strip()
-        if not label or GIT_TAB_RE.match(label) or (excl and label.lower() == excl):
+        if not label or GIT_TAB_RE.match(label) or (excl and _slot_key(label) == excl):
             continue
         owner = worker_repo(w, base.parent)
-        if owner is None or owner == base:
+        if (owner is None or owner == base) and _slot_key(label) not in seen:
+            seen.add(_slot_key(label))
             labels.append(label)
     return labels
 
@@ -261,21 +270,20 @@ def list_product_workers(
     workspace: Path | str | None = None,
 ) -> list[str]:
     """Etykiety kart workerów przypisanych do produktu `product`."""
-    excl = (exclude_ticket or "").strip().lower()
+    excl = _slot_key(exclude_ticket or "")
     ws = Path(workspace).resolve() if workspace else herdr_ops.get_workspace_root()
     prod_id = getattr(product, "id", str(product))
     prod_repo_names = {r["name"] for r in getattr(product, "repos", []) if isinstance(r, dict) and "name" in r}
     labels: list[str] = []
+    seen: set[str] = set()
     for w in workers:
         label = str(w.get("label") or "").strip()
-        if not label or GIT_TAB_RE.match(label) or (excl and label.lower() == excl):
+        if not label or GIT_TAB_RE.match(label) or (excl and _slot_key(label) == excl) or _slot_key(label) in seen:
             continue
         space = str(w.get("space") or "")
-        if space == prod_id:
-            labels.append(label)
-            continue
-        owner = worker_repo(w, ws)
-        if owner is not None and owner.name in prod_repo_names:
+        owner = worker_repo(w, ws) if space != prod_id else None
+        if space == prod_id or (owner is not None and owner.name in prod_repo_names):
+            seen.add(_slot_key(label))
             labels.append(label)
     return labels
 

@@ -992,3 +992,36 @@ def test_terminal_ui_config_contract_parity(contract, schema):
     assert "/api/terminal/config" in server_source
     assert "get_terminal_ui_config" in server_source
     assert "save_terminal_ui_config" in server_source
+
+
+def test_agp092_qa_dispatch_and_verify_contract_parity(contract, schema):
+    """AGP-092: pole qa_dispatch, /verify 202/409, cleanup-worktree 409 i auto_qa_handoff w kontrakcie, schemacie i kodzie."""
+    assert contract["version"] == "1.26.0"
+    field = next(f for f in contract["fields"] if f["id"] == "repositories[].tasks[].qa_dispatch")
+    assert field["producer_key"] == "qa_dispatch" and field["type"] == "object"
+    deviations = _get_deviations(contract, "consumer")
+    assert deviations["repositories[].tasks[].qa_dispatch"]["ticket"] == "AGP-052"
+    assert deviations["repositories[].tasks[].status"]["ticket"] == "AGP-052", "istniejący wpis AGP-052 zostaje"
+
+    defs = schema["$defs"]
+    task_props = defs["pulse_response"]["properties"]["repositories"]["items"]["properties"]["tasks"]["items"]["properties"]
+    assert task_props["qa_dispatch"]["oneOf"] == [{"$ref": "#/$defs/qa_dispatch"}, {"type": "null"}]
+    assert "task_verify_response" not in defs
+    assert {"qa_dispatch", "task_verify_accepted", "task_verify_rejected"} <= set(defs)
+    assert defs["daemon_status_response"]["properties"]["auto_qa_handoff"] == {"type": "boolean"}
+    assert defs["daemon_control_request"]["properties"]["auto_qa_handoff"] == {"type": "boolean"}
+
+    endpoints = {(e["path"], e["method"]): e for e in contract["additional_endpoints"]}
+    verify = endpoints[("/api/tasks/{repo_id}/{ticket}/verify", "POST")]
+    assert verify["request"]["optional_fields"] == ["force"]
+    assert verify["response"]["status_code"] == 202
+    assert verify["response"]["success_schema_ref"] == "#/$defs/task_verify_accepted"
+    assert verify["response"]["error_schema_ref"] == "#/$defs/task_verify_rejected"
+    reasons = verify["response"]["error_responses"]["409"]["reasons"]
+    assert reasons == defs["task_verify_rejected"]["properties"]["reason"]["enum"]
+    cleanup = endpoints[("/api/tasks/{repo_id}/{ticket}/cleanup-worktree", "POST")]
+    assert cleanup["response"]["error_responses"]["409"]["reasons"] == ["qa_in_progress"]
+    assert "auto_qa_handoff" in endpoints[("/api/daemon/control", "POST")]["request"]["optional_fields"]
+
+    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    assert '"qa_dispatch"' in server_source and "qa_in_progress" in server_source

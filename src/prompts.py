@@ -6,6 +6,7 @@ Planera i pomysłów jest bajt w bajt ta sama co przed przeniesieniem, a zdjęci
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -242,28 +243,76 @@ Wyrocznią faktów jest repozytorium Second Brain (pliki: 01_Projects/, 02_Areas
 """
 
 
-def build_reviewer_prompt(task_fence: str, ticket: str, diff_text: str, role: str) -> str:
-    """Buduje ustrukturyzowany prompt dla recenzenta w trybie tylko do odczytu (AGP-051, D-09, D-15)."""
-    fence_clean = task_fence.strip() if task_fence else f"(brak treści płotu docs/tasks/{ticket}.md)"
-    diff_clean = diff_text.strip() if diff_text else "(brak zmian w diff)"
+# AGP-092: ostatnia linia promptu recenzenta i wzorzec linii werdyktu — jedyne źródło dla promptu i parsera (`qa_handoff`).
+REVIEW_END_MARKER = "--- KONIEC ZLECENIA RECENZJI ---"
+VERDICT_LINE_RE = re.compile(
+    r"^[ \t]*(?:[-*\u2022\u25cf\u23fa][ \t]+)?\*{0,2}WERDYKT:\*{0,2}[ \t]*(PASS|FAIL)\*{0,2}[ \t]*$", re.MULTILINE
+)
+DEFAULT_DIFF_MAX_CHARS = 40_000
+
+
+def parse_verdict(screen: str) -> str | None:
+    """Ostatnia linia werdyktu w tekście po ostatnim znaczniku końca zlecenia; brak znacznika albo linii ⇒ None."""
+    idx = screen.rfind(REVIEW_END_MARKER)
+    if idx < 0:
+        return None
+    found = VERDICT_LINE_RE.findall(screen[idx + len(REVIEW_END_MARKER):])
+    return found[-1] if found else None
+
+
+def _defang(text: str) -> str:
+    """Cytowany tekst (płot, commity, diff) nie może zawierać linii werdyktu ani znacznika końca zlecenia."""
+    text = VERDICT_LINE_RE.sub(lambda m: m.group(0).replace("WERDYKT:", "WERDYKT (cytat):"), text)
+    return text.replace(REVIEW_END_MARKER, REVIEW_END_MARKER.replace("---", "(cytat)"))
+
+
+def _truncate_diff(diff: str, max_chars: int) -> str:
+    """Diff ograniczony do `max_chars` znaków z adnotacją o obcięciu."""
+    if len(diff) <= max_chars:
+        return diff
+    note = (
+        f"\n[... diff obcięty: pokazano {max_chars} z {len(diff)} znaków; resztę ocenisz ze statystyki powyżej "
+        "i plików odczytanych narzędziem Read w bieżącym katalogu ...]"
+    )
+    return diff[:max_chars] + note
+
+
+def build_reviewer_prompt(
+    task_fence: str,
+    ticket: str,
+    diff_text: str,
+    role: str,
+    *,
+    commit_log: str = "",
+    diff_stat: str = "",
+    diff_max_chars: int = DEFAULT_DIFF_MAX_CHARS,
+) -> str:
+    """Buduje ustrukturyzowany prompt dla recenzenta w trybie tylko do odczytu (AGP-051, AGP-092, D-09, D-15)."""
+    fence_clean = _defang(task_fence.strip()) if task_fence else f"(brak treści płotu docs/tasks/{ticket}.md)"
+    diff_clean = _defang(_truncate_diff(diff_text.strip(), diff_max_chars)) if diff_text else "(brak zmian w diff)"
+    log_clean = _defang(commit_log.strip()) if commit_log and commit_log.strip() else "(brak commitów gałęzi)"
+    stat_clean = _defang(diff_stat.strip()) if diff_stat and diff_stat.strip() else "(brak statystyki diffu)"
     return (
         f"Działasz jako niezależny Recenzent ({role}) weryfikujący zadanie {ticket} w trybie TYLKO DO ODCZYTU.\n\n"
         f"ZASADY BEZWZGLĘDNE (STANDARD 1.8.5, DECYZJA D-09):\n"
         f"1. Działasz wyłącznie w trybie odczytu — NIE modyfikujesz ani NIE zatwierdzasz (commit) żadnego kodu produkcyjnego.\n"
-        f"2. Twój werdykt zostanie utrwalony deterministycznie przez kod AgentPulse.\n\n"
+        f"2. Twój werdykt zostanie utrwalony deterministycznie przez kod AgentPulse.\n"
+        f"3. NIE uruchamiasz testów i nie czytasz plików poza bieżącym katalogiem; całą potrzebną treść masz poniżej.\n\n"
         f"KRYTERIA WERYFIKACJI:\n"
         f"1. Płot zadania: Czy zmiany w diffie mieszczą się ściśle w dozwolonych ścieżkach zadania {ticket}?\n"
-        f"2. Wyrocznia: Czy kryteria wyroczni z płotu zadania są spełnione i czy odpowiednie testy przechodzą?\n"
+        f"2. Wyrocznia: Oceń dowody pomiaru ze stopek 'Wyrocznia:' / 'Mutacja:' w commitach i treść testów w diffie — nie uruchamiasz testów.\n"
         f"3. Próba mutacyjna: Czy wykonawca przedstawił poprawną stopkę 'Mutacja:' i czy testy obalają błędy?\n"
         f"4. Standard architektoniczny: Czy zachowano reguły Second Brain (SRP, limity modułów 150-350 linii, brak surowych print, atomowy zapis)?\n\n"
         f"PŁOT ZADANIA (docs/tasks/{ticket}.md):\n"
         f"{fence_clean}\n\n"
+        f"COMMITY GAŁĘZI ZADANIA (treść i stopki):\n"
+        f"{log_clean}\n\n"
+        f"STATYSTYKA DIFFU (git diff --stat):\n"
+        f"{stat_clean}\n\n"
         f"DIFF ZMIAN GAŁĘZI ZADANIA:\n"
         f"{diff_clean}\n\n"
         f"FORMAT ODPOWIEDZI:\n"
-        f"Przedstaw zwięzłą analizę każdego z 4 kryteriów, a na samym końcu odpowiedzi umieść jednoznaczną linię werdyktu:\n"
-        f"WERDYKT: PASS\n"
-        f"lub\n"
-        f"WERDYKT: FAIL\n"
-        f"wraz z uzasadnieniem w przypadku FAIL."
+        f"Przedstaw zwięzłą analizę każdego z 4 kryteriów. Ostatnia linia odpowiedzi: słowo WERDYKT, dwukropek, spacja "
+        f"i jedno ze słów PASS albo FAIL; uzasadnienie (zwłaszcza dla FAIL) podaj przed tą linią.\n"
+        f"{REVIEW_END_MARKER}"
     )

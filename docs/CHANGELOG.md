@@ -4,6 +4,30 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.24.0 — 2026-11-13 (AGP-092)
+
+### Dodano
+- Nadzór przekazania zadania wielorolowego recenzentowi QA (`QASupervisor`, `src/qa_supervisor.py`): po commicie wykonawcy `Etap: implementacja-gotowa` AgentPulse sam zleca recenzję w wątku roboczym i pilnuje jej do zapisu werdyktu — także w trybie `manual` (tryb blokuje już tylko start nowych ticketów z `FENCED`), bez blokowania cyklu demona, bez duplikatu recenzenta i z limitem 3 prób na rundę (cooldown 300 s, potem stan `exhausted` do ręcznego `force`) (`AGP-092`, D-16).
+- Stan nadzoru w `.apcfg/qa_dispatch.json` (`src/qa_dispatch_state.py`, zapis atomowy): po restarcie kontenera żywy recenzent jest adoptowany po `pane_id` + `terminal_id` bez ponownego promptu; zakończony recenzent z werdyktem na ekranie jest domykany commitem (`AGP-092`).
+- Pole `qa_dispatch` przy zadaniach z recenzentem w `GET /api/pulse` (stan, runda, próby, ostatni błąd, termin ponowienia); `updated_at` zmienia się tylko przy zmianie stanu, więc ETag nie jest unieważniany bez powodu (`AGP-092`).
+- Flaga `auto_qa_handoff` (domyślnie `true`) w `daemon_control.json`, w `GET /api/daemon/status` i `GET/POST /api/daemon/control`; pauza globalna i `false` wstrzymują próby automatyczne, a `POST /verify` działa zawsze (`AGP-092`).
+- `AgentChannel.get(pane_id)` i pole `AgentInfo.cwd`; `AgentCommandBuilder.with_agent_profile(rola)` (`claude --agent <rola>`) (`AGP-092`).
+- Kontrakt `pulse-api` 1.26.0: `$defs/qa_dispatch`, `task_verify_accepted`, `task_verify_rejected`, `409 qa_in_progress` dla `cleanup-worktree`, nowe odstępstwo konsumenta `qa_dispatch` (zamyka je AGP-052) (`AGP-092`).
+
+### Zmieniono
+- `POST /api/tasks/{repo_id}/{ticket}/verify` zwraca `202` po przyjęciu próby do wykonania (zamiast synchronicznego `200` po całej recenzji); `409` z powodem `already_running`, `invalid_state`, `awaiting_fix`, `escalated` albo `exhausted`; opcjonalne `{"force": true}` zastępuje `timeout_s`. `cleanup-worktree` odpowiada `409 qa_in_progress`, gdy recenzja trwa (`AGP-092`).
+- Recenzent otwierany jest w nowej karcie `<TICKET>-qa` w przestrzeni repozytorium (nie w karcie wykonawcy), jako `claude --agent <rola>` z profilem z worktree (tylko-do-odczytu, D-09), po `trust_task_dir`; zlecenie i czuwanie adresowane wyłącznie po `pane_id`. Recenzja nie jest przerywana limitem czasu — karta pracującego recenzenta zostaje, a kolejny cykl ją adoptuje (`AGP-092`).
+- Werdykt to ostatnia linia `WERDYKT: PASS|FAIL` po ostatnim znaczniku `--- KONIEC ZLECENIA RECENZJI ---`; brak linii daje `no_verdict` bez commita zamiast cichego `FAIL`. Commit werdyktu tylko dla czystego worktree na gałęzi zadania i w tej samej rundzie `IN_VERIFICATION` (inaczej `config_error`) (`AGP-092`).
+- Prompt recenzenta zawiera treść commitów gałęzi i statystykę diffu, diff jest obcinany do 40 000 znaków z adnotacją, a kryterium wyroczni ocenia dowody ze stopek zamiast „uruchom testy” (`AGP-092`).
+- `QA_FAILED` w rundzie 1 nie uruchamia recenzenta (stan `awaiting_fix`), w rundzie 2 — `escalated` (`AGP-092`).
+- Karty `<TICKET>` i `<TICKET>-qa` zajmują jeden slot limitu agentów; naprawa etykiet kart nie zmienia `<TICKET>-qa` na `<TICKET>`, a `find_worker_tab` nie myli karty wykonawcy z kartą recenzenta (`AGP-092`).
+
+### Naprawiono
+- Incydent AGP-090: zadanie wielorolowe w trybie `manual` wisiało po pracy wykonawcy bez recenzenta; zlecenie recenzji po etykiecie karty zawsze kończyło się `agent_not_found`, a polecenie recenzenta trafiało do karty wykonawcy (`AGP-092`).
+
+### Usunięto
+- `execute_qa_review`, `QAResult` i `$defs/task_verify_response` (zastąpione przez `ReviewRun` i nowe `$defs`) (`AGP-092`).
+
 ## Niewydane — 2026-11-13 (AGP-091, tylko testy; Core bez zmiany wersji)
 
 ### Naprawiono

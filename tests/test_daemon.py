@@ -719,6 +719,7 @@ def test_daemon_dispatches_qa_reviewer_for_in_verification_task(dummy_repo: Path
     )
 
     status = daemon.tick()
+    assert daemon.qa_supervisor.wait_idle(10.0), "AGP-092: próba recenzji biegnie w wątku roboczym"
     assert len(qa_dispatched) == 1
     assert qa_dispatched[0]["task_data"]["ticket"] == "AGP-201"
     assert any(d.get("ticket") == "AGP-201" and d.get("action") == "qa_review" for d in status["dispatched_tasks"])
@@ -900,3 +901,71 @@ def test_daemon_repository_outside_products_dispatches_normally(dummy_repo: Path
     assert dispatched[0]["ticket"] == "AGP-102"
     repo_st = status["repositories"][dummy_repo.name]
     assert repo_st["outside_sprint_skipped"] == []
+
+
+def _verification_repo(repo: Path, ticket: str = "AGP-203") -> None:
+    (repo / "docs" / "tasks" / f"{ticket}.md").write_text(
+        f"# {ticket} — Zadanie QA\n\n> **Rola:** fw-core-developer ➔ qa-hil-engineer\n> **Wymaga:** brak\n\n## Cel\nCel\n\n## Dozwolone ścieżki\n- `src/`\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "checkout", "-b", f"feat/{ticket}-qa"], cwd=str(repo), check=True, capture_output=True)
+    (repo / "src").mkdir(parents=True, exist_ok=True)
+    (repo / "src" / "a.py").write_text("# code\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(repo), check=True)
+    subprocess.run(["git", "commit", "-m", f"feat(core): ready\n\nEtap: implementacja-gotowa\nRefs: {ticket}"], cwd=str(repo), check=True, capture_output=True)
+
+
+def _gated_daemon(repo: Path, control: Path, started: Any, release: Any, calls: list[Any]) -> TaskDaemon:
+    def review(**kwargs: Any) -> dict[str, Any]:
+        calls.append(kwargs)
+        started.set()
+        assert release.wait(10.0)
+        return {"status": "ok", "verdict": "PASS"}
+
+    return TaskDaemon(target_repos=[repo], control_file=control, qa_reviewer_func=review, git_clean_checker=lambda _: True, dry_run=True)
+
+
+# AGP-092 (a): w trybie manual tick() zleca recenzję i wraca natychmiast; FENCED nadal nie startuje
+def test_agp092_a_manual_mode_dispatches_reviewer_without_blocking_tick(dummy_repo: Path, tmp_path: Path) -> None:
+    import threading
+    import time
+
+    control = tmp_path / "daemon_control.json"
+    save_daemon_control({"mode": "manual"}, control)
+    (dummy_repo / "docs" / "tasks" / "AGP-300.md").write_text("# AGP-300 — Płot\n\n> **Wymaga:** brak\n\n## Dozwolone ścieżki\n- `docs/`\n", encoding="utf-8")
+    _verification_repo(dummy_repo)
+    started, release, calls = threading.Event(), threading.Event(), []
+    launched: list[str] = []
+    daemon = _gated_daemon(dummy_repo, control, started, release, calls)
+    daemon.launcher_func = lambda *a, **k: launched.append(k.get("ticket") or a[1]) or {"status": "ok"}
+    t0 = time.monotonic()
+    status = daemon.tick()
+    assert time.monotonic() - t0 < 1.0
+    assert started.wait(5.0) and len(calls) == 1
+    assert launched == [], "manual blokuje start nowych ticketów z FENCED"
+    assert any(d.get("action") == "qa_review" for d in status["dispatched_tasks"]) or daemon.dispatched_history
+    release.set()
+    assert daemon.qa_supervisor.wait_idle(10.0)
+
+
+# AGP-092 (b): pauza globalna i auto_qa_handoff=false blokują próby automatyczne, ręczne żądanie działa
+@pytest.mark.parametrize("override", [{"global_pause": True}, {"auto_qa_handoff": False}])
+def test_agp092_b_pause_or_flag_blocks_auto_attempt_but_request_works(dummy_repo: Path, tmp_path: Path, override: dict[str, Any]) -> None:
+    import threading
+
+    control = tmp_path / "daemon_control.json"
+    save_daemon_control({"mode": "auto", **override}, control)
+    _verification_repo(dummy_repo)
+    started, release, calls = threading.Event(), threading.Event(), []
+    release.set()
+    daemon = _gated_daemon(dummy_repo, control, started, release, calls)
+    daemon.tick()
+    assert daemon.qa_supervisor.wait_idle(5.0) and calls == []
+    res = daemon.qa_supervisor.request(dummy_repo, "AGP-203")
+    assert res.accepted
+    assert daemon.qa_supervisor.wait_idle(10.0) and len(calls) == 1
+
+
+def test_agp092_auto_qa_handoff_default_and_status() -> None:
+    assert DEFAULT_DAEMON_CONFIG["auto_qa_handoff"] is True
+    assert get_daemon_status([], control_file=None)["auto_qa_handoff"] is True

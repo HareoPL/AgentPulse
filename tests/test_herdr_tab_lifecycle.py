@@ -131,6 +131,45 @@ def test_sweep_closes_closed_and_orphan_workers_only(fake: FakeHerdr, tmp_path: 
     assert {t["label"] for t in fake.tabs} == {"supervisor", "planner", "git-0001", "AGP-061"}
 
 
+# AGP-092 (m): karta recenzenta `<TICKET>-qa` w worktree `<TICKET>` nie traci etykiety i nie myli się z kartą wykonawcy
+WT_201 = "/workspace/.worktrees/repo-AGP-201"
+
+
+def _two_cards(fake: FakeHerdr) -> None:
+    fake.tabs += [_tab("t5", "AGP-201"), _tab("t6", "AGP-201-qa")]
+    fake.panes += [_pane("t5", WT_201), _pane("t6", WT_201)]
+
+
+def test_agp092_m_repair_keeps_qa_label(fake: FakeHerdr) -> None:
+    _two_cards(fake)
+    bridge.repair_herdr_tab_labels(fake)
+    assert [t["label"] for t in fake.tabs if t["tab_id"] in ("t5", "t6")] == ["AGP-201", "AGP-201-qa"]
+    assert all(r["tab_id"] not in ("t5", "t6") for r in fake.methods("tab.rename"))
+
+
+def test_agp092_m_infer_pane_label_keeps_qa_label_also_after_merge(fake: FakeHerdr) -> None:
+    import src.herdr_layout as layout
+
+    _two_cards(fake)
+    tabs_by_id = {t["tab_id"]: t for t in fake.tabs}
+    counts = {t["tab_id"]: 1 for t in fake.tabs}
+    qa_pane = next(p for p in fake.panes if p["tab_id"] == "t6")
+    assert layout._infer_pane_label(qa_pane, tabs_by_id, counts) == "AGP-201-qa"
+    assert layout._infer_pane_label(next(p for p in fake.panes if p["tab_id"] == "t5"), tabs_by_id, counts) == "AGP-201"
+    # po `herdr_arrange_layout` kafel stoi w karcie o innej etykiecie, ale pamięć kafla pamięta `-qa`
+    tabs_by_id["t6"] = _tab("t6", "supervisor")
+    assert layout._infer_pane_label(qa_pane, tabs_by_id, counts) == "AGP-201-qa"
+
+
+def test_agp092_m_find_worker_tab_does_not_mix_executor_and_reviewer_cards(fake: FakeHerdr) -> None:
+    _two_cards(fake)
+    snap = fake.get_snapshot()
+    assert bridge.find_worker_tab(snap, "AGP-201", WT_201) == "t5"
+    assert bridge.find_worker_tab(snap, "AGP-201-qa", WT_201) == "t6"
+    only_qa = {"tabs": [_tab("t6", "AGP-201-qa")], "panes": [_pane("t6", WT_201)]}
+    assert bridge.find_worker_tab(only_qa, "AGP-201", WT_201) is None, "relaunch wykonawcy nie trafia do karty recenzenta"
+
+
 # (o) konfiguracja Herdr w HOME użytkownika, także gdy istnieje /root
 def test_herdr_config_written_under_home_even_if_root_exists(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))

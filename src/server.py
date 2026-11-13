@@ -57,11 +57,12 @@ from src.daemon import (
 from src.db import build_pulse_payload, init_schema, open_db
 from src.fence_parser import ACTIVE_STATUSES, compute_task_status
 from src.cli_tool import SUPPORTED_TOOLS, resolve_cli_tool, tool_capabilities, validate_tool_settings
-from src.io_utils import atomic_write_json, resolve_apcfg_path  # noqa: F401  re-eksport zgodności wstecznej (AGP-032)
+from src.io_utils import atomic_read_json, atomic_write_json, resolve_apcfg_path  # noqa: F401  re-eksport zgodności wstecznej (AGP-032)
 from src.conflict_api import handle_conflicts_api
 from src.product_api import handle_products_api
 from src.git_runner import GIT_IDENTITY_KEYS, apply_global_git_identity, read_global_git_identity, validate_git_identity
 from src.launcher import TerminalUnavailableError, discover_available_models
+from src.qa_supervisor import QASupervisor
 from src.scan_cache import invalidate as invalidate_scan_cache, peek_cached_tasks
 from src.scanner import (
     extract_task_role,
@@ -1305,6 +1306,14 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             self._send_json(404, {"status": "error", "message": f"Repozytorium '{repo_id}' nie zostało znalezione."})
             return
 
+        qa_supervisor = getattr(self.server, "qa_supervisor", None)
+        if qa_supervisor is not None and qa_supervisor.is_active(repo_path.name, ticket):
+            self._send_json(409, {
+                "status": "error", "reason": "qa_in_progress",
+                "message": f"Recenzja QA zadania {ticket} trwa — poczekaj na werdykt przed sprzątaniem worktree.",
+            })
+            return
+
         try:
             result = cleanup_task_worktree(repo_path, ticket, terminal=HerdrTaskTerminalPort())
             result["rescan_ok"] = self._rescan_repo_now(repo_path)
@@ -1317,62 +1326,28 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             self._send_json(500, {"status": "error", "message": str(e)})
 
     def _handle_task_verify(self, repo_id: str, ticket: str) -> None:
-        """Obsługuje POST /api/tasks/{repo_id}/{ticket}/verify (D-09, D-15, AGP-051)."""
+        """Obsługuje POST /api/tasks/{repo_id}/{ticket}/verify: deleguje do `QASupervisor` (D-09, D-16, AGP-092)."""
         repo_path = self._resolve_repo_path(repo_id)
         if not repo_path:
             self._send_json(404, {"status": "error", "message": f"Repozytorium '{repo_id}' nie zostało znalezione."})
             return
-
-        body = self._read_json_body()
+        qa_supervisor = getattr(self.server, "qa_supervisor", None)
+        if qa_supervisor is None:
+            self._send_json(503, {"status": "error", "message": "Nadzór QA jest niedostępny.", "ticket": ticket})
+            return
+        force = bool(self._read_json_body().get("force", False))
         try:
-            timeout_s = float(body.get("timeout_s", 180.0))
-        except (ValueError, TypeError):
-            timeout_s = 180.0
-
-        tasks = scan_tasks(repo_path)
-        task_data = next((t for t in tasks if t.get("ticket") == ticket), None)
-        if not task_data:
-            self._send_json(404, {"status": "error", "message": f"Zadanie '{ticket}' nie zostało znalezione."})
-            return
-
-        if not task_data.get("verifier_role"):
-            self._send_json(400, {"status": "error", "message": f"Zadanie '{ticket}' nie wymaga weryfikacji (brak verifier_role)."})
-            return
-
-        if int(task_data.get("verification_round", 0) or 0) >= 2 and task_data.get("status") == "QA_FAILED":
-            self._send_json(409, {
-                "status": "escalated",
-                "ticket": ticket,
-                "verdict": None,
-                "round": int(task_data.get("verification_round", 0) or 0),
-                "commit_hash": None,
-                "message": "Wymagana interwencja człowieka: osiągnięto limit 2 rund weryfikacji QA (QA_FAILED).",
-                "output": "",
-            })
-            return
-
-        from src.herdr_agents import HerdrAgentChannel
-        from src.herdr_client import HerdrClient
-        from src.qa_handoff import execute_qa_review
-
-        client = HerdrClient()
-        channel = HerdrAgentChannel(client)
-
-        try:
-            qa_res = execute_qa_review(repo_path, task_data, channel, timeout_s=timeout_s)
-            self._rescan_repo_now(repo_path)
-            self._send_json(200, {
-                "status": qa_res.status,
-                "ticket": qa_res.ticket,
-                "verdict": qa_res.verdict,
-                "round": qa_res.round,
-                "commit_hash": qa_res.commit_hash,
-                "message": qa_res.message,
-                "output": qa_res.output,
-            })
+            res = qa_supervisor.request(repo_path, ticket, force=force)
         except Exception as e:
-            logger.exception("Błąd weryfikacji QA zadania %s w %s: %s", ticket, repo_id, e)
+            logger.exception("Błąd żądania weryfikacji QA zadania %s w %s: %s", ticket, repo_id, e)
             self._send_json(500, {"status": "error", "message": str(e), "ticket": ticket})
+            return
+        if res.accepted:
+            self._send_json(202, {"status": "accepted", "ticket": ticket, "state": res.state, "attempt": res.attempt})
+        elif res.reason in ("not_found", "no_reviewer"):
+            self._send_json(404 if res.reason == "not_found" else 400, {"status": "error", "message": res.message})
+        else:
+            self._send_json(409, {"status": "rejected", "ticket": ticket, "reason": res.reason, "state": res.state, "message": res.message})
 
     def _handle_conflicts_api(self, repo_id: str, ticket: str, action: str | None, method: str) -> None:
         """Obsługuje żądania REST do /api/tasks/{repo_id}/{ticket}/conflicts/* (AGP-085)."""
@@ -1587,11 +1562,15 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 cached_tasks = peek_cached_tasks(repo_dir) if r.get("path") else None
                 roles_by_ticket = {ct["ticket"]: ct["role"] for ct in cached_tasks if "role" in ct} if cached_tasks else {}
                 pipeline_by_ticket = {ct["ticket"]: ct for ct in cached_tasks} if cached_tasks else {}
+                qa_supervisor = getattr(self.server, "qa_supervisor", None)
+                qa_dispatch = qa_supervisor.snapshot(repo_dir.name) if qa_supervisor is not None and r.get("path") else {}
                 for t in r.get("tasks", []):
                     cached_task = pipeline_by_ticket.get(t["ticket"], {})
                     for key in PIPELINE_TASK_FIELDS:
                         if key in cached_task and key not in t:
                             t[key] = cached_task[key]
+                    if t.get("verifier_role"):
+                        t["qa_dispatch"] = qa_dispatch.get(t["ticket"])
                     if "role" not in t:
                         if t["ticket"] in roles_by_ticket:
                             t["role"] = roles_by_ticket[t["ticket"]]
@@ -1759,6 +1738,11 @@ def create_server(
     server = ThreadingHTTPServer((host, port), handler_factory)
     server.daemon = daemon
     server.ai_switch = ai_switch
+    # AGP-092: jeden nadzór QA na proces, tworzony tu (nie leniwie w wątkach HTTP); demon i serwer dzielą instancję.
+    agentpulse_cfg = resolve_apcfg_path(repo_root, "agentpulse.json")
+    server.qa_supervisor = getattr(daemon, "qa_supervisor", None) or QASupervisor(
+        resolve_apcfg_path(repo_root, "qa_dispatch.json"), config_provider=lambda: atomic_read_json(agentpulse_cfg, default={}) or {}
+    )
     return server
 
 

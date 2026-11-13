@@ -1,13 +1,12 @@
-"""Testy modułu orkiestracji hand-offu Dev -> QA (AGP-051, D-09, D-15).
+"""Testy jednej próby przekazania zadania recenzentowi QA (src/qa_handoff.py, AGP-051, AGP-092, D-09, D-15, D-16).
 
-Wyrocznia:
-(a) Zadanie w stanie IN_VERIFICATION po udanej recenzji (PASS) otrzymuje pusty commit ze stopkami
-    i przechodzi w stan READY_FOR_REVIEW.
-(b) Zadanie po negatywnej recenzji (FAIL) otrzymuje commit i przechodzi w stan QA_FAILED z verification_round=1.
-(c) Kolejny FAIL zwiększa rundę do 2; kolejna próba startu QA jest blokowana z komunikatem o konieczności interwencji człowieka.
-(d) Detektor pytań: stan blocked buforuje pytanie w buforze pytań.
-(e) Karta <TICKET>-qa jest zawsze zamykana po zakończeniu.
-(f) Parzystość ze schematem kontraktu pulse-api.schema.json ($defs/task_verify_response).
+Wyrocznia (atrapy kanału Herdr, kart i zegara; prawdziwe repozytorium git):
+(f) wszystkie wywołania `agent.*` niosą `target` = `pane_id` z utworzenia karty, nigdy etykietę;
+(d) `open_tab_in_space` zwraca None ⇒ brak zlecenia; (g) limit czasu przy `working` ⇒ karta niezamknięta;
+(h) `blocked` ⇒ jedno pytanie i jeden prompt, potem werdykt i commit; (k) ostatnia linia werdyktu po ostatnim znaczniku;
+(k2) samo echo promptu ⇒ `no_verdict` bez commita; (l) gałąź, brudny worktree, zmiana stanu ⇒ `config_error` bez commita;
+(m2) zamknięcie karty: jeden kafel ⇒ `tab.close`, wiele ⇒ `pane.close` samego recenzenta;
+(n) `claude --agent <rola>`, zaufanie przed kartą, inne narzędzie albo brak profilu ⇒ `config_error` bez karty.
 """
 from __future__ import annotations
 
@@ -15,320 +14,470 @@ import json
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
-import sys
+from types import SimpleNamespace
 from typing import Any
-
-_ROOT = Path(__file__).resolve().parents[1]
-if str(_ROOT) not in sys.path or sys.path[0] != str(_ROOT):
-    sys.path.insert(0, str(_ROOT))
 
 import jsonschema
 import pytest
 
-from src.herdr_agents import AgentChannel, AgentInfo, AgentResult
-from src.prompts import build_reviewer_prompt
-from src.qa_handoff import QAResult, execute_qa_review
+from src.herdr_agents import AgentInfo, AgentResult
+from src.prompts import REVIEW_END_MARKER, VERDICT_LINE_RE
+from src.qa_handoff import HerdrTabPort, QAConfig, ReviewDeps, ReviewRun, parse_verdict
 from src.question_buffer import QuestionBuffer
 from src.scanner import scan_tasks
 
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "contracts" / "pulse-api.schema.json"
+TICKET = "AGP-201"
+ROLE = "contract-fence-reviewer"
+PANE = "w1:p9"
+TAB = "w1:t9"
 
 
-class MockAgentChannel:
-    """Atrapa kanału Herdr dla testów weryfikatora QA."""
+class FakeMono:
+    """Zegar monotoniczny, którego `sleep` przesuwa czas (bez prawdziwego czekania)."""
 
-    def __init__(self, delegate_result: AgentResult | None = None) -> None:
-        self.delegate_result = delegate_result or AgentResult(status="done", output="WERDYKT: PASS")
-        self.delegate_calls: list[dict[str, Any]] = []
-        self.read_output = ""
+    def __init__(self) -> None:
+        self.now = 0.0
 
-    def delegate(
-        self,
-        target: str,
-        text: str,
-        *,
-        until: Sequence[str] = ("done", "idle", "blocked"),
-        timeout_s: float = 60.0,
-    ) -> AgentResult:
-        self.delegate_calls.append({"target": target, "text": text, "until": until, "timeout_s": timeout_s})
-        return self.delegate_result
+    def __call__(self) -> float:
+        return self.now
 
-    def await_state(
-        self,
-        target: str,
-        *,
-        until: Sequence[str] = ("done", "idle", "blocked"),
-        timeout_s: float = 60.0,
-    ) -> AgentResult:
-        return self.delegate_result
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def idle_info(status: str = "idle", cwd: str | None = None, terminal_id: str = "term-1") -> AgentInfo:
+    return AgentInfo(pane_id=PANE, status=status, agent="claude", terminal_id=terminal_id, cwd=cwd)
+
+
+class FakeChannel:
+    """Atrapa `AgentChannel`: zapisuje każde wywołanie z `target`, odpowiedzi ze skryptu (ostatnia się powtarza)."""
+
+    def __init__(self, *, screen: str = "", infos: Sequence[AgentInfo | None] | None = None,
+                 delegate: Sequence[AgentResult] = (), await_: Sequence[AgentResult] = ()) -> None:
+        self.calls: list[tuple[str, str]] = []
+        self.prompts: list[str] = []
+        self.screen = screen
+        self._infos = list(infos if infos is not None else [idle_info()])
+        self._delegate = list(delegate or [AgentResult("done")])
+        self._await = list(await_ or [AgentResult("done")])
+
+    @staticmethod
+    def _next(items: list[Any]) -> Any:
+        return items.pop(0) if len(items) > 1 else items[0]
+
+    def get(self, target: str) -> AgentInfo | None:
+        self.calls.append(("get", target))
+        return self._next(self._infos)
+
+    def delegate(self, target: str, text: str, *, until: Sequence[str] = (), timeout_s: float = 60.0) -> AgentResult:
+        self.calls.append(("delegate", target))
+        self.prompts.append(text)
+        assert tuple(until) == ("done", "blocked")
+        return self._next(self._delegate)
+
+    def await_state(self, target: str, *, until: Sequence[str] = (), timeout_s: float = 60.0) -> AgentResult:
+        self.calls.append(("await_state", target))
+        return self._next(self._await)
 
     def read(self, target: str, *, lines: int = 25, source: str = "recent") -> str:
-        return self.read_output or self.delegate_result.output
+        self.calls.append(("read", target))
+        return self.screen
 
     def answer(self, target: str, keys: Sequence[str]) -> bool:
+        self.calls.append(("answer", target))
         return True
 
     def list_agents(self) -> list[AgentInfo]:
         return []
 
 
-def _init_git_repo(repo: Path) -> None:
-    repo.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["git", "init", "-b", "main"], cwd=str(repo), check=True, capture_output=True)
-    subprocess.run(["git", "config", "user.name", "Developer"], cwd=str(repo), check=True)
-    subprocess.run(["git", "config", "user.email", "dev@example.com"], cwd=str(repo), check=True)
-    (repo / "docs" / "tasks").mkdir(parents=True, exist_ok=True)
-    (repo / "docs" / "plans").mkdir(parents=True, exist_ok=True)
-    (repo / "src").mkdir(parents=True, exist_ok=True)
-    (repo / "README.md").write_text("# Test Repo\n", encoding="utf-8")
-    subprocess.run(["git", "add", "."], cwd=str(repo), check=True)
-    subprocess.run(["git", "commit", "-m", "chore: init"], cwd=str(repo), check=True)
+class FakeTabs:
+    """Atrapa `TabPort`: karta recenzenta, snapshot i zamknięcia."""
+
+    def __init__(self, order: list[str] | None = None, *, extra_panes: int = 0) -> None:
+        self.order = order if order is not None else []
+        self.open_result: dict[str, Any] | None = {"tab": {"tab_id": TAB}, "root_pane": {"pane_id": PANE, "terminal_id": "term-1"}}
+        self.opened: list[tuple[str, Path]] = []
+        self.commands: list[tuple[str, str]] = []
+        self.closed_tabs: list[str] = []
+        self.closed_panes: list[str] = []
+        self.panes = [{"pane_id": PANE, "tab_id": TAB}] + [{"pane_id": f"w1:p{i}", "tab_id": TAB} for i in range(extra_panes)]
+
+    def open_tab(self, label: str, cwd: Path) -> dict[str, Any] | None:
+        self.order.append("open_tab")
+        self.opened.append((label, cwd))
+        return self.open_result
+
+    def send_command(self, pane_id: str, command: str) -> bool:
+        self.commands.append((pane_id, command))
+        return True
+
+    def snapshot(self) -> dict[str, Any] | None:
+        return {"panes": self.panes}
+
+    def close_tab(self, tab_id: str) -> bool:
+        self.closed_tabs.append(tab_id)
+        return True
+
+    def close_pane(self, pane_id: str) -> bool:
+        self.closed_panes.append(pane_id)
+        return True
 
 
-def _setup_task_in_verification(repo: Path, ticket: str = "AGP-050") -> dict[str, Any]:
-    task_file = repo / "docs" / "tasks" / f"{ticket}.md"
-    task_file.write_text(
-        f"# {ticket} — Zadanie wielorolowe\n\n"
-        "> **Rola:** fw-core-developer ➔ qa-hil-engineer\n"
-        "> **Wymaga:** brak\n\n"
-        "## Cel\nCel testowy\n\n"
-        "## Dozwolone ścieżki\n- `src/core.py`\n\n"
-        "## Wyrocznia\nTesty zielone.\n",
+def reply(*lines: str, echo: bool = True) -> str:
+    """Ekran recenzenta: echo promptu z markerem końca zlecenia, potem odpowiedź."""
+    head = f"> Działasz jako niezależny Recenzent...\n{REVIEW_END_MARKER}\n" if echo else ""
+    return head + "\n".join(lines) + "\n"
+
+
+def run_git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=str(repo), check=True, capture_output=True, text=True).stdout
+
+
+def head(repo: Path) -> str:
+    return run_git(repo, "rev-parse", "HEAD").strip()
+
+
+def build_repo(root: Path, ticket: str = TICKET, role: str = ROLE) -> Path:
+    """Repozytorium na gałęzi `feat/<ticket>-test` z zadaniem A ➔ recenzent w IN_VERIFICATION (katalog = worktree)."""
+    (root / "docs" / "tasks").mkdir(parents=True)
+    (root / "docs" / "plans").mkdir(parents=True)
+    (root / ".claude" / "agents").mkdir(parents=True)
+    subprocess.run(["git", "init", "-b", "main"], cwd=str(root), check=True, capture_output=True)
+    run_git(root, "config", "user.name", "Test")
+    run_git(root, "config", "user.email", "test@example.com")
+    (root / "docs" / "tasks" / f"{ticket}.md").write_text(
+        f"# {ticket} — Zadanie wielorolowe\n\n> **Rola:** python-backend-developer ➔ {role}\n> **Wymaga:** brak\n\n"
+        "## Cel\nCel testowy\n\n## Dozwolone ścieżki\n- `src/core.py`\n",
         encoding="utf-8",
     )
-    # Gałąź zadania z commitem implementacji
-    subprocess.run(["git", "checkout", "-b", f"feat/{ticket}-test"], cwd=str(repo), check=True)
-    (repo / "src" / "core.py").write_text("# implementation\n", encoding="utf-8")
-    subprocess.run(["git", "add", "."], cwd=str(repo), check=True)
-    msg = f"feat(core): implementacja {ticket}\n\nEtap: implementacja-gotowa\nRefs: {ticket}\nWyrocznia: testy"
-    subprocess.run(["git", "commit", "-m", msg], cwd=str(repo), check=True)
-
-    tasks = scan_tasks(repo)
-    t_data = next(t for t in tasks if t["ticket"] == ticket)
-    assert t_data["status"] == "IN_VERIFICATION"
-    assert t_data["verifier_role"] == "qa-hil-engineer"
-    return t_data
+    (root / ".claude" / "agents" / f"{role}.md").write_text(f"---\nname: {role}\ntools: Read, Grep, Glob\n---\nRecenzent.\n", encoding="utf-8")
+    run_git(root, "add", ".")
+    run_git(root, "commit", "-m", "chore: init")
+    run_git(root, "checkout", "-b", f"feat/{ticket}-test")
+    (root / "src").mkdir()
+    (root / "src" / "core.py").write_text("# implementacja\n", encoding="utf-8")
+    run_git(root, "add", ".")
+    run_git(root, "commit", "-m", f"feat(core): implementacja {ticket}\n\nEtap: implementacja-gotowa\nRefs: {ticket}\nWyrocznia: test")
+    return root
 
 
-def test_oracle_a_pass_creates_commit_and_transitions_to_ready_for_review(tmp_path: Path) -> None:
-    """Kryterium (a): PASS -> pusty commit i stan READY_FOR_REVIEW."""
-    repo = tmp_path / "repo_a"
-    _init_git_repo(repo)
-    task_data = _setup_task_in_verification(repo, "AGP-050")
-
-    opened_tabs: list[tuple[str, Path, str]] = []
-    closed_tabs: list[str] = []
-
-    channel = MockAgentChannel(
-        AgentResult(status="done", output="Płot i wyrocznia poprawne.\nWERDYKT: PASS\nUzasadnienie: testy zielone")
-    )
-
-    result = execute_qa_review(
-        repo_path=repo,
-        task_data=task_data,
-        agent_channel=channel,
-        open_tab_fn=lambda t, d, c: opened_tabs.append((t, d, c)) or True,
-        close_tab_fn=lambda t: closed_tabs.append(t) or True,
-    )
-
-    assert result.status == "pass"
-    assert result.verdict == "PASS"
-    assert result.commit_hash is not None
-    assert ("AGP-050-qa", repo, "claude --agent qa-hil-engineer") in opened_tabs
-    assert "AGP-050-qa" in closed_tabs
-
-    # Weryfikacja commita w historii
-    res_log = subprocess.run(
-        ["git", "log", "-n", "1", "--pretty=format:%B"],
-        cwd=str(repo),
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    commit_body = res_log.stdout
-    assert "Etap: weryfikacja" in commit_body
-    assert "Weryfikacja: PASS" in commit_body
-    assert "Recenzent: qa-hil-engineer" in commit_body
-    assert "Refs: AGP-050" in commit_body
-
-    # Skan zadań: status przeszedł deterministycznie w READY_FOR_REVIEW
-    tasks_after = scan_tasks(repo)
-    t_after = next(t for t in tasks_after if t["ticket"] == "AGP-050")
-    assert t_after["status"] == "READY_FOR_REVIEW"
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    return build_repo(tmp_path / "Repo")
 
 
-def test_oracle_b_fail_creates_commit_and_transitions_to_qa_failed(tmp_path: Path) -> None:
-    """Kryterium (b): FAIL -> commit i stan QA_FAILED z round=1."""
-    repo = tmp_path / "repo_b"
-    _init_git_repo(repo)
-    task_data = _setup_task_in_verification(repo, "AGP-051")
-
-    channel = MockAgentChannel(
-        AgentResult(status="done", output="Brak testu jednostkowego.\nWERDYKT: FAIL\nBrak pokrycia kodu.")
-    )
-
-    result = execute_qa_review(
-        repo_path=repo,
-        task_data=task_data,
-        agent_channel=channel,
-        open_tab_fn=lambda t, d, c: True,
-        close_tab_fn=lambda t: True,
-    )
-
-    assert result.status == "fail"
-    assert result.verdict == "FAIL"
-    assert result.commit_hash is not None
-
-    tasks_after = scan_tasks(repo)
-    t_after = next(t for t in tasks_after if t["ticket"] == "AGP-051")
-    assert t_after["status"] == "QA_FAILED"
-    assert t_after["verification_round"] == 1
+def task_of(repo: Path, ticket: str = TICKET, **overrides: Any) -> dict[str, Any]:
+    task = next(t for t in scan_tasks(repo) if t["ticket"] == ticket)
+    assert task["status"] == "IN_VERIFICATION" and task["verifier_role"]
+    return {**task, "worktree_path": str(repo), **overrides}
 
 
-def test_oracle_c_second_fail_and_escalation(tmp_path: Path) -> None:
-    """Kryterium (c): Dwa niepowodzenia (FAIL) -> blokada w 3 rundzie z eskalacją do człowieka."""
-    repo = tmp_path / "repo_c"
-    _init_git_repo(repo)
-    task_data = _setup_task_in_verification(repo, "AGP-052")
-
-    channel = MockAgentChannel(
-        AgentResult(status="done", output="Błąd w logice.\nWERDYKT: FAIL\nTesty oblewają.")
-    )
-
-    # Runda 1: Pierwszy FAIL
-    res1 = execute_qa_review(repo, task_data, channel, open_tab_fn=lambda *_: True, close_tab_fn=lambda *_: True)
-    assert res1.verdict == "FAIL"
-
-    tasks_r1 = scan_tasks(repo)
-    t_r1 = next(t for t in tasks_r1 if t["ticket"] == "AGP-052")
-    assert t_r1["status"] == "QA_FAILED"
-    assert t_r1["verification_round"] == 1
-
-    # Deweloper poprawia kod i zgłasza gotowość implementacji w kolejnym commicie (runda 2)
-    (repo / "src" / "core.py").write_text("# fix 1\n", encoding="utf-8")
-    subprocess.run(["git", "add", "."], cwd=str(repo), check=True)
-    msg2 = "fix(core): poprawka po r1\n\nEtap: implementacja-gotowa\nRefs: AGP-052\nWyrocznia: testy"
-    subprocess.run(["git", "commit", "-m", msg2], cwd=str(repo), check=True)
-
-    tasks_r2_ready = scan_tasks(repo)
-    t_r2 = next(t for t in tasks_r2_ready if t["ticket"] == "AGP-052")
-    assert t_r2["status"] == "IN_VERIFICATION"
-    assert t_r2["verification_round"] == 2
-
-    # Runda 2: Drugi FAIL
-    res2 = execute_qa_review(repo, t_r2, channel, open_tab_fn=lambda *_: True, close_tab_fn=lambda *_: True)
-    assert res2.verdict == "FAIL"
-
-    tasks_r2_failed = scan_tasks(repo)
-    t_r2_fail = next(t for t in tasks_r2_failed if t["ticket"] == "AGP-052")
-    assert t_r2_fail["status"] == "QA_FAILED"
-    assert t_r2_fail["verification_round"] == 2
-
-    # Próba kolejnej recenzji bez interwencji człowieka -> blokada (escalated)
-    channel.delegate_calls.clear()
-    res3 = execute_qa_review(repo, t_r2_fail, channel, open_tab_fn=lambda *_: True, close_tab_fn=lambda *_: True)
-    assert res3.status == "escalated"
-    assert res3.verdict is None
-    assert "interwencja człowieka" in res3.message.lower()
-    # Agent nie był powoływany ani wywoływany
-    assert len(channel.delegate_calls) == 0
-
-
-def test_reviewer_blocked_buffers_question(tmp_path: Path) -> None:
-    """Kryterium: blocked -> pytanie buforowane w buforze pytań."""
-    repo = tmp_path / "repo_blocked"
-    _init_git_repo(repo)
-    task_data = _setup_task_in_verification(repo, "AGP-053")
-
-    q_text = "Czy parametr timeout_s ma być konfigurowalny w pliku agentpulse.json?"
-    channel = MockAgentChannel(AgentResult(status="blocked", output=q_text))
+def make_run(repo: Path, channel: FakeChannel, tabs: FakeTabs, *, cfg: QAConfig | None = None, reports: list[dict[str, Any]] | None = None,
+             order: list[str] | None = None, task: dict[str, Any] | None = None, **deps_kw: Any) -> tuple[ReviewRun, ReviewDeps, QuestionBuffer]:
+    mono = FakeMono()
     buffer = QuestionBuffer()
+    trust_log = order if order is not None else []
 
-    result = execute_qa_review(
-        repo,
-        task_data,
-        channel,
-        question_store=buffer,
-        open_tab_fn=lambda *_: True,
-        close_tab_fn=lambda *_: True,
+    def trust(tool: str, worktree: Path, repo_path: Path, ticket: str) -> Any:
+        trust_log.append(f"trust:{tool}")
+        return SimpleNamespace(warning=None)
+
+    deps = ReviewDeps(
+        channel=channel, tabs=tabs, question_store=buffer, trust_fn=deps_kw.pop("trust_fn", trust),
+        profile_fn=deps_kw.pop("profile_fn", lambda r, role: (role, f".claude/agents/{role}.md")), clock=mono, sleep=mono.sleep, **deps_kw,
     )
-
-    assert result.status == "blocked"
-    summary = buffer.get_grouped_summary()
-    assert summary["total_pending_human_count"] == 0  # początkowo w stanie PENDING_PLANNER
-    item = next(iter(buffer._items.values()))
-    assert item.ticket == "AGP-053"
-    assert item.worker_name == "AGP-053-qa"
-    assert item.question == q_text
+    sink = reports if reports is not None else []
+    run = ReviewRun(repo, task or task_of(repo), deps, cfg or QAConfig(), lambda **fields: sink.append(fields))
+    return run, deps, buffer
 
 
-def test_reviewer_prompt_builder() -> None:
-    """Weryfikuje strukturę promptu recenzenta budowanego przez build_reviewer_prompt."""
-    prompt = build_reviewer_prompt(
-        task_fence="## Cel\nTest cel\n## Dozwolone ścieżki\n- `src/`",
-        ticket="AGP-054",
-        diff_text="diff --git a/src/a.py b/src/a.py",
-        role="qa-hil-engineer",
+def targets(channel: FakeChannel) -> set[str]:
+    return {target for _method, target in channel.calls}
+
+
+# ---------------------------------------------------------------- werdykt (k, k2)
+
+def test_k_last_verdict_line_after_last_marker_wins() -> None:
+    screen = reply("Analiza...", "WERDYKT: PASS", "Jednak po namyśle:", "**WERDYKT: FAIL**")
+    assert parse_verdict(screen) == "FAIL"
+
+
+def test_k_verdict_before_last_marker_is_ignored() -> None:
+    screen = f"WERDYKT: PASS\n{REVIEW_END_MARKER}\n● Odpowiedź bez werdyktu\n"
+    assert parse_verdict(screen) is None
+    two_markers = f"{REVIEW_END_MARKER}\nWERDYKT: PASS\n{REVIEW_END_MARKER}\nWERDYKT: FAIL\n"
+    assert parse_verdict(two_markers) == "FAIL"
+
+
+@pytest.mark.parametrize("screen", ["", "WERDYKT: PASS\n", reply(), reply("Prawie PASS, ale bez linii werdyktu")])
+def test_k2_echo_only_or_missing_marker_gives_no_verdict(screen: str) -> None:
+    assert parse_verdict(screen) is None
+
+
+@pytest.mark.parametrize("line,expected", [("● WERDYKT: PASS", "PASS"), ("  - WERDYKT: FAIL", "FAIL"), ("**WERDYKT:** PASS", "PASS"), ("WERDYKT: PASSED", None)])
+def test_verdict_line_markers(line: str, expected: str | None) -> None:
+    assert parse_verdict(f"{REVIEW_END_MARKER}\n{line}\n") == expected
+
+
+# ---------------------------------------------------------------- przebieg próby
+
+def test_start_pass_writes_verdict_commit_and_closes_single_tile_tab(repo: Path) -> None:
+    order: list[str] = []
+    channel = FakeChannel(screen=reply("Płot spełniony.", "WERDYKT: PASS"))
+    tabs = FakeTabs(order)
+    reports: list[dict[str, Any]] = []
+    run, _deps, _buf = make_run(repo, channel, tabs, reports=reports, order=order)
+
+    outcome = run.start()
+
+    assert outcome.status == "pass" and outcome.verdict == "PASS" and outcome.commit_hash
+    assert order == ["trust:claude", "open_tab"], "zaufanie katalogu przed utworzeniem karty (n)"
+    assert tabs.opened == [(f"{TICKET}-qa", repo.resolve())]
+    assert tabs.commands == [(PANE, f"claude --agent {ROLE}")]
+    assert targets(channel) == {PANE}, "(f) agent.* zawsze po pane_id, nigdy po etykiecie karty"
+    assert tabs.closed_tabs == [TAB] and tabs.closed_panes == []
+    body = run_git(repo, "log", "-n", "1", "--pretty=format:%B")
+    for line in ("Etap: weryfikacja", "Weryfikacja: PASS", f"Recenzent: {ROLE}", f"Refs: {TICKET}"):
+        assert line in body
+    assert next(t for t in scan_tasks(repo) if t["ticket"] == TICKET)["status"] == "READY_FOR_REVIEW"
+    saved = [r for r in reports if "pane_id" in r]
+    assert saved and saved[0]["pane_id"] == PANE and saved[0]["tab_id"] == TAB and saved[0]["terminal_id"] == "term-1"
+
+
+def test_start_fail_verdict_moves_task_to_qa_failed(repo: Path) -> None:
+    run, _d, _b = make_run(repo, FakeChannel(screen=reply("Poza płotem.", "WERDYKT: FAIL")), FakeTabs())
+    outcome = run.start()
+    assert outcome.status == "fail" and outcome.verdict == "FAIL"
+    task = next(t for t in scan_tasks(repo) if t["ticket"] == TICKET)
+    assert task["status"] == "QA_FAILED" and task["verification_round"] == 1
+
+
+def test_k2_echo_only_leaves_task_in_verification_without_commit(repo: Path) -> None:
+    before = head(repo)
+    tabs = FakeTabs()
+    run, _d, _b = make_run(repo, FakeChannel(screen=reply()), tabs)
+    outcome = run.start()
+    assert outcome.status == "failed" and outcome.error.startswith("no_verdict")
+    assert head(repo) == before and tabs.closed_tabs == []
+    assert next(t for t in scan_tasks(repo) if t["ticket"] == TICKET)["status"] == "IN_VERIFICATION"
+
+
+def test_d_open_tab_none_means_no_delegate(repo: Path) -> None:
+    channel, tabs = FakeChannel(), FakeTabs()
+    tabs.open_result = None
+    run, _d, _b = make_run(repo, channel, tabs)
+    outcome = run.start()
+    assert outcome.status == "failed" and outcome.error.startswith("open_failed")
+    assert channel.calls == [] and tabs.commands == []
+
+
+def test_reviewer_not_started_keeps_card_and_reports_screen_tail(repo: Path) -> None:
+    tabs = FakeTabs()
+    channel = FakeChannel(infos=[AgentInfo(pane_id=PANE, status="working", agent="bash")], screen="$ claude --agent x\nclaude: command not found")
+    run, _d, _b = make_run(repo, channel, tabs, cfg=QAConfig(start_timeout_s=3.0))
+    outcome = run.start()
+    assert outcome.error.startswith("reviewer_not_started") and "command not found" in outcome.error
+    assert tabs.closed_tabs == [] and ("delegate", PANE) not in channel.calls
+
+
+def test_h_blocked_registers_one_question_one_prompt_then_commits(repo: Path) -> None:
+    question = "Read outside the working directories? (y/n)"
+    channel = FakeChannel(
+        screen=reply("WERDYKT: PASS"),
+        delegate=[AgentResult("blocked", output=question)],
+        await_=[AgentResult("blocked", output=question), AgentResult("blocked", output=question), AgentResult("done")],
     )
-    assert "qa-hil-engineer" in prompt
-    assert "AGP-054" in prompt
-    assert "TYLKO DO ODCZYTU" in prompt
-    assert "Płot zadania" in prompt
-    assert "Wyrocznia" in prompt
-    assert "Próba mutacyjna" in prompt
-    assert "Standard architektoniczny" in prompt
-    assert "WERDYKT: PASS" in prompt
-    assert "WERDYKT: FAIL" in prompt
+    reports: list[dict[str, Any]] = []
+    run, _d, buffer = make_run(repo, channel, FakeTabs(), reports=reports)
+    outcome = run.start()
+    assert outcome.status == "pass"
+    assert len(buffer._items) == 1 and next(iter(buffer._items.values())).question == question
+    assert len(channel.prompts) == 1, "po odpowiedzi człowieka recenzent nie dostaje drugiego promptu"
+    assert {"state": "blocked", "reviewer_status": "blocked"} in reports
+    assert reports.index({"state": "running", "reviewer_status": "working"}, reports.index({"state": "blocked", "reviewer_status": "blocked"})) > 0
 
 
-def test_task_verify_response_matches_schema() -> None:
-    """Weryfikacja parzystości odpowiedzi QAResult ze schematem contracts/pulse-api.schema.json."""
+def test_g_review_timeout_with_working_reviewer_keeps_card_and_state_running(repo: Path) -> None:
+    channel = FakeChannel(
+        delegate=[AgentResult("timeout", error="Timeout waiting for state")],
+        infos=[idle_info("idle"), idle_info("working")],
+    )
+    tabs = FakeTabs()
+    reports: list[dict[str, Any]] = []
+    run, _d, _b = make_run(repo, channel, tabs, reports=reports)
+    outcome = run.start()
+    assert outcome.status == "running"
+    assert tabs.closed_tabs == [] and tabs.closed_panes == []
+    assert reports[-1] == {"state": "running", "reviewer_status": "working"}
+
+
+def test_timeout_with_idle_reviewer_reads_verdict_from_screen(repo: Path) -> None:
+    channel = FakeChannel(screen=reply("WERDYKT: PASS"), delegate=[AgentResult("timeout")], infos=[idle_info("idle")])
+    run, _d, _b = make_run(repo, channel, FakeTabs())
+    assert run.start().status == "pass"
+
+
+def test_watch_adopts_without_new_prompt(repo: Path) -> None:
+    channel = FakeChannel(screen=reply("WERDYKT: PASS"), await_=[AgentResult("done")])
+    tabs = FakeTabs()
+    run, _d, _b = make_run(repo, channel, tabs)
+    assert run.watch(PANE).status == "pass"
+    assert channel.prompts == [] and tabs.opened == []
+
+
+def test_delegate_not_found_is_reviewer_missing(repo: Path) -> None:
+    run, _d, _b = make_run(repo, FakeChannel(delegate=[AgentResult("not_found", error="agent_not_found")]), FakeTabs())
+    outcome = run.start()
+    assert outcome.status == "failed" and outcome.error.startswith("reviewer_missing")
+
+
+# ---------------------------------------------------------------- bramki konfiguracji i commita (l, n)
+
+def test_n_other_reviewer_tool_is_config_error_without_card(repo: Path) -> None:
+    tabs = FakeTabs()
+    run, _d, _b = make_run(repo, FakeChannel(), tabs, cfg=QAConfig.from_mapping({"qa_reviewer_tool": "agy"}))
+    outcome = run.start()
+    assert outcome.status == "config_error" and "nieobsługiwane narzędzie recenzenta" in outcome.error
+    assert tabs.opened == []
+
+
+def test_n_missing_profile_in_worktree_is_config_error(repo: Path) -> None:
+    run, _d, _b = make_run(repo, FakeChannel(), tabs := FakeTabs())
+    (repo / ".claude" / "agents" / f"{ROLE}.md").unlink()
+    outcome = run.start()
+    assert outcome.status == "config_error" and "brak profilu recenzenta w worktree" in outcome.error and tabs.opened == []
+
+
+def test_n_profile_role_comes_from_resolve_agent_file(repo: Path) -> None:
+    seen: list[str] = []
+
+    def profile(repo_path: Path, role: str) -> tuple[str, str]:
+        seen.append(role)
+        return ROLE, f".claude/agents/{ROLE}.md"
+
+    tabs = FakeTabs()
+    run, _d, _b = make_run(repo, FakeChannel(screen=reply("WERDYKT: PASS")), tabs, profile_fn=profile)
+    run.start()
+    assert seen == [ROLE] and tabs.commands[0][1] == f"claude --agent {ROLE}"
+
+
+def test_n_trust_warning_is_config_error_with_message(repo: Path) -> None:
+    tabs = FakeTabs()
+    run, _d, _b = make_run(repo, FakeChannel(), tabs, trust_fn=lambda *_a: SimpleNamespace(warning="Folder nie jest zaufany"))
+    outcome = run.start()
+    assert outcome.status == "config_error" and "Folder nie jest zaufany" in outcome.error and tabs.opened == []
+
+
+def test_l_wrong_branch_never_commits_on_main(repo: Path) -> None:
+    tabs = FakeTabs()
+    run, _d, _b = make_run(repo, FakeChannel(screen=reply("WERDYKT: PASS")), tabs)
+    run_git(repo, "checkout", "main")
+    before = head(repo)
+    outcome = run.start()
+    assert outcome.status == "config_error" and outcome.error.startswith("branch_mismatch")
+    assert head(repo) == before and tabs.opened == []
+
+
+def test_l_missing_worktree_is_config_error_without_card(repo: Path) -> None:
+    tabs = FakeTabs()
+    run, _d, _b = make_run(repo, FakeChannel(), tabs, task=task_of(repo, worktree_path=None))
+    outcome = run.start()
+    assert outcome.status == "config_error" and outcome.error.startswith("no_worktree") and tabs.opened == []
+
+
+def test_l_dirty_worktree_blocks_commit(repo: Path) -> None:
+    run, _d, _b = make_run(repo, FakeChannel(screen=reply("WERDYKT: PASS")), FakeTabs())
+    (repo / "src" / "brudy.py").write_text("x = 1\n", encoding="utf-8")
+    before = head(repo)
+    outcome = run.finish(PANE)
+    assert outcome.status == "config_error" and outcome.error.startswith("worktree_dirty") and head(repo) == before
+
+
+def test_l_state_change_before_commit_blocks_it(repo: Path) -> None:
+    run, deps, _b = make_run(repo, FakeChannel(screen=reply("WERDYKT: PASS")), FakeTabs())
+    deps.scan_fn = lambda _repo: [{"ticket": TICKET, "status": "READY_FOR_REVIEW", "verification_round": 1}]
+    before = head(repo)
+    outcome = run.finish(PANE)
+    assert outcome.status == "config_error" and outcome.error.startswith("state_changed") and head(repo) == before
+
+
+def test_commit_failure_is_failed_attempt_not_pass_and_keeps_card(repo: Path) -> None:
+    def boom(_wt: Path, _msg: str) -> str:
+        raise RuntimeError("hook odrzucił commit")
+
+    tabs = FakeTabs()
+    run, _d, _b = make_run(repo, FakeChannel(screen=reply("WERDYKT: PASS")), tabs, commit_fn=boom)
+    outcome = run.finish(PANE)
+    assert outcome.status == "failed" and outcome.error.startswith("commit_failed") and tabs.closed_tabs == []
+
+
+# ---------------------------------------------------------------- zamknięcie karty (m2) i prompt
+
+def test_m2_multi_tile_card_closes_only_reviewer_pane(repo: Path) -> None:
+    tabs = FakeTabs(extra_panes=2)
+    run, _d, _b = make_run(repo, FakeChannel(screen=reply("WERDYKT: PASS")), tabs)
+    assert run.finish(PANE).status == "pass"
+    assert tabs.closed_panes == [PANE] and tabs.closed_tabs == []
+
+
+def test_prompt_sent_to_reviewer_carries_commits_and_ends_with_marker(repo: Path) -> None:
+    channel = FakeChannel(screen=reply("WERDYKT: PASS"))
+    run, _d, _b = make_run(repo, channel, FakeTabs())
+    run.start()
+    prompt = channel.prompts[0]
+    assert "Etap: implementacja-gotowa" in prompt and "Wyrocznia: test" in prompt
+    assert prompt.rstrip("\n").endswith(REVIEW_END_MARKER)
+    assert not VERDICT_LINE_RE.findall(prompt), "(o2) prompt nie zawiera linii pasującej do wzorca werdyktu"
+
+
+def test_qa_config_defaults_and_invalid_values() -> None:
+    cfg = QAConfig.from_mapping(None)
+    assert (cfg.tool, cfg.max_attempts, cfg.retry_cooldown_s, cfg.start_timeout_s, cfg.review_timeout_s, cfg.diff_max_chars) == ("claude", 3, 300.0, 120.0, 1800.0, 40_000)
+    custom = QAConfig.from_mapping({"qa_max_attempts": "5", "qa_review_timeout_s": "bzdura", "qa_retry_cooldown_s": -1, "qa_reviewer_tool": " AGY "})
+    assert custom.max_attempts == 5 and custom.review_timeout_s == 1800.0 and custom.retry_cooldown_s == 300.0 and custom.tool == "agy"
+
+
+def test_herdr_tab_port_uses_socket_methods() -> None:
+    sent: list[tuple[str, dict[str, Any]]] = []
+
+    class Client:
+        def send_socket_request(self, method: str, params: dict[str, Any] | None = None, req_id: str = "r") -> dict[str, Any]:
+            sent.append((method, params or {}))
+            return {"result": {"ok": True}}
+
+        def get_snapshot(self) -> dict[str, Any]:
+            return {"panes": []}
+
+        def send_terminal_input(self, name: str, text: str) -> bool:
+            sent.append(("input", {"name": name, "text": text}))
+            return True
+
+    port = HerdrTabPort(Client())
+    assert port.close_tab(TAB) and port.close_pane(PANE) and port.send_command(PANE, "claude --agent x")
+    assert sent == [("tab.close", {"tab_id": TAB}), ("pane.close", {"pane_id": PANE}), ("input", {"name": PANE, "text": "claude --agent x"})]
+
+
+# ---------------------------------------------------------------- kontrakt
+
+def test_task_verify_and_qa_dispatch_defs_match_schema() -> None:
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
-    verify_schema = schema["$defs"]["task_verify_response"]
+    assert "task_verify_response" not in schema["$defs"]
 
-    sample_pass = {
-        "status": "pass",
-        "ticket": "AGP-050",
-        "verdict": "PASS",
-        "round": 1,
-        "commit_hash": "a1b2c3d",
-        "message": "Weryfikacja QA ukończona z werdyktem PASS.",
-        "output": "WERDYKT: PASS",
+    def validator(name: str) -> jsonschema.Draft202012Validator:
+        return jsonschema.Draft202012Validator({"$ref": f"#/$defs/{name}", "$defs": schema["$defs"]})
+
+    validator("task_verify_accepted").validate({"status": "accepted", "ticket": TICKET, "state": "queued", "attempt": 1})
+    validator("task_verify_rejected").validate({"status": "rejected", "ticket": TICKET, "reason": "already_running", "state": "running", "message": "w toku"})
+    with pytest.raises(jsonschema.ValidationError):
+        validator("task_verify_rejected").validate({"status": "rejected", "ticket": TICKET, "reason": "bzdura", "state": "x", "message": "m"})
+    dispatch = {
+        "state": "cooldown", "round": 1, "attempts": 1, "max_attempts": 3, "reviewer_status": None, "last_error": "open_failed: x",
+        "next_retry_at": "2026-11-13T12:05:00Z", "started_at": "2026-11-13T12:00:00Z", "updated_at": "2026-11-13T12:00:01Z",
     }
-    jsonschema.validate(instance=sample_pass, schema=verify_schema)
-
-    sample_escalated = {
-        "status": "escalated",
-        "ticket": "AGP-050",
-        "verdict": None,
-        "round": 2,
-        "commit_hash": None,
-        "message": "Wymagana interwencja człowieka.",
-        "output": "",
-    }
-    jsonschema.validate(instance=sample_escalated, schema=verify_schema)
-
-
-def test_mutation_sensitivity_no_commit_leaves_in_verification(tmp_path: Path) -> None:
-    """Kontrola mutacyjna: brak commita weryfikacji pozostawia zadanie w IN_VERIFICATION."""
-    repo = tmp_path / "repo_mut"
-    _init_git_repo(repo)
-    task_data = _setup_task_in_verification(repo, "AGP-055")
-
-    channel = MockAgentChannel(AgentResult(status="done", output="WERDYKT: PASS"))
-
-    # Symulacja błędu/mutacji: git_commit_fn niczego nie commituje (noop)
-    result = execute_qa_review(
-        repo_path=repo,
-        task_data=task_data,
-        agent_channel=channel,
-        git_commit_fn=lambda _d, _m: "",
-        open_tab_fn=lambda *_: True,
-        close_tab_fn=lambda *_: True,
-    )
-
-    tasks_after = scan_tasks(repo)
-    t_after = next(t for t in tasks_after if t["ticket"] == "AGP-055")
-    # Bez commita stan NIE może przejść do READY_FOR_REVIEW — musi pozostać IN_VERIFICATION
-    assert t_after["status"] == "IN_VERIFICATION"
-    assert t_after["status"] != "READY_FOR_REVIEW"
+    validator("qa_dispatch").validate(dispatch)
+    with pytest.raises(jsonschema.ValidationError):
+        validator("qa_dispatch").validate({**dispatch, "state": "zawieszony"})
+    with pytest.raises(jsonschema.ValidationError):
+        validator("qa_dispatch").validate({**dispatch, "extra": 1})

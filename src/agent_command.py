@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shlex
 import shutil
 import sys
@@ -15,6 +16,8 @@ from src.cli_tool import build_tool_flags, prompt_args
 logger = logging.getLogger("agentpulse.agent_command")
 
 SETTINGS_FLAG = "--settings"
+AGENT_FLAG = "--agent"
+AGENT_ROLE_RE = re.compile(r"[A-Za-z0-9._-]+")
 
 
 class AgentCommandBuilder:
@@ -25,6 +28,7 @@ class AgentCommandBuilder:
         self.model: str | None = None; self.effort: str | None = None; self.mode: str | None = None
         self.sandbox: bool = False; self.skip_permissions: bool = False; self.interactive: bool = True
         self.prompt: str = ""; self.work_dir: Path | None = None; self.settings_file: str | None = None
+        self.agent_profile: str | None = None
 
     def with_model(self, model: str | None) -> AgentCommandBuilder:
         if model: self.model = model.strip()
@@ -66,11 +70,22 @@ class AgentCommandBuilder:
         self.settings_file = path
         return self
 
+    def with_agent_profile(self, role: str | None) -> AgentCommandBuilder:
+        """Profil agenta sesji (`claude --agent <rola>`, AGP-092); rola spoza `[A-Za-z0-9._-]` jest pomijana."""
+        clean = (role or "").strip()
+        if clean and not AGENT_ROLE_RE.fullmatch(clean):
+            logger.warning("Pominięto profil agenta %r: niedozwolone znaki w nazwie roli.", clean)
+            clean = ""
+        self.agent_profile = clean or None
+        return self
+
     def build_flags(self) -> list[str]:
         """Flagi zgodne ze składnią narzędzia (AGP-032): agy `--mode/--sandbox [--settings]`, claude `--permission-mode`."""
         flags = build_tool_flags(self.tool, self.model, self.effort, self.mode, self.sandbox, self.skip_permissions)
         if self.tool == "agy" and self.settings_file:
             flags += [SETTINGS_FLAG, self.settings_file]
+        if self.tool == "claude" and self.agent_profile:
+            flags += [AGENT_FLAG, self.agent_profile]
         return flags
 
     def _shell_line(self, quote: Any) -> str:

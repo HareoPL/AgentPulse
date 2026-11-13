@@ -1,81 +1,165 @@
-"""Moduł orkiestracji hand-offu Dev -> QA w demonie i Herdr (AGP-051, D-09, D-15).
+"""Jedna próba przekazania zadania recenzentowi QA w Herdr (AGP-051, AGP-092, D-09, D-15, D-16).
 
-Zgodny ze Standardem Architektury Second Brain (Python_Architecture_Standards.md):
-- Wzorzec Service z odwróceniem zależności (DIP) przez porty i wstrzykiwane funkcje
-- Recenzent działa w trybie tylko do odczytu (D-09)
-- Wynik weryfikacji utrwala pusty commit tworzony przez deterministyczny kod AgentPulse
-- Maksymalnie 2 rundy QA_FAILED, potem eskalacja do człowieka
-- Granulacja modułu ściśle 150-350 linii, brak print(), logowanie przez logging
+Moduł wykonuje wyłącznie mechanikę próby (karta `<TICKET>-qa`, `claude --agent <rola>`, zlecenie, czuwanie,
+werdykt, commit); decyzje „kiedy próbować” i stan trwały należą do `qa_supervisor` / `qa_dispatch_state`.
+
+- Agenci Herdr adresowani wyłącznie po `pane_id` (etykieta karty daje `agent_not_found`); recenzent tylko-do-odczytu (D-09).
+- Brak linii werdyktu ⇒ `no_verdict` bez commita; karta pracującego recenzenta nie jest zamykana po limicie czasu.
 """
 from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from src import herdr_layout, herdr_spaces
+from src.agent_command import AgentCommandBuilder
+from src.agent_trust import trust_task_dir
 from src.git_ops import detect_base_branch, head_short_sha
 from src.git_runner import git_output, run_git_read, run_git_write
-from src.herdr_agents import AgentChannel, AgentResult
-from src.prompts import build_reviewer_prompt
+from src.herdr_agents import AgentChannel, AgentResult, HerdrAgentChannel
+from src.launcher import resolve_agent_file
+from src.prompts import DEFAULT_DIFF_MAX_CHARS, build_reviewer_prompt, parse_verdict
 from src.scan_cache import invalidate as invalidate_scan_cache
+from src.scanner import scan_tasks
 
 logger = logging.getLogger("agentpulse.qa_handoff")
+
+SUPPORTED_REVIEWER_TOOL = "claude"
+SCREEN_LINES = 200
+START_POLL_S = 1.0
+BLOCKED_POLL_S = 5.0
+BRANCH_TYPES = "feat|fix|refactor|perf|test|docs|build|ci|chore"
+
+STATUS_PASS, STATUS_FAIL, STATUS_FAILED, STATUS_CONFIG_ERROR, STATUS_RUNNING = "pass", "fail", "failed", "config_error", "running"
 
 
 class QuestionStorePort(Protocol):
     """Port bufora/magazynu pytań zgłaszanych przez agentów."""
 
-    def add_or_update(
-        self,
-        ticket: str,
-        worker_name: str,
-        question: str,
-        raw_output: str = "",
-    ) -> Any: ...
+    def add_or_update(self, ticket: str, worker_name: str, question: str, raw_output: str = "") -> Any: ...
+
+
+class TabPort(Protocol):
+    """Port kart Herdr potrzebny próbie: utworzenie karty, polecenie, snapshot i zamknięcie."""
+
+    def open_tab(self, label: str, cwd: Path) -> dict[str, Any] | None: ...
+    def send_command(self, pane_id: str, command: str) -> bool: ...
+    def snapshot(self) -> dict[str, Any] | None: ...
+    def close_tab(self, tab_id: str) -> bool: ...
+    def close_pane(self, pane_id: str) -> bool: ...
+
+
+class HerdrTabPort:
+    """Adapter `TabPort` na kliencie gniazda Herdr."""
+
+    def __init__(self, client: Any) -> None:
+        self._client = client
+
+    def open_tab(self, label: str, cwd: Path) -> dict[str, Any] | None:
+        space = herdr_spaces.space_label_for_repo(cwd)
+        return herdr_spaces.open_tab_in_space(self._client, label, cwd, space, focus=False)
+
+    def send_command(self, pane_id: str, command: str) -> bool:
+        return bool(self._client.send_terminal_input(pane_id, command))
+
+    def snapshot(self) -> dict[str, Any] | None:
+        return self._client.get_snapshot()
+
+    def close_tab(self, tab_id: str) -> bool:
+        return self._close("tab.close", {"tab_id": tab_id})
+
+    def close_pane(self, pane_id: str) -> bool:
+        return self._close("pane.close", {"pane_id": pane_id})
+
+    def _close(self, method: str, params: dict[str, str]) -> bool:
+        return bool((self._client.send_socket_request(method, params) or {}).get("result"))
+
+
+def _number(cfg: Mapping[str, Any], key: str, default: float, cast: type) -> Any:
+    try:
+        value = cast(cfg.get(key, default))
+    except (TypeError, ValueError):
+        logger.warning("Niepoprawna wartość %s=%r w agentpulse.json — przyjęto %s.", key, cfg.get(key), default)
+        return cast(default)
+    return value if value > 0 else cast(default)
 
 
 @dataclass(frozen=True)
-class QAResult:
-    """Niemutowalny wynik procedury weryfikacji QA zadania."""
+class QAConfig:
+    """Parametry recenzji z opcjonalnych kluczy `qa_*` w `agentpulse.json` (stałe domyślne, AGP-092)."""
 
-    ticket: str
-    status: str  # "pass" | "fail" | "blocked" | "escalated" | "timeout" | "error"
-    verdict: str | None = None  # "PASS" | "FAIL" | None
-    round: int = 1
+    tool: str = SUPPORTED_REVIEWER_TOOL
+    max_attempts: int = 3
+    retry_cooldown_s: float = 300.0
+    start_timeout_s: float = 120.0
+    review_timeout_s: float = 1800.0
+    diff_max_chars: int = DEFAULT_DIFF_MAX_CHARS
+
+    @classmethod
+    def from_mapping(cls, cfg: Mapping[str, Any] | None) -> QAConfig:
+        cfg = cfg or {}
+        return cls(
+            tool=str(cfg.get("qa_reviewer_tool") or SUPPORTED_REVIEWER_TOOL).strip().lower(),
+            max_attempts=_number(cfg, "qa_max_attempts", 3, int),
+            retry_cooldown_s=_number(cfg, "qa_retry_cooldown_s", 300.0, float),
+            start_timeout_s=_number(cfg, "qa_start_timeout_s", 120.0, float),
+            review_timeout_s=_number(cfg, "qa_review_timeout_s", 1800.0, float),
+            diff_max_chars=_number(cfg, "qa_diff_max_chars", DEFAULT_DIFF_MAX_CHARS, int),
+        )
+
+
+@dataclass(frozen=True)
+class AttemptOutcome:
+    """Wynik jednej próby: `pass`/`fail` (werdykt zapisany), `failed`, `config_error` albo `running` (recenzent żyje)."""
+
+    status: str
+    error: str = ""
+    verdict: str | None = None
     commit_hash: str | None = None
-    message: str = ""
-    output: str = ""
 
 
-def _default_git_commit(worktree_dir: Path, commit_msg: str) -> str:
+def default_git_commit(worktree_dir: Path, commit_msg: str) -> str:
     """Tworzy pusty commit ze stopkami weryfikacji na gałęzi zadania w worktree."""
     res = run_git_write(worktree_dir, ["commit", "--allow-empty", "-m", commit_msg])
     if res.returncode != 0:
-        raw_err = git_output(res)
-        raise RuntimeError(f"Błąd tworzenia commita weryfikacji w {worktree_dir}:\n{raw_err}")
+        raise RuntimeError(f"Błąd tworzenia commita weryfikacji w {worktree_dir}:\n{git_output(res)}")
     return head_short_sha(worktree_dir)
 
 
-def _default_open_tab(ticket: str, work_dir: Path, command: str) -> bool:
-    """Otwiera kartę recenzenta w Herdr."""
-    from src.herdr_workers import herdr_open_worker
+@dataclass
+class ReviewDeps:
+    """Zależności próby wstrzykiwane przez porty (DIP); domyślne implementacje ładowane leniwie."""
 
-    return herdr_open_worker(ticket, work_dir, command=command)
+    channel: AgentChannel
+    tabs: TabPort
+    question_store: QuestionStorePort | None = None
+    commit_fn: Callable[[Path, str], str] = default_git_commit
+    trust_fn: Callable[[str, Path, Path, str], Any] = trust_task_dir
+    profile_fn: Callable[[Path, str], tuple[str, str]] = resolve_agent_file
+    scan_fn: Callable[[Path], list[dict[str, Any]]] = scan_tasks
+    clock: Callable[[], float] = time.monotonic
+    sleep: Callable[[float], None] = time.sleep
 
 
-def _default_close_tab(ticket: str) -> bool:
-    """Zamyka kartę recenzenta w Herdr."""
-    from src.herdr_workers import herdr_close_worker
+def default_review_deps() -> ReviewDeps:
+    """Zależności produkcyjne: kanał agentów i karty na gnieździe Herdr."""
+    from src.herdr_client import HerdrClient
 
-    return herdr_close_worker(ticket)
+    return ReviewDeps(channel=HerdrAgentChannel(client := HerdrClient()), tabs=HerdrTabPort(client))
 
 
-def _read_task_fence(repo_path: Path, worktree_dir: Path, ticket: str) -> str:
-    """Wczytuje treść płotu zadania z worktree lub repozytorium bazowego."""
-    for root in (worktree_dir, repo_path):
+def _git_text(worktree: Path, args: list[str]) -> str:
+    res = run_git_read(worktree, args)
+    return res.stdout.strip() if res.returncode == 0 and res.stdout else ""
+
+
+def _read_task_fence(repo: Path, worktree: Path, ticket: str) -> str:
+    for root in (worktree, repo):
         candidate = root / "docs" / "tasks" / f"{ticket}.md"
         if candidate.is_file():
             try:
@@ -85,181 +169,182 @@ def _read_task_fence(repo_path: Path, worktree_dir: Path, ticket: str) -> str:
     return ""
 
 
-def _read_diff_text(worktree_dir: Path) -> str:
-    """Pobiera diff zmian wprowadzonych na gałęzi zadania."""
-    try:
-        base_branch = detect_base_branch(worktree_dir)
-        res = run_git_read(worktree_dir, ["diff", f"{base_branch}...HEAD"])
-        if res.returncode == 0 and res.stdout and res.stdout.strip():
-            return res.stdout.strip()
-
-        res_head = run_git_read(worktree_dir, ["diff", "HEAD~1"])
-        if res_head.returncode == 0 and res_head.stdout and res_head.stdout.strip():
-            return res_head.stdout.strip()
-    except Exception as exc:
-        logger.debug("Błąd pobierania diff w %s: %s", worktree_dir, exc)
-    return ""
+def _failed(code: str, message: str) -> AttemptOutcome:
+    return AttemptOutcome(STATUS_FAILED, f"{code}: {message}")
 
 
-def _parse_verdict(output: str) -> str:
-    """Parsuje werdykt recenzenta (PASS / FAIL) z tekstu wyjściowego."""
-    m = re.search(r"WERDYKT:\s*(PASS|FAIL)\b", output, re.IGNORECASE)
-    if m:
-        return m.group(1).upper()
-    m_alt = re.search(r"(?:Weryfikacja|Verdict):\s*(PASS|FAIL)\b", output, re.IGNORECASE)
-    if m_alt:
-        return m_alt.group(1).upper()
-    m_loose = re.search(r"\b(PASS|FAIL)\b", output, re.IGNORECASE)
-    if m_loose:
-        return m_loose.group(1).upper()
-    return "FAIL"
+def _config_error(code: str, message: str) -> AttemptOutcome:
+    return AttemptOutcome(STATUS_CONFIG_ERROR, f"{code}: {message}")
 
 
-def execute_qa_review(
-    repo_path: Path | str,
-    task_data: dict[str, Any],
-    agent_channel: AgentChannel,
-    timeout_s: float = 180.0,
-    *,
-    question_store: QuestionStorePort | None = None,
-    open_tab_fn: Callable[[str, Path, str], bool] | None = None,
-    close_tab_fn: Callable[[str], bool] | None = None,
-    git_commit_fn: Callable[[Path, str], str] | None = None,
-) -> QAResult:
-    """Przeprowadza autonomiczną lub manualną procedurę weryfikacji QA zadania (D-09, D-15).
+class ReviewRun:
+    """Przebieg jednej próby dla jednego zadania: `start` (nowy recenzent), `watch` (adopcja) albo `finish` (ekran)."""
 
-    Kroki:
-    1. Sprawdza limit rund (jeśli runda >= 2 i stan QA_FAILED, eskaluje do człowieka).
-    2. Otwiera kartę Herdr <TICKET>-qa w worktree zadania.
-    3. Zleca recenzję przez AgentChannel.delegate z promptem recenzenta.
-    4. W przypadku pytań (blocked), buforuje pytanie w QuestionStore.
-    5. Po zakończeniu (done), odczytuje i parsuje werdykt (PASS / FAIL).
-    6. Tworzy pusty commit ze stopkami na gałęzi zadania w worktree.
-    7. Zamyka kartę <TICKET>-qa i zwraca niemutowalny QAResult.
-    """
-    resolved_repo = Path(repo_path).resolve()
-    ticket = str(task_data.get("ticket", "")).strip()
-    current_round = int(task_data.get("verification_round", 0) or 0)
-    current_status = str(task_data.get("status", ""))
-    verifier_role = task_data.get("verifier_role")
+    def __init__(
+        self, repo_path: Path | str, task: Mapping[str, Any], deps: ReviewDeps, cfg: QAConfig, report: Callable[..., None]
+    ) -> None:
+        self.repo = Path(repo_path).resolve()
+        self.deps, self.cfg, self.report = deps, cfg, report
+        self.ticket = str(task.get("ticket", "")).strip()
+        self.role = str(task.get("verifier_role") or "")
+        self.round = int(task.get("verification_round", 0) or 0)
+        raw = task.get("worktree_path")
+        self.worktree: Path | None = Path(str(raw)).resolve() if raw else None
 
-    # 1. Sprawdzenie warunku rundy (maks. 2 rundy QA_FAILED -> eskalacja)
-    if current_round >= 2 and current_status == "QA_FAILED":
-        logger.warning("Zadanie %s osiągnęło limit 2 rund weryfikacji QA. Wymagana interwencja człowieka.", ticket)
-        return QAResult(
-            ticket=ticket,
-            status="escalated",
-            verdict=None,
-            round=current_round,
-            message="Wymagana interwencja człowieka: osiągnięto limit 2 rund weryfikacji QA (QA_FAILED).",
+    def _branch_ok(self, worktree: Path) -> bool:
+        return bool(re.fullmatch(rf"(?:{BRANCH_TYPES})/{re.escape(self.ticket)}(?:-.*)?", _git_text(worktree, ["rev-parse", "--abbrev-ref", "HEAD"])))
+
+    def _preconditions(self) -> tuple[AttemptOutcome | None, str]:
+        if self.cfg.tool != SUPPORTED_REVIEWER_TOOL:
+            return _config_error("unsupported_tool", f"nieobsługiwane narzędzie recenzenta: {self.cfg.tool}"), ""
+        wt = self.worktree
+        if wt is None or not wt.is_dir():
+            return _config_error("no_worktree", "zadanie nie ma katalogu worktree (worktree_path)"), ""
+        if not self._branch_ok(wt):
+            return _config_error("branch_mismatch", f"HEAD to {_git_text(wt, ["rev-parse", "--abbrev-ref", "HEAD"])!r}, a nie gałąź zadania {self.ticket}"), ""
+        role, _rel = self.deps.profile_fn(self.repo, self.role)
+        profile = wt / ".claude" / "agents" / f"{role}.md"
+        if not profile.is_file():
+            return _config_error("missing_profile", f"brak profilu recenzenta w worktree: {profile}"), ""
+        trust = self.deps.trust_fn(self.cfg.tool, wt, self.repo, self.ticket)
+        if getattr(trust, "warning", None):
+            return _config_error("trust_warning", str(trust.warning)), ""
+        return None, role
+
+    def _prompt(self, wt: Path) -> str:
+        base = detect_base_branch(wt)
+        diff = _git_text(wt, ["diff", f"{base}...HEAD"]) or _git_text(wt, ["diff", "HEAD~1"])
+        return build_reviewer_prompt(
+            _read_task_fence(self.repo, wt, self.ticket), self.ticket, diff, self.role,
+            commit_log=_git_text(wt, ["log", "--reverse", "--format=commit %h%n%B", f"{base}..HEAD"]),
+            diff_stat=_git_text(wt, ["diff", "--stat", f"{base}...HEAD"]), diff_max_chars=self.cfg.diff_max_chars,
         )
 
-    if not verifier_role:
-        msg = f"Zadanie {ticket} nie definiuje roli recenzenta (brak verifier_role w płocie)."
-        logger.warning(msg)
-        return QAResult(ticket=ticket, status="error", round=current_round, message=msg)
+    def start(self) -> AttemptOutcome:
+        """Nowy recenzent: karta `<TICKET>-qa`, `claude --agent`, okno startowe, zlecenie i czuwanie."""
+        err, role = self._preconditions()
+        if err is not None or self.worktree is None:
+            return err or _config_error("no_worktree", "brak worktree")
+        prompt = self._prompt(self.worktree)
+        command = AgentCommandBuilder(self.cfg.tool).with_agent_profile(role).build_worker_cli_command()
+        label = f"{self.ticket}{herdr_layout.QA_LABEL_SUFFIX}"
+        self.report(state="starting", last_error=None)
+        opened = self.deps.tabs.open_tab(label, self.worktree)
+        pane_id = herdr_spaces.root_pane_id(opened)
+        if not opened or not pane_id:
+            return _failed("open_failed", f"Herdr nie utworzył karty {label}")
+        terminal_id = (opened.get("root_pane") or {}).get("terminal_id")
+        self.report(pane_id=pane_id, tab_id=str((opened.get("tab") or {}).get("tab_id") or ""), terminal_id=terminal_id)
+        if not self.deps.tabs.send_command(pane_id, command):
+            return _failed("open_failed", f"nie wysłano polecenia {command!r} do panelu {pane_id}")
+        not_started = self._await_start(pane_id)
+        if not_started is not None:
+            return not_started
+        self.report(state="running", reviewer_status="working")
+        deadline = self.deps.clock() + self.cfg.review_timeout_s
+        res = self.deps.channel.delegate(pane_id, prompt, until=("done", "blocked"), timeout_s=self.cfg.review_timeout_s)
+        return self._supervise(pane_id, res, deadline)
 
-    # 2. Wyznaczenie katalogu roboczego (worktree)
-    raw_worktree = task_data.get("worktree_path")
-    worktree_dir = Path(raw_worktree).resolve() if raw_worktree else resolved_repo
-    if not worktree_dir.exists():
-        worktree_dir = resolved_repo
+    def _await_start(self, pane_id: str) -> AttemptOutcome | None:
+        deadline = self.deps.clock() + self.cfg.start_timeout_s
+        while True:
+            info = self.deps.channel.get(pane_id)
+            if info is not None and info.terminal_id:
+                self.report(terminal_id=info.terminal_id)
+            if info is not None and (info.agent or "").lower() == self.cfg.tool and info.status == "idle":
+                return None
+            if self.deps.clock() >= deadline:
+                screen = "\n".join(self.deps.channel.read(pane_id, lines=20).splitlines()[-20:])
+                return _failed("reviewer_not_started", f"{self.cfg.tool} nie wystartował w {self.cfg.start_timeout_s:.0f} s:\n{screen}")
+            self.deps.sleep(START_POLL_S)
 
-    task_fence = _read_task_fence(resolved_repo, worktree_dir, ticket)
-    diff_text = _read_diff_text(worktree_dir)
-    prompt = build_reviewer_prompt(task_fence, ticket, diff_text, str(verifier_role))
+    def watch(self, pane_id: str) -> AttemptOutcome:
+        """Adopcja żywego recenzenta (po restarcie): czuwanie bez ponownego promptu."""
+        deadline = self.deps.clock() + self.cfg.review_timeout_s
+        res = self.deps.channel.await_state(pane_id, until=("done", "blocked"), timeout_s=self.cfg.review_timeout_s)
+        return self._supervise(pane_id, res, deadline)
 
-    target_tab = f"{ticket}-qa"
-    cli_cmd = f"claude --agent {verifier_role}"
+    def _supervise(self, pane_id: str, res: AgentResult, deadline: float) -> AttemptOutcome:
+        asked = ""
+        while True:
+            if res.status == "blocked":
+                question = (res.output or self.deps.channel.read(pane_id, lines=SCREEN_LINES)).strip()
+                if question != asked:
+                    self.register_question(question)
+                    self.report(state="blocked", reviewer_status="blocked")
+                    asked = question
+                if self.deps.clock() >= deadline:
+                    return self._on_timeout(pane_id)
+                self.deps.sleep(BLOCKED_POLL_S)
+                res = self.deps.channel.await_state(pane_id, until=("done", "blocked"), timeout_s=max(deadline - self.deps.clock(), 0.0))
+                continue
+            if asked:
+                self.report(state="running", reviewer_status="working")
+            if res.status == "done":
+                return self.finish(pane_id)
+            if res.status == "timeout":
+                return self._on_timeout(pane_id)
+            code = "reviewer_missing" if res.status == "not_found" else "reviewer_error"
+            return _failed(code, f"{res.status}: {res.error or 'brak szczegółów'}")
 
-    open_fn = open_tab_fn or _default_open_tab
-    close_fn = close_tab_fn or _default_close_tab
-    commit_fn = git_commit_fn or _default_git_commit
-
-    # 3. Otwarcie karty recenzenta w Herdr
-    logger.info("Otwieranie karty recenzenta %s dla zadania %s w %s...", target_tab, ticket, worktree_dir)
-    open_fn(target_tab, worktree_dir, cli_cmd)
-
-    # 4. Zlecenie recenzji przez kanał agentów
-    logger.info("Delegowanie recenzji do %s (timeout: %.1fs)...", target_tab, timeout_s)
-    delegate_res: AgentResult = agent_channel.delegate(
-        target=target_tab,
-        text=prompt,
-        until=("done", "blocked"),
-        timeout_s=timeout_s,
-    )
-
-    # 5. Obsługa stanu blocked (pytanie do człowieka / Second Brain)
-    if delegate_res.status == "blocked":
-        raw_question = delegate_res.output or agent_channel.read(target_tab)
-        logger.info("Recenzent %s zgłosił pytanie (blocked): %s", target_tab, raw_question[:120])
-        store = question_store
+    def register_question(self, question: str) -> None:
+        """Pytanie recenzenta trafia do bufora raz na treść (bufor deduplikuje)."""
+        store = self.deps.question_store
         if store is None:
-            try:
-                from src.question_buffer import get_question_buffer
+            from src.question_buffer import get_question_buffer
 
-                store = get_question_buffer()
-            except Exception as exc:
-                logger.debug("Brak dostępu do QuestionBuffer: %s", exc)
+            store = get_question_buffer()
+        store.add_or_update(ticket=self.ticket, worker_name=f"{self.ticket}{herdr_layout.QA_LABEL_SUFFIX}", question=question, raw_output=question)
 
-        if store is not None:
-            store.add_or_update(
-                ticket=ticket,
-                worker_name=target_tab,
-                question=raw_question,
-                raw_output=raw_question,
-            )
+    def _on_timeout(self, pane_id: str) -> AttemptOutcome:
+        info = self.deps.channel.get(pane_id)
+        if info is None:
+            return _failed("reviewer_missing", f"panel {pane_id} nie istnieje po upływie limitu czasu recenzji")
+        if info.status in ("working", "blocked"):
+            self.report(state="blocked" if info.status == "blocked" else "running", reviewer_status=info.status)
+            return AttemptOutcome(STATUS_RUNNING)
+        return self.finish(pane_id)
 
-        return QAResult(
-            ticket=ticket,
-            status="blocked",
-            round=current_round,
-            output=raw_question,
-            message=f"Recenzent zgłosił pytanie i oczekuje na odpowiedź: {raw_question[:100]}",
+    def finish(self, pane_id: str) -> AttemptOutcome:
+        """Werdykt z ekranu recenzenta i pusty commit weryfikacji (D-09); karta zamykana po udanym commicie."""
+        verdict = parse_verdict(self.deps.channel.read(pane_id, lines=SCREEN_LINES))
+        if verdict is None:
+            return _failed("no_verdict", "brak linii WERDYKT po znaczniku końca zlecenia")
+        guard = self._commit_guard()
+        if guard is not None or self.worktree is None:
+            return guard or _config_error("no_worktree", "brak worktree")
+        message = (
+            f"docs(qa): werdykt weryfikacji zadania {self.ticket} ({verdict})\n\n"
+            f"Etap: weryfikacja\nWeryfikacja: {verdict}\nRecenzent: {self.role}\nRefs: {self.ticket}"
         )
+        try:
+            commit_hash = self.deps.commit_fn(self.worktree, message)
+        except Exception as exc:
+            logger.error("Błąd zapisu commita weryfikacji dla %s: %s", self.ticket, exc)
+            return _failed("commit_failed", str(exc))
+        self._close_card(pane_id)
+        invalidate_scan_cache(self.repo)
+        return AttemptOutcome(STATUS_PASS if verdict == "PASS" else STATUS_FAIL, verdict=verdict, commit_hash=commit_hash)
 
-    # 6. Obsługa błędu lub timeoutu
-    if delegate_res.status != "done":
-        close_fn(target_tab)
-        status_code = "timeout" if delegate_res.status == "timeout" else "error"
-        err_msg = delegate_res.error or f"Recenzent zakończył pracę ze statusem: {delegate_res.status}"
-        logger.warning("Niepowodzenie weryfikacji %s: %s", ticket, err_msg)
-        return QAResult(ticket=ticket, status=status_code, round=current_round, message=err_msg)
+    def _commit_guard(self) -> AttemptOutcome | None:
+        invalidate_scan_cache(self.repo)
+        task = next((t for t in self.deps.scan_fn(self.repo) if t.get("ticket") == self.ticket), None)
+        if task is None or task.get("status") != "IN_VERIFICATION" or int(task.get("verification_round", 0) or 0) != self.round:
+            return _config_error("state_changed", f"zadanie {self.ticket} nie jest już w tej samej rundzie IN_VERIFICATION")
+        wt = self.worktree
+        if wt is None or not self._branch_ok(wt):
+            return _config_error("branch_mismatch", f"HEAD nie jest gałęzią zadania {self.ticket}")
+        if _git_text(wt, ["status", "--porcelain"]):
+            return _config_error("worktree_dirty", "worktree ma niezatwierdzone zmiany — commit werdyktu wstrzymany")
+        return None
 
-    # 7. Obsługa zakończenia (done) i parsowanie werdyktu
-    output_text = delegate_res.output or agent_channel.read(target_tab)
-    verdict = _parse_verdict(output_text)
-
-    # Obliczenie kolejnej rundy: runda rośnie w summarize_verification przy każdym cyklu
-    new_round = current_round if current_status == "IN_VERIFICATION" else (current_round + 1)
-    if new_round < 1:
-        new_round = 1
-
-    commit_msg = (
-        f"docs(qa): werdykt weryfikacji zadania {ticket} ({verdict})\n\n"
-        f"Etap: weryfikacja\n"
-        f"Weryfikacja: {verdict}\n"
-        f"Recenzent: {verifier_role}\n"
-        f"Refs: {ticket}"
-    )
-
-    try:
-        commit_hash = commit_fn(worktree_dir, commit_msg)
-        logger.info("Utworzono pusty commit weryfikacji %s dla %s (%s).", commit_hash, ticket, verdict)
-    except Exception as exc:
-        logger.error("Błąd zapisu commita weryfikacji dla %s: %s", ticket, exc)
-        commit_hash = None
-
-    close_fn(target_tab)
-    invalidate_scan_cache(resolved_repo)
-
-    result_status = "pass" if verdict == "PASS" else "fail"
-    return QAResult(
-        ticket=ticket,
-        status=result_status,
-        verdict=verdict,
-        round=new_round,
-        commit_hash=commit_hash,
-        output=output_text,
-        message=f"Weryfikacja QA ukończona z werdyktem {verdict}.",
-    )
+    def _close_card(self, pane_id: str) -> None:
+        """Karta z jednym kafelkiem ⇒ `tab.close`; z kilkoma (po `herdr_arrange_layout`) ⇒ `pane.close` samego recenzenta."""
+        panes = [p for p in (self.deps.tabs.snapshot() or {}).get("panes", []) if isinstance(p, dict)]
+        mine = next((p for p in panes if str(p.get("pane_id")) == pane_id), None)
+        if mine is None:
+            return
+        tab_id = str(mine.get("tab_id") or "")
+        alone = sum(1 for p in panes if str(p.get("tab_id")) == tab_id) == 1
+        if not (self.deps.tabs.close_tab(tab_id) if alone else self.deps.tabs.close_pane(pane_id)):
+            logger.warning("Nie zamknięto karty/panelu recenzenta %s dla %s.", pane_id, self.ticket)

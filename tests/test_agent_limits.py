@@ -520,3 +520,27 @@ def test_agp072_i_same_decision_across_launcher_workers_sync_and_daemon(ws: Path
     monkeypatch.setattr(herdr_client_mod, "HerdrClient", lambda *a, **k: herdr)
     monkeypatch.setattr(herdr_supervisor_mod, "ensure_herdr_supervisor", lambda *a, **k: True)
     assert herdr_supervisor_mod.sync_active_worktrees_to_herdr(ws) == 0
+
+
+# AGP-092 (m): karty `<TICKET>` i `<TICKET>-qa` zajmują jeden slot limitu (repozytorium)
+def test_agp092_m_executor_and_reviewer_cards_share_one_slot(ws: Path, herdr: FakeHerdr, monkeypatch: pytest.MonkeyPatch) -> None:
+    _control(ws, {AP: {"execution_mode": "worktree", "max_concurrent_agents": 2}})
+    herdr.add("AGP-039", _wt(ws, AP, "AGP-039"))
+    herdr.add("AGP-039-qa", _wt(ws, AP, "AGP-039"))
+    monkeypatch.setattr(herdr_ops_mod, "is_herdr_available", lambda: True)
+    monkeypatch.setattr(herdr_workers, "_live_herdr_client", lambda: herdr)
+
+    assert list_repo_workers(ws / AP, client=herdr) == ["AGP-039"]
+    decision = can_start(ws / AP, ticket="AGP-040", client=herdr)
+    assert decision.allowed is True, "dwie karty jednego zadania to 1/2, nie 2/2"
+
+
+def test_agp092_m_second_task_still_counts_and_qa_start_excludes_own_executor(ws: Path, herdr: FakeHerdr, monkeypatch: pytest.MonkeyPatch) -> None:
+    _control(ws, {})
+    herdr.add("AGP-039", _wt(ws, AP, "AGP-039"))
+    monkeypatch.setattr(herdr_ops_mod, "is_herdr_available", lambda: True)
+    monkeypatch.setattr(herdr_workers, "_live_herdr_client", lambda: herdr)
+
+    assert can_start(ws / AP, ticket="AGP-040", client=herdr).allowed is False, "inne zadanie przy limicie 1 nadal blokuje"
+    assert can_start(ws / AP, ticket="AGP-039-qa", client=herdr).allowed is True, "karta -qa nie liczy własnej karty wykonawcy"
+    assert can_start(ws / AP, ticket="AGP-039", client=herdr).allowed is True
