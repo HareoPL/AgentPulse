@@ -211,6 +211,25 @@ def save_config(config_data: dict[str, Any], config_path: str | Path | None = No
     return merged
 
 
+def rescan_repo_into_db(repo_path: Path, db_path: str | Path) -> bool:
+    """Synchronicznie odświeża stan repozytorium w SQLite na własnym połączeniu (AGP-064, AGP-052).
+
+    Błąd skanu jest logowany i daje `False` — wołający (handler HTTP, słuchacz werdyktu QA) nie dostaje wyjątku.
+    """
+    invalidate_scan_cache(repo_path)
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = open_db(db_path)
+        scan_and_save(repo_path, conn)
+        return True
+    except Exception as e_db:
+        logger.warning("Błąd synchronicznego odświeżenia bazy SQLite dla %s: %s", repo_path.name, e_db)
+        return False
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 def resolve_target_repositories(
     repos: list[str] | None = None,
     discover: list[str] | None = None,
@@ -1023,25 +1042,17 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         Następny `GET /api/pulse` widzi już status po akcji. Błąd skanu nie cofa akcji: jest logowany,
         a wynik `False` trafia do odpowiedzi jako `rescan_ok`.
         """
+        if self.db_path:
+            return rescan_repo_into_db(repo_path, self.db_path)
         invalidate_scan_cache(repo_path)
-        conn = None
-        should_close = False
+        if not self.db_conn:
+            return False
         try:
-            if self.db_path:
-                conn = open_db(self.db_path)
-                should_close = True
-            elif self.db_conn:
-                conn = self.db_conn
-            if conn is None:
-                return False
-            scan_and_save(repo_path, conn)
+            scan_and_save(repo_path, self.db_conn)
             return True
         except Exception as e_db:
             logger.warning("Błąd synchronicznego odświeżenia bazy SQLite dla %s: %s", repo_path.name, e_db)
             return False
-        finally:
-            if should_close and conn is not None:
-                conn.close()
 
     def _handle_get_signoff_progress(self, repo_id: str, ticket: str) -> None:
         """Obsługuje GET /api/tasks/{repo_id}/{ticket}/signoff-progress (AGP-089)."""
@@ -1743,6 +1754,9 @@ def create_server(
     server.qa_supervisor = getattr(daemon, "qa_supervisor", None) or QASupervisor(
         resolve_apcfg_path(repo_root, "qa_dispatch.json"), config_provider=lambda: atomic_read_json(agentpulse_cfg, default={}) or {}
     )
+    # AGP-052: po werdykcie QA puls widzi nowy status od razu, bez czekania na BackgroundScanner (do 60 s).
+    if db_path:
+        server.qa_supervisor.set_verdict_listener(lambda p: rescan_repo_into_db(p, db_path))
     return server
 
 

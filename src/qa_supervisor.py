@@ -93,6 +93,25 @@ class QASupervisor:
         self._deps_lock = threading.Lock()
         self._jobs: dict[tuple[str, str], Future[None]] = {}
         self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="qa-supervisor")
+        self._verdict_listener: Callable[[Path], None] | None = None
+
+    def set_verdict_listener(self, fn: Callable[[Path], None] | None) -> None:
+        """Słuchacz werdyktu PASS/FAIL (AGP-052): wołany z `repo_path` przed `_apply`, np. odświeżenie SQLite pulsu."""
+        self._verdict_listener = fn
+
+    @property
+    def verdict_listener(self) -> Callable[[Path], None] | None:
+        return self._verdict_listener
+
+    def _notify_verdict(self, repo_path: Path, ticket: str) -> None:
+        """Puls nie może zobaczyć `IN_VERIFICATION` bez wpisu nadzoru, więc baza odświeża się przed `_apply`."""
+        listener = self._verdict_listener
+        if listener is None:
+            return
+        try:
+            listener(repo_path)
+        except Exception as exc:
+            logger.warning("Nadzór QA [%s]: słuchacz werdyktu %s zgłosił błąd: %s", repo_path.name, ticket, exc)
 
     def config(self) -> QAConfig:
         return QAConfig.from_mapping(self._config_provider())
@@ -269,6 +288,8 @@ class QASupervisor:
             logger.exception("Nadzór QA [%s]: nieoczekiwany błąd próby %s.", repo, ticket)
             outcome = AttemptOutcome(STATUS_FAILED, f"unexpected_error: {exc}")
         try:
+            if outcome.status in (STATUS_PASS, STATUS_FAIL):
+                self._notify_verdict(repo_path, ticket)
             self._apply(repo, task, outcome)
         finally:
             with self._lock:

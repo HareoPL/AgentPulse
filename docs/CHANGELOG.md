@@ -16,6 +16,10 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
 ### Zmieniono
 - Formularz Odbioru w oknie szczegółów jest dla `IN_VERIFICATION` i `QA_FAILED` ukryty i zablokowany jak dla `IN_PROGRESS` (wcześniej widoczny i edytowalny przy plakietce „DO ZAPLANOWANIA”) (`AGP-052`).
+- Synchroniczne odświeżenie repozytorium w SQLite wydzielone do funkcji modułu `rescan_repo_into_db(repo_path, db_path)` w `src/server.py` (własne połączenie zamykane w `finally`, błąd ⇒ ostrzeżenie w logu i `False`); `_rescan_repo_now` korzysta z niej przy `db_path`, zachowanie AGP-064 bez zmian (`AGP-052`).
+
+### Naprawiono
+- Po werdykcie QA wiersz zadania nie oferuje już przez do 60 s „🔍 Uruchom weryfikację QA” (klik dawał `409 invalid_state`): `QASupervisor` woła słuchacza werdyktu (`set_verdict_listener`) po PASS/FAIL **przed** zmianą wpisu nadzoru, a `create_server` z `db_path` podpina odświeżenie SQLite, więc kolejny puls widzi `DO ODBIORU` albo `ODRZUCONE PRZEZ QA` bez czekania na `BackgroundScanner`; błąd słuchacza jest logowany i nie zmienia wyniku recenzji (`AGP-052`).
 - Kontrakt `pulse-api` 1.26.1: zamknięte oba odstępstwa konsumenta AGP-052 (`repositories[].tasks[].status`, `repositories[].tasks[].qa_dispatch`) — `"deviations": []` (`AGP-052`).
 
 ## AgentPulse Core 0.24.0 — 2026-11-13 (AGP-092)
