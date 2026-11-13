@@ -100,6 +100,9 @@ def test_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     # Izolacja kart Herdr od zewnętrznego środowiska kontenera
     monkeypatch.setattr(archive_api, "list_repo_workers", lambda _: [])
+    # AGP-091: archiwizacja pisze wyłącznie do tymczasowego Second Brain, nigdy do prawdziwego
+    monkeypatch.setattr(archive_api, "resolve_second_brain_dir", lambda *_args, **_kwargs: sb)
+    monkeypatch.setenv("SECOND_BRAIN_DIR", str(sb))
 
     server = create_server(host="127.0.0.1", port=0, db_path=db_path, repo_root=server_repo)
     server_thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -131,10 +134,9 @@ def _request(url: str, method: str = "POST", data: dict[str, Any] | None = None)
 
 
 # (a) test_archive_preconditions_validation_fails_on_dirty_tree_or_open_tasks
-def test_archive_preconditions_validation_fails_on_dirty_tree_or_open_tasks(test_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_archive_preconditions_validation_fails_on_dirty_tree_or_open_tasks(test_env: dict[str, Any]) -> None:
     repo = test_env["repo"]
     base_url = test_env["base_url"]
-    monkeypatch.setattr(archive_api, "resolve_second_brain_dir", lambda _: test_env["sb"])
 
     # 1. Sprawdzenie brudnego drzewa roboczego
     (repo / "uncommitted.txt").write_text("zmiana robocza", encoding="utf-8")
@@ -165,11 +167,10 @@ def test_archive_preconditions_validation_fails_on_dirty_tree_or_open_tasks(test
 
 
 # (b) test_archive_dry_run_returns_plan_without_moving_files
-def test_archive_dry_run_returns_plan_without_moving_files(test_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_archive_dry_run_returns_plan_without_moving_files(test_env: dict[str, Any]) -> None:
     repo = test_env["repo"]
     ws = test_env["ws"]
     base_url = test_env["base_url"]
-    monkeypatch.setattr(archive_api, "resolve_second_brain_dir", lambda _: test_env["sb"])
 
     status_code, body = _request(f"{base_url}/api/repos/demo_repo/archive?dry_run=true")
     assert status_code == 200
@@ -187,13 +188,12 @@ def test_archive_dry_run_returns_plan_without_moving_files(test_env: dict[str, A
 
 
 # (c) test_archive_executes_move_and_updates_second_brain_and_sqlite
-def test_archive_executes_move_and_updates_second_brain_and_sqlite(test_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_archive_executes_move_and_updates_second_brain_and_sqlite(test_env: dict[str, Any]) -> None:
     repo = test_env["repo"]
     ws = test_env["ws"]
     sb = test_env["sb"]
     db_path = test_env["db_path"]
     base_url = test_env["base_url"]
-    monkeypatch.setattr(archive_api, "resolve_second_brain_dir", lambda _: sb)
 
     # Dodanie manifestu produktu ze składowym repozytorium demo_repo
     prod_dir = sb / "01_Projects" / "DemoProduct"
@@ -247,11 +247,10 @@ def test_archive_executes_move_and_updates_second_brain_and_sqlite(test_env: dic
 
 
 # (d) test_restore_recovers_repo_and_restores_active_status
-def test_restore_recovers_repo_and_restores_active_status(test_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_restore_recovers_repo_and_restores_active_status(test_env: dict[str, Any]) -> None:
     ws = test_env["ws"]
     sb = test_env["sb"]
     base_url = test_env["base_url"]
-    monkeypatch.setattr(archive_api, "resolve_second_brain_dir", lambda _: sb)
 
     # Najpierw archiwizacja
     status_code, _ = _request(f"{base_url}/api/repos/demo_repo/archive")
@@ -304,6 +303,10 @@ def test_restore_errors(test_env: dict[str, Any]) -> None:
     status_code, body = _request(f"{base_url}/api/repos/demo_repo/restore")
     assert status_code == 409
     assert body["reason"] == "repo_already_exists"
+
+    # AGP-091: wpis archiwum trafił do tymczasowego Second Brain
+    reg_content = (test_env["sb"] / "04_Archive" / "README.md").read_text(encoding="utf-8")
+    assert "| demo_repo |" in reg_content
 
 
 def test_archive_fails_on_active_herdr_cards_and_worktrees(test_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:

@@ -13,12 +13,20 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import types
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+# `tests/` nie jest pakietem (brak `__init__.py`): moduły pomocnicze importujemy przez sys.path.
+_TESTS_DIR = str(Path(__file__).resolve().parent)
+if _TESTS_DIR not in sys.path:
+    sys.path.insert(0, _TESTS_DIR)
+
+import sb_guard  # noqa: E402 — wymaga wpisu `tests/` w sys.path powyżej
 
 ALLOW_ENV = "AGENTPULSE_ALLOW_REAL_TERMINAL"
 GUARDED_MODULES: tuple[str, ...] = (
@@ -142,10 +150,46 @@ def _no_real_terminal_spawn(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
 
 
 @pytest.fixture(autouse=True)
-def _isolate_second_brain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """AGP-073: domyślna izolacja SECOND_BRAIN_DIR na tmp_path dla testów bez własnego katalogu."""
-    if "SECOND_BRAIN_DIR" not in os.environ:
-        sb_tmp = tmp_path / "second-brain-isolated"
-        monkeypatch.setenv("SECOND_BRAIN_DIR", str(sb_tmp))
-        return sb_tmp
-    return Path(os.environ["SECOND_BRAIN_DIR"])
+def _isolate_second_brain(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """AGP-073/AGP-091: bezwarunkowa izolacja SECOND_BRAIN_DIR na istniejący katalog.
+
+    Katalog powstaje poza `tmp_path` testu, żeby izolacja nie zmieniała jego zawartości.
+    """
+    return sb_guard.isolate_second_brain(monkeypatch, tmp_path_factory.mktemp("sb-iso"))
+
+
+_SB_GUARD_KEY = pytest.StashKey[tuple[Path, frozenset[str]] | None]()
+
+
+def _is_controller(config: pytest.Config) -> bool:
+    """Przy pytest-xdist haki strażnika działają tylko w procesie kontrolnym."""
+    return not hasattr(config, "workerinput")
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """AGP-091: migawka prawdziwego Second Brain z pierwotnego środowiska procesu (przed fixture)."""
+    if not _is_controller(session.config):
+        return
+    from src.second_brain_sync import resolve_second_brain_dir
+
+    session.config.stash[_SB_GUARD_KEY] = sb_guard.start_guard(resolve_second_brain_dir)
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """AGP-091: sesja czerwona, gdy testy zmieniły `git status` prawdziwego Second Brain."""
+    if not _is_controller(session.config):
+        return
+    state = session.config.stash.get(_SB_GUARD_KEY, None)
+    if state is None:
+        return
+    real_sb, before = state
+    changed = sb_guard.diff(before, sb_guard.snapshot(real_sb))
+    if not changed:
+        return
+    message = sb_guard.finish_message(real_sb, changed)
+    sb_guard.logger.error("%s", message)
+    # Logger pytesta połyka logi poza fazą testu, więc komunikat idzie też do raportu terminala.
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    if reporter is not None:
+        reporter.write_line(message, red=True, bold=True)
+    session.exitstatus = 1

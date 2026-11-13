@@ -4,6 +4,16 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-13 (AGP-091, tylko testy; Core bez zmiany wersji)
+
+### Naprawiono
+- Testy nie zapisują już do prawdziwego Second Brain w Docker Appliance: fixture autouse `_isolate_second_brain` (`tests/conftest.py`) bezwarunkowo kieruje `SECOND_BRAIN_DIR` na **utworzony** katalog `second-brain-isolated` w osobnym `tmp_path_factory.mktemp("sb-iso")`, nie w `tmp_path` testu (logika w `tests/sb_guard.py::isolate_second_brain`), więc resolver nie spada na `AGENTPULSE_WORKSPACE_ROOT/secound-brain` ani `/workspace/secound-brain` (`AGP-091`).
+- Fixture `test_env` w `tests/test_archive_api.py` łata `archive_api.resolve_second_brain_dir` i ustawia `SECOND_BRAIN_DIR` na tymczasowy Second Brain; `test_restore_errors` nie dopisuje już `demo_repo` do prawdziwego `04_Archive/` i sprawdza, że wpis trafił do katalogu tymczasowego; lokalne łatki resolvera w czterech testach usunięte jako zbędne (`AGP-091`).
+
+### Dodano
+- Strażnik sesji testów (`pytest_sessionstart` / `pytest_sessionfinish` w `tests/conftest.py`, moduł `tests/sb_guard.py`): migawka `git --no-optional-locks status --porcelain --untracked-files=all` prawdziwego Second Brain przed i po sesji; różnica ⇒ lista nowych/zmienionych ścieżek i kod wyjścia 1 z uwagą, że zmiany mogły pochodzić z innego procesu. Wyłącznik `AGENTPULSE_SB_GUARD=0`; brak Second Brain lub gita wyłącza strażnika jedną linią w logu; przy `pytest-xdist` działa tylko proces kontrolny (`AGP-091`).
+- Testy `tests/test_sb_guard.py`: izolacja przy ustawionym `SECOND_BRAIN_DIR` i `AGENTPULSE_WORKSPACE_ROOT` (a, b), fixture autouse nie dodaje pozycji do `tmp_path` testu, `snapshot`/`diff` na tymczasowym repozytorium bez `index.lock` (c) oraz pełne sesje pytest w osobnym procesie (wyciek ⇒ kod 1, brak wycieku ⇒ kod 0) (`AGP-091`).
+
 ## AgentPulse Core 0.23.0 — 2026-11-11 (AGP-090)
 
 ### Dodano
