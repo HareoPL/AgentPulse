@@ -309,7 +309,7 @@ class ReviewRun:
         """Werdykt z ekranu recenzenta i pusty commit weryfikacji (D-09); karta zamykana po udanym commicie."""
         verdict = parse_verdict(self.deps.channel.read(pane_id, lines=SCREEN_LINES))
         if verdict is None:
-            return _failed("no_verdict", "brak linii WERDYKT po znaczniku końca zlecenia")
+            return _failed("no_verdict", "brak linii WERDYKT w ekranie recenzenta (po znaczniku końca zlecenia, a bez znacznika — w całym odczycie)")
         guard = self._commit_guard()
         if guard is not None or self.worktree is None:
             return guard or _config_error("no_worktree", "brak worktree")

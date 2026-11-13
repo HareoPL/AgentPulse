@@ -4,7 +4,7 @@ Wyrocznia (atrapy kanału Herdr, kart i zegara; prawdziwe repozytorium git):
 (f) wszystkie wywołania `agent.*` niosą `target` = `pane_id` z utworzenia karty, nigdy etykietę;
 (d) `open_tab_in_space` zwraca None ⇒ brak zlecenia; (g) limit czasu przy `working` ⇒ karta niezamknięta;
 (h) `blocked` ⇒ jedno pytanie i jeden prompt, potem werdykt i commit; (k) ostatnia linia werdyktu po ostatnim znaczniku;
-(k2) samo echo promptu ⇒ `no_verdict` bez commita; (l) gałąź, brudny worktree, zmiana stanu ⇒ `config_error` bez commita;
+(k2) samo echo promptu ⇒ `no_verdict` bez commita; (k3) bez znacznika (zwinięty prompt) werdykt z całego ekranu; (l) gałąź, brudny worktree, zmiana stanu ⇒ `config_error` bez commita;
 (m2) zamknięcie karty: jeden kafel ⇒ `tab.close`, wiele ⇒ `pane.close` samego recenzenta;
 (n) `claude --agent <rola>`, zaufanie przed kartą, inne narzędzie albo brak profilu ⇒ `config_error` bez karty.
 """
@@ -211,9 +211,35 @@ def test_k_verdict_before_last_marker_is_ignored() -> None:
     assert parse_verdict(two_markers) == "FAIL"
 
 
-@pytest.mark.parametrize("screen", ["", "WERDYKT: PASS\n", reply(), reply("Prawie PASS, ale bez linii werdyktu")])
-def test_k2_echo_only_or_missing_marker_gives_no_verdict(screen: str) -> None:
+@pytest.mark.parametrize("screen", ["", reply(), reply("Prawie PASS, ale bez linii werdyktu")])
+def test_k2_echo_only_gives_no_verdict(screen: str) -> None:
     assert parse_verdict(screen) is None
+
+
+PASTED = "> [Pasted text #1 +412 lines]\n"
+
+
+def test_k3_collapsed_prompt_without_marker_uses_whole_screen() -> None:
+    assert parse_verdict(PASTED + "● Analiza kryteriów.\n● WERDYKT: PASS\n") == "PASS"
+    assert parse_verdict(PASTED + "WERDYKT: PASS\nPo namyśle:\nWERDYKT: FAIL\n") == "FAIL"
+
+
+@pytest.mark.parametrize("screen", [PASTED + "● Analiza bez werdyktu\n", PASTED + "● WERDYKT (cytat): PASS\n"])
+def test_k3_collapsed_prompt_without_verdict_or_with_quote_gives_none(screen: str) -> None:
+    assert parse_verdict(screen) is None
+
+
+def test_k3_collapsed_prompt_pass_commits_and_no_verdict_does_not(repo: Path) -> None:
+    run, _d, _b = make_run(repo, FakeChannel(screen=PASTED + "● Wszystko spełnione.\n● WERDYKT: PASS\n"), FakeTabs())
+    assert run.start().status == "pass"
+    assert "Weryfikacja: PASS" in run_git(repo, "log", "-n", "1", "--pretty=format:%B")
+
+
+def test_k3_collapsed_prompt_without_verdict_gives_no_verdict_without_commit(repo: Path) -> None:
+    before = head(repo)
+    run, _d, _b = make_run(repo, FakeChannel(screen=PASTED + "● WERDYKT (cytat): PASS\n"), FakeTabs())
+    outcome = run.start()
+    assert outcome.status == "failed" and outcome.error.startswith("no_verdict") and head(repo) == before
 
 
 @pytest.mark.parametrize("line,expected", [("● WERDYKT: PASS", "PASS"), ("  - WERDYKT: FAIL", "FAIL"), ("**WERDYKT:** PASS", "PASS"), ("WERDYKT: PASSED", None)])
@@ -378,6 +404,20 @@ def test_l_wrong_branch_never_commits_on_main(repo: Path) -> None:
     outcome = run.start()
     assert outcome.status == "config_error" and outcome.error.startswith("branch_mismatch")
     assert head(repo) == before and tabs.opened == []
+
+
+@pytest.mark.parametrize("branch,ok", [
+    ("fix/AGP-201-x", True), ("feat/AGP-201", True), ("chore/AGP-201-porzadki", True),
+    ("feat/AGP-2010-x", False), ("wip/AGP-201-x", False), ("release/AGP-201-x", False), ("AGP-201-x", False),
+])
+def test_l_branch_pattern_type_ticket_with_optional_suffix(repo: Path, branch: str, ok: bool) -> None:
+    run, _d, _b = make_run(repo, FakeChannel(screen=reply("WERDYKT: PASS")), tabs := FakeTabs())
+    run_git(repo, "branch", "-m", branch)
+    outcome = run.start()
+    if ok:
+        assert outcome.status == "pass", outcome.error
+    else:
+        assert outcome.status == "config_error" and outcome.error.startswith("branch_mismatch") and tabs.opened == []
 
 
 def test_l_missing_worktree_is_config_error_without_card(repo: Path) -> None:

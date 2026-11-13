@@ -252,11 +252,11 @@ DEFAULT_DIFF_MAX_CHARS = 40_000
 
 
 def parse_verdict(screen: str) -> str | None:
-    """Ostatnia linia werdyktu w tekście po ostatnim znaczniku końca zlecenia; brak znacznika albo linii ⇒ None."""
+    """Ostatnia linia werdyktu: po ostatnim znaczniku końca zlecenia, a gdy go nie widać (`claude` zwija długi prompt
+    do „[Pasted text …]”) — w całym odczycie. Bezpieczeństwo daje `_defang`: prompt nie zawiera linii werdyktu."""
     idx = screen.rfind(REVIEW_END_MARKER)
-    if idx < 0:
-        return None
-    found = VERDICT_LINE_RE.findall(screen[idx + len(REVIEW_END_MARKER):])
+    tail = screen[idx + len(REVIEW_END_MARKER):] if idx >= 0 else screen
+    found = VERDICT_LINE_RE.findall(tail)
     return found[-1] if found else None
 
 
