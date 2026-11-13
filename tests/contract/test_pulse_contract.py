@@ -992,4 +992,3 @@ def test_terminal_ui_config_contract_parity(contract, schema):
     assert "/api/terminal/config" in server_source
     assert "get_terminal_ui_config" in server_source
     assert "save_terminal_ui_config" in server_source
-

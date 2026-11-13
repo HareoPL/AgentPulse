@@ -612,6 +612,14 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 return True
         elif method == "POST":
             if parsed_path in ("/api/terminal/config", "/api/terminal/config/"):
+                media_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+                if media_type != "application/json":
+                    self._send_json(400, {
+                        "status": "error",
+                        "reason": "invalid_terminal_config",
+                        "message": "Content-Type must be application/json",
+                    })
+                    return True
                 content_len_header = self.headers.get("Content-Length", "").strip()
                 try:
                     content_len = int(content_len_header) if content_len_header else 0

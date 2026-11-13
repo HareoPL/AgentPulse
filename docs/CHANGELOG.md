@@ -7,7 +7,7 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 ## AgentPulse Core 0.23.0 — 2026-11-11 (AGP-090)
 
 ### Dodano
-- Współdzielony moduł konfiguracji interfejsu terminala `src/terminal_config.py` zarządzający trwałym plikiem `.apcfg/terminal_ui_config.json` z domyślnymi akcjami dolnego paska (`🌿 Git Graph`, `📦 Git Status`, `📜 Ostatni commit`, `🔄 Restart PTY`), walidacją typów, częściowymi aktualizacjami i atomowym zapisem (`AGP-090`).
+- Współdzielony moduł konfiguracji interfejsu terminala `src/terminal_config.py` zarządzający trwałym plikiem `.apcfg/terminal_ui_config.json` z domyślnymi akcjami dolnego paska (`🌿 Git Graph`, `▶ pytest -q`, `🔍 git status`, `📝 git diff`, `🛑 Przerwij (Ctrl+C)`, `🔄 Restart Sesji`), walidacją typów, częściowymi aktualizacjami i atomowym zapisem (`AGP-090`).
 - Nowe endpointy REST API `GET /api/terminal/config` oraz `POST /api/terminal/config` w `src/server.py` umożliwiające odczyt i zapis konfiguracji UI terminala z walidacją JSON i błędów HTTP 400 (`AGP-090`).
 - Rozszerzenie maszynowego kontraktu REST API w `contracts/pulse-api.json` (wersja 1.25.0) oraz schematu `contracts/pulse-api.schema.json` o definicje `$defs/terminal_ui_config*` i specyfikację endpointów `/api/terminal/config` (`AGP-090`).
 - Nową sekcję „Konfiguracja dodatkowa” w prawym wysuwanym panelu bocznym (`web/terminal.html`) zawierającą checkbox `Ukryj pasek Przestrzenie` (`#chk-hide-spaces-bar`) oraz przycisk `Opcje` (`#btn-open-bottom-buttons-modal`) otwierający modal konfiguracji przycisków stopki (`AGP-090`).
@@ -16,6 +16,9 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 - Pokrycie testami jednostkowymi, integracyjnymi, statycznymi i kontraktowymi w `tests/test_terminal_config.py`, `tests/test_terminal_pty.py`, `tests/test_web_static.py` oraz `tests/contract/test_pulse_contract.py` (`AGP-090`).
 
 ### Naprawiono
+- Dolne przyciski terminala są budowane przez `createElement` + `dataset` zamiast sklejania HTML, więc polecenie lub etykieta zawierające `"` albo `'` nie psują atrybutów `data-cmd`/`title` ani nie pozwalają wstrzyknąć znaczników; zapis `POST /api/terminal/config` przyjmuje wyłącznie `Content-Type: application/json` (inaczej HTTP 400 `invalid_terminal_config`) (`AGP-090`).
+- Przycisk „Restart Sesji” w stopce wywołuje restart sesji PTY dokładnie raz (usunięty podwójny listener); przyciski stopki nie dostają już `id="btn-restart"`, rozpoznawane są po `data-kind` (`AGP-090`).
+- Odczyt konfiguracji loguje pominięty niepoprawny przycisk (`logger.warning`), a błędy `localStorage` i restartu PTY w `web/terminal.html` trafiają do `console.warn` zamiast być połykane (`AGP-090`).
 - Eliminacja ucinania dolnego wiersza terminala przy otwartym pasku Herdr Spaces lub zwinięciu przycisków do nowego wiersza poprzez elastyczny pasek stanu (`min-height: 40px; height: auto; flex-wrap: wrap`), `min-height: 0` dla kontenera terminala oraz throttlowany `ResizeObserver` z dedykowaną funkcją `refitTerminal()` (`AGP-090`).
 - Eliminacja zniekształcania i zgniatania kart w wysuwanym prawym panelu bocznym terminala (`web/styles.css`) dzięki `flex-shrink: 0` na kartach (`details.drawer-collapsible`, `.decision-summary-card`) oraz włączeniu niezależnego przewijania pionowego zawartości panelu (`.drawer-content`) (`AGP-090`).
 

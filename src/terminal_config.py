@@ -158,7 +158,8 @@ def get_terminal_ui_config(workspace_root: Path | None = None) -> dict[str, Any]
                 continue
             try:
                 clean_actions.append(_normalize_bottom_action(raw_item, existing_ids))
-            except ValueError:
+            except ValueError as e:
+                logger.warning("Pominięto niepoprawny przycisk w %s: %s", config_file, e)
                 continue
 
     return {"hide_spaces_bar": clean_hide_spaces, "bottom_actions": clean_actions}

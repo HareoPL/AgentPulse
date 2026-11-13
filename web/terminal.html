@@ -1062,7 +1062,7 @@
       <button class="btn-quick-action" data-action-id="git-status" data-kind="command" data-cmd="git status" data-enter="true" title="🔍 git status">🔍 git status</button>
       <button class="btn-quick-action" data-action-id="git-diff" data-kind="command" data-cmd="git diff" data-enter="true" title="📝 git diff">📝 git diff</button>
       <button class="btn-quick-action btn-quick-action-danger" data-action-id="ctrl-c" data-kind="ctrl_c" data-cmd="" data-enter="false" title="🛑 Przerwij (Ctrl+C)">🛑 Przerwij (Ctrl+C)</button>
-      <button id="btn-restart" class="btn btn-sm btn-terminal-action" data-action-id="restart-pty" data-kind="restart_pty" data-cmd="" data-enter="false" title="🔄 Restart Sesji">🔄 Restart Sesji</button>
+      <button class="btn btn-sm btn-terminal-action" data-action-id="restart-pty" data-kind="restart_pty" data-cmd="" data-enter="false" title="🔄 Restart Sesji">🔄 Restart Sesji</button>
     </div>
   </footer>
 
@@ -1531,7 +1531,6 @@
       const wsIndicator = document.getElementById('terminal-ws-indicator');
       const ptyBadge = document.getElementById('terminal-pty-badge');
       const geometryLabel = document.getElementById('status-geometry');
-      const btnRestart = document.getElementById('btn-restart');
       const terminalContainer = document.getElementById('terminal-container');
 
       // 1. Sprawdzenie statusu PTY przez REST API /api/terminal/status
@@ -1964,17 +1963,15 @@
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'reload_config' })
-        }).catch(() => {});
+        }).catch(err => console.warn('Nie udało się przeładować konfiguracji Herdr:', err));
         try {
           term.reset();
-        } catch (e) {}
+        } catch (e) {
+          console.warn('Nie udało się zresetować terminala:', e);
+        }
         connectWebSocket();
         term.focus();
       };
-
-      if (btnRestart) {
-        btnRestart.addEventListener('click', window.restartPtySession);
-      }
 
       // Trwała konfiguracja UI Web Terminala (AGP-090)
       const DEFAULT_BOTTOM_ACTIONS = [
@@ -2005,7 +2002,17 @@
             }
           }
         }
-      } catch (e) {}
+      } catch (e) {
+        console.warn('Nie udało się odczytać pamięci podręcznej konfiguracji terminala:', e);
+      }
+
+      function cacheTerminalUiConfig() {
+        try {
+          localStorage.setItem(TERMINAL_CONFIG_STORAGE_KEY, JSON.stringify(terminalUiConfig));
+        } catch (e) {
+          console.warn('Nie udało się zapisać pamięci podręcznej konfiguracji terminala:', e);
+        }
+      }
 
       const spacesBarContainer = document.getElementById('terminal-spaces-bar');
       if (spacesBarContainer && terminalUiConfig.hide_spaces_bar) {
@@ -2203,7 +2210,7 @@
           if (!btn || !bottomActionsListEl.contains(btn)) return;
 
           const kind = btn.getAttribute('data-kind');
-          if (kind === 'restart_pty' || btn.id === 'btn-restart') {
+          if (kind === 'restart_pty') {
             window.restartPtySession();
             return;
           }
@@ -2226,33 +2233,32 @@
           ? terminalUiConfig.bottom_actions
           : DEFAULT_BOTTOM_ACTIONS;
 
-        let html = '';
-        actions.forEach(item => {
-          const actId = item.id || '';
+        const buttons = actions.map(item => {
           const kind = item.kind || 'command';
-          const cmd = item.command || '';
-          const enter = item.enter !== false;
           const variant = item.variant || 'default';
-          const title = item.title || item.label || '';
           const label = item.label || '';
 
-          let classNames = 'btn-quick-action';
-          let styleAttr = '';
-          let idAttr = '';
-
+          const btn = document.createElement('button');
+          btn.className = 'btn-quick-action';
           if (variant === 'purple') {
-            styleAttr = ' style="border-color: #a855f788; color: #e9d5ff;"';
+            btn.style.borderColor = '#a855f788';
+            btn.style.color = '#e9d5ff';
           } else if (variant === 'danger' || kind === 'ctrl_c') {
-            classNames += ' btn-quick-action-danger';
+            btn.classList.add('btn-quick-action-danger');
           } else if (variant === 'action' || kind === 'restart_pty') {
-            classNames = 'btn btn-sm btn-terminal-action';
-            idAttr = ' id="btn-restart"';
+            btn.className = 'btn btn-sm btn-terminal-action';
           }
 
-          html += `<button${idAttr} class="${classNames}" data-action-id="${escapeHtml(actId)}" data-kind="${escapeHtml(kind)}" data-cmd="${escapeHtml(cmd)}" data-enter="${enter ? 'true' : 'false'}"${styleAttr} title="${escapeHtml(title)}">${escapeHtml(label)}</button>\n`;
+          btn.dataset.actionId = item.id || '';
+          btn.dataset.kind = kind;
+          btn.dataset.cmd = item.command || '';
+          btn.dataset.enter = item.enter !== false ? 'true' : 'false';
+          btn.title = item.title || label;
+          btn.textContent = label;
+          return btn;
         });
 
-        bottomActionsListEl.innerHTML = html;
+        bottomActionsListEl.replaceChildren(...buttons);
       }
 
       // Zarządzanie konfiguracją dodatkową terminala i modalem przycisków stopki (AGP-090)
@@ -2281,9 +2287,7 @@
           hide_spaces_bar: terminalUiConfig.hide_spaces_bar,
           bottom_actions: terminalUiConfig.bottom_actions
         };
-        try {
-          localStorage.setItem(TERMINAL_CONFIG_STORAGE_KEY, JSON.stringify(terminalUiConfig));
-        } catch (e) {}
+        cacheTerminalUiConfig();
 
         fetch('/api/terminal/config', {
           method: 'POST',
@@ -2294,13 +2298,13 @@
           .then(data => {
             if (data && data.status === 'ok' && data.config) {
               terminalUiConfig = data.config;
-              try {
-                localStorage.setItem(TERMINAL_CONFIG_STORAGE_KEY, JSON.stringify(terminalUiConfig));
-              } catch (e) {}
+              cacheTerminalUiConfig();
               applyTerminalUiConfig();
               if (bottomButtonsModal && (bottomButtonsModal.classList.contains('open') || bottomButtonsModal.classList.contains('active'))) {
                 renderModalActionsList();
               }
+            } else {
+              console.warn('Serwer odrzucił konfigurację terminala:', data);
             }
           })
           .catch(err => {
@@ -2314,9 +2318,7 @@
           .then(data => {
             if (data && data.status === 'ok' && data.config) {
               terminalUiConfig = data.config;
-              try {
-                localStorage.setItem(TERMINAL_CONFIG_STORAGE_KEY, JSON.stringify(terminalUiConfig));
-              } catch (e) {}
+              cacheTerminalUiConfig();
               applyTerminalUiConfig();
             }
           })

@@ -1461,3 +1461,34 @@ def test_agp090_terminal_ui_config_endpoints(terminal_server: str, tmp_path: Pat
             err_data = json.loads(e.read().decode("utf-8"))
             assert err_data["reason"] == "invalid_terminal_config"
 
+
+def test_agp090_terminal_ui_config_requires_json_content_type(terminal_server: str, tmp_path: Path) -> None:
+    """AGP-090 runda 2 (P1): POST przyjmuje wyłącznie application/json; polecenie z cudzysłowem przechodzi bez zmian."""
+    (tmp_path / ".apcfg").mkdir(parents=True, exist_ok=True)
+    url = f"{terminal_server}/api/terminal/config"
+    quoted_command = 'echo "a" && echo \'b\''
+    body = json.dumps({"bottom_actions": [{"label": "Cytat", "command": quoted_command}]}).encode("utf-8")
+
+    with patch.dict(os.environ, {"AGENTPULSE_WORKSPACE_ROOT": str(tmp_path)}):
+        for bad_type in ("text/plain", "application/x-www-form-urlencoded", "application/jsonx"):
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": bad_type}, method="POST")
+            with pytest.raises(urllib.error.HTTPError) as excinfo:
+                urllib.request.urlopen(req)
+            assert excinfo.value.code == 400
+            err_data = json.loads(excinfo.value.read().decode("utf-8"))
+            assert err_data["reason"] == "invalid_terminal_config"
+
+        ok_req = urllib.request.Request(
+            url,
+            data=body,
+            headers={"Content-Type": "application/json; charset=utf-8"},
+            method="POST",
+        )
+        with urllib.request.urlopen(ok_req) as resp:
+            assert resp.status == 200
+            saved = json.loads(resp.read().decode("utf-8"))
+
+        assert saved["config"]["bottom_actions"][0]["command"] == quoted_command
+        with urllib.request.urlopen(url) as resp:
+            persisted = json.loads(resp.read().decode("utf-8"))
+        assert persisted["config"]["bottom_actions"][0]["command"] == quoted_command

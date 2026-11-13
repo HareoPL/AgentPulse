@@ -1056,3 +1056,22 @@ def test_agp090_terminal_layout_and_config_elements(terminal_html: str, styles_c
     assert "bottom-actions-list" in terminal_html
     assert "data-enter" in terminal_html
 
+
+def test_agp090_bottom_actions_built_via_dataset_not_html_string(terminal_html: str) -> None:
+    """AGP-090 runda 2 (P1): polecenie z `"`/`'` nie może trafić do atrybutów przez sklejanie HTML."""
+    body = _function_body(terminal_html, "renderBottomActions")
+    assert "document.createElement('button')" in body
+    for field in ("dataset.cmd", "dataset.enter", "dataset.kind", "btn.title", "btn.textContent"):
+        assert field in body
+    assert "innerHTML" not in body
+    assert "data-cmd=" not in body
+    assert "escapeHtml" not in body
+
+
+def test_agp090_restart_pty_has_single_trigger_path(terminal_html: str) -> None:
+    """AGP-090 runda 2 (P2): restart PTY wyłącznie przez delegację `data-kind`, bez drugiego listenera."""
+    assert "btnRestart" not in terminal_html
+    assert 'id="btn-restart"' not in terminal_html
+    assert "addEventListener('click', window.restartPtySession)" not in terminal_html
+    assert "btn.id === 'btn-restart'" not in terminal_html
+    assert "kind === 'restart_pty'" in terminal_html
