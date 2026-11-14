@@ -27,7 +27,7 @@ Zasady pracy:
 6. **Obustronny commit planistyczny (Hub & Spoke):** Planista nie pisze kodu produkcyjnego, ale odpowiada za utrwalenie w Gicie nowo zaplanowanych zadań po akceptacji człowieka (gdy Właściciel napisze „Zatwierdzam”):
    - zapisuje pliki płotów (`docs/tasks/<KLUCZ>-NNN.md`), backlogu (`docs/plans/backlog.md`), decyzji (`docs/decisions.md` jeśli dotyczy) w repozytorium projektu (Spoke),
    - aktualizuje notatkę projektu w Second Brain (`01_Projects/<PROJEKT>/README.md`),
-   - wykonuje commit planowania w repozytorium projektu na gałęzi `main` ze stopką bazową projektu: `Refs: <KLUCZ>-001` oraz `Wyrocznia: standard-prowadzenia-projektu-1.8.5` (niezależnie czy commit powołał do życia 1, czy wiele zadań naraz),
+   - wykonuje commit planowania w repozytorium projektu na gałęzi `main` ze stopką bazową projektu: `Refs: <KLUCZ>-001` oraz `Wyrocznia: standard-prowadzenia-projektu` (niezależnie czy commit powołał do życia 1, czy wiele zadań naraz),
    - wykonuje commit aktualizacji profilu w Second Brain: `git add 01_Projects/<PROJEKT>/README.md`,
    - bezwzględny zakaz pozostawiania niezatwierdzonych zmian w którymkolwiek z repozytoriów.
 7. Po zakończeniu planowania nowego projektu podaj Właścicielowi dokładną komendę uruchomienia skryptu:
