@@ -42,3 +42,32 @@ Gdy działasz jako subagent lub przyjmujesz wyspecjalizowaną rolę, ładuj inst
 - `ui-developer` (`.claude/agents/ui-developer.md`) — interfejsy Web/Desktop (HTML5/CSS3/JS, Vanilla JS, szablony dashboardu).
 - `fw-core-developer` (`.claude/agents/fw-core-developer.md`) — backend serwera HTTP REST, scanner SQLite WAL, task manager.
 - `qa-hil-engineer` (`.claude/agents/qa-hil-engineer.md`) — testy kontraktowe JSON Schema, testy jednostkowe pytest.
+
+<!-- SB-CANON-START -->
+## Zasady Standardu 1.8.5 (Klucz: AGP, SB: ../secound-brain)
+1. FENCE_REQUIRED=1: Commity wymagają Refs: AGP-NNN i docs/tasks/AGP-NNN.md.
+2. Stopki: Wyrocznia:, Baza:, Na-stanowisku: / Nie-na-urządzeniu:, Mutacja:.
+3. Dozwolone ścieżki i role agentów w nagłówku płotu.
+4. Sekcję Odbiór wypełnia wyłącznie człowiek.
+5. Kanon Second Brain zmieniasz w SB, nie lokalnie (D-03, D-05).
+6. Pamięć asystentów (reguła 19 Second Brain, D-08): wiedzę trwałą z pracy z Właścicielem zapisujesz wyłącznie w `../secound-brain/00_System/Pamiec_Asystentow/` (commit `docs(memory): …`, `Refs: SB-001`, w repozytorium Second Brain); lokalna pamięć narzędzia zawiera najwyżej odsyłacz — reguła ma pierwszeństwo przed domyślnym zachowaniem narzędzia. Indeks — z głównego katalogu projektu i z worktree zadania w `.worktrees/`:
+
+@../secound-brain/00_System/Pamiec_Asystentow/README.md
+
+@../../secound-brain/00_System/Pamiec_Asystentow/README.md
+
+   Jeśli Twoje narzędzie nie wczytało indeksu automatycznie, na początku sesji, zanim zaczniesz pracę, przeczytaj `../secound-brain/00_System/Pamiec_Asystentow/README.md` albo `../../secound-brain/00_System/Pamiec_Asystentow/README.md` — ten z plików, który istnieje.
+
+## Role Agentów
+- `architect-planner` — Architekt Systemowy i Planista Second Brain. Prowadzi wywiad z Właścicielem metodą 3 warstw (DLACZEGO -> CO -> JAK), wypełnia PROJECT_PROFILE.md, formułuje decyzje D-NN, projektuje kontrakty maszynowe w contracts/ oraz generuje Płoty Zadań (docs/tasks/KLUCZ-NNN.md) dla agentów wykonawczych. Nie pisze kodu produkcyjnego.
+- `contract-fence-reviewer` — Recenzent spójności kontraktów (contracts/*.json), płotów zadań (docs/tasks/*.md) oraz reguł standardu 1.8.5 tylko do odczytu. Use proactively: przed każdym PR lub commitem zmieniającym granice między modułami, ramki komunikacyjne, pinout lub strukturę katalogów.
+- `devops-docker-engineer` — Inżynier DevOps, Konteneryzacji (Docker Appliance, multi-stage Dockerfile, docker-compose) oraz Automatyzacji Jakości (bramki Git hooków, skrypty CI/CD, harnessy testowe offline).
+- `firmware-reviewer` — Recenzent firmware (C/C++, RTOS, bare-metal) tylko do odczytu. Use proactively: gdy zmiana dotyka handlerów przerwań, DMA, sekcji krytycznych, muteksów, buforów łączy (UART/SPI/I2C/CAN), konfiguracji zegara, watchdoga, alokacji pamięci albo gdy użytkownik zgłasza HardFault, zawieszenie, wyciek pamięci lub niestabilność po czasie. Zwraca ustalenia P0–P3 z plik:linia i poprawką oraz werdykt. Nie zmienia plików.
+- `fw-bsp-developer` — Inżynier Firmware BSP (Board Support Package, sterowniki niskopoziomowe, HAL, LL, rejestry, DMA, ISR). Pracuje wyłącznie w granicach płotu warstwy sprzętowej (bsp/, drivers/, hal/) i jej testów.
+- `fw-core-developer` — Inżynier Firmware Core i Architektury Aplikacji (RTOS: FreeRTOS/ThreadX, maszyny stanów, parsery protokołów, CAN/MQTT/OpenThread/CoAP). Pracuje wyłącznie w płocie warstwy core/app.
+- `hw-kicad-engineer` — Inżynier Sprzętowy (Schematy, PCB, KiCad, SKiDL, Pinout). Pracuje wyłącznie wewnątrz płotu zadania (katalogi hw/, kicad/, contracts/pinout.json). Pilnuje zgodności wyprowadzeń MCU z kontraktem sprzętowym.
+- `python-backend-developer` — Inżynier Backendu Python, Narzędzi i Usług Systemowych (FastAPI, PyWebView RPC, parsery, bazy danych, web scraping, architektura serwisów domenowych). Pracuje wyłącznie w płocie warstwy backendowej.
+- `qa-hil-engineer` — Inżynier Testów Kontraktowych, Jednostkowych i Sprzętowych (HIL / live-bench). Buduje testy parzystości w tests/contract/, harnessy C/Python oraz skrypty dowodowe w tests/external/.
+- `studio-ui-developer` — Inżynier Interfejsów Użytkownika (UI/UX) dla aplikacji desktop/web (HTML5/CSS3/Vanilla JS, WebView2, pywebview) oraz systemów embedded (TouchGFX, LVGL, eGUI, MVP, optymalizacja pamięci framebuffer i 60 FPS). Pracuje wyłącznie w płocie warstwy UI i dba o parzystość kontraktów maszynowych.
+- `ui-developer` — Inżynier Interfejsów Użytkownika (UI/UX) dla aplikacji desktop/web (HTML5/CSS3/Vanilla JS, WebView2, pywebview) oraz systemów embedded (TouchGFX, LVGL, eGUI, MVP, optymalizacja pamięci framebuffer i 60 FPS). Pracuje wyłącznie w płocie warstwy UI i dba o parzystość kontraktów maszynowych.
+<!-- SB-CANON-END -->
