@@ -1,4 +1,4 @@
-Zrealizuj zadanie zdefiniowane w płocie docs/tasks/AGP-070.md zgodnie ze Standardem 1.8.5.
+Zrealizuj zadanie zdefiniowane w płocie docs/tasks/AGP-070.md zgodnie ze Standardem Prowadzenia Projektu.
 
 KONTEKST SPRINTU:
 - Sprint: SPRINT-1
@@ -16,7 +16,7 @@ INSTRUKCJE ROLI I ZASADY:
    - Wyrocznia: <kontrakt | pomiar | norma | specyfikacja>
    - Mutacja: <opis próby zepsucia kodu i zachowania testu> (jeśli dodano lub zmodyfikowano testy)
 
-BEZWZGLĘDNE ZAKAZY DLA AGENTA WYKONAWCZEGO (STANDARD 1.8.5, REGUŁA 8):
+BEZWZGLĘDNE ZAKAZY DLA AGENTA WYKONAWCZEGO (STANDARD PROWADZENIA PROJEKTU, REGUŁA 8):
 - ZAKAZ wypełniania sekcji '## Odbiór (po zmianie, pisze człowiek)' w docs/tasks/AGP-070.md — tę sekcję wypełnia WYŁĄCZNIE CZŁOWIEK w panelu GUI AgentPulse!
 - ZAKAZ oznaczania zadania jako ZAMKNIĘTY w docs/plans/backlog.md — zamknięcia dokonuje wyłącznie Właściciel podczas odbioru technicznego w AgentPulse!
 - ZAKAZ wykonywania commita ze stopką 'Wyrocznia: odbiór właściciela' — to prawo przysługuje wyłącznie człowiekowi.

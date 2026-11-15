@@ -1372,7 +1372,7 @@ def test_ideas_crud_and_prompt(tmp_path: Path):
     # 7. Walidacja budowania promptu
     prompt_direct = build_idea_prompt(repo_name, "Test Title", "2026-11-02_test.md")
     assert "architect-planner.md" in prompt_direct
-    assert "Standardem 1.8.5" in prompt_direct
+    assert "Standardem Prowadzenia Projektu" in prompt_direct
     assert "3 Warstw (DLACZEGO -> CO -> JAK)" in prompt_direct
     assert f"work/{repo_name}/inbox/2026-11-02_test.md" in prompt_direct
 

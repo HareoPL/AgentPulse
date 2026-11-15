@@ -65,7 +65,7 @@ def format_odbiór_section(
     nie_uruchomiono: str,
     co_by_to_obaliło: str,
 ) -> str:
-    """Formatuje standardową sekcję Odbiór zgodnie z wytycznymi Standardu 1.8.5."""
+    """Formatuje standardową sekcję Odbiór zgodnie z wytycznymi Standardu Prowadzenia Projektu."""
     return (
         "## Odbiór (po zmianie, pisze człowiek)\n"
         f"- zmieniono: {zmieniono.strip()}\n"

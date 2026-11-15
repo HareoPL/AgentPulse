@@ -4,6 +4,17 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## AgentPulse Core 0.24.2 — 2026-11-15 (AGP-097)
+
+### Zmieniono
+- Standard prowadzenia projektu podniesiony z `v1.8.5` do `v1.9.0` (`scripts/hooks/STANDARD_VERSION` = `v1.9.0`): pobrane z tagu `v1.9.0` pliki generyczne `MANIFEST.generic` (32 pozycje, w tym narzędzie `scripts/hooks/check_quality.py` i pakiet `scripts/hooks/quality/`), przeniesiony diff `v1.8.5 → v1.9.0` szablonów `.claude/rules/{code-quality,tests,git-github,cross-cutting}.md` oraz dokumentów `docs/Guide_Senior_Standard/{DLA_AI,STANDARD_README}.md` i `docs/standard-prowadzenia-projektu.md` (`AGP-097`).
+- Włączona bramka jakości kodu w trybie ostrzegawczym (`QUALITY_GATE` = `warn`, `QUALITY_BASELINE` = `scripts/hooks/quality-baseline.txt`, `QUALITY_EXCLUDE` = `(^|/)(vendor|third_party|generated)/` w `scripts/hooks/gates.conf`) wraz z wygenerowaną listą startową `scripts/hooks/quality-baseline.txt` (302 pozycje: `src/` 161, `tests/` 82, `web/` 59; `BLOCK 0`) (`AGP-097`).
+- Odwołania do „Standard 1.8.5” w `src/prompts.py`, `src/product_prompts.py`, `src/fence_parser.py`, `src/git_ops.py` oraz w 13 migawkach `tests/snapshots/prompts/*.txt` zastąpione nazwą bez numeru wersji („Standard Prowadzenia Projektu” / „STANDARD PROWADZENIA PROJEKTU”), a stopka commita planisty w `src/prompts.py:150` zmieniona na `Wyrocznia: standard-prowadzenia-projektu` (`AGP-097`).
+
+### Naprawiono
+- `SET@@STANDARD_REPO@@../secound-brain/standard-library/standard.git` w `scripts/hooks/gates.conf` zastępuje nieistniejącą ścieżkę Windows `C:/.Code/0_AI_Workspace/secound-brain/standard-prowadzenia-projektu-1.8.5`, dzięki czemu `update-standard.sh` działa na hoście i w kontenerze (`AGP-097`).
+- Katalog standardu w promptach konsultacji Planisty (`src/prompts.py:232`, `src/planner_consultant.py:5`) wskazuje istniejący katalog `standard-prowadzenia-projektu/` zamiast usuniętego w SB-019 `standard-prowadzenia-projektu-1.8.5/` (`AGP-097`).
+
 ## AgentPulse Core 0.24.1 — 2026-11-13 (AGP-052)
 
 ### Dodano

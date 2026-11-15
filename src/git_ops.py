@@ -190,7 +190,7 @@ def find_task_branch(repo_path: Path | str, ticket: str) -> str | None:
 
 
 def configure_worktree_hooks(worktree_path: Path) -> None:
-    """Zapewnia dostępność i konfigurację hooków Git Standardu 1.8.5 w nowym drzewie roboczym."""
+    """Zapewnia dostępność i konfigurację hooków Git Standardu Prowadzenia Projektu w nowym drzewie roboczym."""
     try:
         subprocess.run(["git", "-C", str(worktree_path), "config", "core.hooksPath", "scripts/hooks"], capture_output=True, check=False)
         subprocess.run(["git", "-C", str(worktree_path), "config", "pull.rebase", "true"], capture_output=True, check=False)

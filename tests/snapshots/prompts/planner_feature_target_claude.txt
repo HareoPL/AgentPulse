@@ -1,4 +1,4 @@
-Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. Przeczytaj najpierw CLAUDE.md w repozytorium Second Brain oraz profil projektu 01_Projects/AgentPulse/README.md.
+Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem Prowadzenia Projektu. Przeczytaj najpierw CLAUDE.md w repozytorium Second Brain oraz profil projektu 01_Projects/AgentPulse/README.md.
 
 WZORZEC HUB-AND-SPOKE (ŚCIEŻKI BEZWZGLĘDNE):
 - HUB (Centrala Second Brain): '<TMP>/sb'
@@ -34,7 +34,7 @@ KROK ZATWIERDZENIA I OBUSTRONNY COMMIT PLANISTY (ZASADA REFS: <KLUCZ>-001):
 3. Obustronny commit planistyczny (Hub & Spoke):
    a) W docelowym repozytorium (Spoke) wykonaj commit planowania na gałęzi main ze stopką bazową projektu:
       git -C '<TMP>/repo' add docs/tasks/ docs/plans/backlog.md docs/decisions.md
-      git -C '<TMP>/repo' commit -m 'docs(tasks): definicja zadan dla nowego feature oraz aktualizacja backlogu' --trailer 'Refs: AGP-001' --trailer 'Wyrocznia: standard-prowadzenia-projektu-1.8.5'
+      git -C '<TMP>/repo' commit -m 'docs(tasks): definicja zadan dla nowego feature oraz aktualizacja backlogu' --trailer 'Refs: AGP-001' --trailer 'Wyrocznia: standard-prowadzenia-projektu'
       (PAMIĘTAJ: Commit planowania ZAWSZE ma stopkę Refs: AGP-001, niezależnie od tego ile zadań powołał naraz).
    b) W repozytorium Second Brain (Hub) wykonaj commit aktualizacji notatki projektu:
       git -C '<TMP>/sb' add '01_Projects/AgentPulse/README.md'

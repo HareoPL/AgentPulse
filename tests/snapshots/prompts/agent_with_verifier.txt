@@ -1,4 +1,4 @@
-Zrealizuj zadanie zdefiniowane w płocie docs/tasks/AGP-088.md zgodnie ze Standardem 1.8.5.
+Zrealizuj zadanie zdefiniowane w płocie docs/tasks/AGP-088.md zgodnie ze Standardem Prowadzenia Projektu.
 
 INSTRUKCJE ROLI I ZASADY:
 0. PRE-FLIGHT PŁOTU (przed pierwszą zmianą pliku): przeczytaj cały `docs/tasks/AGP-088.md` i porównaj z kodem gałęzi; gdy (a) wymaganie potrzebuje pliku spoza „Dozwolonych ścieżek”, (b) „Decyzje, których asystent nie podejmuje” zabraniają tego, czego wymaga „Zachowanie po zmianie” albo „Wyrocznia”, (c) „Stan obecny” opisuje inne zachowanie niż kod (inne numery linii to nie rozbieżność), (d) zadanie z „Wymaga” nie jest zamknięte — zatrzymaj się bez zmian w plikach, opisz rozbieżność i zapytaj Właściciela; płot zmienia tylko człowiek. Brak rozbieżności ⇒ jedno zdanie „Pre-flight: płot spójny” i praca jak dziś.
@@ -12,7 +12,7 @@ INSTRUKCJE ROLI I ZASADY:
    - Mutacja: <opis próby zepsucia kodu i zachowania testu> (jeśli dodano lub zmodyfikowano testy)
    - Etap: implementacja-gotowa (zadanie posiada recenzenta 'contract-fence-reviewer' — stopka przekazuje zadanie do weryfikacji QA; w treści commita wpisz dokładnie 'Etap: implementacja-gotowa' w osobnej linii)
 
-BEZWZGLĘDNE ZAKAZY DLA AGENTA WYKONAWCZEGO (STANDARD 1.8.5, REGUŁA 8):
+BEZWZGLĘDNE ZAKAZY DLA AGENTA WYKONAWCZEGO (STANDARD PROWADZENIA PROJEKTU, REGUŁA 8):
 - ZAKAZ wypełniania sekcji '## Odbiór (po zmianie, pisze człowiek)' w docs/tasks/AGP-088.md — tę sekcję wypełnia WYŁĄCZNIE CZŁOWIEK w panelu GUI AgentPulse!
 - ZAKAZ oznaczania zadania jako ZAMKNIĘTY w docs/plans/backlog.md — zamknięcia dokonuje wyłącznie Właściciel podczas odbioru technicznego w AgentPulse!
 - ZAKAZ wykonywania commita ze stopką 'Wyrocznia: odbiór właściciela' — to prawo przysługuje wyłącznie człowiekowi.

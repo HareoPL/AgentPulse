@@ -2,7 +2,7 @@
 
 Weryfikuje pytania zadawane przez agentów wykonawczych w runtime Herdr w oparciu
 o sprawdzalne fakty i standardy w repozytorium Second Brain (01_Projects/, 02_Areas/,
-docs/decisions.md, standard-prowadzenia-projektu-1.8.5). W przypadku braku faktu
+docs/decisions.md, standard-prowadzenia-projektu/). W przypadku braku faktu
 zwraca token [BRAK_WIEDZY_W_SECOND_BRAIN] i eskaluje pytanie do Człowieka.
 """
 from __future__ import annotations

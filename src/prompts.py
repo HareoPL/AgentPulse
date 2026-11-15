@@ -26,7 +26,7 @@ def build_agent_prompt(
     sprint_context: dict[str, Any] | None = None,
     verifier_role: str | None = None,
 ) -> str:
-    """Buduje ustrukturyzowany prompt dla agenta wykonawczego zgodny ze Standardem 1.8.5."""
+    """Buduje ustrukturyzowany prompt dla agenta wykonawczego zgodny ze Standardem Prowadzenia Projektu."""
     paths_str = ", ".join(f"`{p}`" for p in allowed_paths) if allowed_paths else f"zadeklarowanych w docs/tasks/{ticket}.md"
 
     sprint_section = ""
@@ -53,7 +53,7 @@ def build_agent_prompt(
         )
 
     return (
-        f"Zrealizuj zadanie zdefiniowane w płocie docs/tasks/{ticket}.md zgodnie ze Standardem 1.8.5.\n\n"
+        f"Zrealizuj zadanie zdefiniowane w płocie docs/tasks/{ticket}.md zgodnie ze Standardem Prowadzenia Projektu.\n\n"
         f"{sprint_section}"
         f"INSTRUKCJE ROLI I ZASADY:\n"
         f"0. PRE-FLIGHT PŁOTU (przed pierwszą zmianą pliku): przeczytaj cały `docs/tasks/{ticket}.md` i porównaj z kodem gałęzi; gdy (a) wymaganie potrzebuje pliku spoza „Dozwolonych ścieżek”, (b) „Decyzje, których asystent nie podejmuje” zabraniają tego, czego wymaga „Zachowanie po zmianie” albo „Wyrocznia”, (c) „Stan obecny” opisuje inne zachowanie niż kod (inne numery linii to nie rozbieżność), (d) zadanie z „Wymaga” nie jest zamknięte — zatrzymaj się bez zmian w plikach, opisz rozbieżność i zapytaj Właściciela; płot zmienia tylko człowiek. Brak rozbieżności ⇒ jedno zdanie „Pre-flight: płot spójny” i praca jak dziś.\n"
@@ -65,7 +65,7 @@ def build_agent_prompt(
         f"   - Refs: {ticket}\n   - Wyrocznia: <kontrakt | pomiar | norma | specyfikacja>\n"
         f"   - Mutacja: <opis próby zepsucia kodu i zachowania testu> (jeśli dodano lub zmodyfikowano testy)\n"
         f"{stage_footer}\n"
-        f"BEZWZGLĘDNE ZAKAZY DLA AGENTA WYKONAWCZEGO (STANDARD 1.8.5, REGUŁA 8):\n"
+        f"BEZWZGLĘDNE ZAKAZY DLA AGENTA WYKONAWCZEGO (STANDARD PROWADZENIA PROJEKTU, REGUŁA 8):\n"
         f"- ZAKAZ wypełniania sekcji '## Odbiór (po zmianie, pisze człowiek)' w docs/tasks/{ticket}.md — tę sekcję wypełnia WYŁĄCZNIE CZŁOWIEK w panelu GUI AgentPulse!\n"
         f"- ZAKAZ oznaczania zadania jako ZAMKNIĘTY w docs/plans/backlog.md — zamknięcia dokonuje wyłącznie Właściciel podczas odbioru technicznego w AgentPulse!\n"
         f"- ZAKAZ wykonywania commita ze stopką 'Wyrocznia: odbiór właściciela' — to prawo przysługuje wyłącznie człowiekowi.\n"
@@ -126,7 +126,7 @@ def planner_prompt_context(sb_dir: Path, target_path: Path | None, canon_file: s
 def build_planner_feature_prompt(ctx: PlannerPromptContext, feature_description: str) -> str:
     """Prompt Planera dla nowego pomysłu Właściciela: wywiad 3 Warstw i obustronny commit planistyczny."""
     return (
-        f"Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. "
+        f"Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem Prowadzenia Projektu. "
         f"Przeczytaj najpierw {ctx.canon_file} w repozytorium Second Brain oraz profil projektu 01_Projects/{ctx.target_repo}/README.md.\n\n"
         f"{ctx.spoke_section}Właściciel zgłasza nowy pomysł / feature dla projektu '{ctx.target_repo}'{ctx.key_info}:\n\n"
         f"POMYSŁ WŁAŚCICIELA:\n{feature_description.strip()}\n\n"
@@ -147,7 +147,7 @@ def build_planner_feature_prompt(ctx: PlannerPromptContext, feature_description:
         f"3. Obustronny commit planistyczny (Hub & Spoke):\n"
         f"   a) W docelowym repozytorium (Spoke) wykonaj commit planowania na gałęzi main ze stopką bazową projektu:\n"
         f"      git -C '{ctx.t_str or '.'}' add docs/tasks/ docs/plans/backlog.md {('docs/decisions.md' if ctx.t_str else '')}\n"
-        f"      git -C '{ctx.t_str or '.'}' commit -m 'docs(tasks): definicja zadan dla nowego feature oraz aktualizacja backlogu' --trailer 'Refs: {ctx.repo_key or 'KLUCZ'}-001' --trailer 'Wyrocznia: standard-prowadzenia-projektu-1.8.5'\n"
+        f"      git -C '{ctx.t_str or '.'}' commit -m 'docs(tasks): definicja zadan dla nowego feature oraz aktualizacja backlogu' --trailer 'Refs: {ctx.repo_key or 'KLUCZ'}-001' --trailer 'Wyrocznia: standard-prowadzenia-projektu'\n"
         f"      (PAMIĘTAJ: Commit planowania ZAWSZE ma stopkę Refs: {ctx.repo_key or 'KLUCZ'}-001, niezależnie od tego ile zadań powołał naraz).\n"
         f"   b) W repozytorium Second Brain (Hub) wykonaj commit aktualizacji notatki projektu:\n"
         f"      git -C '{ctx.sb_str}' add '01_Projects/{ctx.target_repo}/README.md'\n"
@@ -161,7 +161,7 @@ def build_planner_ticket_prompt(ctx: PlannerPromptContext, ticket: str) -> str:
     """Prompt Planera po zamknięciu zadania `ticket`: kolejny krok w backlogu."""
     repo_ctx = f" dla projektu '{ctx.target_repo}'" if ctx.target_repo else ""
     return (
-        f"Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. "
+        f"Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem Prowadzenia Projektu. "
         f"Przeczytaj najpierw {ctx.canon_file} w repozytorium Second Brain oraz profil projektu 01_Projects/{ctx.target_repo}/README.md.\n\n"
         f"{ctx.spoke_section}Zadanie {ticket} zostało zamknięte{repo_ctx}. Zaplanujmy kolejny krok i następne zadanie w backlogu metodą 3 Warstw."
     )
@@ -170,7 +170,7 @@ def build_planner_ticket_prompt(ctx: PlannerPromptContext, ticket: str) -> str:
 def build_planner_next_step_prompt(ctx: PlannerPromptContext) -> str:
     """Prompt Planera bez zadania i pomysłu: kolejny krok architektoniczny projektu."""
     return (
-        f"Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. "
+        f"Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem Prowadzenia Projektu. "
         f"Przeczytaj najpierw {ctx.canon_file} w repozytorium Second Brain oraz profil projektu 01_Projects/{ctx.target_repo}/README.md.\n\n"
         f"{ctx.spoke_section}Zaplanujmy kolejny krok i zadanie architektoniczne dla projektu '{ctx.target_repo}'{ctx.key_info} metodą 3 Warstw (DLACZEGO -> CO -> JAK)."
     )
@@ -197,7 +197,7 @@ def build_idea_prompt(
 ) -> str:
     """Buduje ustandaryzowany prompt dla Architekta w Second Brain (AGP-040, AGP-073)."""
     base_prompt = (
-        f"Działasz jako Główny Architekt w Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. "
+        f"Działasz jako Główny Architekt w Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem Prowadzenia Projektu. "
         f"Przeanalizuj pomysł '{title}' z pliku 'work/{repo_name}/inbox/{filename}' dla projektu '{repo_name}' "
         f"i przeprowadź ze mną ustrukturyzowany wywiad metodą 3 Warstw (DLACZEGO -> CO -> JAK)."
     )
@@ -222,14 +222,14 @@ def build_planner_consultation_prompt(ticket: str, question: str, context: dict[
         if ctx_parts:
             ctx_str = "KONTEKST ZADANIA:\n" + "\n".join(ctx_parts) + "\n\n"
 
-    return f"""Jesteś Ekspertem Architektury i Weryfikatorem Wiedzy Second Brain w Standardzie 1.8.5.
+    return f"""Jesteś Ekspertem Architektury i Weryfikatorem Wiedzy Second Brain w Standardzie Prowadzenia Projektu.
 Pracujesz jako automatyczny doradca techniczny dla pracującego agenta wykonawczego dla zadania {ticket}.
 
 {ctx_str}ZADANE PYTANIE OD AGENTA:
 "{question}"
 
 TWOJE JEDYNE ŹRÓDŁO WIEDZY (FACT GROUNDING):
-Wyrocznią faktów jest repozytorium Second Brain (pliki: 01_Projects/, 02_Areas/, docs/decisions.md, contracts/, standard-prowadzenia-projektu-1.8.5/).
+Wyrocznią faktów jest repozytorium Second Brain (pliki: 01_Projects/, 02_Areas/, docs/decisions.md, contracts/, standard-prowadzenia-projektu/).
 
 ŻELAZNE ZASADY KONSULTACJI:
 1. BEZWZGLĘDNY ZAKAZ ZGADYWANIA I KONFABULACJI: Nie domyślaj się intencji Właściciela, nie twórz nowych zasad architektonicznych i nie wybieraj arbitralnie rozwiązań, które nie są wprost zapisane w Second Brain.
@@ -294,7 +294,7 @@ def build_reviewer_prompt(
     stat_clean = _defang(diff_stat.strip()) if diff_stat and diff_stat.strip() else "(brak statystyki diffu)"
     return (
         f"Działasz jako niezależny Recenzent ({role}) weryfikujący zadanie {ticket} w trybie TYLKO DO ODCZYTU.\n\n"
-        f"ZASADY BEZWZGLĘDNE (STANDARD 1.8.5, DECYZJA D-09):\n"
+        f"ZASADY BEZWZGLĘDNE (STANDARD PROWADZENIA PROJEKTU, DECYZJA D-09):\n"
         f"1. Działasz wyłącznie w trybie odczytu — NIE modyfikujesz ani NIE zatwierdzasz (commit) żadnego kodu produkcyjnego.\n"
         f"2. Twój werdykt zostanie utrwalony deterministycznie przez kod AgentPulse.\n"
         f"3. NIE uruchamiasz testów i nie czytasz plików poza bieżącym katalogiem; całą potrzebną treść masz poniżej.\n\n"

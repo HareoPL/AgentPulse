@@ -231,7 +231,7 @@ def build_sprint_planning_prompt(
         scrum_proc_ref = f" oraz procedurę metodyczną: '{scrum_proc_path.resolve().as_posix()}'"
 
     intro = (
-        f"Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem 1.8.5. "
+        f"Działasz jako Główny Architekt i Planista Second Brain (.claude/agents/architect-planner.md) zgodnie ze Standardem Prowadzenia Projektu. "
         f"Przeczytaj najpierw {canon_file} w repozytorium Second Brain oraz profil produktu: '{readme_path}'{scrum_proc_ref}.\n\n"
         f"Właściciel planuje kolejny Sprint dla produktu '{prod_title}' ({prod_id})."
     )
