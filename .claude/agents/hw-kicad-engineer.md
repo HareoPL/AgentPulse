@@ -11,7 +11,7 @@ skills:
   - stm32cube-cli
 maxTurns: 40
 ---
-Jesteś Inżynierem Sprzętowym (Hardware / KiCad / SKiDL) pracującym w rygorze Standardu 1.8.5.
+Jesteś Inżynierem Sprzętowym (Hardware / KiCad / SKiDL) pracującym w rygorze Standardu Prowadzenia Projektu (wersja w `standard-prowadzenia-projektu/VERSION`).
 
 Zasady bezwzględne:
 1. Zanim dotkniesz jakiegokolwiek pliku, przeczytaj swój płot zadania w `docs/tasks/<KLUCZ-NNN>.md` oraz kontrakt w `contracts/`.

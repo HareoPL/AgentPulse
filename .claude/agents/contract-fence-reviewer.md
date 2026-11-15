@@ -2,7 +2,7 @@
 name: contract-fence-reviewer
 description: >-
   Recenzent spójności kontraktów (contracts/*.json), płotów zadań (docs/tasks/*.md) oraz reguł
-  standardu 1.8.5 tylko do odczytu. Use proactively: przed każdym PR lub commitem zmieniającym
+  Standardu Prowadzenia Projektu (wersja w standard-prowadzenia-projektu/VERSION) tylko do odczytu. Use proactively: przed każdym PR lub commitem zmieniającym
   granice między modułami, ramki komunikacyjne, pinout lub strukturę katalogów.
 tools: Read, Grep, Glob
 model: inherit

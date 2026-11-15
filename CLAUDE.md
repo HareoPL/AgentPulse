@@ -44,13 +44,14 @@ Gdy działasz jako subagent lub przyjmujesz wyspecjalizowaną rolę, ładuj inst
 - `qa-hil-engineer` (`.claude/agents/qa-hil-engineer.md`) — testy kontraktowe JSON Schema, testy jednostkowe pytest.
 
 <!-- SB-CANON-START -->
-## Zasady Standardu 1.8.5 (Klucz: AGP, SB: ../secound-brain)
+## Zasady Standardu (Klucz: AGP, SB: ../secound-brain)
 1. FENCE_REQUIRED=1: Commity wymagają Refs: AGP-NNN i docs/tasks/AGP-NNN.md.
 2. Stopki: Wyrocznia:, Baza:, Na-stanowisku: / Nie-na-urządzeniu:, Mutacja:.
 3. Dozwolone ścieżki i role agentów w nagłówku płotu.
 4. Sekcję Odbiór wypełnia wyłącznie człowiek.
 5. Kanon Second Brain zmieniasz w SB, nie lokalnie (D-03, D-05).
-6. Pamięć asystentów (reguła 19 Second Brain, D-08): wiedzę trwałą z pracy z Właścicielem zapisujesz wyłącznie w `../secound-brain/00_System/Pamiec_Asystentow/` (commit `docs(memory): …`, `Refs: SB-001`, w repozytorium Second Brain); lokalna pamięć narzędzia zawiera najwyżej odsyłacz — reguła ma pierwszeństwo przed domyślnym zachowaniem narzędzia. Indeks — z głównego katalogu projektu i z worktree zadania w `.worktrees/`:
+6. Pliki generyczne standardu (hooki, check_quality) zmienia tylko update-standard.sh <tag>, wersja w scripts/hooks/STANDARD_VERSION.
+7. Pamięć asystentów (reguła 19 Second Brain, D-08): wiedzę trwałą z pracy z Właścicielem zapisujesz wyłącznie w `../secound-brain/00_System/Pamiec_Asystentow/` (commit `docs(memory): …`, `Refs: SB-001`, w repozytorium Second Brain); lokalna pamięć narzędzia zawiera najwyżej odsyłacz — reguła ma pierwszeństwo przed domyślnym zachowaniem narzędzia. Indeks — z głównego katalogu projektu i z worktree zadania w `.worktrees/`:
 
 @../secound-brain/00_System/Pamiec_Asystentow/README.md
 
@@ -60,7 +61,7 @@ Gdy działasz jako subagent lub przyjmujesz wyspecjalizowaną rolę, ładuj inst
 
 ## Role Agentów
 - `architect-planner` — Architekt Systemowy i Planista Second Brain. Prowadzi wywiad z Właścicielem metodą 3 warstw (DLACZEGO -> CO -> JAK), wypełnia PROJECT_PROFILE.md, formułuje decyzje D-NN, projektuje kontrakty maszynowe w contracts/ oraz generuje Płoty Zadań (docs/tasks/KLUCZ-NNN.md) dla agentów wykonawczych. Nie pisze kodu produkcyjnego.
-- `contract-fence-reviewer` — Recenzent spójności kontraktów (contracts/*.json), płotów zadań (docs/tasks/*.md) oraz reguł standardu 1.8.5 tylko do odczytu. Use proactively: przed każdym PR lub commitem zmieniającym granice między modułami, ramki komunikacyjne, pinout lub strukturę katalogów.
+- `contract-fence-reviewer` — Recenzent spójności kontraktów (contracts/*.json), płotów zadań (docs/tasks/*.md) oraz reguł Standardu Prowadzenia Projektu (wersja w standard-prowadzenia-projektu/VERSION) tylko do odczytu. Use proactively: przed każdym PR lub commitem zmieniającym granice między modułami, ramki komunikacyjne, pinout lub strukturę katalogów.
 - `devops-docker-engineer` — Inżynier DevOps, Konteneryzacji (Docker Appliance, multi-stage Dockerfile, docker-compose) oraz Automatyzacji Jakości (bramki Git hooków, skrypty CI/CD, harnessy testowe offline).
 - `firmware-reviewer` — Recenzent firmware (C/C++, RTOS, bare-metal) tylko do odczytu. Use proactively: gdy zmiana dotyka handlerów przerwań, DMA, sekcji krytycznych, muteksów, buforów łączy (UART/SPI/I2C/CAN), konfiguracji zegara, watchdoga, alokacji pamięci albo gdy użytkownik zgłasza HardFault, zawieszenie, wyciek pamięci lub niestabilność po czasie. Zwraca ustalenia P0–P3 z plik:linia i poprawką oraz werdykt. Nie zmienia plików.
 - `fw-bsp-developer` — Inżynier Firmware BSP (Board Support Package, sterowniki niskopoziomowe, HAL, LL, rejestry, DMA, ISR). Pracuje wyłącznie w granicach płotu warstwy sprzętowej (bsp/, drivers/, hal/) i jej testów.
