@@ -17,6 +17,7 @@ unset GATE_BASE GATE_HEAD GATE_COMMIT GATE_SKIP_TEST
 # ktore --apply eksportuje do uruchamianego samotestu (1.8.2: 2 x ✗ w sekcji fixture przy --apply z STANDARD_REPO=lokalny klon).
 unset STANDARD_REPO UPDATE_STANDARD_REEXEC UPDATE_STANDARD_ORIG
 HOOKS_SRC="$(cd "$(dirname "$0")" && pwd)"
+SELF="${HOOKS_SRC}/$(basename "$0")"   # ten skrypt po `cd` (kontrola pokrycia bramek przypadkami czyta jego treść)
 REPO_SRC="$(cd "${HOOKS_SRC}/../.." && pwd)"
 # Samotest w kontenerze (1.8.4): te same ~140 commitów przez hooki trwają ~15 s na Linuksie i 25–27 min w Git Bash
 # na Windows (koszt uruchomienia procesu). Gdy Docker działa i jest docker/selftest.Dockerfile, budujemy obraz
@@ -42,6 +43,9 @@ VERBOSE="${1:-}"
 PASS=0; FAILS=0; LOG="${TMPDIR:-/tmp}/selftest.$$.log"
 T="${TMPDIR:-/tmp}/selftest.$$"; trap 'rm -rf "${T}" "${T}".* "${LOG}"' EXIT   # także fixture .std/.proj/.lib/.pr*/.n/.ident/.dd (1.8.4)
 export GATE_SELFTEST_RUNNING=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+# Bramka jakości (1.9.0) uruchamia check_quality.py z kopii w repo tymczasowym: bez __pycache__, który `git add -A`
+# przypadków dodałby do commitów; QUALITY_PYTHON tylko z przypadków, które go podstawiają.
+export PYTHONDONTWRITEBYTECODE=1; unset QUALITY_PYTHON
 # Tożsamość commitów repo tymczasowych WYŁĄCZNIE przez środowisko: samotest nie wykonuje żadnego `git config user.*`,
 # więc nie ma czego zapisać do cudzego .git/config (15.10: wpis user.name=T trafił przez odziedziczone GIT_DIR do repo
 # roboczego i przez dobę podpisywał prawdziwe commity). Zrzut user.*/core.bare repo roboczego porównywany na końcu.
@@ -63,6 +67,8 @@ seed_push() { git -c core.hooksPath=/dev/null push -q origin "$@" >/dev/null 2>&
 expect_block() { d="$1"; shift; if "$@" > "${LOG}" 2>&1; then echo "PRZESZŁO, a miało zablokować" > "${LOG}"; bad "$d"; elif ! grep -q '✗' "${LOG}"; then bad "$d (odmowa, ale bez komunikatu ✗ — inna przyczyna?)"; else ok "$d"; fi; reset_wt; }
 # expect_pass "opis" cmd...   — polecenie MUSI się powieść
 expect_pass()  { d="$1"; shift; if "$@" > "${LOG}" 2>&1; then ok "$d"; else bad "$d (zablokowano, a miało przejść)"; fi; reset_wt; }
+# with_warn cmd…  — dla expect_pass: polecenie musi się powieść I wypisać ⚠ (tryb ostrzegawczy bramki)
+with_warn() { "$@" > "${T}.warn" 2>&1; rc=$?; cat "${T}.warn"; [ "${rc}" = 0 ] || return "${rc}"; grep -q '⚠' "${T}.warn" || { echo "przeszło bez ⚠"; return 1; }; }
 reset_wt() { git reset -q --hard HEAD >/dev/null 2>&1; git clean -qfd >/dev/null 2>&1; }
 # Zmiana flagi w gates.conf harnessu jest COMMITOWANA (hooki wyłączone — fixture, nie testowany commit), bo reset_wt
 # po każdym przypadku robi `git reset --hard` i cofnąłby zmianę w drzewie: pierwszy przebieg 1.8 testował flagi tylko
@@ -79,7 +85,9 @@ bump() { n="$(nxt)"; echo "VERSION=1.0.${n}" > app/version.txt; echo "- z${n}" >
 code() { echo "x=$(nxt)" > app/src/a.py; }
 testf() { echo "def test_a(): assert $(nxt)" > app/tests/test_a.py; }
 doc() { echo "a$(nxt)" > docs/x.md; }
-export -f nxt bump code testf doc
+# Funkcja Pythona o $2 liniach ciała (domyślnie 110 > próg blokady długości funkcji 100) w pliku $1.
+bigpy() { mkdir -p "$(dirname "$1")"; { echo "def big():"; i=0; while [ "${i}" -lt "${2:-110}" ]; do echo "    v${i} = ${i}"; i=$((i+1)); done; } > "$1"; }
+export -f nxt bump code testf doc bigpy
 C() { git commit -q "$@"; }
 
 # ---- repo tymczasowe -------------------------------------------------------------------------------
@@ -97,6 +105,9 @@ for f in pre-commit commit-msg pre-push install.sh check-range.sh secrets-allowl
   [ -f "${HOOKS_SRC}/${f}" ] || { echo "✗ brak ${HOOKS_SRC}/${f} — samotest wymaga kompletu hooków"; exit 1; }
   cp "${HOOKS_SRC}/${f}" scripts/hooks/
 done
+# Narzędzie bramki jakości (1.9.0): punkt wejścia i pakiet quality/ (same moduły, bez __pycache__).
+[ -f "${HOOKS_SRC}/check_quality.py" ] && [ -d "${HOOKS_SRC}/quality" ] || { echo "✗ brak ${HOOKS_SRC}/check_quality.py albo quality/ — samotest bramki jakości wymaga narzędzia"; exit 1; }
+mkdir -p scripts/hooks/quality && cp "${HOOKS_SRC}/check_quality.py" scripts/hooks/ && cp "${HOOKS_SRC}"/quality/*.py scripts/hooks/quality/
 cp "${REPO_SRC}"/scripts/git/*.sh scripts/git/ 2>/dev/null || true
 # Konfiguracja harnessu jest STAŁA — samotest sprawdza mechanikę hooków na syntetycznym repo (app/, docs/…),
 # nie regexy projektu. Z gates.conf projektu bierzemy wyłącznie dane do kontroli spójności dokumentów (niżej).
@@ -125,6 +136,9 @@ SET@@REQUIRE_ORACLE@@0
 SET@@REQUIRE_BASE@@0
 SET@@BENCH_PATHS@@
 SET@@FENCE_REQUIRED@@0
+SET@@QUALITY_GATE@@off
+SET@@QUALITY_BASELINE@@scripts/hooks/quality-baseline.txt
+SET@@QUALITY_EXCLUDE@@(^|/)(vendor|third_party|generated)/
 TAG_VERSION@@app@@app/version.txt@@^VERSION=
 FORBID@@sleep-w-testach@@^app/tests/.*\.py$@@time\.sleep\(|Thread\.sleep\(|waitForTimeout\(@@sleep w teście pr-safe — użyj zegara wirtualnego / oczekiwania na warunek
 FORBID@@platforma@@^app/src/.*\.py$@@\.partition\(@@str.partition nie istnieje — użyj split(sep, 1)
@@ -336,6 +350,50 @@ git -c core.hooksPath=/dev/null merge -q --no-ff --no-edit feat/PRJ-11-merge >/d
 bash scripts/hooks/check-range.sh HEAD~2 HEAD > "${LOG}" 2>&1 && bad "check-range: przepuścił merge commit w zakresie" || { grep -q 'Merge commit' "${LOG}" && ok "check-range: merge commit w zakresie = jawne ✗ (historia liniowa)" || bad "check-range: merge commit odrzucony bez komunikatu"; }
 git reset -q --hard HEAD~1 >/dev/null 2>&1; git branch -q -D feat/PRJ-11-merge >/dev/null 2>&1
 
+sec "== bramka jakości kodu (1.9.0): QUALITY_GATE, QUALITY_BASELINE, QUALITY_EXCLUDE"
+# Plik spoza ścieżek innych bramek (lib/ — bez VERSION, TEST, FORBID), więc zatrzymać commit może tylko bramka jakości;
+# przypadek QUALITY_GATE=off z tą samą zmianą jest kontrolą. Fixture (lista startowa z pozycją lib/old.py::big)
+# commitowany z wyłączonymi hookami — testujemy hooki, nie fixture.
+reset_wt; bigpy lib/old.py; printf '# lista startowa\nlib/old.py::big\n' > scripts/hooks/quality-baseline.txt
+git add lib scripts/hooks/quality-baseline.txt && git -c core.hooksPath=/dev/null commit -q -m "chore(lib): fixture listy startowej" >/dev/null 2>&1
+expect_pass  "QUALITY_GATE=off: nowa funkcja ponad próg blokady przechodzi" bash -c 'bigpy lib/q.py; git add lib/q.py; git commit -q -m "feat(lib): q"'
+git reset -q --hard HEAD~1 >/dev/null 2>&1
+conf_set QUALITY_GATE warn
+expect_pass  "QUALITY_GATE=warn: nowa funkcja ponad próg blokady przechodzi z ⚠" with_warn bash -c 'bigpy lib/q.py; git add lib/q.py; git commit -q -m "feat(lib): q"'
+git reset -q --hard HEAD~1 >/dev/null 2>&1
+conf_set QUALITY_GATE block
+expect_block "QUALITY_GATE=block: nowa funkcja ponad próg blokady blokuje" bash -c 'bigpy lib/q.py; git add lib/q.py; git commit -q -m "feat(lib): q"'
+expect_block "QUALITY_GATE=block: stopka Wyjątek-jakości: bez pozycji na liście blokuje" bash -c 'bigpy lib/q.py; git add lib/q.py; git commit -q -m "feat(lib): q" -m "Wyjątek-jakości: lib/q.py::big — kod generowany w przypadku testowym"'
+expect_pass  "QUALITY_GATE=block: stopka Wyjątek-jakości: + pozycja dopisana do listy przechodzi" bash -c 'bigpy lib/q.py; echo "lib/q.py::big" >> scripts/hooks/quality-baseline.txt; git add lib/q.py scripts/hooks/quality-baseline.txt; git commit -q -m "feat(lib): q" -m "Wyjątek-jakości: lib/q.py::big — kod generowany w przypadku testowym"'
+git reset -q --hard HEAD~1 >/dev/null 2>&1
+expect_pass  "QUALITY_BASELINE: pozycja z bazowej listy (rośnie) przechodzi z ⚠" with_warn bash -c 'bigpy lib/old.py 120; git add lib/old.py; git commit -q -m "feat(lib): old"'
+expect_block "QUALITY_BASELINE: pozycja dopisana do listy bez stopki blokuje" bash -c 'echo "lib/inne.py::f" >> scripts/hooks/quality-baseline.txt; git add scripts/hooks/quality-baseline.txt; git commit -q -m "chore(lib): lista"'
+expect_pass  "QUALITY_EXCLUDE: plik w zagnieżdżonym vendor/ przechodzi" bash -c 'bigpy lib/vendor/q.py; git add lib/vendor; git commit -q -m "feat(lib): vendor"'
+expect_block "QUALITY_EXCLUDE: ten sam plik poza vendor/ (lib/vendored/) blokuje" bash -c 'bigpy lib/vendored/q.py; git add lib/vendored; git commit -q -m "feat(lib): vendored"'
+expect_block "QUALITY_GATE=nieznany: tryb spoza off|warn|block blokuje" bash -c 'sed "s/^SET@@QUALITY_GATE@@.*/SET@@QUALITY_GATE@@tak/" scripts/hooks/gates.conf > g.tmp && mv g.tmp scripts/hooks/gates.conf; doc; git add docs/x.md; git commit -q -m "docs(x): tryb"'
+expect_block "QUALITY_PYTHON=/nieistnieje: QUALITY_GATE=block blokuje (brak python3 ≥ 3.9)" env QUALITY_PYTHON=/nieistnieje bash -c 'doc; git add docs/x.md; git commit -q -m "docs(x): py"'
+conf_set QUALITY_GATE warn
+expect_pass  "QUALITY_PYTHON=/nieistnieje: QUALITY_GATE=warn przechodzi z ⚠" with_warn env QUALITY_PYTHON=/nieistnieje bash -c 'doc; git add docs/x.md; git commit -q -m "docs(x): py"'
+git reset -q --hard HEAD~1 >/dev/null 2>&1
+conf_set QUALITY_GATE block
+# pre-push i check-range na gałęzi z commitem zrobionym z --no-verify; origin/main = bieżący main (seed), żeby zakres
+# nowej gałęzi (merge-base z origin/main) zawierał tylko commity przypadku.
+seed_push main
+git switch -qc feat/PRJ-20-q >/dev/null 2>&1
+bigpy lib/q.py; git add lib/q.py; git -c core.hooksPath=/dev/null commit -q -m "feat(lib): q (no-verify)" >/dev/null 2>&1
+expect_block "QUALITY_GATE=block: pre-push blokuje zakres z naruszeniem" git push origin HEAD:refs/heads/feat/PRJ-20-q
+QCNT="${T}.qcnt"; : > "${QCNT}"
+printf '#!/usr/bin/env bash\n[ "$1" = -c ] || echo run >> "%s"\nexec python3 "$@"\n' "${QCNT}" > "${T}.qpy"; chmod +x "${T}.qpy"
+echo "x=1" > lib/drugi.py; git add lib/drugi.py; git -c core.hooksPath=/dev/null commit -q -m "feat(lib): drugi" >/dev/null 2>&1
+QUALITY_PYTHON="${T}.qpy" bash scripts/hooks/check-range.sh main HEAD > "${LOG}" 2>&1 && bad "check-range: QUALITY_GATE=block przepuścił zakres z naruszeniem" || { grep -q '\[jakość\] ✗ BLOCK lib/q.py::big' "${LOG}" && ok "check-range: QUALITY_GATE=block blokuje zakres z naruszeniem (ustalenie BLOCK)" || bad "check-range: odmowa bez ustalenia bramki jakości"; }
+[ "$(grep -c run "${QCNT}")" = 1 ] && ok "check-range: jedno wywołanie check_quality na zakres 2 commitów (commit-msg z GATE_COMMIT go nie woła)" || { echo "wywołań: $(grep -c run "${QCNT}")" > "${LOG}"; bad "check-range: check_quality wywołany $(grep -c run "${QCNT}") razy zamiast 1"; }
+git switch -q main >/dev/null 2>&1; git branch -q -D feat/PRJ-20-q >/dev/null 2>&1
+git switch -qc feat/PRJ-21-ok >/dev/null 2>&1
+echo "x=1" > lib/ok.py; git add lib/ok.py; git commit -q -m "feat(lib): ok" >/dev/null 2>&1 || bad "bramka jakości: poprawny commit nie przeszedł hooków lokalnych"
+expect_pass  "QUALITY_GATE=block: pre-push przepuszcza zakres bez naruszeń" git push origin HEAD:refs/heads/feat/PRJ-21-ok
+git switch -q main >/dev/null 2>&1; git branch -q -D feat/PRJ-21-ok >/dev/null 2>&1
+conf_set QUALITY_GATE off; reset_wt
+
 sec "== update-standard.sh na lokalnym repo-fixturze (dwa tagi)"
 if [ -f "${HOOKS_SRC}/update-standard.sh" ]; then
   US="${T}.std"; mkdir -p "${US}" && ( cd "${US}" && git init -q -b main
@@ -438,6 +496,24 @@ PLUGIN_GLOB="$(conf_list PLUGIN_PROJECT_GLOB)"
 if [ -n "${PLUGIN_GLOB}" ]; then
   check_plugin_version_coverage "${HOOKS_SRC}/gates.conf" "${REPO_SRC}" "${PLUGIN_GLOB}" > "${LOG}" 2>&1 && ok "każdy komponent (${PLUGIN_GLOB}) ma dyrektywę VERSION@@" || bad "komponent bez dyrektywy VERSION@@ — bramki wersji/Bez-testu/Baza go nie widzą"
 fi
+
+# Pokrycie bramek przypadkami (1.9.0): każda dyrektywa oznaczona w gates.conf komentarzem `# bramka: <NAZWA>` ma w tym
+# skrypcie co najmniej jeden expect_pass i jeden expect_block z <NAZWA> w opisie (pierwszy argument w cudzysłowie).
+# $1 = gates.conf, $2 = skrypt samotestu; wypisuje braki.
+check_gate_case_coverage() {
+  rc=0
+  for gname in $(sed -n 's/^#[[:space:]]*bramka:[[:space:]]*\([A-Za-z0-9_]*\).*$/\1/p' "$1"); do
+    for kind in expect_pass expect_block; do
+      grep -qE "^[[:space:]]*${kind}[[:space:]]+\"[^\"]*${gname}" "$2" || { echo "bramka ${gname} bez przypadku ${kind}"; rc=1; }
+    done
+  done
+  return "${rc}"
+}
+GCF="${T}.gatecov"; mkdir -p "${GCF}"
+printf '# bramka: QUALITY_GATE\nSET@@QUALITY_GATE@@off\n# bramka: QUALITY_EXCLUDE\nSET@@QUALITY_EXCLUDE@@x\n' > "${GCF}/gates.conf"
+printf 'expect_pass  "QUALITY_GATE=off przechodzi" true\nexpect_block "inna bramka" false\nexpect_pass "QUALITY_EXCLUDE: a" true\nexpect_block "QUALITY_EXCLUDE: b" false\n' > "${GCF}/selftest.sh"
+check_gate_case_coverage "${GCF}/gates.conf" "${GCF}/selftest.sh" > "${LOG}" 2>&1 && bad "pokrycie bramek: fixture bez expect_block dla QUALITY_GATE przeszedł" || { [ "$(cat "${LOG}")" = "bramka QUALITY_GATE bez przypadku expect_block" ] && ok "pokrycie bramek: wykrywa QUALITY_GATE bez expect_block, QUALITY_EXCLUDE pokryta" || bad "pokrycie bramek: zły zestaw ustaleń"; }
+check_gate_case_coverage "${HOOKS_SRC}/gates.conf" "${SELF}" > "${LOG}" 2>&1 && ok "każda bramka z '# bramka:' w gates.conf ma expect_pass i expect_block" || bad "bramka z gates.conf bez przypadku pozytywnego albo negatywnego w selftest.sh"
 
 # Inwentarz skilli: każdy .claude/skills/*/SKILL.md ma nazwę w _INVENTORY.md i odwrotnie; frontmatter z version.
 check_skills_inventory() {  # $1 = katalog .claude/skills

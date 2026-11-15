@@ -112,7 +112,8 @@ Kolejność jest celowa: najpierw zabezpieczenia (bramki), potem porządek, na k
   starym commicie…) oraz sprawdza zgodność dokumentów z `gates.conf`. Musi być zielony przed pierwszym commitem
   hooków; potem biegnie sam przy każdej zmianie `scripts/hooks/` i w CI (`gates.yml`). **Każda nowa dyrektywa
   w `gates.conf` (TEST, VERSION, FORBID) dostaje swój przypadek w `selftest.sh` w tym samym commicie** —
-  bramka bez przypadku negatywnego jest bramką pozorną. Nie pisz własnego harnessu w rozmowie: treść identyczna
+  bramka bez przypadku negatywnego jest bramką pozorną. Dyrektywa oznaczona komentarzem `# bramka: <NAZWA>`
+  (od 1.9.0: dyrektywy bramki jakości) bez `expect_pass` i `expect_block` z `<NAZWA>` w opisie = samotest czerwony. Nie pisz własnego harnessu w rozmowie: treść identyczna
   z HEAD daje „nothing to commit”, co wygląda jak blokada, a nią nie jest.
 - **Nowy komponent = nowa dyrektywa `VERSION@@` w tym samym commicie.** „Kod produkcyjny” istnieje dla bramek
   tylko tam, gdzie wskazuje go dyrektywa; katalog bez niej przechodzi bez kontroli wersji, `Bez-testu:` i `Baza:`
@@ -295,6 +296,52 @@ Od tej chwili obowiązuje kanon w repozytorium (`CLAUDE.md` + `.claude/rules/`).
 8. **Wiedza z praktyki** (pułapka platformy, incydent, decyzja) trafia od razu do właściwej reguły komponentu,
    `docs/decisions.md` albo bazy wiedzy — nie zostaje w rozmowie.
 9. **Niepewność** = pytanie do właściciela z rekomendacją. Decyzja = wpis D-NN.
+
+---
+
+## Bramka jakości kodu (od 1.9.0)
+
+Narzędzie `scripts/hooks/check_quality.py` (z pakietem `scripts/hooks/quality/`; pliki generyczne z `MANIFEST.generic`)
+liczy metryki jakości kodu. **Źródłem progów i definicji liczenia jest norma jakości kodu Second Brain:**
+`02_Areas/Code_Quality/quality-limits.md` (progi, definicje metryk) i `02_Areas/Code_Quality/quality-new-vs-existing.md`
+(nowy kontra istniejący kod, lista startowa, wyjątki). Standard nie zmienia progów — tylko je wywołuje. Stan normy przy
+wydaniu 1.9.0 (ostrzeżenie / blokada): złożoność funkcji > 10 / > 15, zagnieżdżenie > 3 / > 4, parametry > 5 / > 7,
+długość funkcji > 50 / > 100 linii, długość pliku > 400 / > 1000 linii, zmiana w commicie > 400 linii (tylko ostrzeżenie).
+
+**Dyrektywy w `gates.conf`** (każda pod komentarzem `# bramka: <NAZWA>` — `selftest.sh` wymaga dla niej przypadku
+`expect_pass` i `expect_block` z nazwą w opisie):
+- `SET@@QUALITY_GATE@@off` — tryb: `off` (domyślnie; brak dyrektywy = `off`), `warn` (ustalenia jako ⚠, nic nie
+  zatrzymuje), `block` (blokada zatrzymuje commit, push i zakres CI). Inne wartości = ✗.
+- `SET@@QUALITY_BASELINE@@scripts/hooks/quality-baseline.txt` — lista startowa, plik projektowy (brak dyrektywy = ta
+  ścieżka; brak pliku = pusta lista).
+- `SET@@QUALITY_EXCLUDE@@(^|/)(vendor|third_party|generated)/` — ścieżki wyłączone (dołączone biblioteki na każdym
+  poziomie, np. `web/vendor/`; brak dyrektywy = ta wartość). Hook przekazuje zawsze także `EXCLUDE_PATHS`, więc pliki
+  generyczne standardu w `scripts/hooks/` nie są liczone. Wartości muszą być zgodne z ERE i z `re` Pythona.
+
+**Gdzie działa:** `commit-msg` — zmiana z indeksu (`--staged`) ze stopkami z komunikatu; `pre-push` — zakres każdej
+wypychanej gałęzi (od SHA na remote, dla nowej gałęzi od `merge-base` z `<remote>/<MAIN>`; brak bazy: `warn` = ⚠
+i pominięcie, `block` = ✗; tagi i usunięcia pominięte); `check-range.sh` w CI — jedno wywołanie
+`--range <merge-base>..<head>`. `pre-commit` narzędzia nie woła. Wymagany Python ≥ 3.9 (`python3` albo `python`);
+bez niego `warn` = `⚠ bramka jakości pominięta: brak python3 ≥ 3.9`, `block` = ✗ z tym komunikatem. Samotest od 1.9.0
+też wymaga Pythona ≥ 3.9 (obraz `docker/selftest.Dockerfile` go ma).
+
+**Lista startowa i stopka.** Pozycja listy to `ścieżka` (plik) albo `ścieżka::nazwa_kwalifikowana` (funkcja, np.
+`app/parser.py::Parser.parsuj`). Pozycja z listy daje tylko ⚠, także gdy rośnie; pozycja, która spadła pod próg
+ostrzeżenia, dostaje ⚠ „usuń z listy” — usuwasz ją w tym samym commicie. Blokada (✗): nowy plik albo nowa funkcja
+ponad próg blokady oraz istniejąca pozycja spoza listy, która w tej zmianie przekracza próg blokady. Wyjątek =
+stopka `Wyjątek-jakości: <ścieżka>[::<nazwa>] — <powód>` (jedna linia na pozycję) **i** pozycja dopisana do listy
+w tym samym commicie; pozycja dopisana do listy bez stopki = ✗. Wyjątek jest decyzją człowieka: nie dopisujesz go
+sam, żeby przejść bramkę — pytasz właściciela z rekomendacją (podział funkcji albo wyjątek z powodem).
+
+**Kolejność włączania w projekcie** (osobny ticket; aktualizacja do 1.9.0 bez dyrektyw `QUALITY_*` nie zmienia
+zachowania bramek):
+1. **Lista startowa:** `python3 scripts/hooks/check_quality.py --write-baseline scripts/hooks/quality-baseline.txt
+   --exclude '<EXCLUDE_PATHS>' --exclude '<QUALITY_EXCLUDE>'` (te same wykluczenia co w `gates.conf`); commit listy
+   z liczbą pozycji w treści, przegląd człowieka.
+2. **`warn`:** `SET@@QUALITY_GATE@@warn` — wyłącznie na czas wdrożenia listy startowej (`tests.md` pkt 6); ⚠ przy
+   commitach pokazują, czego lista nie objęła.
+3. **`block`:** `SET@@QUALITY_GATE@@block`, gdy `python3 scripts/hooks/check_quality.py --all --baseline
+   scripts/hooks/quality-baseline.txt --exclude … --exclude …` daje `BLOCK 0`; wynik w treści commita zmiany dyrektywy.
 
 ---
 

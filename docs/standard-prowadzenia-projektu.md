@@ -174,9 +174,35 @@ gałąź niescalona dostaje tag `archive/...` **zanim** zniknie — nic nie prze
 | Merge commit | `git merge` albo `git pull` bez rebase — historia ma być liniowa | `git rebase main` (po `install.sh` zwykły `git pull` już robi rebase) |
 | Zmieniona reguła bez podbicia wersji | edycja `.claude/rules/*.md` bez `version` | podbić `metadata.version` reguły |
 | Usunięcie niescalonej gałęzi bez archiwum | praca mogłaby zginąć | `scripts/git/archive-branches.sh` |
+| `[jakość] ✗ BLOCK <pozycja> <metryka>=…` (bramka jakości, `QUALITY_GATE=block`) | nowy plik / nowa funkcja albo pozycja spoza listy startowej ponad progiem blokady normy jakości kodu | podzielić funkcję / plik pod próg; świadomy wyjątek — stopka `Wyjątek-jakości: <pozycja> — <powód>` i pozycja dopisana do listy startowej w tym samym commicie (decyzja człowieka) |
+| `[jakość] ✗ … pozycja dopisana do listy startowej bez stopki` | lista startowa rośnie bez śladu decyzji | dodać stopkę `Wyjątek-jakości:` z powodem albo cofnąć dopisanie |
+| `[jakość] ⚠ …` | pozycja z listy startowej ponad progiem, tryb `warn` albo „usuń z listy” | nic nie blokuje; pozycję pod progiem usunąć z listy w tym samym commicie |
+| `bramka jakości pominięta: brak python3 ≥ 3.9` | brak Pythona ≥ 3.9 (`python3` / `python`); w `block` = ✗ | zainstalować Pythona ≥ 3.9 |
 
 **Dlaczego `--no-verify` jest zakazane?** Bramka, którą można ominąć „tylko tym razem”, przestaje być bramką.
 Jeśli bramka jest błędna albo zbyt ostra — zgłaszamy to właścicielowi i poprawiamy bramkę w osobnym commicie.
+
+### Bramka jakości kodu (od 1.9.0)
+
+Bramka jakości mierzy kod tak samo dla każdego: złożoność, zagnieżdżenie, liczbę parametrów i długość funkcji, długość
+pliku i rozmiar zmiany. Progi i definicje liczenia pochodzą z **normy jakości kodu Second Brain**
+(`02_Areas/Code_Quality/quality-limits.md` i `quality-new-vs-existing.md`) — standard ich nie ustala, tylko wywołuje
+narzędzie `scripts/hooks/check_quality.py`. Przykład progu: funkcja dłuższa niż 50 linii daje ostrzeżenie, dłuższa niż
+100 linii — blokadę.
+
+- **Trzy dyrektywy w `gates.conf`:** `QUALITY_GATE` — tryb `off` (domyślnie), `warn` (tylko ostrzeżenia) albo `block`
+  (blokada); `QUALITY_BASELINE` — plik listy startowej (`scripts/hooks/quality-baseline.txt`); `QUALITY_EXCLUDE` —
+  ścieżki dołączonych bibliotek wyłączone z pomiaru (`vendor/`, `third_party/`, `generated/` na każdym poziomie).
+- **Lista startowa** to dług zastany w chwili włączenia bramki: pliki i funkcje już ponad progiem ostrzeżenia. Pozycja
+  z listy daje tylko ostrzeżenie; lista może tylko maleć. Nowy kod ponad próg blokady jest zatrzymywany od pierwszego
+  commita.
+- **Wyjątek** to świadoma decyzja z powodem: stopka `Wyjątek-jakości: <ścieżka>[::<funkcja>] — <powód>` i ta pozycja
+  dopisana do listy startowej w tym samym commicie. Dopisanie do listy bez stopki bramka zatrzymuje.
+- **Gdzie działa:** przy commicie (`commit-msg`), przy pushu (`pre-push`) i w CI (`check-range.sh`). Wymaga Pythona ≥ 3.9;
+  bez niego tryb `warn` pomija bramkę z ostrzeżeniem, a `block` zatrzymuje.
+- **Kolejność włączania w projekcie:** najpierw lista startowa (`check_quality.py --write-baseline`), potem `warn` na czas
+  wdrożenia listy (jedyny dopuszczony tryb doradczy), na końcu `block`. Projekt, który bramki nie włączył, działa jak
+  dotąd — tryb domyślny to `off`.
 
 ---
 
@@ -317,6 +343,7 @@ Właściciel. Propozycja zmiany = zmiana reguły w repo (z podbiciem jej wersji)
 | Kontrola mutacyjna | celowe zepsucie kodu, by sprawdzić, że test to wykrywa |
 | `pr-safe` / `live-*` | tryb testów bez sprzętu i sieci / tryb ze sprzętem lub środowiskiem docelowym |
 | Bramka | automatyczne sprawdzenie (hook, CI), które blokuje zmianę łamiącą zasady |
+| Lista startowa | pliki i funkcje ponad progiem ostrzeżenia normy jakości kodu w chwili włączenia bramki jakości; dają tylko ostrzeżenie |
 | D-NN | numer decyzji właściciela w `docs/decisions.md` |
 | Tag archiwalny | `archive/<gałąź>` — trwały ślad zarchiwizowanej gałęzi |
 | Właściciel | osoba rozstrzygająca decyzje i zatwierdzająca operacje nieodwracalne |

@@ -4,8 +4,8 @@ paths:
   - "tests/**"
   
 metadata:
-  version: "1.0.0"
-  last-reviewed: 2026-10-29
+  version: "1.1.0"
+  last-reviewed: 2026-11-15
 ---
 
 # Testy — reguły
@@ -22,7 +22,8 @@ metadata:
 5. **Zero pominięć**: `skip`/`xfail`/`@Disabled`/`.skip(` wyłącznie z tokenem `AGP-NNN` w tej linii
    (bramka pre-commit). Test dokumentujący znany defekt nazywamy jawnie i wiążemy z ticketem.
 6. **Zero bramek doradczych.** Każda bramka blokuje. Niestabilny test = naprawa niestabilności, nie degradacja
-   bramki. Czerwony test zatrzymuje pracę.
+   bramki. Czerwony test zatrzymuje pracę. Jedyny wyjątek: tryb `warn` bramki jakości kodu (`QUALITY_GATE` w
+   `gates.conf`) wyłącznie na czas wdrożenia listy startowej — potem `block`.
 7. **Test ujawnia błąd produktu → naprawiamy produkt**, nie osłabiamy testu pod błędne zachowanie.
 8. **Progi pokrycia są zapadką**: tylko w górę; obniżenie wyłącznie decyzją właściciela (D-NN).
 9. **Determinizm**: zegar, system plików, sieć i losowość w testach `pr-safe` są wirtualne lub wstrzykiwane;

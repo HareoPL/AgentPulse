@@ -1,8 +1,8 @@
 ---
 description: Zasady jakości kodu wspólne dla wszystkich komponentów AgentPulse — odpowiedzialność, nazewnictwo, higiena, dokumentacja
 metadata:
-  version: "1.0.0"
-  last-reviewed: 2026-10-29
+  version: "1.1.0"
+  last-reviewed: 2026-11-15
 ---
 
 # Jakość kodu — zasady ogólne
@@ -11,7 +11,9 @@ Reguła ogólna (bez `paths`): ładowana zawsze. Reguły komponentów mogą ją 
 dziedzinowymi, nie mogą jej znosić.
 
 ## Zasady
-- **Jedna odpowiedzialność**: funkcja/klasa/moduł robi jedną rzecz; funkcja dłuższa niż ~30 linii to sygnał do podziału.
+- **Jedna odpowiedzialność**: funkcja/klasa/moduł robi jedną rzecz; funkcja dłuższa niż 50 linii to sygnał do podziału,
+  ponad 100 linii — blokada bramki jakości (progi normy jakości kodu Second Brain `02_Areas/Code_Quality/`, dyrektywa
+  `QUALITY_GATE` w `scripts/hooks/gates.conf`; wyjątek tylko stopką `Wyjątek-jakości:` z pozycją na liście startowej).
 - **DRY z umiarem**: wspólną logikę wyciągamy przy trzecim użyciu, nie przy pierwszym podobieństwie.
 - **KISS / YAGNI**: najprostsze rozwiązanie spełniające wymaganie; nic „na przyszłość” bez ticketu.
 - **Jawne zamiast sprytnego**: czytelność ważniejsza niż zwięzłość; magiczne liczby → nazwane stałe (zwłaszcza

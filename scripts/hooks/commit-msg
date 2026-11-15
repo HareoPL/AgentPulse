@@ -8,6 +8,10 @@
 # Przyczyna ≥ 10 znaków. Recenzent weryfikuje treść stopek — hook sprawdza tylko ich obecność.
 # Tryb CI (scripts/hooks/check-range.sh): GATE_COMMIT=<sha> — zakres = ten commit względem rodzica.
 # Komunikaty generowane przez git (fixup!/squash!/amend!/Revert) są przepuszczane. Merge commity odrzucane celowo.
+# Bramka jakości kodu (1.9.0, dyrektywy QUALITY_* w gates.conf, domyślnie off) — jedna implementacja dla trzech miejsc:
+#   zwykły commit: check_quality.py --staged z tym komunikatem (przy GATE_COMMIT narzędzie NIE jest wołane),
+#   check-range.sh i pre-push: bash scripts/hooks/commit-msg --quality-range <baza>..<czubek> <opis>
+#   (pusty zakres = brak bazy: warn → ⚠ i pominięcie, block → ✗).
 set -uo pipefail
 MSG_FILE="$1"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
@@ -35,6 +39,81 @@ MAIN="$(setting MAIN)"; MAIN="${MAIN:-main}"
 TEST_PATHS="$(setting TEST_PATHS)"
 CHANGELOG="$(setting CHANGELOG)"
 FAIL=0
+
+# ---- Bramka jakości kodu (1.9.0) ----------------------------------------------------------------------------------
+# Brak dyrektywy = wartość domyślna (QUALITY_GATE = off); dyrektywa z pustą wartością = pusto.
+conf_or() { if eval "[ -n \"\${CONF_$1+x}\" ]"; then setting "$1"; else printf '%s' "$2"; fi; }
+QUALITY_GATE="$(conf_or QUALITY_GATE off)"; QUALITY_GATE="${QUALITY_GATE:-off}"
+qsay() { printf '[jakość] %s\n' "$*" >&2; }
+# Interpreter: QUALITY_PYTHON wyłącznie przy GATE_SELFTEST_RUNNING=1 (punkt podstawienia samotestu; ustawiony, a zły =
+# brak interpretera, bez szukania dalej), inaczej pierwszy z python3 / python, który WYPISZE „quality-py 3 N” z N ≥ 9.
+# Liczy się wypisana treść, nie kod wyjścia — atrapa interpretera w PATH może zakończyć się bez uruchomienia Pythona.
+quality_python() {
+  local py out minor
+  if [ "${GATE_SELFTEST_RUNNING:-0}" = 1 ] && [ -n "${QUALITY_PYTHON+x}" ]; then set -- "${QUALITY_PYTHON}"; else set -- python3 python; fi
+  for py in "$@"; do
+    out="$("${py}" -c 'import sys; print("quality-py", *sys.version_info[:2])' 2>/dev/null)" || continue
+    out="${out%$'\r'}"   # Python na Windows kończy linię znakami \r\n
+    case "${out}" in "quality-py 3 "*) minor="${out#quality-py 3 }" ;; *) continue ;; esac
+    case "${minor}" in ''|*[!0-9]*) continue ;; esac
+    [ "${minor}" -ge 9 ] && { printf '%s' "${py}"; return 0; }
+  done
+  return 1
+}
+# Raport narzędzia: ustalenia BLOCK ze znakiem $1, WARN (i diagnostyka narzędzia) zawsze jako ⚠, podsumowanie po nich.
+quality_report() {  # $1 = znak dla BLOCK, $2 = wyjście check_quality.py
+  local line shown=0
+  while IFS= read -r line; do
+    case "${line}" in
+      BLOCK\ *) qsay "$1 ${line}"; shown=1 ;;
+      WARN\ *|check_quality:\ *) qsay "⚠ ${line}"; shown=1 ;;
+      Podsumowanie:*) [ "${shown}" = 1 ] && qsay "  ${line}" ;;
+    esac
+  done <<< "$2"
+}
+quality_run() {  # $@ = źródło zmian dla check_quality.py (--staged … | --range <baza>..<czubek>)
+  local py out rc val
+  if ! py="$(quality_python)"; then
+    [ "${QUALITY_GATE}" = warn ] && { qsay "⚠ bramka jakości pominięta: brak python3 ≥ 3.9"; return 0; }
+    qsay "✗ bramka jakości pominięta: brak python3 ≥ 3.9 — przy QUALITY_GATE=block to zatrzymuje operację."
+    return 1
+  fi
+  val="$(setting EXCLUDE_PATHS)"; [ -n "${val}" ] && set -- "$@" --exclude "${val}"
+  val="$(conf_or QUALITY_EXCLUDE '(^|/)(vendor|third_party|generated)/')"; [ -n "${val}" ] && set -- "$@" --exclude "${val}"
+  val="$(conf_or QUALITY_BASELINE scripts/hooks/quality-baseline.txt)"; [ -n "${val}" ] && set -- "$@" --baseline "${val}"
+  out="$(cd "${REPO_ROOT}" && PYTHONIOENCODING=utf-8 "${py}" scripts/hooks/check_quality.py "$@" --mode "${QUALITY_GATE}" 2>&1)"; rc=$?
+  case "${rc}" in
+    0) quality_report '⚠' "${out}"; return 0 ;;
+    1) quality_report '✗' "${out}"
+       if [ "${QUALITY_GATE}" = warn ]; then
+         qsay "✗ check_quality: kod 1 w trybie warn jest nieoczekiwany (błąd narzędzia) — zgłoś go."
+       else
+         qsay "✗ Bramka jakości (QUALITY_GATE=block): popraw kod pod próg blokady albo dodaj stopkę 'Wyjątek-jakości: <pozycja> — <powód>' i dopisz pozycję do listy startowej w tej samej zmianie."
+       fi
+       return 1 ;;
+    *) qsay "✗ check_quality zakończył się kodem ${rc} (błąd użycia, wyrażenia --exclude albo narzędzia):"
+       printf '%s\n' "${out}" | sed 's/^/    /' >&2
+       return 1 ;;
+  esac
+}
+quality_gate() {  # $@ = źródło zmian; kod 0 = przechodzi
+  case "${QUALITY_GATE}" in
+    off) return 0 ;;
+    warn|block) quality_run "$@" ;;
+    *) qsay "✗ QUALITY_GATE=${QUALITY_GATE} w gates.conf — dozwolone: off | warn | block."; return 1 ;;
+  esac
+}
+quality_no_base() {  # $1 = opis zakresu (gałąź)
+  case "${QUALITY_GATE}" in
+    warn) qsay "⚠ bramka jakości pominięta dla $1: brak bazy zakresu (git fetch; push po nazwie remote, nie po adresie URL)" ;;
+    block) qsay "✗ bramka jakości: brak bazy zakresu dla $1 — git fetch i push po nazwie remote, nie po adresie URL."; return 1 ;;
+    *) quality_gate ;;
+  esac
+}
+if [ "${MSG_FILE}" = --quality-range ]; then
+  if [ -z "${2-}" ]; then quality_no_base "${3:-?}"; exit $?; fi
+  quality_gate --range "$2"; exit $?
+fi
 
 BODY="$(grep -vE '^[[:space:]]*#' "${MSG_FILE}")"
 SUBJECT="$(printf '%s\n' "${BODY}" | sed -n '/[^[:space:]]/{p;q;}')"
@@ -219,6 +298,15 @@ if [ -n "${TICKET}" ] && [ -f "${FENCE}" ]; then
 elif [ "$(setting FENCE_REQUIRED)" = 1 ] && [ "${PROD_STAGED}" = 1 ]; then
   say "✗ FENCE_REQUIRED=1: commit z kodem produkcyjnym wymaga 'Refs: ${KEY}-NNN' i płotu docs/tasks/${KEY}-NNN.md (szablon: docs/tasks/TEMPLATE.md)."
   FAIL=1
+fi
+
+# 5. Bramka jakości kodu na zmianie z indeksu (zwykły commit). Przy GATE_COMMIT zakres ocenia jedno wywołanie --range
+#    w check-range.sh. Komunikat (stopki Wyjątek-jakości:) bez części pod linią nożyczek `git commit -v` (tam jest diff).
+if [ -z "${GATE_COMMIT:-}" ] && [ "${QUALITY_GATE}" != off ]; then
+  QMSG="${MSG_FILE}.quality"; case "${QMSG}" in /*|[A-Za-z]:*) ;; *) QMSG="$(pwd)/${QMSG}" ;; esac
+  awk '/^# -+ >8 -+$/ { exit } { print }' "${MSG_FILE}" > "${QMSG}"
+  quality_gate --staged --message-file "${QMSG}" || FAIL=1
+  rm -f "${QMSG}"
 fi
 
 [ "${FAIL}" != 0 ] && exit 1

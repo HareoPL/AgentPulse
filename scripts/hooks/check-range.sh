@@ -8,6 +8,8 @@
 #    na diffie base..head (testy TEST pomijane — CI uruchamia pełny przebieg osobno: docker/run-tests.sh).
 # 2. commit-msg dla KAŻDEGO commita zakresu (GATE_COMMIT): format, stopki Bez-testu/Bez-wersji/Mutacja/Test-usunięty
 #    względem zmian tego commita.
+# 3. bramka jakości kodu (QUALITY_GATE w gates.conf, domyślnie off): JEDNO wywołanie check_quality.py --range
+#    <merge-base>..<head> przez commit-msg --quality-range (commit-msg z GATE_COMMIT narzędzia nie woła).
 # Wymaga pełnej historii (actions/checkout z fetch-depth: 0) i WYMELDOWANEGO CZUBKA PR (ref: head.sha), nie
 # syntetycznego refs/pull/<n>/merge — ten jest merge commitem i zostałby odrzucony. Merge commit w zakresie
 # (np. „Merge branch 'main' into …”) jest celowo czerwony: historia liniowa, aktualizacja gałęzi przez rebase.
@@ -33,5 +35,7 @@ for c in $(git rev-list --reverse "${MB}..${HEAD_SHA}"); do
     echo "✗ ${c:0:7} $(git log -1 --format=%s "${c}" | cut -c1-70)"; FAIL=1
   fi
 done
+echo "== bramka jakości kodu na zakresie ${MB:0:7}..${HEAD_SHA:0:7} (QUALITY_GATE w gates.conf)"
+bash scripts/hooks/commit-msg --quality-range "${MB}..${HEAD_SHA}" "${MB:0:7}..${HEAD_SHA:0:7}" < /dev/null || FAIL=1
 [ "${FAIL}" = 0 ] && echo "== bramki zakresu zielone" || echo "== bramki zakresu CZERWONE"
 exit "${FAIL}"

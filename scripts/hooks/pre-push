@@ -8,6 +8,8 @@
 #    (b) tag archive/<nazwa> wskazuje DOKŁADNIE usuwany czubek i jest już NA ZDALNYM (tag lokalny albo na
 #    starszym commicie nie wystarcza — praca z nowszych commitów by zginęła),
 #  - gałęzie długotrwałe (LONGLIVED_RE: maint/, legacy/, release/...) usuwalne tylko drogą (b).
+#  - bramka jakości kodu (QUALITY_GATE w gates.conf, domyślnie off) na zakresie każdej wypychanej gałęzi: baza =
+#    SHA na remote, dla nowej gałęzi merge-base z refs/remotes/<remote>/<MAIN>; tagi i usunięcia pominięte.
 # Force-push: na main/maint/* niemożliwy (push bezpośredni zablokowany); na własnej gałęzi roboczej
 # dozwolony `--force-with-lease` po rebase (reguła git-github.md).
 # Bramka zawodzi w stronę ODMOWY: gdy nie potrafi ustalić stanu gałęzi głównej (push przez URL zamiast nazwy
@@ -49,6 +51,19 @@ archived_tip() {  # $1 = gałąź, $2 = SHA czubka na remote
   [ "${remote_t}" = "$2" ] || { say "   tag archive/$1 na remote wskazuje ${remote_t:0:7}, nie ${2:0:7}"; return 1; }
   return 0
 }
+# Bramka jakości kodu: tryb i ocena w commit-msg --quality-range (jedna implementacja z commit-msg i check-range.sh).
+# Pusty zakres = brak bazy (SHA z remote nieznany lokalnie, brak refs/remotes/<remote>/<MAIN>): warn → ⚠, block → ✗.
+# Wywołanie z < /dev/null — stdin hooka to trójki refów czytane przez pętlę while read niżej.
+quality_push() {  # $1 = gałąź, $2 = lokalny SHA, $3 = SHA na remote
+  qbase=""
+  if [ "$3" != "${ZERO}" ]; then
+    git cat-file -e "$3^{commit}" 2>/dev/null && qbase="$3"
+  elif [ "${BASE_OK}" = 1 ]; then
+    qbase="$(git merge-base "${BASE}" "$2" 2>/dev/null)"
+  fi
+  qrange=""; [ -n "${qbase}" ] && qrange="${qbase}..$2"
+  bash "$(git rev-parse --show-toplevel)/scripts/hooks/commit-msg" --quality-range "${qrange}" "$1" < /dev/null
+}
 
 while read -r local_ref local_sha remote_ref remote_sha; do
   case "${remote_ref}" in
@@ -69,6 +84,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
         say "✗ Gałąź '${name}' nie jest scalona z ${MAIN} i nie ma tagu archive/${name} na jej czubku. Najpierw: scripts/git/archive-branches.sh"
         FAIL=1; continue
       fi
+      quality_push "${name}" "${local_sha}" "${remote_sha}" || FAIL=1
       if [ "${name}" = "${MAIN}" ] || printf '%s\n' "${name}" | grep -qE "${MAINT_RE}"; then
         if [ "${BLOCK_DIRECT}" = 1 ]; then
           say "✗ Bezpośredni push na '${name}' jest zablokowany — integracja przez PR (BLOCK_DIRECT_PUSH=1; ścieżka hotfixu to decyzja D-NN w profilu)."
