@@ -688,9 +688,9 @@ def test_launch_agent_cli_with_herdr(tmp_path: Path):
 def test_docker_appliance_and_compose_herdr_integration():
     """Weryfikuje AGP-029: instalację Herdr Core, Claude, agy; poświadczenia w .apcfg/home zamiast profilu hosta (AGP-038)."""
     dockerfile = (ROOT / "docker" / "appliance.Dockerfile").read_text(encoding="utf-8")
-    assert "releases.herdr.dev/core/install.sh" in dockerfile
-    assert "claude-code" in dockerfile
-    assert "antigravity.google/cli/install.sh" in dockerfile
+    assert "ARG HC_VERSION=" in dockerfile
+    assert "ARG CLAUDE_CODE_VERSION=" in dockerfile
+    assert "ARG AGY_VERSION=" in dockerfile
     assert "/usr/local/bin/herder" in dockerfile
 
     compose = (ROOT / "docker" / "docker-compose.yml").read_text(encoding="utf-8")

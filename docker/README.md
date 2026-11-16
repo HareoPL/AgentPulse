@@ -111,8 +111,36 @@ Każdy profil to skrypt `docker/profiles/<nazwa>.sh` wykonywany w osobnym kroku 
 - **Rozmiar:** profil `gui-test` zwiększa obraz o ok. 860 MB (wg pomiaru Planisty: `/usr` + `/var` 575 MB oraz
   przeglądarki 287 MB); obraz podstawowy bez profilu nie rośnie.
 
+## Wersje narzędzi (AGP-106)
+
+Każda budowa obrazu instaluje te same, sprawdzone sumą wersje narzędzi (ryzyko R3). Konwencja pinów w
+`docker/*.Dockerfile` (decyzja Właściciela 2026-11-15; poza plikami generycznymi standardu z `MANIFEST.generic`, np.
+`selftest.Dockerfile`), sprawdzana przez `tests/test_tool_pins.py`:
+
+- `ARG <ID>_VERSION` z wartością domyślną i **dokładnie jedna** suma o pełnej nazwie `<ID>_SHA256` (64 znaki hex),
+  `<ID>_SHA512` (128 hex) albo `<ID>_INTEGRITY` (`sha512-` + base64, jak `dist.integrity` w npm);
+- `<ID>_URL` tylko wtedy, gdy adresu nie da się wyliczyć z wersji (wartość zawiera wersję);
+- każdy adres `https://` w `RUN` zawiera `${<ID>_VERSION}` albo `${<ID>_URL}`; plik jest pobierany, sprawdzany
+  `sha256sum -c` / `sha512sum -c` i dopiero instalowany — bez `curl … | sh` i bez `|| true`;
+- obraz bazowy jako `ARG PYTHON_BASE_IMAGE=<obraz>@sha256:<digest>` przed pierwszym `FROM`, każdy `FROM ${PYTHON_BASE_IMAGE}`;
+- `ARG` stoi tuż przed krokiem `RUN`, który go używa — zmiana wersji unieważnia tylko kolejne warstwy.
+
+| `<ID>` | Wersja | Skąd wersja i suma |
+|---|---|---|
+| `HERDR` | 0.9.5 | manifest `https://herdr.dev/latest.json` (pole wydań), plik `herdr-linux-x86_64` z wydania GitHub `herdrdev/herdr` |
+| `HC` | 0.1.18 | `https://releases.herdr.dev/core/<wersja>/manifest.json`, archiwum `herdr-core-linux-x86_64.tar.gz` |
+| `CLAUDE_CODE`, `CLAUDE_CODE_LINUX_X64` | 2.1.319 | `npm view @anthropic-ai/claude-code@<wersja> dist.integrity` i to samo dla `@anthropic-ai/claude-code-linux-x64` (obie wersje równe) |
+| `AGY` | 1.5.9 | manifest `agy` `.../manifests/linux_x64.json` — podaje **tylko najnowszą** wersję; adres pliku zawiera numer kompilacji, stąd `AGY_URL` |
+
+- **Tylko `linux-x86_64`:** piny dotyczą jednej architektury; inna (`uname -m` ≠ `x86_64`) przerywa budowę komunikatem.
+- **Samoaktualizacja wyłączona w obrazie:** Claude Code `DISABLE_AUTOUPDATER=1`, `agy` `AGY_CLI_DISABLE_AUTO_UPDATE=true`
+  (wartość `1` nie działa). Pliki w `/usr/local/bin` należą do `root`, więc `agy update` jako `agent` odmawia zapisu.
+- **Podbicie wersji:** zmiana `ARG <ID>_VERSION` i sumy (oraz `<ID>_URL`, jeśli jest) w jednym commicie z ticketem;
+  na próbę bez commita — `docker build --build-arg <ID>_VERSION=… --build-arg <ID>_SHA256=… …`.
+
 ## Testy
 
+- `python -m pytest tests/test_tool_pins.py -q` — konwencja pinów w `docker/*.Dockerfile`, bez Dockera.
 - `python -m pytest tests/test_appliance_config.py tests/test_migrate_host_profile.py -q` — konfiguracja appliance
   (parsowanie plików, `entrypoint.sh` przez `bash` na katalogu tymczasowym) i migracja, bez Dockera.
 - `sh docker/run-tests.sh` — komplet `pr-safe` w kontenerze `--network none`.

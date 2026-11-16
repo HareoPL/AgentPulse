@@ -1,9 +1,11 @@
 # Multi-stage Dockerfile dla AgentPulse Appliance (Linux)
 # Zgodny ze Standardem 1.8.5 oraz regułami agenta devops-docker-engineer.
 # Baza ze statycznym SHA256 digestem (ta sama warstwa bazowa co docker/selftest.Dockerfile).
+# Wersje i sumy narzędzi: konwencja pinów `ARG <ID>_VERSION` + jedna suma (AGP-106, docker/README.md „Wersje narzędzi”).
+ARG PYTHON_BASE_IMAGE=python:3.12-slim-bookworm@sha256:34386ef0cb081344d7ec1c103ba398e6e9f64e9ab3a1509accc92a4e24a07258
 
 # --- Etap 1: Builder (narzędzia kompilacji i pakiety pomocnicze) ---
-FROM python:3.12-slim-bookworm@sha256:34386ef0cb081344d7ec1c103ba398e6e9f64e9ab3a1509accc92a4e24a07258 AS builder
+FROM ${PYTHON_BASE_IMAGE} AS builder
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -18,7 +20,7 @@ RUN pip install --no-cache-dir --prefix=/install \
     jsonschema==4.23.0
 
 # --- Etap 2: Runtime (obraz produkcyjny appliance ze wsparciem Herdr i Agentów AI) ---
-FROM python:3.12-slim-bookworm@sha256:34386ef0cb081344d7ec1c103ba398e6e9f64e9ab3a1509accc92a4e24a07258 AS runtime
+FROM ${PYTHON_BASE_IMAGE} AS runtime
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -52,22 +54,78 @@ RUN apt-get update \
     && git config --system alias.wt "worktree list" \
     && git config --system alias.br "branch -vv"
 
+# Piny i sumy dotyczą wyłącznie linux-x86_64 (decyzja Właściciela, AGP-106) — inna architektura przerywa budowę.
+RUN arch="$(uname -m)"; \
+    if [ "${arch}" != "x86_64" ]; then \
+        echo "Błąd budowy: obraz appliance wspiera tylko linux-x86_64 (uname -m = ${arch}); piny narzędzi w AGP-106" >&2; \
+        exit 1; \
+    fi
+
 # Konfiguracja Herdr i integracje `claude` / `antigravity-cli` NIE są zapisywane w obrazie: trafiają do
 # `.apcfg/home` przy starcie (docker/entrypoint.sh, AGP-038) — w obrazie tylko binaria.
-# Instalacja oficjalnego Herdr TUI (herdr) oraz Herdr Core (hc) — dedykowany runtime i menedżer terminala agentów AI (herdr.dev)
-RUN curl -fsSL https://herdr.dev/install.sh | HERDR_INSTALL_DIR=/usr/local/bin sh \
-    && curl -fsSL https://releases.herdr.dev/core/install.sh | HC_INSTALL_DIR=/usr/local/bin sh \
-    && ln -sf /usr/local/bin/herdr /usr/local/bin/herder 2>/dev/null || true \
-    && printf '#!/bin/bash\nif [ $# -gt 0 ]; then\n  exec /bin/bash "$@"\nfi\nexec /bin/bash --rcfile /etc/git-bash.bashrc -i\n' > /usr/local/bin/git-bash \
-    && chmod +x /usr/local/bin/git-bash
+# Herdr TUI (herdr.dev): plik wydania z GitHub, suma z manifestu https://herdr.dev/latest.json.
+ARG HERDR_VERSION=0.9.5
+ARG HERDR_SHA256=14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d
+RUN set -eu; \
+    curl -fsSL -o /tmp/herdr "https://github.com/herdrdev/herdr/releases/download/v${HERDR_VERSION}/herdr-linux-x86_64"; \
+    echo "${HERDR_SHA256}  /tmp/herdr" | sha256sum -c -; \
+    install -m 0755 /tmp/herdr /usr/local/bin/herdr; \
+    rm -f /tmp/herdr; \
+    ln -sf /usr/local/bin/herdr /usr/local/bin/herder; \
+    printf '#!/bin/bash\nif [ $# -gt 0 ]; then\n  exec /bin/bash "$@"\nfi\nexec /bin/bash --rcfile /etc/git-bash.bashrc -i\n' > /usr/local/bin/git-bash; \
+    chmod +x /usr/local/bin/git-bash
 
-# Instalacja silników agentów AI w Linuksie: Claude Code oraz Antigravity CLI (agy)
-RUN npm install -g @anthropic-ai/claude-code \
-    && (curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- -d /usr/local/bin 2>/dev/null \
-        || curl -fsSL https://antigravity.google/cli/install.sh | bash 2>/dev/null \
-        || true) \
-    && (cp /root/.local/bin/agy /usr/local/bin/agy 2>/dev/null || true) \
-    && (chmod +x /usr/local/bin/agy 2>/dev/null || true)
+# Herdr Core (`hc`): archiwum wydania, suma z manifestu https://releases.herdr.dev/core/<wersja>/manifest.json.
+ARG HC_VERSION=0.1.18
+ARG HC_SHA256=5b2f97cb4b2a9d7a6b2cc5942628203ed9fbb7cc0c2b4b09ad8a6f5648e246b7
+RUN set -eu; \
+    mkdir /tmp/hc; \
+    curl -fsSL -o /tmp/hc/herdr-core.tar.gz "https://releases.herdr.dev/core/${HC_VERSION}/herdr-core-linux-x86_64.tar.gz"; \
+    echo "${HC_SHA256}  /tmp/hc/herdr-core.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/hc/herdr-core.tar.gz -C /tmp/hc; \
+    install -m 0755 /tmp/hc/herdr-core /usr/local/bin/herdr-core; \
+    ln -sf /usr/local/bin/herdr-core /usr/local/bin/hc; \
+    rm -rf /tmp/hc
+
+# Claude Code: oba tarballe z rejestru npm (pakiet główny i natywny linux-x64), `integrity` = `npm view <pakiet>@<wersja>
+# dist.integrity` (SHA-512 w base64); instalacja offline z dwóch plików — sposób zmierzony przez Planistę (AGP-106).
+ARG CLAUDE_CODE_VERSION=2.1.319
+ARG CLAUDE_CODE_INTEGRITY=sha512-XoyAxGXBmNsb9ahz0xLAtyz/I6b1j+4lyLpucyTQIq4FcKUxrMDM2AzA2sHipHoN1DdMJINQQrLZxRZRq7FqBA==
+ARG CLAUDE_CODE_LINUX_X64_VERSION=2.1.319
+ARG CLAUDE_CODE_LINUX_X64_INTEGRITY=sha512-FO4Sd23BO1VCQPiJe5vG3bNnmV5+YiTau7o1lqK3Fr5VlE4TLdKiyYpwQRwEXO91kE2l12Ep2i7J19T8Md2oOQ==
+RUN set -eu; \
+    mkdir /tmp/claude-code; \
+    cd /tmp/claude-code; \
+    curl -fsSL -o "claude-code-${CLAUDE_CODE_VERSION}.tgz" \
+        "https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-${CLAUDE_CODE_VERSION}.tgz"; \
+    curl -fsSL -o "claude-code-linux-x64-${CLAUDE_CODE_LINUX_X64_VERSION}.tgz" \
+        "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-${CLAUDE_CODE_LINUX_X64_VERSION}.tgz"; \
+    for pin in "${CLAUDE_CODE_INTEGRITY} claude-code-${CLAUDE_CODE_VERSION}.tgz" \
+               "${CLAUDE_CODE_LINUX_X64_INTEGRITY} claude-code-linux-x64-${CLAUDE_CODE_LINUX_X64_VERSION}.tgz"; do \
+        integrity="${pin%% *}"; \
+        file="${pin#* }"; \
+        case "${integrity}" in sha512-*) ;; *) echo "Błąd budowy: integrity ${file} bez prefiksu sha512-" >&2; exit 1 ;; esac; \
+        hex="$(printf '%s' "${integrity#sha512-}" | base64 -d | od -An -v -tx1 | tr -d ' \n')"; \
+        echo "${hex}  ${file}" | sha512sum -c -; \
+    done; \
+    npm install -g --offline "./claude-code-${CLAUDE_CODE_VERSION}.tgz" "./claude-code-linux-x64-${CLAUDE_CODE_LINUX_X64_VERSION}.tgz"; \
+    cd /; \
+    rm -rf /tmp/claude-code; \
+    test "$(DISABLE_AUTOUPDATER=1 claude --version)" = "${CLAUDE_CODE_VERSION} (Claude Code)"
+
+# Antigravity CLI (`agy`): manifest .../manifests/linux_x64.json wskazuje tylko najnowszą wersję, a adres pliku zawiera
+# numer kompilacji — stąd AGY_URL. Samoaktualizacja wyłączona: AGY_CLI_DISABLE_AUTO_UPDATE=true (wartość `1` nie działa).
+ARG AGY_VERSION=1.5.9
+ARG AGY_URL=https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.9-4515810895593472/linux-x64/cli_linux_x64.tar.gz
+ARG AGY_SHA512=d01eb13ba7750eed18907f1ae8860864371e0ad9064415e8d033d22b4bd7b9b4e4c7f962058520b452d67db1c33163d9a889d55a7dffa159596ec6cd91a87b79
+RUN set -eu; \
+    mkdir /tmp/agy; \
+    curl -fsSL -o /tmp/agy/cli_linux_x64.tar.gz "${AGY_URL}"; \
+    echo "${AGY_SHA512}  /tmp/agy/cli_linux_x64.tar.gz" | sha512sum -c -; \
+    tar -xzf /tmp/agy/cli_linux_x64.tar.gz -C /tmp/agy antigravity; \
+    install -o root -g root -m 0755 /tmp/agy/antigravity /usr/local/bin/agy; \
+    rm -rf /tmp/agy; \
+    test "$(AGY_CLI_DISABLE_AUTO_UPDATE=true agy --version)" = "${AGY_VERSION}"
 
 # Konfiguracja tmux systemowa — niezależna od HOME użytkownika `agent`.
 COPY docker/.tmux.conf /etc/tmux.conf
@@ -84,7 +142,8 @@ ENV LANG=C.UTF-8 \
     XDG_CACHE_HOME=/tmp/cache \
     npm_config_cache=/tmp/npm \
     HERDR_SOCKET_PATH=/workspace/.apcfg/home/.config/herdr/herdr.sock \
-    DISABLE_AUTOUPDATER=1
+    DISABLE_AUTOUPDATER=1 \
+    AGY_CLI_DISABLE_AUTO_UPDATE=true
 
 WORKDIR /app
 COPY src/ /app/src/
