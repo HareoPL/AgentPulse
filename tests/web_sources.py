@@ -8,6 +8,10 @@ przeszłyby na pusto. Ten moduł składa źródło strony z HTML i lokalnych pli
 AGP-117: `web/app.js` podzielony na `app.js` i moduły `app_*.js` ładowane z `index.html`. Konsument kontraktu
 `pulse-api` i asercje o kodzie dashboardu dotyczą grupy skryptów `app`, nie całej strony — negatywne asercje
 (`"STATUS_LABELS" not in …`) obaliłby fałszywie dołączony `qa_pipeline.js`. Grupę składa `script_group_source`.
+
+AGP-118: `web/styles.css` podzielony na `styles.css` i arkusze `styles_*.css` wspólne dla `index.html`
+i `terminal.html`. `DEFAULT_EXCLUDE` z wzorcami `fnmatch` wyklucza wspólną grupę z `local_assets` i `page_source`,
+a grupę arkuszy lub skryptów składa `asset_group_source` (do której deleguje `script_group_source`).
 """
 from __future__ import annotations
 
@@ -17,7 +21,7 @@ from pathlib import Path
 
 WEB = Path(__file__).resolve().parents[1] / "web"
 VENDOR_PREFIX = "vendor/"
-DEFAULT_EXCLUDE: tuple[str, ...] = ("styles.css",)
+DEFAULT_EXCLUDE: tuple[str, ...] = ("styles.css", "styles_*.css")
 
 
 class _AssetCollector(HTMLParser):
@@ -40,11 +44,11 @@ def _is_local(ref: str) -> bool:
 
 
 def local_assets(html_name: str, exclude: tuple[str, ...] = DEFAULT_EXCLUDE) -> list[str]:
-    """Lokalne pliki strony `web/<html_name>` w kolejności dokumentu, bez `vendor/`, adresów zewnętrznych i `exclude`."""
+    """Lokalne pliki strony `web/<html_name>` w kolejności dokumentu, bez `vendor/`, adresów zewnętrznych i `exclude` (wzorce `fnmatch`)."""
     collector = _AssetCollector()
     collector.feed((WEB / html_name).read_text(encoding="utf-8"))
     collector.close()
-    return [ref for ref in collector.refs if _is_local(ref) and ref not in exclude]
+    return [ref for ref in collector.refs if _is_local(ref) and not any(fnmatch(ref, pat) for pat in exclude)]
 
 
 def page_source(html_name: str, exclude: tuple[str, ...] = DEFAULT_EXCLUDE) -> str:
@@ -54,7 +58,16 @@ def page_source(html_name: str, exclude: tuple[str, ...] = DEFAULT_EXCLUDE) -> s
     return "\n".join(parts)
 
 
+def asset_group_source(html_name: str, group: str, suffix: str) -> str:
+    """Tekst plików `<group><suffix>` i `<group>_*<suffix>` z `local_assets(html_name, exclude=())` w kolejności dokumentu, złączony `\\n`."""
+    members = [
+        ref
+        for ref in local_assets(html_name, exclude=())
+        if ref == f"{group}{suffix}" or fnmatch(ref, f"{group}_*{suffix}")
+    ]
+    return "\n".join((WEB / ref).read_text(encoding="utf-8") for ref in members)
+
+
 def script_group_source(html_name: str, group: str) -> str:
     """Tekst skryptu `<group>.js` i plików `<group>_*.js` z `local_assets(html_name)` w kolejności dokumentu, złączony `\\n`."""
-    members = [ref for ref in local_assets(html_name) if ref == f"{group}.js" or fnmatch(ref, f"{group}_*.js")]
-    return "\n".join((WEB / ref).read_text(encoding="utf-8") for ref in members)
+    return asset_group_source(html_name, group, ".js")

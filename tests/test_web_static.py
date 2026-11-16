@@ -21,7 +21,7 @@ import re
 from pathlib import Path
 
 import pytest
-from web_sources import local_assets, page_source, script_group_source
+from web_sources import asset_group_source, local_assets, page_source, script_group_source
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
@@ -35,11 +35,14 @@ def _read(name: str) -> str:
 
 def _source(file_name: str) -> str:
     """Źródło do asercji: dla `terminal.html` cała strona z lokalnymi plikami CSS i JS (AGP-096),
-    dla `app.js` grupa skryptów `app.js` i `app_*.js` z `index.html` w kolejności dokumentu (AGP-117)."""
+    dla `app.js` grupa skryptów `app.js` i `app_*.js` z `index.html` w kolejności dokumentu (AGP-117),
+    dla `styles.css` grupa arkuszy `styles.css` i `styles_*.css` z `index.html` w kolejności dokumentu (AGP-118)."""
     if file_name == "terminal.html":
         return page_source(file_name)
     if file_name == "app.js":
         return script_group_source("index.html", "app")
+    if file_name == "styles.css":
+        return asset_group_source("index.html", "styles", ".css")
     return _read(file_name)
 
 
@@ -89,7 +92,7 @@ def terminal_html() -> str:
 
 @pytest.fixture(scope="module")
 def styles_css() -> str:
-    return _read("styles.css")
+    return _source("styles.css")
 
 
 @pytest.fixture(scope="module")
@@ -650,7 +653,7 @@ def _css_rules(css: str) -> list[tuple[list[str], dict[str, str]]]:
 
 # (q) AGP-056 (E): wyłączony „Zapisz odbiór” (.btn.btn-success) wygląda na wyłączony — wspólna reguła .btn:disabled
 def test_q_disabled_btn_rule_covers_btn_success() -> None:
-    rules = _css_rules(_read("styles.css"))
+    rules = _css_rules(_source("styles.css"))
     disabled = [(i, sel, d) for i, (sel, d) in enumerate(rules) if any(s.startswith(".btn:disabled") for s in sel)]
     assert len(disabled) == 1, "dokładnie jedna ogólna reguła .btn:disabled"
     index, selectors, decls = disabled[0]
@@ -1196,6 +1199,7 @@ def test_agp052_styles_for_qa_states(styles_css: str) -> None:
 
 
 # AGP-096: podział web/terminal.html — strona bez kodu wklejonego, pliki w kolejności kaskady i w limicie modułu
+STYLES_CSS = ("styles.css",)
 TERMINAL_CSS = ("terminal_drawer.css", "terminal_decision_hub.css", "terminal_tabs.css", "terminal_actions.css")
 TERMINAL_JS = (
     "terminal_xterm.js",
@@ -1218,7 +1222,7 @@ def test_agp096_terminal_page_without_inline_code() -> None:
     assert not re.search(r"<style\b", html), "web/terminal.html ma wklejony blok <style>"
     inline = [tag for tag in re.findall(r"<script\b[^>]*>", html) if not re.search(r"\bsrc\s*=", tag)]
     assert inline == [], f"web/terminal.html ma <script> bez src: {inline}"
-    assert local_assets("terminal.html", exclude=()) == ["styles.css", *TERMINAL_CSS, *TERMINAL_JS]
+    assert local_assets("terminal.html", exclude=()) == [*STYLES_CSS, *TERMINAL_CSS, *TERMINAL_JS]
     for name in (*TERMINAL_CSS, *TERMINAL_JS):
         count = _read(name).count("\n")
         assert count <= MODULE_LINE_LIMIT, f"{name}: {count} linii > {MODULE_LINE_LIMIT}"

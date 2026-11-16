@@ -29,7 +29,7 @@ from src.server import (
     resolve_target_repositories,
 )
 from tests.contract.test_pulse_contract import validate_pulse_response
-from web_sources import script_group_source
+from web_sources import asset_group_source, script_group_source
 
 
 @pytest.fixture
@@ -486,7 +486,7 @@ def test_agp008_ui_ux_signoff_refactor():
 
     root = Path(__file__).resolve().parents[1]
     index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
-    styles_css = (root / "web" / "styles.css").read_text(encoding="utf-8")
+    styles_css = asset_group_source("index.html", "styles", ".css")
     app_js = script_group_source("index.html", "app")
 
     # 1. Launcher w nagłówku głównym obok #app-version
@@ -620,7 +620,7 @@ def test_agp009_ui_ux_launch_agent_and_4_states():
     """Weryfikuje wytyczne zadania AGP-009 w plikach web/ (rola, 4 stany cyklu życia, launchery)."""
     root = Path(__file__).resolve().parents[1]
     index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
-    styles_css = (root / "web" / "styles.css").read_text(encoding="utf-8")
+    styles_css = asset_group_source("index.html", "styles", ".css")
     app_js = script_group_source("index.html", "app")
     qa_pipeline_js = (root / "web" / "qa_pipeline.js").read_text(encoding="utf-8")
 
@@ -1018,7 +1018,7 @@ def test_agp014_ui_ux_elements():
     """Weryfikuje elementy UI dla zadania AGP-014 (badge zależności, blokada disabled)."""
     root = Path(__file__).resolve().parents[1]
     index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
-    styles_css = (root / "web" / "styles.css").read_text(encoding="utf-8")
+    styles_css = asset_group_source("index.html", "styles", ".css")
     app_js = script_group_source("index.html", "app")
 
     # 1. Pole wymagań w modalu
@@ -1297,10 +1297,9 @@ def test_ui_tooltips_and_dom_ids_parity():
     import re
     root = Path(__file__).resolve().parents[1]
     html_file = root / "web" / "index.html"
-    css_file = root / "web" / "styles.css"
 
     html_content = html_file.read_text(encoding="utf-8")
-    css_content = css_file.read_text(encoding="utf-8")
+    css_content = asset_group_source("index.html", "styles", ".css")
     js_content = script_group_source("index.html", "app")
 
     # Weryfikacja stylów dymków
@@ -1327,10 +1326,9 @@ def test_ui_agp_024_components_and_dom_ids():
     """Weryfikuje AGP-024: komponenty akordeonu zadań, globalne filtry, modal podglądu płotu oraz filtry i statusy pomysłów."""
     root = Path(__file__).resolve().parents[1]
     html_file = root / "web" / "index.html"
-    css_file = root / "web" / "styles.css"
 
     html_content = html_file.read_text(encoding="utf-8")
-    css_content = css_file.read_text(encoding="utf-8")
+    css_content = asset_group_source("index.html", "styles", ".css")
     js_content = script_group_source("index.html", "app")
 
     # 1. Pasek filtrów zadań i akordeon projektów w HTML
@@ -1420,7 +1418,7 @@ def test_agp017_ui_conflict_elements_and_styles():
     """Weryfikuje AGP-017: obecność kontenera ostrzeżenia o konflikcie, stylów CSS i obsługi w JS."""
     web_dir = Path(__file__).resolve().parents[1] / "web"
     html = (web_dir / "index.html").read_text(encoding="utf-8")
-    css = (web_dir / "styles.css").read_text(encoding="utf-8")
+    css = asset_group_source("index.html", "styles", ".css")
     js = script_group_source("index.html", "app")
 
     # 1. HTML
@@ -1541,7 +1539,7 @@ def test_daemon_ui_elements_and_styles():
     """Weryfikuje AGP-016: obecność wskaźnika nagłówka, nowej zakładki Demon w modalu ustawień i stylów CSS."""
     web_dir = Path(__file__).resolve().parents[1] / "web"
     html = (web_dir / "index.html").read_text(encoding="utf-8")
-    css = (web_dir / "styles.css").read_text(encoding="utf-8")
+    css = asset_group_source("index.html", "styles", ".css")
     js = script_group_source("index.html", "app")
 
     # 1. HTML

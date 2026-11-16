@@ -212,7 +212,6 @@ tests/test_server.py::test_server_herdr_questions_rest_persistence
 tests/test_server.py::test_server_ideas_crud_lifecycle
 tests/test_server.py::test_server_launch_agent_and_planner_with_model_params
 tests/test_server.py::test_server_products_endpoints_http_lifecycle
-tests/test_server.py::test_ui_agp_024_components_and_dom_ids
 tests/test_task_manager.py
 tests/test_task_manager.py::test_commit_task_signoff_and_merge
 tests/test_task_manager.py::test_ideas_crud_and_prompt
