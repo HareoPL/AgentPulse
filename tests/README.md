@@ -6,6 +6,7 @@ spinają kilka komponentów albo wymagają środowiska:
 | Podkatalog | Zakres | Tryb |
 |---|---|---|
 | `contract/` | parzystość `contracts/` z kodem każdej strony granicy | `pr-safe` |
+| `browser/` | GUI w przeglądarce (Chromium Headless Shell): obraz z profilem `gui-test` i obraz testowy; bez profilu pomijane z tokenem AGP-119 | `pr-safe` |
 | <!-- WYPEŁNIJ: atrapy platformy (shim/stub) --> | emulacja platformy docelowej na hoście | `pr-safe` |
 | `external/` | programy testów odbiorczych w rygorze dowodu + skrypty dowodowe | `live-*` |
 

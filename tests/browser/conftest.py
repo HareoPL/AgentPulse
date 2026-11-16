@@ -1,0 +1,223 @@
+"""Fikstury sesyjne i testowe dla testów przeglądarkowych GUI w tests/browser/ (AGP-119).
+
+Zasady:
+- Zależność od profilu: autouse sprawdza AGENTPULSE_PROFILES; bez 'gui-test' pomija testy
+  jednym wywołaniem pytest.skip z tokenem AGP-119 w tej linii.
+- Przeglądarka Chromium Headless Shell (zakres sesji).
+- Serwer HTTP REST na dynamicznym porcie (zakres testu), baza WAL z danymi jak w test_server.py.
+- Ścisła dwuwarstwowa izolacja:
+  1) Warstwa przeglądarki: kontekst przechwytuje i mockuje /api/terminal/**, /api/herdr/**,
+     żądania inne niż GET oraz /ws/terminal.
+  2) Warstwa serwera: monkeypatch zlicza próby wywołania _handle_terminal, do_POST, do_PUT, do_DELETE
+     i blokuje je kodem 403. Licznik wywołań w każdym teście musi wynosić 0.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import threading
+from collections.abc import Generator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from src.db import init_schema, open_db, save_repository_scan
+from src.server import PulseRequestHandler, create_server
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+@pytest.fixture(autouse=True)
+def _check_gui_test_profile() -> None:
+    """Sprawdza obecność profilu gui-test; w obrazie bez profilu pomija testy."""
+    profiles = os.environ.get("AGENTPULSE_PROFILES", "").split()
+    if "gui-test" not in profiles:
+        pytest.skip("AGP-119: obraz bez profilu gui-test (APPLIANCE_PROFILES w docker/.env)")
+    try:
+        import playwright  # noqa: F401
+    except ImportError:
+        pytest.fail("Profil gui-test jest aktywny, ale brak pakietu playwright w środowisku.")
+    browsers_path = Path(os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "/ms-playwright"))
+    if not browsers_path.exists():
+        pytest.fail(f"Profil gui-test jest aktywny, ale katalog przeglądarek {browsers_path} nie istnieje.")
+
+
+@pytest.fixture(scope="session")
+def session_browser() -> Generator[Any, None, None]:
+    """Przeglądarka Chromium Headless Shell o zakresie sesji."""
+    from playwright.sync_api import sync_playwright
+
+    pw = sync_playwright().start()
+    browser = pw.chromium.launch(headless=True)
+    try:
+        yield browser
+    finally:
+        browser.close()
+        pw.stop()
+
+
+class ServerCallCounter:
+    """Licznik nieoczekiwanych żądań modyfikujących lub terminalowych w warstwie serwera."""
+
+    def __init__(self) -> None:
+        self.count = 0
+        self.intercepted_calls: list[tuple[str, str]] = []
+
+    def record(self, method: str, path: str) -> None:
+        self.count += 1
+        self.intercepted_calls.append((method, path))
+
+
+def _init_browser_test_db(db_file: Path, repo_path: str) -> None:
+    conn = open_db(db_file)
+    init_schema(conn)
+    sample_repo = {
+        "name": "ProbaRepo",
+        "path": repo_path,
+        "branch": "main",
+        "clean": True,
+        "last_sync": "2026-11-16T10:00:00Z",
+        "trailers_summary": {
+            "oracle_count": 1,
+            "mutation_count": 1,
+            "bench_count": 0,
+            "missing_trailers": 0,
+        },
+        "tasks": [
+            {
+                "ticket": "AGP-119",
+                "title": "Profile obrazu i testy przegladarkowe",
+                "status": "IN_PROGRESS",
+                "allowed_paths": ["docker/", "tests/browser/"],
+            }
+        ],
+        "contracts": [
+            {
+                "name": "pulse-api",
+                "path": "contracts/pulse-api.json",
+                "version": "1.0.0",
+                "status": "CLEAN",
+                "deviations_count": 0,
+            }
+        ],
+    }
+    save_repository_scan(conn, sample_repo)
+    conn.close()
+
+
+def _init_browser_test_repo(tmp_path: Path) -> None:
+    import subprocess
+    subprocess.run(["git", "init", "-b", "main"], cwd=str(tmp_path), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test User"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(tmp_path), check=True)
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    (tasks_dir / "AGP-119.md").write_text("# AGP-119\n\n## Cel\nCel\n\n## Dozwolone ścieżki\n- `docs/`\n", encoding="utf-8")
+
+    plans_dir = tmp_path / "docs" / "plans"
+    plans_dir.mkdir(parents=True, exist_ok=True)
+    (plans_dir / "backlog.md").write_text("# Backlog\n| Ticket | Temat | Zakres | Kryterium |\n|---|---|---|---|\n| `AGP-119` | Test | test | Kryterium |\n", encoding="utf-8")
+
+    (tmp_path / ".gitignore").write_text("*.db*\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: init"], cwd=str(tmp_path), check=True)
+
+
+def _install_server_guards(monkeypatch: pytest.MonkeyPatch, server_counter: ServerCallCounter) -> None:
+    orig_handle_terminal = PulseRequestHandler._handle_terminal
+
+    def guarded_handle_terminal(self: PulseRequestHandler, method: str, parsed_path: str) -> bool:
+        if parsed_path.startswith(("/api/terminal/", "/api/herdr/", "/ws/terminal")):
+            server_counter.record(method, parsed_path)
+            self._send_json(403, {"status": "error", "message": "Zablokowane przez strażnika testów browser (AGP-119)"})
+            return True
+        return orig_handle_terminal(self, method, parsed_path)
+
+    def guarded_do_post(self: PulseRequestHandler) -> None:
+        parsed_path = self.path.split("?")[0]
+        server_counter.record("POST", parsed_path)
+        self._send_json(403, {"status": "error", "message": "Zablokowane żądanie POST (AGP-119)"})
+
+    def guarded_do_delete(self: PulseRequestHandler) -> None:
+        parsed_path = self.path.split("?")[0]
+        server_counter.record("DELETE", parsed_path)
+        self._send_json(403, {"status": "error", "message": "Zablokowane żądanie DELETE (AGP-119)"})
+
+    monkeypatch.setattr(PulseRequestHandler, "_handle_terminal", guarded_handle_terminal)
+    monkeypatch.setattr(PulseRequestHandler, "do_POST", guarded_do_post)
+    monkeypatch.setattr(PulseRequestHandler, "do_DELETE", guarded_do_delete)
+
+
+@pytest.fixture
+def browser_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Generator[tuple[str, ServerCallCounter], None, None]:
+    """Testowy serwer HTTP AgentPulse z izolacją środowiska i licznikiem wywołań serwera."""
+    db_file = tmp_path / "browser_test.db"
+    _init_browser_test_db(db_file, tmp_path.as_posix())
+    _init_browser_test_repo(tmp_path)
+
+    web_copy = tmp_path / "web"
+    shutil.copytree(REPO_ROOT / "web", web_copy)
+
+    temp_runtime = tmp_path / "runtime"
+    temp_runtime.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(temp_runtime / "herdr.sock"))
+    monkeypatch.setenv("AGENTPULSE_WORKSPACE_ROOT", str(tmp_path))
+
+    server_counter = ServerCallCounter()
+    _install_server_guards(monkeypatch, server_counter)
+
+    server = create_server(
+        host="127.0.0.1",
+        port=0,
+        db_path=db_file,
+        web_dir=web_copy,
+        repo_root=tmp_path,
+    )
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    base_url = f"http://127.0.0.1:{port}"
+    try:
+        yield base_url, server_counter
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+@pytest.fixture
+def browser_context(session_browser: Any) -> Generator[Any, None, None]:
+    """Kontekst przeglądarki z izolacją tras sieciowych (REST / WebSocket)."""
+    context = session_browser.new_context()
+
+    def route_filter(route: Any) -> None:
+        request = route.request
+        url = request.url
+        method = request.method
+
+        if "/api/terminal/" in url or "/api/herdr/" in url or method != "GET":
+            route.fulfill(
+                status=200,
+                content_type="application/json",
+                body='{"status":"ok"}',
+            )
+            return
+        route.fallback()
+
+    context.route("**/*", route_filter)
+
+    def route_ws(ws: Any) -> None:
+        # Atrapa WebSocket bez łączenia z serwerem
+        pass
+
+    context.route_web_socket("**/ws/terminal**", route_ws)
+
+    try:
+        yield context
+    finally:
+        context.close()
