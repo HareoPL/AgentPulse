@@ -28,7 +28,7 @@ from src.server import PulseRequestHandler, create_server
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture(scope="session", autouse=True)
 def _check_gui_test_profile() -> None:
     """Sprawdza obecność profilu gui-test; w obrazie bez profilu pomija testy."""
     profiles = os.environ.get("AGENTPULSE_PROFILES", "").split()
@@ -41,10 +41,13 @@ def _check_gui_test_profile() -> None:
     browsers_path = Path(os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "/ms-playwright"))
     if not browsers_path.exists():
         pytest.fail(f"Profil gui-test jest aktywny, ale katalog przeglądarek {browsers_path} nie istnieje.")
+    chromium_shells = list(browsers_path.glob("chromium_headless_shell-*"))
+    if not chromium_shells:
+        pytest.fail(f"Profil gui-test jest aktywny, ale brak podkatalogu chromium_headless_shell-* w {browsers_path}.")
 
 
 @pytest.fixture(scope="session")
-def session_browser() -> Generator[Any, None, None]:
+def session_browser(_check_gui_test_profile: None) -> Generator[Any, None, None]:
     """Przeglądarka Chromium Headless Shell o zakresie sesji."""
     from playwright.sync_api import sync_playwright
 
@@ -55,6 +58,14 @@ def session_browser() -> Generator[Any, None, None]:
     finally:
         browser.close()
         pw.stop()
+
+
+@pytest.fixture
+def expect_api(_check_gui_test_profile: None) -> Any:
+    """Udostępnia expect z playwright.sync_api w bezpieczny sposób bez importu na poziomie modułu."""
+    from playwright.sync_api import expect
+
+    return expect
 
 
 class ServerCallCounter:

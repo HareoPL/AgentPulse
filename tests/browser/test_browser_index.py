@@ -3,13 +3,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from playwright.sync_api import expect
-
 from src.__version__ import __version__
 from tests.browser.conftest import ServerCallCounter
 
 
-def test_browser_index_page(browser_context: Any, browser_server: tuple[str, ServerCallCounter]) -> None:
+def test_browser_index_page(
+    browser_context: Any,
+    browser_server: tuple[str, ServerCallCounter],
+    expect_api: Any,
+) -> None:
     base_url, server_counter = browser_server
     page = browser_context.new_page()
 
@@ -34,37 +36,38 @@ def test_browser_index_page(browser_context: Any, browser_server: tuple[str, Ser
 
     # Kluczowe elementy widoku
     app_version = page.locator("#app-version")
-    expect(app_version).to_be_visible()
-    expect(app_version).to_contain_text(__version__)
+    expect_api(app_version).to_be_visible()
+    expect_api(app_version).to_contain_text(__version__)
 
     repos_tbody = page.locator("#repos-tbody")
-    expect(repos_tbody).to_be_visible()
-    expect(repos_tbody).to_contain_text("ProbaRepo")
+    expect_api(repos_tbody).to_be_visible()
+    expect_api(repos_tbody).to_contain_text("ProbaRepo")
 
     tasks_container = page.locator("#tasks-accordion-container")
-    expect(tasks_container).to_be_visible()
+    expect_api(tasks_container).to_be_visible()
 
-    # Stan startowy zakładek (brak produktów -> aktywny infra, ukryty scrum)
+    # Stan startowy zakładek (brak produktów -> aktywny infra, ukryty scrum w DOM)
     tab_infra = page.locator("#tab-view-infra")
     tab_scrum = page.locator("#tab-view-scrum")
-    expect(tab_infra).to_be_visible()
-    expect(tab_scrum).to_be_hidden()
+    expect_api(tab_infra).to_be_visible()
+    expect_api(tab_scrum).to_be_attached()
+    expect_api(tab_scrum).to_be_hidden()
 
     # Przełączenie na scrum
     btn_scrum = page.locator("#tab-btn-scrum")
     btn_scrum.click()
-    expect(tab_scrum).to_be_visible()
-    expect(tab_infra).to_be_hidden()
+    expect_api(tab_scrum).to_be_visible()
+    expect_api(tab_infra).to_be_hidden()
 
     # Przełączenie z powrotem na infra
     btn_infra = page.locator("#tab-btn-infra")
     btn_infra.click()
-    expect(tab_infra).to_be_visible()
-    expect(tab_scrum).to_be_hidden()
+    expect_api(tab_infra).to_be_visible()
+    expect_api(tab_scrum).to_be_hidden()
+
+    # Izolacja serwera: weryfikacja licznika zablokowanych żądań przed sprawdzeniem konsoli
+    assert server_counter.count == 0, f"Żądania dotarły do blokowanych endpointów: {server_counter.intercepted_calls}"
 
     # Brak błędów konsoli i wyjątków strony
     assert console_errors == [], f"Wystąpiły błędy konsoli: {console_errors}"
     assert page_errors == [], f"Wystąpiły błędy strony: {page_errors}"
-
-    # Izolacja serwera: brak nieoczekiwanych żądań modyfikujących
-    assert server_counter.count == 0, f"Żądania dotarły do blokowanych endpointów: {server_counter.intercepted_calls}"
