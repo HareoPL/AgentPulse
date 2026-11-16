@@ -113,7 +113,7 @@ RUN set -eu; \
     rm -rf /tmp/claude-code; \
     test "$(DISABLE_AUTOUPDATER=1 claude --version)" = "${CLAUDE_CODE_VERSION} (Claude Code)"
 
-# Antigravity CLI (`agy`): manifest .../manifests/linux_x64.json wskazuje tylko najnowszą wersję, a adres pliku zawiera
+# Antigravity CLI (`agy`): manifest .../manifests/linux_amd64.json wskazuje tylko najnowszą wersję, a adres pliku zawiera
 # numer kompilacji — stąd AGY_URL. Samoaktualizacja wyłączona: AGY_CLI_DISABLE_AUTO_UPDATE=true (wartość `1` nie działa).
 ARG AGY_VERSION=1.5.9
 ARG AGY_URL=https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.9-4515810895593472/linux-x64/cli_linux_x64.tar.gz

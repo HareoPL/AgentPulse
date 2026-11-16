@@ -10,6 +10,11 @@ Pomiar `agy` 1.5.2 (Docker Appliance, 2026-11-08):
   pozostałe klucze `settings.json` działają dalej;
 - wpis działa wyłącznie dla dokładnej ścieżki — `/workspace/*` nie obejmuje `/workspace/x`, a zaufany katalog
   nie obejmuje podkatalogów — więc zaufanie korzenia sprawdzamy dokładnym porównaniem ścieżki.
+
+Pomiar `agy` 1.5.2 i 1.5.9 (jednorazowy kontener, kopia `.gemini`, nowy katalog, 2026-11-16, AGP-106): bez
+`--settings` okno „Do you trust the contents of this project?”, z `--settings <plik sesji>` sesja bez okna,
+`settings.json` po sesji bez zmian. Okno przy starcie zadania dawała wersja 1.5.4 z samoaktualizacji w kontenerze —
+obraz przypina `agy` 1.5.9 z `AGY_CLI_DISABLE_AUTO_UPDATE=true` (`docker/appliance.Dockerfile`).
 """
 from __future__ import annotations
 

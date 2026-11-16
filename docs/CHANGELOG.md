@@ -4,10 +4,16 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
-## Niewydane — 2026-11-16 (AGP-117, tylko podział plików frontendu; Core bez zmiany wersji)
+## Niewydane — 2026-11-16 (AGP-106, obraz `appliance` i poprawka wywołania Herdr; Core bez zmiany wersji)
 
 ### Zmieniono
-- `web/app.js` (3717 → 393 linie) podzielony bez zmiany treści kodu na 13 klasycznych skryptów `<script src>` (bez `type="module"`, `defer`, `async`), ładowanych w `web/index.html` bezpośrednio po `qa_pipeline.js` w kolejności: `app.js` (stan wspólny, `API_ENDPOINT = '/api/pulse'`, odpytywanie widocznej karty, zakładki, odznaka demona, przełącznik AI), `app_pulse.js`, `app_tasks.js`, `app_task_preview.js`, `app_task_modal.js`, `app_signoff.js`, `app_settings_general.js`, `app_settings_daemon.js`, `app_models.js`, `app_planner_ideas.js`, `app_ideas_list.js`, `app_launch.js`, `app_init.js` (start `DOMContentLoaded`), każdy ≤ 400 linii. Przypisania `window.*` zostały w plikach swoich funkcji. Zachowanie dashboardu bez zmian; po aktualizacji wymagane przeładowanie strony bez pamięci podręcznej (Ctrl+F5). Kontrakt `pulse-api` bez zmian (`consumer` = `web/app.js`): konsumentem jest grupa skryptów `app.js` + `app_*.js`, którą testy statyczne, kontraktowe i serwera czytają przez `script_group_source` (`tests/web_sources.py`); lista startowa bramki jakości straciła 32 pozycje `web/app.js` (plik i 31 funkcji przeniesionych do nowych plików) (`AGP-117`).
+- Obraz `appliance` instaluje przypięte wersje narzędzi sprawdzone sumą zamiast instalatorów `curl … | sh` bez wersji: Herdr `0.9.5` (`HERDR_SHA256`), `hc` `0.1.18` (`HC_SHA256`), Claude Code `2.1.319` (pakiet główny i natywny `linux-x64`, `*_INTEGRITY` z rejestru npm, instalacja `npm install -g --offline` z dwóch plików), `agy` `1.5.9` (`AGY_URL`, `AGY_SHA512`); obraz bazowy `appliance` i `test` jako `ARG PYTHON_BASE_IMAGE` z digestem. Konwencja pinów (`ARG <ID>_VERSION` + dokładnie jedna suma) opisana w `docker/README.md` („Wersje narzędzi”) i pilnowana przez `tests/test_tool_pins.py`; budowa tylko na `linux-x86_64` (inna architektura przerywa budowę komunikatem). Przebudowa obrazu nie zmienia już narzędzi po cichu (`AGP-106`).
+- Samoaktualizacja `agy` w obrazie wyłączona (`ENV AGY_CLI_DISABLE_AUTO_UPDATE=true`; wartość `1` nie działa), obok dotychczasowego `DISABLE_AUTOUPDATER=1` Claude Code; `agy update` jako `agent` kończy się odmową zapisu `/usr/local/bin` (`AGP-106`).
+- Nowy test `tests/test_herdr_api_schema.py` z migawką `tests/snapshots/herdr-api-schema-0.9.5.json`: każda metoda API Herdr wołana z `src/` musi istnieć w API przypiętej wersji Herdr (wyjątek: cztery stare ścieżki zapasowe `terminals.*` w `src/herdr_client.py`, do usunięcia osobnym ticketem); w kontenerze `appliance` migawka jest porównywana z żywym Herdr (`AGP-106`).
+
+### Naprawiono
+- Archiwizacja repozytorium zamyka jego przestrzeń Herdr: `src/archive_api.py` woła `workspace.close` zamiast nieistniejącej w Herdr 0.9.5 metody `workspace.destroy` (wcześniej Herdr odpowiadał `unknown variant` i przestrzeń zostawała otwarta) (`AGP-106`).
+- Start zadania z `agy` w nowym drzewie zadania nie pokazuje okna zaufania folderu (dawny `AGP-116`): okno dawał `agy` 1.5.4, który podmieniał się sam w kontenerze; przypięty `agy` 1.5.9 bez samoaktualizacji honoruje plik sesji `--settings` z AGP-071 (logika AgentPulse bez zmian). Po przebudowie obrazu Właściciel raz usuwa ręcznie wpisy drzew zadań z `trustedWorkspaces` w `.apcfg/home/.gemini/antigravity-cli/settings.json` (`AGP-106`).
 
 ## Niewydane — 2026-11-16 (AGP-096, tylko podział plików frontendu; Core bez zmiany wersji)
 
@@ -81,13 +87,13 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
 ## Niewydane — 2026-11-13 (AGP-091, tylko testy; Core bez zmiany wersji)
 
-### Naprawiono
-- Testy nie zapisują już do prawdziwego Second Brain w Docker Appliance: fixture autouse `_isolate_second_brain` (`tests/conftest.py`) bezwarunkowo kieruje `SECOND_BRAIN_DIR` na **utworzony** katalog `second-brain-isolated` w osobnym `tmp_path_factory.mktemp("sb-iso")`, nie w `tmp_path` testu (logika w `tests/sb_guard.py::isolate_second_brain`), więc resolver nie spada na `AGENTPULSE_WORKSPACE_ROOT/secound-brain` ani `/workspace/secound-brain` (`AGP-091`).
-- Fixture `test_env` w `tests/test_archive_api.py` łata `archive_api.resolve_second_brain_dir` i ustawia `SECOND_BRAIN_DIR` na tymczasowy Second Brain; `test_restore_errors` nie dopisuje już `demo_repo` do prawdziwego `04_Archive/` i sprawdza, że wpis trafił do katalogu tymczasowego; lokalne łatki resolvera w czterech testach usunięte jako zbędne (`AGP-091`).
-
 ### Dodano
 - Strażnik sesji testów (`pytest_sessionstart` / `pytest_sessionfinish` w `tests/conftest.py`, moduł `tests/sb_guard.py`): migawka `git --no-optional-locks status --porcelain --untracked-files=all` prawdziwego Second Brain przed i po sesji; różnica ⇒ lista nowych/zmienionych ścieżek i kod wyjścia 1 z uwagą, że zmiany mogły pochodzić z innego procesu. Wyłącznik `AGENTPULSE_SB_GUARD=0`; brak Second Brain lub gita wyłącza strażnika jedną linią w logu; przy `pytest-xdist` działa tylko proces kontrolny (`AGP-091`).
 - Testy `tests/test_sb_guard.py`: izolacja przy ustawionym `SECOND_BRAIN_DIR` i `AGENTPULSE_WORKSPACE_ROOT` (a, b), fixture autouse nie dodaje pozycji do `tmp_path` testu, `snapshot`/`diff` na tymczasowym repozytorium bez `index.lock` (c) oraz pełne sesje pytest w osobnym procesie (wyciek ⇒ kod 1, brak wycieku ⇒ kod 0) (`AGP-091`).
+
+### Naprawiono
+- Testy nie zapisują już do prawdziwego Second Brain w Docker Appliance: fixture autouse `_isolate_second_brain` (`tests/conftest.py`) bezwarunkowo kieruje `SECOND_BRAIN_DIR` na **utworzony** katalog `second-brain-isolated` w osobnym `tmp_path_factory.mktemp("sb-iso")`, nie w `tmp_path` testu (logika w `tests/sb_guard.py::isolate_second_brain`), więc resolver nie spada na `AGENTPULSE_WORKSPACE_ROOT/secound-brain` ani `/workspace/secound-brain` (`AGP-091`).
+- Fixture `test_env` w `tests/test_archive_api.py` łata `archive_api.resolve_second_brain_dir` i ustawia `SECOND_BRAIN_DIR` na tymczasowy Second Brain; `test_restore_errors` nie dopisuje już `demo_repo` do prawdziwego `04_Archive/` i sprawdza, że wpis trafił do katalogu tymczasowego; lokalne łatki resolvera w czterech testach usunięte jako zbędne (`AGP-091`).
 
 ## AgentPulse Core 0.23.0 — 2026-11-11 (AGP-090)
 
@@ -1344,3 +1350,8 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 - Przestrzeń domyślna (pomiar przed odbiorem, izolowany `herdr server`): świeży serwer **nie ma** żadnej przestrzeni
   (`workspaces: []`); pierwsze podłączenie klienta TUI (`herdr`) tworzy przestrzeń `~` z jedną kartą „1” w katalogu
   klienta i ta przestrzeń zostaje po odłączeniu. Tak powstała przestrzeń `w3` „~” w sesji appliance (`AGP-061`).
+
+## Niewydane — 2026-11-16 (AGP-117, tylko podział plików frontendu; Core bez zmiany wersji)
+
+### Zmieniono
+- `web/app.js` (3717 → 393 linie) podzielony bez zmiany treści kodu na 13 klasycznych skryptów `<script src>` (bez `type="module"`, `defer`, `async`), ładowanych w `web/index.html` bezpośrednio po `qa_pipeline.js` w kolejności: `app.js` (stan wspólny, `API_ENDPOINT = '/api/pulse'`, odpytywanie widocznej karty, zakładki, odznaka demona, przełącznik AI), `app_pulse.js`, `app_tasks.js`, `app_task_preview.js`, `app_task_modal.js`, `app_signoff.js`, `app_settings_general.js`, `app_settings_daemon.js`, `app_models.js`, `app_planner_ideas.js`, `app_ideas_list.js`, `app_launch.js`, `app_init.js` (start `DOMContentLoaded`), każdy ≤ 400 linii. Przypisania `window.*` zostały w plikach swoich funkcji. Zachowanie dashboardu bez zmian; po aktualizacji wymagane przeładowanie strony bez pamięci podręcznej (Ctrl+F5). Kontrakt `pulse-api` bez zmian (`consumer` = `web/app.js`): konsumentem jest grupa skryptów `app.js` + `app_*.js`, którą testy statyczne, kontraktowe i serwera czytają przez `script_group_source` (`tests/web_sources.py`); lista startowa bramki jakości straciła 32 pozycje `web/app.js` (plik i 31 funkcji przeniesionych do nowych plików) (`AGP-117`).

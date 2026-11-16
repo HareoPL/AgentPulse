@@ -130,7 +130,7 @@ Każda budowa obrazu instaluje te same, sprawdzone sumą wersje narzędzi (ryzyk
 | `HERDR` | 0.9.5 | manifest `https://herdr.dev/latest.json` (pole wydań), plik `herdr-linux-x86_64` z wydania GitHub `herdrdev/herdr` |
 | `HC` | 0.1.18 | `https://releases.herdr.dev/core/<wersja>/manifest.json`, archiwum `herdr-core-linux-x86_64.tar.gz` |
 | `CLAUDE_CODE`, `CLAUDE_CODE_LINUX_X64` | 2.1.319 | `npm view @anthropic-ai/claude-code@<wersja> dist.integrity` i to samo dla `@anthropic-ai/claude-code-linux-x64` (obie wersje równe) |
-| `AGY` | 1.5.9 | manifest `agy` `.../manifests/linux_x64.json` — podaje **tylko najnowszą** wersję; adres pliku zawiera numer kompilacji, stąd `AGY_URL` |
+| `AGY` | 1.5.9 | manifest `agy` `.../manifests/linux_amd64.json` — podaje **tylko najnowszą** wersję; adres pliku zawiera numer kompilacji, stąd `AGY_URL` |
 
 - **Tylko `linux-x86_64`:** piny dotyczą jednej architektury; inna (`uname -m` ≠ `x86_64`) przerywa budowę komunikatem.
 - **Samoaktualizacja wyłączona w obrazie:** Claude Code `DISABLE_AUTOUPDATER=1`, `agy` `AGY_CLI_DISABLE_AUTO_UPDATE=true`

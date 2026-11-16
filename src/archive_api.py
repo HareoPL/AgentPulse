@@ -108,7 +108,7 @@ def close_space(repo_name: str) -> bool:
         for t in [x for x in (snap or {}).get("tabs", []) if isinstance(x, dict) and str(x.get("workspace_id") or "") == ws_id]:
             if t.get("tab_id"):
                 client.send_socket_request("tab.close", {"tab_id": str(t["tab_id"])})
-        client.send_socket_request("workspace.destroy", {"workspace_id": ws_id})
+        client.send_socket_request("workspace.close", {"workspace_id": ws_id})
         return True
     except Exception as exc:
         logger.warning("Błąd podczas zamykania przestrzeni Herdr dla %s: %s", repo_name, exc)
