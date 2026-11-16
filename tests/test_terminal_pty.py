@@ -20,6 +20,7 @@ from unittest.mock import MagicMock, patch
 
 import jsonschema
 import pytest
+from web_sources import local_assets, page_source
 
 from src.server import create_server
 from src.terminal_bridge import (
@@ -231,7 +232,12 @@ def test_terminal_http_view_and_offline_assets(terminal_server: str):
     url = f"{terminal_server}/terminal"
     with urllib.request.urlopen(url) as resp:
         assert resp.status == 200
-        content = resp.read().decode("utf-8")
+        parts = [resp.read().decode("utf-8")]
+    for asset in local_assets("terminal.html"):
+        with urllib.request.urlopen(f"{terminal_server}/{asset}") as resp:
+            assert resp.status == 200, f"GET /{asset} != 200"
+            parts.append(resp.read().decode("utf-8"))
+    content = "\n".join(parts)
 
     assert "AgentPulse" in content
     assert "xterm" in content
@@ -994,7 +1000,7 @@ def test_terminal_clipboard_osc52_shortcuts_and_contextmenu():
     """Weryfikuje AGP-029: obsługę schowka OSC 52, skrótów Ctrl+C / Ctrl+V oraz wyłączenie menu kontekstowego przeglądarki nad Herdr."""
     from src.herdr_client import HerdrClient
 
-    html_content = (ROOT / "web" / "terminal.html").read_text(encoding="utf-8")
+    html_content = page_source("terminal.html")
     assert "registerOscHandler(52" in html_content
     assert "inspectChunkForOsc52" in html_content
     assert "normalizeCopiedTerminalText" in html_content
@@ -1158,7 +1164,7 @@ def test_herdr_pytest_guard_and_max_concurrent_agents_limit(tmp_path: Path):
     assert "tig" in dockerfile_txt
     assert "/usr/local/bin/git-bash" in dockerfile_txt
 
-    term_html = (ROOT / "web" / "terminal.html").read_text(encoding="utf-8")
+    term_html = page_source("terminal.html")
     assert "selectQuestionForChat" in term_html
     assert "pasteQuestionIntoChatWithNewline" in term_html
     assert "textarea-agy-chat" in term_html

@@ -21,6 +21,7 @@ import re
 from pathlib import Path
 
 import pytest
+from web_sources import page_source
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
@@ -30,6 +31,11 @@ RENDER_HELPER = "renderIfChanged"
 
 def _read(name: str) -> str:
     return (WEB / name).read_text(encoding="utf-8")
+
+
+def _source(file_name: str) -> str:
+    """Źródło do asercji: dla `terminal.html` cała strona z lokalnymi plikami CSS i JS (AGP-096)."""
+    return page_source(file_name) if file_name == "terminal.html" else _read(file_name)
 
 
 def _block_span(source: str, open_index: int) -> tuple[int, int]:
@@ -73,7 +79,7 @@ def app_js() -> str:
 
 @pytest.fixture(scope="module")
 def terminal_html() -> str:
-    return _read("terminal.html")
+    return page_source("terminal.html")
 
 
 @pytest.fixture(scope="module")
@@ -99,7 +105,7 @@ def conflict_resolver_js() -> str:
 # a) setInterval wyłącznie w pomocniku odpytywania widocznej karty
 @pytest.mark.parametrize("file_name", ["app.js", "terminal.html"])
 def test_a_set_interval_only_inside_visible_poll_helper(file_name: str) -> None:
-    source = _read(file_name)
+    source = _source(file_name)
     start, end = _function_span(source, POLL_HELPER)
     positions = [m.start() for m in re.finditer(r"\bsetInterval\s*\(", source)]
     assert positions, f"{file_name}: pomocnik powinien używać setInterval"
@@ -115,7 +121,7 @@ def test_a_set_interval_only_inside_visible_poll_helper(file_name: str) -> None:
     ],
 )
 def test_a_periodic_polls_use_helper(file_name: str, polled: list[str]) -> None:
-    source = _read(file_name)
+    source = _source(file_name)
     for fn in polled:
         assert re.search(rf"{POLL_HELPER}\(\s*{fn}\s*,", source), f"{file_name}: {fn} poza {POLL_HELPER}"
 
@@ -137,13 +143,13 @@ def test_a_decision_hub_poll_covers_questions_and_preview(terminal_html: str) ->
     ],
 )
 def test_a_poll_intervals_unchanged(file_name: str, constant: str, value: int) -> None:
-    assert re.search(rf"const\s+{constant}\s*=\s*{value}\s*;", _read(file_name)), f"{constant} != {value}"
+    assert re.search(rf"const\s+{constant}\s*=\s*{value}\s*;", _source(file_name)), f"{constant} != {value}"
 
 
 # b) pomocnik: document.hidden, visibilitychange, flaga „w toku”
 @pytest.mark.parametrize("file_name", ["app.js", "terminal.html"])
 def test_b_helper_skips_hidden_tab_and_overlapping_calls(file_name: str) -> None:
-    body = _function_body(_read(file_name), POLL_HELPER)
+    body = _function_body(_source(file_name), POLL_HELPER)
     assert re.search(r"if\s*\(\s*document\.hidden\s*\|\|\s*isInFlight\s*\)\s*return\s*;", body), (
         "brak strażnika document.hidden / isInFlight przed wywołaniem"
     )
@@ -158,7 +164,7 @@ def test_b_helper_skips_hidden_tab_and_overlapping_calls(file_name: str) -> None
     [("terminal.html", ["loadActiveAgents", "loadHerdrQuestions", "refreshSupervisorPreview"])],
 )
 def test_b_polled_functions_return_promise(file_name: str, functions: list[str]) -> None:
-    source = _read(file_name)
+    source = _source(file_name)
     for fn in functions:
         assert "return fetch(" in _function_body(source, fn), f"{fn} nie zwraca Promise (flaga w toku nie działa)"
 
@@ -166,14 +172,14 @@ def test_b_polled_functions_return_promise(file_name: str, functions: list[str])
 # c) sygnatura danych przed przypisaniem innerHTML
 @pytest.mark.parametrize("file_name", ["app.js", "terminal.html"])
 def test_c_render_helper_compares_signature_before_inner_html(file_name: str) -> None:
-    body = _function_body(_read(file_name), RENDER_HELPER)
+    body = _function_body(_source(file_name), RENDER_HELPER)
     compare = re.search(r"renderedSignatures\.get\(\s*el\s*\)\s*===\s*signature", body)
     assign = body.find(".innerHTML =")
     assert compare and assign != -1
     assert compare.start() < assign, "porównanie sygnatury musi poprzedzać przypisanie innerHTML"
     assert "scrollTop" in body, "przewinięcie kontenerów nie jest zachowywane"
     assert "restoreFocusedChild(el, focusPath)" in body, "fokus klawiatury nie jest przywracany"
-    assert ".focus(" in _function_body(_read(file_name), "restoreFocusedChild")
+    assert ".focus(" in _function_body(_source(file_name), "restoreFocusedChild")
 
 
 @pytest.mark.parametrize(
@@ -184,7 +190,7 @@ def test_c_render_helper_compares_signature_before_inner_html(file_name: str) ->
     ],
 )
 def test_c_render_functions_use_signature_helper(file_name: str, functions: list[str]) -> None:
-    source = _read(file_name)
+    source = _source(file_name)
     for fn in functions:
         body = _function_body(source, fn)
         assert f"{RENDER_HELPER}(" in body, f"{fn} nie porównuje sygnatury"
@@ -208,7 +214,7 @@ def _keyframes_blocks(source: str) -> list[tuple[str, str]]:
 
 @pytest.mark.parametrize("file_name", ["styles.css", "terminal.html"])
 def test_d_keyframes_animate_only_compositor_properties(file_name: str) -> None:
-    blocks = _keyframes_blocks(_read(file_name))
+    blocks = _keyframes_blocks(_source(file_name))
     assert blocks or file_name == "terminal.html"
     for name, body in blocks:
         assert not re.search(r"(?<![\w-])(box-shadow|filter)\s*:", body), f"@keyframes {name} animuje box-shadow/filter"
@@ -277,7 +283,7 @@ def test_f_supervisor_preview_keeps_closed_modal_guard(terminal_html: str) -> No
 
 # g) higiena białych znaków
 @pytest.mark.parametrize(
-    "file_name", ["app.js", "terminal.html", "styles.css", "markdown_preview.js", "index.html", "scrum_board.js", "qa_pipeline.js"]
+    "file_name", sorted(path.name for pattern in ("*.html", "*.js", "*.css") for path in WEB.glob(pattern))
 )
 def test_g_no_trailing_whitespace(file_name: str) -> None:
     lines = _read(file_name).split("\n")

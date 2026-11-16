@@ -19,6 +19,7 @@ import re
 
 import jsonschema
 import pytest
+from web_sources import page_source
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CONTRACT_PATH = ROOT / "contracts" / "pulse-api.json"
@@ -503,7 +504,8 @@ def test_terminal_status_contract_parity(contract, schema):
     terminal_html_path = ROOT / "web" / "terminal.html"
     assert terminal_html_path.is_file(), "Brak pliku web/terminal.html"
     terminal_html = terminal_html_path.read_text(encoding="utf-8")
-    assert "/ws/terminal" in terminal_html, "web/terminal.html nie łączy się z /ws/terminal"
+    terminal_page = page_source("terminal.html")
+    assert "/ws/terminal" in terminal_page, "web/terminal.html nie łączy się z /ws/terminal"
     assert "vendor/xterm/xterm.js" in terminal_html, "web/terminal.html nie używa lokalnego xterm.js"
     assert "vendor/xterm/xterm-addon-fit.js" in terminal_html, "web/terminal.html nie używa lokalnego xterm-addon-fit.js"
 

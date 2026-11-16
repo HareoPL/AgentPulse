@@ -1,0 +1,50 @@
+"""Źródło strony `web/<plik>.html` razem z lokalnymi plikami CSS i JS (AGP-096).
+
+Po podziale `web/terminal.html` (AGP-096) kod strony leży w plikach `terminal_*.css` i `terminal_*.js`
+ładowanych tagami `<link rel="stylesheet">` i `<script src>`. Testy statyczne i kontraktowe sprawdzają
+tekst całej strony, także asercjami negatywnymi (`"btnRestart" not in …`) — czytając sam HTML
+przeszłyby na pusto. Ten moduł składa źródło strony z HTML i lokalnych plików w kolejności dokumentu.
+AGP-117 użyje go dla `index.html` po podziale `web/app.js`.
+"""
+from __future__ import annotations
+
+from html.parser import HTMLParser
+from pathlib import Path
+
+WEB = Path(__file__).resolve().parents[1] / "web"
+VENDOR_PREFIX = "vendor/"
+DEFAULT_EXCLUDE: tuple[str, ...] = ("styles.css",)
+
+
+class _AssetCollector(HTMLParser):
+    """Zbiera adresy `<link rel="stylesheet" href>` i `<script src>` w kolejności dokumentu."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.refs: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = {name: value or "" for name, value in attrs}
+        if tag == "link" and values.get("rel", "").lower() == "stylesheet" and values.get("href"):
+            self.refs.append(values["href"])
+        elif tag == "script" and values.get("src"):
+            self.refs.append(values["src"])
+
+
+def _is_local(ref: str) -> bool:
+    return "://" not in ref and not ref.startswith("//") and not ref.startswith(VENDOR_PREFIX)
+
+
+def local_assets(html_name: str, exclude: tuple[str, ...] = DEFAULT_EXCLUDE) -> list[str]:
+    """Lokalne pliki strony `web/<html_name>` w kolejności dokumentu, bez `vendor/`, adresów zewnętrznych i `exclude`."""
+    collector = _AssetCollector()
+    collector.feed((WEB / html_name).read_text(encoding="utf-8"))
+    collector.close()
+    return [ref for ref in collector.refs if _is_local(ref) and ref not in exclude]
+
+
+def page_source(html_name: str, exclude: tuple[str, ...] = DEFAULT_EXCLUDE) -> str:
+    """Tekst HTML strony `web/<html_name>` i jej lokalnych plików (`local_assets`) złączony znakiem `\\n`."""
+    parts = [(WEB / html_name).read_text(encoding="utf-8")]
+    parts.extend((WEB / ref).read_text(encoding="utf-8") for ref in local_assets(html_name, exclude))
+    return "\n".join(parts)
