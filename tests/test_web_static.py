@@ -21,7 +21,7 @@ import re
 from pathlib import Path
 
 import pytest
-from web_sources import page_source
+from web_sources import local_assets, page_source
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
@@ -1188,3 +1188,32 @@ def test_agp052_verify_button_from_shared_rules_and_busy_until_pulse(app_js: str
 def test_agp052_styles_for_qa_states(styles_css: str) -> None:
     for selector in (".pill-verification", ".pill-qa-failed", ".pill-unknown", ".qa-pipeline"):
         assert re.search(rf"^{re.escape(selector)}\s*\{{", styles_css, re.M), f"brak reguły {selector}"
+
+
+# AGP-096: podział web/terminal.html — strona bez kodu wklejonego, pliki w kolejności kaskady i w limicie modułu
+TERMINAL_CSS = ("terminal_drawer.css", "terminal_decision_hub.css", "terminal_tabs.css", "terminal_actions.css")
+TERMINAL_JS = (
+    "terminal_xterm.js",
+    "terminal_connection.js",
+    "terminal_spaces.js",
+    "terminal_drawer.js",
+    "terminal_bottom_config.js",
+    "terminal_quick_actions.js",
+    "terminal_agents.js",
+    "terminal_pane_actions.js",
+    "terminal_decision_hub.js",
+    "terminal_questions.js",
+    "terminal_init.js",
+)
+MODULE_LINE_LIMIT = 400
+
+
+def test_agp096_terminal_page_without_inline_code() -> None:
+    html = _read("terminal.html")
+    assert not re.search(r"<style\b", html), "web/terminal.html ma wklejony blok <style>"
+    inline = [tag for tag in re.findall(r"<script\b[^>]*>", html) if not re.search(r"\bsrc\s*=", tag)]
+    assert inline == [], f"web/terminal.html ma <script> bez src: {inline}"
+    assert local_assets("terminal.html", exclude=()) == ["styles.css", *TERMINAL_CSS, *TERMINAL_JS]
+    for name in (*TERMINAL_CSS, *TERMINAL_JS):
+        count = _read(name).count("\n")
+        assert count <= MODULE_LINE_LIMIT, f"{name}: {count} linii > {MODULE_LINE_LIMIT}"

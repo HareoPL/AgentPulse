@@ -1,0 +1,311 @@
+/* Style dla Centrum Decyzji & Konsoli Zarządcy (Popup Modal — Duży Widok Terminal-Chat) */
+.decision-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 8, 15, 0.80);
+  z-index: 1100;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  box-sizing: border-box;
+}
+.decision-modal-backdrop.open {
+  display: flex;
+}
+.decision-modal-window {
+  width: min(1720px, 96vw);
+  height: 92vh;
+  max-height: 94vh;
+  background: #0b1120;
+  border: 1px solid #38bdf899;
+  border-radius: 12px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.92);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.decision-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px;
+  background: #070b14;
+  border-bottom: 1px solid #1e293b;
+  flex-shrink: 0;
+}
+.decision-modal-header h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #f8fafc;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.decision-modal-body {
+  display: grid;
+  grid-template-columns: 420px 1fr;
+  gap: 16px;
+  padding: 14px 18px;
+  overflow: hidden;
+  flex: 1;
+  min-height: 0;
+}
+@media (max-width: 1024px) {
+  .decision-modal-body {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+}
+.modal-panel {
+  background: #0f172a;
+  border: 1px solid #1e293b;
+  border-radius: 10px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.modal-panel-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #38bdf8;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+.supervisor-console-box {
+  background: #06090f;
+  border: 1px solid #1e293b;
+  border-radius: 8px;
+  padding: 14px 16px;
+  font-family: Consolas, "Fira Code", monospace;
+  font-size: 13.5px;
+  line-height: 1.48;
+  color: #e2e8f0;
+  flex: 1;
+  min-height: 280px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  box-shadow: inset 0 2px 12px rgba(0, 0, 0, 0.65);
+}
+.agy-terminal-prompt-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: #070b14;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  padding: 10px 12px;
+  flex-shrink: 0;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.agy-terminal-prompt-wrapper:focus-within {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
+}
+.chat-selected-question-banner {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #172554;
+  border: 1px solid #38bdf866;
+  color: #bae6fd;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-family: Consolas, monospace;
+}
+.chat-selected-question-banner.active {
+  display: flex;
+}
+.supervisor-chat-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.agy-prompt-symbol {
+  color: #38bdf8;
+  font-family: Consolas, "Fira Code", monospace;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.5;
+  padding-top: 4px;
+  user-select: none;
+}
+.textarea-agy-chat {
+  flex: 1;
+  background: transparent;
+  border: none;
+  color: #f8fafc;
+  font-family: Consolas, "Fira Code", monospace;
+  font-size: 13.5px;
+  line-height: 1.5;
+  min-height: 92px;
+  max-height: 210px;
+  resize: vertical;
+  outline: none;
+  padding: 4px 0;
+}
+.textarea-agy-chat::placeholder {
+  color: #64748b;
+}
+.agy-chat-actions-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.context-menu-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.btn-ctx-pill {
+  background: #1e293b;
+  border: 1px solid #334155;
+  color: #cbd5e1;
+  padding: 4px 9px;
+  border-radius: 5px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.btn-ctx-pill:hover, .btn-ctx-pill.active {
+  background: #1d4ed8;
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+.decision-hub-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  font-size: 10px;
+  font-weight: 700;
+  margin-left: 4px;
+}
+.badge-amber {
+  background: #78350f;
+  color: #fde68a;
+  border: 1px solid #b45309;
+}
+.badge-emerald {
+  background: #064e3b;
+  color: #a7f3d0;
+  border: 1px solid #047857;
+}
+.question-card {
+  background: #080d19;
+  border: 1px solid #1e293b;
+  border-radius: 7px;
+  padding: 11px 12px;
+  margin-bottom: 9px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  position: relative;
+}
+.question-card:hover {
+  background: #111c33;
+  border-color: #38bdf8;
+  transform: translateX(2px);
+}
+.question-card.selected {
+  background: #132342;
+  border-color: #38bdf8;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.28);
+}
+.question-card-pending {
+  border-left: 4px solid #f59e0b;
+}
+.question-card-resolved {
+  border-left: 4px solid #10b981;
+  background: #061912;
+}
+.question-click-hint {
+  font-size: 10px;
+  color: #38bdf8;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.question-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+  font-size: 11px;
+}
+.question-ticket {
+  font-weight: 700;
+  color: #38bdf8;
+  font-family: Consolas, monospace;
+}
+.question-text {
+  color: #e2e8f0;
+  font-size: 12px;
+  line-height: 1.4;
+  margin-bottom: 8px;
+  word-break: break-word;
+}
+.question-reply-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+.question-ctx-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed #1e293b;
+}
+.input-question-reply {
+  flex: 1;
+  background: #1e293b;
+  border: 1px solid #334155;
+  color: #f1f5f9;
+  border-radius: 4px;
+  padding: 6px 8px;
+  font-size: 12px;
+  outline: none;
+}
+.input-question-reply:focus {
+  border-color: #38bdf8;
+}
+.btn-question-send {
+  background: #2563eb;
+  color: #fff;
+  border: none;
+  border-radius: 4px;
+  padding: 6px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn-question-send:hover {
+  background: #1d4ed8;
+}
+.planner-answer-text {
+  background: #0d2818;
+  border: 1px solid #10b98144;
+  color: #a7f3d0;
+  padding: 6px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.35;
+}

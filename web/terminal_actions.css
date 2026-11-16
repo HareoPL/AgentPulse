@@ -1,0 +1,201 @@
+/* Pasek szybkich akcji poleceń */
+.terminal-quick-actions-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 14px;
+  background: #0b0f19;
+  border-top: 1px solid #1e293b;
+  overflow-x: auto;
+}
+.quick-actions-label {
+  font-size: 10px;
+  font-weight: 700;
+  color: #64748b;
+  white-space: nowrap;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.btn-quick-action {
+  background: #161e2e;
+  border: 1px solid #334155;
+  color: #cbd5e1;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-family: Consolas, monospace;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+.btn-quick-action:hover {
+  background: #1e293b;
+  border-color: #38bdf8;
+  color: #38bdf8;
+}
+.btn-quick-action-danger:hover {
+  border-color: #f87171 !important;
+  color: #f87171 !important;
+}
+.btn-add-quick-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  background: #0f172a;
+  border: 1px dashed #38bdf8;
+  border-radius: 5px;
+  color: #38bdf8;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  line-height: 1;
+  padding: 0;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+.btn-add-quick-action:hover {
+  background: #1e293b;
+  color: #7dd3fc;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.35);
+}
+.custom-qa-item {
+  display: inline-flex;
+  align-items: center;
+  background: #161e2e;
+  border: 1px solid #334155;
+  border-radius: 4px;
+  overflow: hidden;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+.custom-qa-item:hover {
+  border-color: #38bdf8;
+  background: #1e293b;
+}
+.custom-qa-btn {
+  background: transparent;
+  border: none;
+  color: #cbd5e1;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-family: Consolas, monospace;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.custom-qa-btn:hover {
+  color: #38bdf8;
+}
+.custom-qa-del {
+  background: transparent;
+  border: none;
+  border-left: 1px solid #1e293b;
+  color: #64748b;
+  padding: 2px 5px;
+  font-size: 10px;
+  cursor: pointer;
+  line-height: 1;
+}
+.custom-qa-del:hover {
+  background: #ef444433;
+  color: #f87171;
+}
+.qa-modal-window {
+  width: min(460px, 92vw);
+  background: #0f172a;
+  border: 1px solid #38bdf899;
+  border-radius: 10px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.85);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Karty agentów w drawerze */
+.agent-card-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: #0f172a;
+  border: 1px solid #334155;
+  padding: 7px 9px;
+  border-radius: 6px;
+  font-size: 11px;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.agent-card-item:hover {
+  border-color: #38bdf8;
+  background: #162032;
+}
+.agent-card-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+.agent-card-title {
+  font-weight: 600;
+  color: #f1f5f9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agent-card-btns {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.btn-agent-mini {
+  background: #1e293b;
+  border: 1px solid #334155;
+  color: #cbd5e1;
+  padding: 3px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.btn-agent-mini:hover {
+  background: #334155;
+  color: #38bdf8;
+  border-color: #38bdf8;
+}
+.btn-agent-mini-danger:hover {
+  border-color: #f87171 !important;
+  color: #f87171 !important;
+}
+
+.terminal-main-container {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  position: relative;
+  background-color: #0d1117;
+  padding: 0.5rem 0.75rem 4px 0.75rem;
+}
+.terminal-screen {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  outline: none;
+}
+#terminal-container {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.terminal-status-bar {
+  flex-shrink: 0;
+  min-height: 40px;
+  height: auto;
+}

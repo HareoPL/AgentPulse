@@ -4,6 +4,11 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-16 (AGP-096, tylko podział plików frontendu; Core bez zmiany wersji)
+
+### Zmieniono
+- `web/terminal.html` (3651 → 551 linii) nie zawiera już wklejonego CSS ani JS: style przeniesione bez zmian treści do `web/terminal_drawer.css`, `terminal_decision_hub.css`, `terminal_tabs.css`, `terminal_actions.css` (dołączane bezpośrednio po `styles.css`, kaskada jak dotąd), a skrypt — bez opakowania IIFE, jako klasyczne skrypty `<script src>` bez `defer` / `async` — do 11 plików `web/terminal_*.js` (`xterm`, `connection`, `spaces`, `drawer`, `bottom_config`, `quick_actions`, `agents`, `pane_actions`, `decision_hub`, `questions`, `init`), każdy ≤ 400 linii. Wywołania startowe `loadTerminalUiConfigFromServer()` i `loadCustomQuickActions()` przeniesione do `terminal_init.js`, żeby uruchamiały się po załadowaniu wszystkich plików. Zachowanie Web Terminala bez zmian; po aktualizacji wymagane przeładowanie strony bez pamięci podręcznej (Ctrl+F5). Testy statyczne i kontraktowe czytają stronę razem z lokalnymi plikami (`tests/web_sources.py`), lista startowa bramki jakości straciła 11 pozycji `web/terminal.html::<anon>@1528…` (`AGP-096`).
+
 ## Niewydane — 2026-11-16 (AGP-119, tylko testy i obrazy; Core bez zmiany wersji)
 
 ### Dodano

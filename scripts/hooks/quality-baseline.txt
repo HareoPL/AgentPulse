@@ -290,14 +290,3 @@ web/scrum_board.js::fetchProductsList
 web/scrum_board.js::renderCardHtml
 web/styles.css
 web/terminal.html
-web/terminal.html::<anon>@1528
-web/terminal.html::<anon>@1528.<anon>@1776
-web/terminal.html::<anon>@1528.<anon>@2492
-web/terminal.html::<anon>@1528.<anon>@3465
-web/terminal.html::<anon>@1528.connectWebSocket
-web/terminal.html::<anon>@1528.loadActiveAgents
-web/terminal.html::<anon>@1528.loadActiveAgents.<anon>@2940
-web/terminal.html::<anon>@1528.loadHerdrQuestions
-web/terminal.html::<anon>@1528.loadHerdrQuestions.<anon>@3499
-web/terminal.html::<anon>@1528.renderBottomActions.<anon>@2236
-web/terminal.html::<anon>@1528.sendChatToSupervisor

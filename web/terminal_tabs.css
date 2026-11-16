@@ -1,0 +1,220 @@
+/* Pasek przestrzeni Herdr Spaces (Spaces Bar) — AGP-087 */
+.terminal-spaces-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px;
+  background: #060911;
+  border-bottom: 1px solid #1e293b;
+  min-height: 38px;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.spaces-label {
+  color: #64748b;
+  font-weight: 700;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.spaces-list {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  overflow-x: auto;
+}
+.space-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  background: #0f172a;
+  border: 1px solid #1e293b;
+  border-radius: 6px;
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+.space-pill:hover {
+  background: #1e293b;
+  border-color: #38bdf888;
+  color: #f1f5f9;
+}
+.space-pill.active {
+  background: #0c2d48;
+  border-color: #0284c7;
+  color: #38bdf8;
+  box-shadow: 0 0 10px rgba(2, 132, 199, 0.25);
+}
+.space-pill .space-badge {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 8px;
+  font-size: 9px;
+  background: #1e293b;
+  color: #94a3b8;
+}
+.space-pill.active .space-badge {
+  background: #0284c7;
+  color: #f0f9ff;
+}
+.space-pill .space-split-indicator {
+  font-size: 10px;
+}
+
+/* Pasek zakładek agentów (Agent Tabs Bar) */
+.terminal-tabs-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 14px;
+  background: #090d16;
+  border-bottom: 1px solid #1e293b;
+  min-height: 36px;
+  overflow-x: auto;
+}
+.agent-tabs-list {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  overflow-x: auto;
+}
+.agent-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+.agent-tab:hover {
+  background: #1e293b;
+  border-color: #38bdf8;
+  color: #f1f5f9;
+}
+.agent-tab.active {
+  background: #1e293b;
+  border-color: #38bdf8;
+  color: #38bdf8;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.25);
+}
+.agent-tab.has-pending {
+  border-color: #f59e0b;
+}
+.tab-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.dot-working {
+  background: #10b981;
+  box-shadow: 0 0 6px #10b981;
+}
+.dot-blocked {
+  background: #f59e0b;
+  box-shadow: 0 0 6px #f59e0b;
+  animation: pulse-dot 1s infinite alternate;
+}
+.dot-idle {
+  background: #64748b;
+}
+@keyframes pulse-dot {
+  from { transform: scale(0.9); opacity: 0.7; }
+  to { transform: scale(1.3); opacity: 1; }
+}
+.tab-badge {
+  font-size: 9px;
+  background: #b45309;
+  color: #fef3c7;
+  padding: 1px 5px;
+  border-radius: 8px;
+  font-weight: 700;
+}
+.btn-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: transparent;
+  border: none;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1;
+  padding: 0;
+  margin-left: 4px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.btn-tab-close:hover {
+  background: #ef444433;
+  color: #f87171;
+}
+.btn-tab-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  background: #0f172a;
+  border: 1px dashed #475569;
+  border-radius: 6px;
+  color: #38bdf8;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  flex-shrink: 0;
+  padding: 0;
+  line-height: 1;
+  margin-left: 4px;
+}
+.btn-tab-add:hover {
+  background: #1e293b;
+  border-color: #38bdf8;
+  color: #7dd3fc;
+}
+.tabs-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.btn-tab-action {
+  background: #1e293b;
+  border: 1px solid #334155;
+  color: #cbd5e1;
+  padding: 3px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.btn-tab-action:hover {
+  background: #334155;
+  color: #38bdf8;
+  border-color: #38bdf8;
+}
