@@ -1,0 +1,314 @@
+.scrum-column {
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 0.85rem;
+  min-height: 250px;
+  display: flex;
+  flex-direction: column;
+}
+
+.scrum-column-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.75rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.scrum-column-title {
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: var(--text-main);
+}
+
+.scrum-column-count {
+  background-color: var(--badge-bg);
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 0.15rem 0.5rem;
+  border-radius: 12px;
+}
+
+.scrum-column-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  flex: 1;
+}
+
+.scrum-column-empty {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-style: italic;
+  text-align: center;
+  padding: 1.5rem 0;
+}
+
+.scrum-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 0.75rem;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.scrum-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent-blue);
+}
+
+.scrum-card-header {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.75rem;
+}
+
+.scrum-card-domain-badge {
+  font-weight: 700;
+  color: var(--accent-cyan);
+}
+
+.scrum-card-ticket {
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.scrum-card-epic {
+  margin-left: auto;
+  background-color: var(--badge-bg);
+  color: var(--text-muted);
+  padding: 0.1rem 0.4rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.7rem;
+}
+
+.scrum-card-title {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-main);
+  line-height: 1.35;
+}
+
+.scrum-card-role {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.scrum-card-footer {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  font-size: 0.75rem;
+  margin-top: 0.2rem;
+}
+
+.scrum-card-lock {
+  color: var(--accent-yellow);
+  font-weight: 600;
+}
+
+.scrum-cross-repo-badge {
+  background-color: rgba(59, 130, 246, 0.15);
+  color: var(--accent-blue);
+  border: 1px solid rgba(59, 130, 246, 0.3);
+  padding: 0.1rem 0.35rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.scrum-dep-warning {
+  color: var(--accent-yellow);
+  font-weight: 700;
+}
+
+.scrum-footer-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1rem;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 0.75rem 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.scrum-epics-summary {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+}
+
+.scrum-epics-title {
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.scrum-epic-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 0.25rem 0.6rem;
+}
+
+.scrum-epic-id {
+  color: var(--accent-blue);
+}
+
+.scrum-epic-ratio {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.scrum-epic-bar-track {
+  display: inline-block;
+  width: 32px;
+  height: 6px;
+  background-color: var(--border-color);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.scrum-epic-bar-fill {
+  display: block;
+  height: 100%;
+  background-color: var(--accent-green);
+  border-radius: 3px;
+}
+
+.scrum-outside-toggle {
+  background: transparent;
+  color: var(--text-muted);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 0.3rem 0.75rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.scrum-outside-toggle:hover {
+  color: var(--text-main);
+  border-color: var(--accent-blue);
+}
+
+.scrum-outside-drawer {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.scrum-outside-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.scrum-outside-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: border-color 0.12s ease;
+  font-size: 0.85rem;
+}
+
+.scrum-outside-item:hover {
+  border-color: var(--accent-blue);
+}
+
+.scrum-outside-badge {
+  font-weight: 700;
+  color: var(--accent-cyan);
+  font-size: 0.78rem;
+}
+
+.scrum-outside-ticket {
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.scrum-outside-title {
+  flex: 1;
+  color: var(--text-main);
+}
+
+.scrum-outside-role {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.scrum-outside-empty {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-style: italic;
+  padding: 0.5rem 0;
+}
+
+.scrum-depmap-container {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 1rem 1.25rem;
+  margin-bottom: 1.25rem;
+}
+
+.scrum-depmap-header h4 {
+  font-size: 0.95rem;
+  color: var(--text-main);
+  margin-bottom: 0.75rem;
+}
+
+.scrum-depmap-content {
+  overflow-x: auto;
+  text-align: center;
+  padding: 0.5rem 0;
+}
+
+.scrum-depmap-loading,
+.scrum-depmap-empty {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-style: italic;
+  padding: 1rem 0;
+}
+
+.scrum-depmap-error {
+  color: var(--accent-red);
+  font-size: 0.85rem;
+  padding: 0.5rem;
+}
+
+/* AGP-060: użytkownik prosi o ograniczenie ruchu — wyłączamy animacje (w tym nieskończone). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+  }
+}

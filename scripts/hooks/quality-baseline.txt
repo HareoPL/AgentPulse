@@ -255,5 +255,4 @@ web/scrum_board.js::buildEpicsAndOutsideHtml
 web/scrum_board.js::fetchProductDetail
 web/scrum_board.js::fetchProductsList
 web/scrum_board.js::renderCardHtml
-web/styles.css
 web/terminal.html

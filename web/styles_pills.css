@@ -1,0 +1,247 @@
+/* AGP-060: poświata stała na pseudo-elemencie, animowana tylko opacity (kompozytor, bez Paint co klatkę). */
+.pill-in-progress::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  box-shadow: 0 0 8px rgba(59, 130, 246, 0.4);
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
+  animation: pulse-soft 2s infinite ease-in-out;
+}
+
+@keyframes pulse-soft {
+  0%, 100% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.pill-review {
+  background-color: rgba(245, 158, 11, 0.2);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  font-weight: 600;
+}
+
+.pill-closed {
+  background-color: rgba(16, 185, 129, 0.15);
+  color: var(--accent-green);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.pill-blocked {
+  background-color: rgba(239, 68, 68, 0.18);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  font-weight: 600;
+}
+
+.pill-dep {
+  background-color: rgba(59, 130, 246, 0.15);
+  color: #93c5fd;
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  font-weight: 500;
+}
+
+.dep-warning {
+  margin-left: 0.35rem;
+  color: #fbbf24;
+  font-weight: 700;
+  cursor: help;
+}
+
+.pill-conflict {
+  background-color: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  font-weight: 600;
+}
+
+/* AGP-052: stany potoku ról — weryfikacja QA, odrzucenie przez QA, stan nieznany pulpitowi. */
+/* Fiolet bez nowej zmiennej motywu: mieszanka --accent-blue i --accent-red (suma < 100% ⇒ przezroczystość). */
+.pill-verification {
+  background-color: color-mix(in srgb, var(--accent-blue) 10%, var(--accent-red) 10%);
+  color: color-mix(in srgb, color-mix(in srgb, var(--accent-blue), var(--accent-red)) 60%, var(--text-main));
+  border: 1px solid color-mix(in srgb, var(--accent-blue) 25%, var(--accent-red) 25%);
+  font-weight: 600;
+}
+
+.pill-qa-failed {
+  background-color: color-mix(in srgb, var(--accent-red) 20%, transparent);
+  color: var(--accent-red);
+  border: 1px solid color-mix(in srgb, var(--accent-red) 45%, transparent);
+  font-weight: 600;
+}
+
+.pill-unknown {
+  background-color: var(--badge-bg);
+  color: var(--text-muted);
+  border: 1px dashed var(--border-color);
+}
+
+.qa-dispatch-text {
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.qa-pipeline {
+  margin-bottom: 1.25rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-secondary);
+}
+
+.qa-pipeline-stages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+}
+
+.qa-stage {
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  font-family: monospace;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.qa-stage-current {
+  border-color: var(--accent-cyan);
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.qa-stage-arrow {
+  color: var(--text-muted);
+}
+
+.task-deps-badge {
+  margin-top: 0.35rem;
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.btn-action-review {
+  background-color: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  font-weight: 600;
+  transition: all 0.15s ease;
+}
+
+.btn-action-review:hover {
+  background-color: #f59e0b;
+  color: #0f141c;
+  box-shadow: 0 2px 8px rgba(245, 158, 11, 0.35);
+}
+
+.btn-action-launch {
+  background-color: rgba(59, 130, 246, 0.2);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.45);
+  font-weight: 600;
+  transition: all 0.15s ease;
+}
+
+.btn-action-launch:hover {
+  background-color: #3b82f6;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(59, 130, 246, 0.35);
+}
+
+.btn-action-launch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  filter: grayscale(0.5);
+  pointer-events: auto;
+}
+
+.btn-action-launch:disabled:hover {
+  background-color: rgba(59, 130, 246, 0.2);
+  color: #60a5fa;
+  box-shadow: none;
+}
+
+.btn-action-plan {
+  background-color: rgba(124, 58, 237, 0.18);
+  color: #c4b5fd;
+  border: 1px solid rgba(124, 58, 237, 0.45);
+  font-weight: 600;
+  transition: all 0.15s ease;
+}
+
+.btn-action-plan:hover {
+  background-color: #7c3aed;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(124, 58, 237, 0.35);
+}
+
+.modal-agent-actions {
+  display: flex;
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+}
+
+.pill-branch {
+  background-color: rgba(59, 130, 246, 0.15);
+  color: var(--accent-blue);
+  font-family: monospace;
+}
+
+.trailers-tags {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.tag-item {
+  font-size: 0.75rem;
+  padding: 0.15rem 0.4rem;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-card);
+  color: var(--text-muted);
+  border: 1px solid var(--border-color);
+}
+
+.paths-list {
+  font-family: monospace;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+/* Footer */
+.app-footer {
+  background-color: var(--bg-secondary);
+  border-top: 1px solid var(--border-color);
+  padding: 1rem 1.5rem;
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+  margin-top: auto;
+}
+
+.footer-container {
+  max-width: 1400px;
+  margin: 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.footer-container code {
+  color: var(--accent-cyan);
+  background: var(--bg-card);
+  padding: 0.1rem 0.3rem;
+  border-radius: 4px;
+}

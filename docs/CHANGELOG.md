@@ -4,6 +4,12 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-16 (AGP-118, tylko podział plików frontendu; Core bez zmiany wersji)
+
+### Zmieniono
+- `web/styles.css` (3705 → 338 linii) podzielony bez zmian treści selektorów, wartości i kolejności reguł na 13 arkuszy w limitach modułów (`≤ 400` linii każdy): `styles.css`, `styles_pills.css`, `styles_modal.css`, `styles_signoff.css`, `styles_ideas.css`, `styles_settings.css`, `styles_preview.css`, `styles_actions_daemon.css`, `styles_shell.css`, `styles_scrum.css`, `styles_scrum_cards.css`, `styles_conflict.css` oraz `styles_terminal.css` (reguły terminala zostają we wspólnej grupie, z regułą `.btn:disabled` na końcu). Obie strony (`web/index.html` i `web/terminal.html`) ładują tę samą grupę 13 arkuszy w tej samej kolejności kaskady (w `terminal.html` po `vendor/xterm/xterm.css` i przed `terminal_*.css`), zachowując wygląd GUI bez zmian (`AGP-118`).
+- Testy statyczne (`tests/test_web_static.py`) i serwera (`tests/test_server.py`) czytają wspólną grupę stylów przez `asset_group_source("index.html", "styles", ".css")` (`tests/web_sources.py`, wzorce `fnmatch` w `DEFAULT_EXCLUDE`); nowy test `test_agp118_styles_group_same_order_in_both_pages` weryfikuje pełną kolejność arkuszy w obu stronach i limit 400 linii na plik. Z listy startowej bramki jakości (`scripts/hooks/quality-baseline.txt`) usunięto nieprzekraczające już progów pozycje `web/styles.css` oraz `tests/test_server.py::test_ui_agp_024_components_and_dom_ids` (`AGP-118`).
+
 ## Niewydane — 2026-11-16 (AGP-106, obraz `appliance` i poprawka wywołania Herdr; Core bez zmiany wersji)
 
 ### Zmieniono

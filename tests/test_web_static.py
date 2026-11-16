@@ -18,6 +18,7 @@ i) AGP-064: cichy puls `/api/pulse` co 3 s z `If-None-Match`, przycisk startu cz
 from __future__ import annotations
 
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -1198,8 +1199,22 @@ def test_agp052_styles_for_qa_states(styles_css: str) -> None:
         assert re.search(rf"^{re.escape(selector)}\s*\{{", styles_css, re.M), f"brak reguły {selector}"
 
 
-# AGP-096: podział web/terminal.html — strona bez kodu wklejonego, pliki w kolejności kaskady i w limicie modułu
-STYLES_CSS = ("styles.css",)
+# AGP-096 / AGP-118: podział web/terminal.html i web/styles.css — pliki w kolejności kaskady i w limicie modułu
+STYLES_CSS = (
+    "styles.css",
+    "styles_pills.css",
+    "styles_modal.css",
+    "styles_signoff.css",
+    "styles_ideas.css",
+    "styles_settings.css",
+    "styles_preview.css",
+    "styles_actions_daemon.css",
+    "styles_shell.css",
+    "styles_scrum.css",
+    "styles_scrum_cards.css",
+    "styles_conflict.css",
+    "styles_terminal.css",
+)
 TERMINAL_CSS = ("terminal_drawer.css", "terminal_decision_hub.css", "terminal_tabs.css", "terminal_actions.css")
 TERMINAL_JS = (
     "terminal_xterm.js",
@@ -1256,3 +1271,32 @@ def test_agp117_index_app_modules_in_order_and_limits() -> None:
         count = _read(name).count("\n")
         assert count <= MODULE_LINE_LIMIT, f"{name}: {count} linii > {MODULE_LINE_LIMIT}"
     assert "const API_ENDPOINT = '/api/pulse';" in _read("app.js"), "app.js zostaje wejściem konsumenta pulse-api"
+
+
+def _stylesheet_hrefs(html_name: str) -> list[str]:
+    """Pełna lista `<link rel="stylesheet" href>` ze strony `web/<html_name>` w kolejności dokumentu (także `vendor/`)."""
+    refs: list[str] = []
+
+    class _StylesheetCollector(HTMLParser):
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            values = {name: value or "" for name, value in attrs}
+            if tag == "link" and values.get("rel", "").lower() == "stylesheet" and values.get("href"):
+                refs.append(values["href"])
+
+    parser = _StylesheetCollector()
+    parser.feed(_read(html_name))
+    parser.close()
+    return refs
+
+
+def test_agp118_styles_group_same_order_in_both_pages() -> None:
+    index_sheets = _stylesheet_hrefs("index.html")
+    terminal_sheets = _stylesheet_hrefs("terminal.html")
+    assert index_sheets == list(STYLES_CSS)
+    assert terminal_sheets == ["vendor/xterm/xterm.css", *STYLES_CSS, *TERMINAL_CSS]
+    for page_sheets in (index_sheets, terminal_sheets):
+        group = [ref for ref in page_sheets if ref == "styles.css" or ref.startswith("styles_")]
+        assert group == list(STYLES_CSS)
+    for name in STYLES_CSS:
+        count = _read(name).count("\n")
+        assert count <= MODULE_LINE_LIMIT, f"{name}: {count} linii > {MODULE_LINE_LIMIT}"

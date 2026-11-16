@@ -1,0 +1,232 @@
+/* AGP-087 / AGP-090: Pasek przestrzeni Herdr Spaces (Spaces Bar) w Web Terminalu */
+.terminal-spaces-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px;
+  background: #060911;
+  border-bottom: 1px solid #1e293b;
+  min-height: 38px;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.terminal-tabs-bar {
+  flex-shrink: 0;
+}
+
+.terminal-quick-actions-bar {
+  flex-shrink: 0;
+}
+
+.drawer-content {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+}
+
+details.drawer-collapsible {
+  flex-shrink: 0;
+}
+
+.decision-summary-card {
+  flex-shrink: 0;
+}
+
+.spaces-label {
+  color: #64748b;
+  font-weight: 700;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.spaces-list {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  overflow-x: auto;
+}
+
+.space-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  background: #0f172a;
+  border: 1px solid #1e293b;
+  border-radius: 6px;
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+
+.space-pill:hover {
+  background: #1e293b;
+  border-color: #38bdf888;
+  color: #f1f5f9;
+}
+
+.space-pill.active {
+  background: #0c2d48;
+  border-color: #0284c7;
+  color: #38bdf8;
+  box-shadow: 0 0 10px rgba(2, 132, 199, 0.25);
+}
+
+.space-pill .space-badge {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 8px;
+  font-size: 9px;
+  background: #1e293b;
+  color: #94a3b8;
+}
+
+.space-pill.active .space-badge {
+  background: #0284c7;
+  color: #f0f9ff;
+}
+
+.space-pill .space-split-indicator {
+  font-size: 10px;
+}
+
+/* AGP-089: Dynamiczny stepper postępu procedury odbioru technicznego */
+.signoff-progress-box {
+  margin-top: 1rem;
+  padding: 1rem;
+  background-color: var(--bg-card, rgba(30, 41, 59, 0.7));
+  border: 1px solid var(--border-color, #334155);
+  border-radius: var(--radius-md, 8px);
+}
+
+.signoff-progress-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.75rem;
+  font-weight: 600;
+  color: var(--text-primary, #f8fafc);
+  font-size: 0.9rem;
+}
+
+.signoff-progress-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.signoff-total-time {
+  font-family: monospace;
+  font-size: 0.85rem;
+  color: var(--accent-cyan, #38bdf8);
+}
+
+.signoff-stepper {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.stepper-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.4rem 0.6rem;
+  border-radius: var(--radius-sm, 6px);
+  font-size: 0.85rem;
+  background-color: rgba(15, 23, 42, 0.4);
+  border: 1px solid transparent;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.stepper-item.stepper-pending {
+  color: var(--text-muted, #94a3b8);
+  opacity: 0.75;
+}
+
+.stepper-item.stepper-running {
+  color: var(--accent-cyan, #38bdf8);
+  background-color: rgba(56, 189, 248, 0.08);
+  border-color: rgba(56, 189, 248, 0.25);
+  font-weight: 500;
+}
+
+.stepper-item.stepper-done {
+  color: #4ade80;
+  background-color: rgba(74, 222, 128, 0.05);
+}
+
+.stepper-item.stepper-failed {
+  color: #f87171;
+  background-color: rgba(248, 113, 113, 0.1);
+  border-color: rgba(248, 113, 113, 0.3);
+}
+
+.stepper-item.stepper-skipped {
+  color: var(--text-muted, #94a3b8);
+  opacity: 0.5;
+}
+
+.stepper-icon {
+  width: 1.2rem;
+  text-align: center;
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+.stepper-icon.stepper-spin {
+  display: inline-block;
+  animation: stepper-spin 1.5s linear infinite;
+}
+
+.stepper-label {
+  flex: 1;
+  word-break: break-word;
+}
+
+.stepper-time {
+  font-family: monospace;
+  font-size: 0.8rem;
+  color: var(--text-muted, #94a3b8);
+  white-space: nowrap;
+}
+
+@keyframes stepper-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* AGP-056 (E): wyłączony przycisk wygląda na wyłączony — jedna reguła dla wszystkich wariantów `.btn` (także `.btn-success`).
+   Jednolite szare tło w obu stanach = brak zmiany tła przy :hover; na końcu pliku, aby przy równej specyficzności
+   wygrywała z regułami wariantów (np. `.btn-success:hover`, `.btn-action-launch:disabled:hover`). Bez przycisków
+   w trakcie startu (`aria-busy="true"`): ich kursor `progress` mówi „trwa”, nie „niedozwolone”. */
+.btn:disabled:not([aria-busy="true"]),
+.btn:disabled:not([aria-busy="true"]):hover {
+  background-color: var(--border-color);
+  background-image: none;
+  border-color: var(--border-color);
+  color: var(--text-muted);
+  box-shadow: none;
+  transform: none;
+  cursor: not-allowed;
+}
