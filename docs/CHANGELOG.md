@@ -4,6 +4,12 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-16 (AGP-119, tylko testy i obrazy; Core bez zmiany wersji)
+
+### Dodano
+- Mechanizm opcjonalnych profili obrazu `appliance` wybieranych przy budowie przez `APPLIANCE_PROFILES` (`docker/appliance.Dockerfile`, `docker/docker-compose.yml`, `docker/env.example`, `docker/README.md`) oraz pierwszy profil `gui-test` (`docker/profiles/gui-test.sh`: `libatomic1`, Playwright `1.65.2`, `greenlet==3.5.6`, Chromium Headless Shell `--only-shell` w `/ms-playwright`; zawsze w `docker/test.Dockerfile`, lista aktywnych profili w `ENV AGENTPULSE_PROFILES` i etykiecie `org.agentpulse.profiles`) (`AGP-119`, D-25).
+- Decyzja architektoniczna `D-25` w `docs/decisions.md` dokumentująca składane profile obrazu `appliance`, profil `gui-test` oraz zasady uruchamiania/pomijania testów przeglądarkowych (`AGP-119`).
+
 ## Niewydane — 2026-11-16 (AGP-103, tylko konfiguracja bramek; Core bez zmiany wersji)
 
 ### Zmieniono

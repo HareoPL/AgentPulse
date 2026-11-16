@@ -115,6 +115,37 @@ RUN command -v setpriv >/dev/null \
     && mkdir -p /workspace /tmp/cache /tmp/npm \
     && chown agent:agent /workspace /tmp/cache /tmp/npm
 
+# Profile opcjonalne obrazu (D-25, AGP-119): wybór wyłącznie przy budowie przez APPLIANCE_PROFILES.
+# Blok na końcu etapu runtime, aby zmiana APPLIANCE_PROFILES nie unieważniała pamięci podręcznej wcześniejszych warstw.
+ARG APPLIANCE_PROFILES=""
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+COPY docker/profiles/ /opt/agentpulse/profiles/
+RUN set -eu; \
+    chmod 0755 /opt/agentpulse/profiles/*.sh; \
+    KNOWN_PROFILES="gui-test"; \
+    for p in ${APPLIANCE_PROFILES}; do \
+        found=0; \
+        for k in ${KNOWN_PROFILES}; do \
+            if [ "${p}" = "${k}" ]; then \
+                found=1; \
+                break; \
+            fi; \
+        done; \
+        if [ "${found}" -eq 0 ]; then \
+            echo "Błąd budowy: nieznany profil obrazu '${p}'. Dozwolone profile: ${KNOWN_PROFILES}" >&2; \
+            exit 1; \
+        fi; \
+    done
+RUN set -eu; \
+    for p in ${APPLIANCE_PROFILES}; do \
+        if [ "${p}" = "gui-test" ]; then \
+            /opt/agentpulse/profiles/gui-test.sh; \
+            break; \
+        fi; \
+    done
+ENV AGENTPULSE_PROFILES="${APPLIANCE_PROFILES}"
+LABEL org.agentpulse.profiles="${APPLIANCE_PROFILES}"
+
 USER root
 
 WORKDIR /workspace

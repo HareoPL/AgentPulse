@@ -300,7 +300,7 @@ def test_d_entrypoint_git_identity_from_agentpulse_json_is_idempotent(tmp_path: 
 
 def test_env_example_template_has_empty_workspace_root() -> None:
     lines = [ln for ln in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#")]
-    assert lines == ["WORKSPACE_ROOT="], "wzór docker/.env bez wartości domyślnej (brak zmiennej = błąd compose)"
+    assert lines == ["WORKSPACE_ROOT=", "APPLIANCE_PROFILES="], "wzór docker/.env bez wartości domyślnej (brak zmiennej = błąd compose)"
     assert "docker/.env" in ENV_EXAMPLE.read_text(encoding="utf-8")
 
 

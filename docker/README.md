@@ -7,7 +7,8 @@
 | `defaults/apcfg/` | wartości domyślne stanu w obrazie (konfiguracja Herdr, szablon sekretów, `mcp/`) |
 | `selftest.Dockerfile`, `test.Dockerfile`, `run-tests.sh`, `run-tests.ps1` | testy `pr-safe` bez sieci |
 | `.tmux.conf` | konfiguracja tmux (w kontenerze `/etc/tmux.conf`) |
-| `env.example` | wzór `docker/.env` (`WORKSPACE_ROOT`) |
+| `env.example` | wzór `docker/.env` (`WORKSPACE_ROOT`, `APPLIANCE_PROFILES`) |
+| `profiles/` | opcjonalne profile instalowane przy budowie obrazu (D-25, np. `gui-test.sh`) |
 
 ## Zasada: `.apcfg/` jedynym katalogiem stanu (D-10, AGP-038)
 
@@ -30,9 +31,10 @@ Cały stan aplikacji i agentów leży w `<WORKSPACE_ROOT>/.apcfg/`:
   `.apcfg/home/.config/herdr/.agentpulse-integration-<nazwa>`) wykonuje `herdr integration install claude` /
   `antigravity-cli`, a `git config --global user.name/email` ustawia z kluczy `git_user_name` / `git_user_email`
   w `.apcfg/agentpulse.json`, jeśli są (zapis tylko przy różnicy).
-- Jedyna wartość spoza `.apcfg` to `WORKSPACE_ROOT` w pliku `docker/.env` (poza gitem), tworzonym z wzoru
-  `docker/env.example` (`cp docker/env.example docker/.env`). Brak zmiennej ⇒ `docker compose config` kończy się
-  błędem `Ustaw WORKSPACE_ROOT w docker/.env`.
+- Poza `.apcfg` w pliku `docker/.env` (poza gitem, tworzonym z wzoru `docker/env.example`: `cp docker/env.example docker/.env`)
+  leżą wyłącznie dwie wartości: `WORKSPACE_ROOT` (brak zmiennej ⇒ `docker compose config` kończy się błędem
+  `Ustaw WORKSPACE_ROOT w docker/.env`) oraz opcjonalna `APPLIANCE_PROFILES` — używana wyłącznie przy budowie
+  obrazu (D-25).
 
 ## Jednorazowa migracja praw plików (uid 0 → `agent`)
 
@@ -93,6 +95,21 @@ profilu hosta). Dlatego przy przełączaniu wersji zawsze:
 ```sh
 docker compose -f docker/docker-compose.yml up -d --build
 ```
+
+## Profile obrazu (D-25)
+
+Domyślny obraz `appliance` jest minimalny (`APPLIANCE_PROFILES` puste). Opcjonalne zestawy narzędzi dołącza się
+wyłącznie na etapie budowy obrazu argumentem `APPLIANCE_PROFILES` (lista nazw rozdzielona spacją; aktywne profile
+zapisywane są w `ENV AGENTPULSE_PROFILES` i etykiecie `org.agentpulse.profiles`, nieznana nazwa przerywa budowę).
+Każdy profil to skrypt `docker/profiles/<nazwa>.sh` wykonywany w osobnym kroku `RUN` na końcu etapu `runtime`.
+
+- **Jak włączyć:** dopisz `APPLIANCE_PROFILES=gui-test` w `docker/.env` (poza gitem) i przebuduj kontener
+  `docker compose -f docker/docker-compose.yml up -d --build`. Puste pole = obraz podstawowy bez przyrostu.
+- **Profil `gui-test`:** instaluje `libatomic1`, Playwright `1.65.2` (`greenlet==3.5.6`) i Chromium Headless Shell
+  (`--only-shell`) do `PLAYWRIGHT_BROWSERS_PATH=/ms-playwright` dla bezsieciowych testów GUI w `tests/browser/`.
+  Obraz testowy `docker/test.Dockerfile` zawiera `gui-test` zawsze.
+- **Rozmiar:** profil `gui-test` zwiększa obraz o ok. 860 MB (wg pomiaru Planisty: `/usr` + `/var` 575 MB oraz
+  przeglądarki 287 MB); obraz podstawowy bez profilu nie rośnie.
 
 ## Testy
 

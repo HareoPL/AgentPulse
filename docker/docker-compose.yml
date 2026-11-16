@@ -3,14 +3,17 @@
 # Walidacja: docker compose -f docker/docker-compose.yml config
 #
 # Kontener jest jednorazowy (D-10, AGP-038): cały stan aplikacji i agentów (`claude`, `agy`, Herdr, git) leży
-# w `${WORKSPACE_ROOT}/.apcfg/`. Jedyna wartość spoza `.apcfg` to `WORKSPACE_ROOT` w `docker/.env`
-# (wzór w docker/env.example). Bez nazwanych wolumenów i bez montowania profilu użytkownika hosta.
+# w `${WORKSPACE_ROOT}/.apcfg/`. Poza `.apcfg` w `docker/.env` (wzór w docker/env.example) trafiają wyłącznie
+# `WORKSPACE_ROOT` oraz opcjonalny argument budowy obrazu `APPLIANCE_PROFILES` (D-25). Bez nazwanych wolumenów
+# i bez montowania profilu użytkownika hosta.
 
 services:
   agentpulse:
     build:
       context: ..
       dockerfile: docker/appliance.Dockerfile
+      args:
+        APPLIANCE_PROFILES: ${APPLIANCE_PROFILES:-}
     image: agentpulse-appliance:latest
     container_name: agentpulse-appliance
     restart: unless-stopped
