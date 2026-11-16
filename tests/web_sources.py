@@ -4,10 +4,14 @@ Po podziale `web/terminal.html` (AGP-096) kod strony leży w plikach `terminal_*
 ładowanych tagami `<link rel="stylesheet">` i `<script src>`. Testy statyczne i kontraktowe sprawdzają
 tekst całej strony, także asercjami negatywnymi (`"btnRestart" not in …`) — czytając sam HTML
 przeszłyby na pusto. Ten moduł składa źródło strony z HTML i lokalnych plików w kolejności dokumentu.
-AGP-117 użyje go dla `index.html` po podziale `web/app.js`.
+
+AGP-117: `web/app.js` podzielony na `app.js` i moduły `app_*.js` ładowane z `index.html`. Konsument kontraktu
+`pulse-api` i asercje o kodzie dashboardu dotyczą grupy skryptów `app`, nie całej strony — negatywne asercje
+(`"STATUS_LABELS" not in …`) obaliłby fałszywie dołączony `qa_pipeline.js`. Grupę składa `script_group_source`.
 """
 from __future__ import annotations
 
+from fnmatch import fnmatch
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -48,3 +52,9 @@ def page_source(html_name: str, exclude: tuple[str, ...] = DEFAULT_EXCLUDE) -> s
     parts = [(WEB / html_name).read_text(encoding="utf-8")]
     parts.extend((WEB / ref).read_text(encoding="utf-8") for ref in local_assets(html_name, exclude))
     return "\n".join(parts)
+
+
+def script_group_source(html_name: str, group: str) -> str:
+    """Tekst skryptu `<group>.js` i plików `<group>_*.js` z `local_assets(html_name)` w kolejności dokumentu, złączony `\\n`."""
+    members = [ref for ref in local_assets(html_name) if ref == f"{group}.js" or fnmatch(ref, f"{group}_*.js")]
+    return "\n".join((WEB / ref).read_text(encoding="utf-8") for ref in members)

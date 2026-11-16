@@ -29,6 +29,7 @@ from src.server import (
     resolve_target_repositories,
 )
 from tests.contract.test_pulse_contract import validate_pulse_response
+from web_sources import script_group_source
 
 
 @pytest.fixture
@@ -486,7 +487,7 @@ def test_agp008_ui_ux_signoff_refactor():
     root = Path(__file__).resolve().parents[1]
     index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
     styles_css = (root / "web" / "styles.css").read_text(encoding="utf-8")
-    app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
+    app_js = script_group_source("index.html", "app")
 
     # 1. Launcher w nagłówku głównym obok #app-version
     assert 'id="btn-header-planner"' in index_html
@@ -620,7 +621,7 @@ def test_agp009_ui_ux_launch_agent_and_4_states():
     root = Path(__file__).resolve().parents[1]
     index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
     styles_css = (root / "web" / "styles.css").read_text(encoding="utf-8")
-    app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
+    app_js = script_group_source("index.html", "app")
     qa_pipeline_js = (root / "web" / "qa_pipeline.js").read_text(encoding="utf-8")
 
     # 1. Kolumna roli w tabeli oraz pole w modalu
@@ -1018,7 +1019,7 @@ def test_agp014_ui_ux_elements():
     root = Path(__file__).resolve().parents[1]
     index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
     styles_css = (root / "web" / "styles.css").read_text(encoding="utf-8")
-    app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
+    app_js = script_group_source("index.html", "app")
 
     # 1. Pole wymagań w modalu
     assert 'id="modal-task-deps"' in index_html
@@ -1297,11 +1298,10 @@ def test_ui_tooltips_and_dom_ids_parity():
     root = Path(__file__).resolve().parents[1]
     html_file = root / "web" / "index.html"
     css_file = root / "web" / "styles.css"
-    js_file = root / "web" / "app.js"
 
     html_content = html_file.read_text(encoding="utf-8")
     css_content = css_file.read_text(encoding="utf-8")
-    js_content = js_file.read_text(encoding="utf-8")
+    js_content = script_group_source("index.html", "app")
 
     # Weryfikacja stylów dymków
     assert "[data-tooltip]" in css_content
@@ -1328,11 +1328,10 @@ def test_ui_agp_024_components_and_dom_ids():
     root = Path(__file__).resolve().parents[1]
     html_file = root / "web" / "index.html"
     css_file = root / "web" / "styles.css"
-    js_file = root / "web" / "app.js"
 
     html_content = html_file.read_text(encoding="utf-8")
     css_content = css_file.read_text(encoding="utf-8")
-    js_content = js_file.read_text(encoding="utf-8")
+    js_content = script_group_source("index.html", "app")
 
     # 1. Pasek filtrów zadań i akordeon projektów w HTML
     assert 'id="tasks-filter-bar"' in html_content
@@ -1422,7 +1421,7 @@ def test_agp017_ui_conflict_elements_and_styles():
     web_dir = Path(__file__).resolve().parents[1] / "web"
     html = (web_dir / "index.html").read_text(encoding="utf-8")
     css = (web_dir / "styles.css").read_text(encoding="utf-8")
-    js = (web_dir / "app.js").read_text(encoding="utf-8")
+    js = script_group_source("index.html", "app")
 
     # 1. HTML
     assert 'id="signoff-conflict-box"' in html
@@ -1543,7 +1542,7 @@ def test_daemon_ui_elements_and_styles():
     web_dir = Path(__file__).resolve().parents[1] / "web"
     html = (web_dir / "index.html").read_text(encoding="utf-8")
     css = (web_dir / "styles.css").read_text(encoding="utf-8")
-    js = (web_dir / "app.js").read_text(encoding="utf-8")
+    js = script_group_source("index.html", "app")
 
     # 1. HTML
     assert 'id="daemon-status-badge"' in html

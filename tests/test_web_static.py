@@ -21,7 +21,7 @@ import re
 from pathlib import Path
 
 import pytest
-from web_sources import local_assets, page_source
+from web_sources import local_assets, page_source, script_group_source
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
@@ -34,8 +34,13 @@ def _read(name: str) -> str:
 
 
 def _source(file_name: str) -> str:
-    """Źródło do asercji: dla `terminal.html` cała strona z lokalnymi plikami CSS i JS (AGP-096)."""
-    return page_source(file_name) if file_name == "terminal.html" else _read(file_name)
+    """Źródło do asercji: dla `terminal.html` cała strona z lokalnymi plikami CSS i JS (AGP-096),
+    dla `app.js` grupa skryptów `app.js` i `app_*.js` z `index.html` w kolejności dokumentu (AGP-117)."""
+    if file_name == "terminal.html":
+        return page_source(file_name)
+    if file_name == "app.js":
+        return script_group_source("index.html", "app")
+    return _read(file_name)
 
 
 def _block_span(source: str, open_index: int) -> tuple[int, int]:
@@ -74,7 +79,7 @@ def _assigned_function_body(source: str, target: str) -> str:
 
 @pytest.fixture(scope="module")
 def app_js() -> str:
-    return _read("app.js")
+    return _source("app.js")
 
 
 @pytest.fixture(scope="module")
@@ -428,7 +433,7 @@ def test_agp_065_vendor_libraries_offline_and_no_cdn() -> None:
     assert vendor_mermaid.is_file(), "brak lokalnego pliku mermaid.min.js"
 
     for fname in ["index.html", "app.js", "markdown_preview.js", "styles.css"]:
-        content = _read(fname)
+        content = _source(fname)
         for cdn in ["unpkg.com", "jsdelivr.net", "cdnjs.cloudflare.com", "cdn."]:
             assert cdn not in content, f"{fname} zawiera zewnętrzny CDN: {cdn}"
 
@@ -541,14 +546,14 @@ def test_agp074_h_one_conflict_pill_for_list_and_modal(app_js: str) -> None:
 
 # (j) brak zastępczego „docs/CHANGELOG.md (lub pliki kodu)”; ramka wymaga niepustej listy conflicted_files
 def test_j_conflict_frame_requires_conflicted_files() -> None:
-    app = _read("app.js")
+    app = _source("app.js")
     assert "lub pliki kodu" not in app
     assert "data.is_conflict === true && conflictedFiles.length > 0" in app
 
 
 # (k) czytelne komunikaty dla git_locked i rebase_failed oraz wskazówka o Ustawieniach przy braku tożsamości
 def test_k_git_error_messages_and_identity_fields() -> None:
-    app = _read("app.js")
+    app = _source("app.js")
     body = _function_body(app, "describeSignoffError")
     assert "git_locked" in body and "GIT_LOCKED_MESSAGE" in body and "GIT_IDENTITY_HINT" in body
     assert "'Repozytorium zajęte przez inny proces git — spróbuj ponownie za chwilę'" in app
@@ -584,7 +589,7 @@ def test_o_git_identity_settings_tab() -> None:
     assert "restart" not in pane.lower(), "zmiana działa od razu — bez zdania o restarcie"
     assert "Puste pole = bez zmian" in pane
 
-    app = _read("app.js")
+    app = _source("app.js")
     assert "const SETTINGS_TABS = ['daemon', 'general', 'git'];" in app
     save = _function_body(app, "saveGitIdentitySettings")
     assert "git_user_name: name, git_user_email: email" in save and "git_identity_applied === false" in save
@@ -599,7 +604,7 @@ def test_o_signoff_blocked_without_git_identity() -> None:
     signoff = html[html.index('id="signoff-form"'): html.index("</form>", html.index('id="signoff-form"'))]
     assert 'id="signoff-identity-warning"' in signoff and "openSettingsModal('git')" in signoff
 
-    app = _read("app.js")
+    app = _source("app.js")
     guard = _function_body(app, "applySignoffIdentityGuard")
     assert "missingGitIdentityKeys()" in guard
     assert "submitBtn.disabled = Boolean(reason)" in guard and "submitBtn.title = reason" in guard
@@ -620,11 +625,11 @@ def test_p_signoff_click_always_reaches_handler_with_visible_message() -> None:
     git_form = re.search(r"<form[^>]*id=\"git-identity-form\"[^>]*>", html)
     assert git_form and "novalidate" in git_form.group(0)
 
-    submit = _function_body(_read("app.js"), "submitSignoff")
+    submit = _function_body(_source("app.js"), "submitSignoff")
     empty_at = submit.index("emptyFields.length > 0")
     assert "showFeedback('signoff-feedback', 'error'" in submit[empty_at: empty_at + 400]
     assert empty_at < submit.index("await fetch(url")
-    feedback = _function_body(_read("app.js"), "showFeedback")
+    feedback = _function_body(_source("app.js"), "showFeedback")
     assert "el.className = `feedback-msg ${kind}`" in feedback, "komunikat bez klasy hidden — widoczny"
 
 
@@ -667,7 +672,7 @@ def test_q_disabled_btn_rule_covers_btn_success() -> None:
 
 # (q) nic w app.js nie włącza „Zapisz odbiór” z pominięciem blokady tożsamości (finally, catch, konflikt, ponowne otwarcie)
 def test_q_signoff_button_never_reenabled_past_identity_guard() -> None:
-    app = _read("app.js")
+    app = _source("app.js")
     submit = _function_body(app, "submitSignoff")
     assert "submitBtn.disabled = false" not in submit
     assert submit.count("restoreSignoffButton(submitBtn, serverReason, serverMessage)") == 3

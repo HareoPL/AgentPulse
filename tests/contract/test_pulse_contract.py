@@ -19,7 +19,7 @@ import re
 
 import jsonschema
 import pytest
-from web_sources import page_source
+from web_sources import page_source, script_group_source
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CONTRACT_PATH = ROOT / "contracts" / "pulse-api.json"
@@ -147,6 +147,8 @@ def test_producer_matches_contract_or_has_deviation(contract):
 def test_consumer_matches_contract_or_has_deviation(contract):
     """Weryfikuje parzystość kodu konsumenta (web/app.js) z kontraktem.
 
+    Konsument to grupa skryptów `index.html` zaczynająca się od `web/app.js` (stała `API_ENDPOINT`,
+    stan wspólny) razem z jego modułami `web/app_*.js` (AGP-117); kod czytamy przez `script_group_source`.
     Gdy web/app.js jeszcze nie istnieje (AGP-002, AGP-003, AGP-004), w deviations
     MUSI istnieć wpis ticketu AGP-005. Po zaimplementowaniu web/app.js wpis ten musi
     zostać usunięty, a kod frontendu sprawdzony pod kątem pobierania i konsumpcji pól.
@@ -167,7 +169,7 @@ def test_consumer_matches_contract_or_has_deviation(contract):
             "Odstępstwo konsumenta 'pulse_endpoint' jest zarejestrowane, ale plik web/app.js "
             "już istnieje — usuń wpis z deviations i zamknij ticket AGP-005!"
         )
-        source = CONSUMER_PATH.read_text(encoding="utf-8")
+        source = script_group_source("index.html", "app")
         assert "/api/pulse" in source, (
             "Plik web/app.js nie pobiera endpointu /api/pulse!"
         )
@@ -225,7 +227,7 @@ def test_task_endpoints_parity(contract):
     assert "cleanup-worktree" in server_source, "Serwer nie zawiera obsługi cleanup-worktree"
 
     # Weryfikacja kodu konsumenta (web/app.js)
-    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    app_source = script_group_source("index.html", "app")
     assert "signoff" in app_source, "Frontend nie zawiera odwołania do signoff"
     assert "launch-planner" in app_source, "Frontend nie zawiera odwołania do launch-planner"
     assert "launch-agent" in app_source, "Frontend nie zawiera odwołania do launch-agent"
@@ -251,7 +253,7 @@ def test_task_dependency_fields_in_contract_and_code(contract, schema):
         assert prop in task_props, f"Schemat pulse-api.schema.json nie definiuje właściwości '{prop}'"
 
     # Weryfikacja kodu konsumenta (web/app.js)
-    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    app_source = script_group_source("index.html", "app")
     assert "is_blocked" in app_source, "web/app.js nie obsługuje flagi is_blocked"
     assert "depends_on" in app_source, "web/app.js nie obsługuje pola depends_on"
 
@@ -273,7 +275,7 @@ def test_dependency_warnings_field_in_contract_and_code(contract, schema):
     assert '"dependency_warnings"' in fence_parser_source, "Szczegóły zadania nie zwracają dependency_warnings"
     assert '"dependency_warnings"' in scanner_source, "Skan zadań nie wyznacza dependency_warnings"
 
-    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    app_source = script_group_source("index.html", "app")
     assert "dependency_warnings" in app_source, "web/app.js nie obsługuje pola dependency_warnings"
 
     server_source = PRODUCER_PATH.read_text(encoding="utf-8")
@@ -323,14 +325,14 @@ def test_blocked_by_repo_field_in_contract_and_code(contract, schema):
     server_source = PRODUCER_PATH.read_text(encoding="utf-8")
     assert "blocked_by_repo" in server_source
 
-    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    app_source = script_group_source("index.html", "app")
     assert "blocked_by_repo" in app_source
 
     server_source = PRODUCER_PATH.read_text(encoding="utf-8")
     assert "peek_scan_warnings" in server_source, "src/server.py nie wywołuje peek_scan_warnings"
     assert '"scan_warnings"' in server_source, "src/server.py nie ustawia scan_warnings"
 
-    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    app_source = script_group_source("index.html", "app")
     assert "scan_warnings" in app_source, "web/app.js nie obsługuje pola scan_warnings"
 
 
@@ -381,7 +383,7 @@ def test_config_and_models_endpoints_parity(contract):
     assert "/api/models/available" in server_source, "src/server.py nie obsługuje /api/models/available"
 
     # Weryfikacja kodu konsumenta (web/app.js)
-    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    app_source = script_group_source("index.html", "app")
     assert "/api/config" in app_source, "web/app.js nie odpytuje /api/config"
     assert "/api/models/available" in app_source, "web/app.js nie odpytuje /api/models/available"
 
@@ -415,7 +417,7 @@ def test_signoff_conflict_response_contract_parity(contract, schema):
     assert "RebaseConflictError" in server_source, "src/server.py musi obsługiwać RebaseConflictError"
     assert "conflicted_files" in server_source, "src/server.py musi przekazywać conflicted_files"
 
-    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    app_source = script_group_source("index.html", "app")
     assert "signoff-conflict-box" in app_source, "web/app.js musi obsługiwać signoff-conflict-box"
     assert "conflicted_files" in app_source, "web/app.js musi obsługiwać listę skonfliktowanych plików"
 
@@ -464,7 +466,7 @@ def test_daemon_endpoints_contract_parity(contract, schema):
     assert "/api/daemon/control" in server_source, "src/server.py nie obsługuje /api/daemon/control"
 
     # Weryfikacja kodu konsumenta (web/app.js)
-    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    app_source = script_group_source("index.html", "app")
     assert "/api/daemon/status" in app_source, "web/app.js nie odpytuje /api/daemon/status"
     assert "/api/daemon/control" in app_source, "web/app.js nie odpytuje /api/daemon/control"
     assert "daemon-status-badge" in app_source, "web/app.js nie aktualizuje wskaźnika daemon-status-badge"
@@ -497,7 +499,7 @@ def test_terminal_status_contract_parity(contract, schema):
     assert "handle_websocket" in server_source, "src/server.py nie integruje handle_websocket"
 
     # Parzystość frontendu (konsument)
-    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    app_source = script_group_source("index.html", "app")
     assert "/api/terminal/status" in app_source, "web/app.js nie odpytuje /api/terminal/status"
     assert "/terminal" in app_source, "web/app.js nie obsługuje nawigacji do /terminal"
 
@@ -542,7 +544,7 @@ def test_available_models_response_source_contract_parity(schema, monkeypatch):
     jsonschema.validate(instance=example_cfg, schema=_defs_validator(schema, "config_object"))
 
     assert '"source": source' in PRODUCER_PATH.read_text(encoding="utf-8"), "src/server.py nie zwraca pola source"
-    assert "data.source" in CONSUMER_PATH.read_text(encoding="utf-8"), "web/app.js nie czyta pola source"
+    assert "data.source" in script_group_source("index.html", "app"), "web/app.js nie czyta pola source"
 
 
 def test_launch_agent_error_responses_contract_parity(contract, schema):
@@ -567,7 +569,7 @@ def test_launch_agent_error_responses_contract_parity(contract, schema):
     assert "TerminalUnavailableError" in server_source and "503" in server_source
     assert '"reason": e.reason' in server_source, "src/server.py musi przekazywać pole reason"
 
-    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    app_source = script_group_source("index.html", "app")
     assert "data.reason" in app_source, "web/app.js musi obsługiwać pole reason"
     assert "agent_limit" in app_source and "terminal_unavailable" in app_source
 
@@ -607,7 +609,7 @@ def test_ai_switch_contract_parity(contract, schema, tmp_path):
 
     server_source = PRODUCER_PATH.read_text(encoding="utf-8")
     assert "/api/ai-switch" in server_source and "/api/ai-switch/retry" in server_source
-    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    app_source = script_group_source("index.html", "app")
     assert "/api/ai-switch" in app_source and "/api/ai-switch/retry" in app_source
     assert PENDING_REASON in app_source, "web/app.js musi opisywać powód ai_switch_pending"
 
@@ -632,7 +634,7 @@ def test_supervisor_reset_contract_parity(contract, schema, tmp_path):
     jsonschema.validate(instance=status, schema=_defs_validator(schema, "ai_switch_status_response"))
 
     assert "/api/herdr/supervisor/reset" in PRODUCER_PATH.read_text(encoding="utf-8")
-    assert "/api/herdr/supervisor/reset" in CONSUMER_PATH.read_text(encoding="utf-8")
+    assert "/api/herdr/supervisor/reset" in script_group_source("index.html", "app")
 
 
 def test_signoff_error_response_contract_parity(contract, schema):
@@ -655,7 +657,7 @@ def test_signoff_error_response_contract_parity(contract, schema):
 
     server_source = PRODUCER_PATH.read_text(encoding="utf-8")
     assert '"is_conflict": False' in server_source and "SIGNOFF_GENERIC_REASON" in server_source
-    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    app_source = script_group_source("index.html", "app")
     assert "data.is_conflict === true" in app_source, "web/app.js musi pokazywać ramkę konfliktu tylko przy is_conflict"
     assert "res.status === 409 ||" not in app_source, "web/app.js nie może traktować każdego 409 jako konfliktu"
     for reason in documented_409:
@@ -684,7 +686,7 @@ def test_tool_capabilities_contract_parity(contract, schema):
     assert "400" in config_post["response"]["error_responses"]
 
     assert '"capabilities": tool_capabilities(tool)' in PRODUCER_PATH.read_text(encoding="utf-8"), "src/server.py nie zwraca capabilities"
-    assert "data.capabilities" in CONSUMER_PATH.read_text(encoding="utf-8"), "web/app.js nie czyta pola capabilities"
+    assert "data.capabilities" in script_group_source("index.html", "app"), "web/app.js nie czyta pola capabilities"
 
 
 def test_task_terminal_lifecycle_contract_parity(contract, schema):
@@ -717,7 +719,7 @@ def test_task_terminal_lifecycle_contract_parity(contract, schema):
 
     producer = (pathlib.Path(__file__).resolve().parents[2] / "src" / "task_manager.py").read_text(encoding="utf-8")
     assert '"terminal_closed": terminal_closed' in producer
-    app_source = CONSUMER_PATH.read_text(encoding="utf-8")
+    app_source = script_group_source("index.html", "app")
     assert "data.terminal_closed === false" in app_source and "Karta terminala nie została zamknięta" in app_source
     assert "data.already_running" in app_source and "launch_in_progress" in app_source
 
@@ -842,7 +844,7 @@ def test_launch_agent_trust_warning_contract_parity(contract, schema):
 
     producer = (pathlib.Path(__file__).resolve().parents[2] / "src" / "launcher.py").read_text(encoding="utf-8")
     assert '"trust_warning": trust.warning' in producer
-    assert "data.trust_warning" in CONSUMER_PATH.read_text(encoding="utf-8")
+    assert "data.trust_warning" in script_group_source("index.html", "app")
 
 
 def test_repository_execution_mode_and_path_conflict_contract_parity(contract, schema):
@@ -865,7 +867,7 @@ def test_repository_execution_mode_and_path_conflict_contract_parity(contract, s
     assert 'r["execution_mode"] = execution_mode_from_config(' in PRODUCER_PATH.read_text(encoding="utf-8")
     launcher = (ROOT / "src" / "launcher.py").read_text(encoding="utf-8")
     assert 'PATH_CONFLICT_REASON = "path_conflict"' in launcher
-    consumer = CONSUMER_PATH.read_text(encoding="utf-8")
+    consumer = script_group_source("index.html", "app")
     assert "repo.execution_mode" in consumer and "path_conflict:" in consumer
 
 
@@ -890,7 +892,7 @@ def test_repository_agent_slots_and_git_locked_launch_contract_parity(contract, 
     assert 'r["agent_slots"] = agent_slots(' in PRODUCER_PATH.read_text(encoding="utf-8")
     launcher = (ROOT / "src" / "launcher.py").read_text(encoding="utf-8")
     assert "reason=GIT_LOCKED_REASON" in launcher
-    consumer = CONSUMER_PATH.read_text(encoding="utf-8")
+    consumer = script_group_source("index.html", "app")
     assert "repo.agent_slots" in consumer and "git_locked:" in consumer
 
 
