@@ -4,6 +4,11 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-16 (AGP-103, tylko konfiguracja bramek; Core bez zmiany wersji)
+
+### Zmieniono
+- Bramka jakości kodu w `scripts/hooks/gates.conf` przełączona z trybu `warn` na `block` (`SET@@QUALITY_GATE@@block`, progi z normy `02_Areas/Code_Quality/` Second Brain): `commit-msg`, `pre-push` i `check-range.sh` zatrzymują (`✗`) nowy plik lub nową funkcję ponad próg blokady oraz istniejącą pozycję spoza listy startowej, która w zmianie przekracza próg blokady; pozycje z `scripts/hooks/quality-baseline.txt` nadal dają ostrzeżenie `⚠` bez zatrzymania. W trybie `block` dwa dodatkowe przypadki przechodzą z `⚠` na `✗`: push bez bazy zakresu (gałąź bez `<remote>/main` lub push po adresie URL) oraz brak Pythona ≥ 3.9. Znane ograniczenie hosta Windows (Git Bash): z powodu konwersji wzorca `--exclude` `(^|/)` przez powłokę nowy plik w `web/vendor/` ponad próg blokady jest odrzucany (`✗`) — biblioteki należy dołączać commitem w kontenerze Docker Appliance (naprawa zaplanowana w wydaniu standardu) (`AGP-103`).
+
 ## AgentPulse Core 0.24.2 — 2026-11-15 (AGP-097)
 
 ### Zmieniono
