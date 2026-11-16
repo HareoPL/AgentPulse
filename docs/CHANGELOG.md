@@ -4,6 +4,11 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-16 (AGP-117, tylko podział plików frontendu; Core bez zmiany wersji)
+
+### Zmieniono
+- `web/app.js` (3717 → 393 linie) podzielony bez zmiany treści kodu na 13 klasycznych skryptów `<script src>` (bez `type="module"`, `defer`, `async`), ładowanych w `web/index.html` bezpośrednio po `qa_pipeline.js` w kolejności: `app.js` (stan wspólny, `API_ENDPOINT = '/api/pulse'`, odpytywanie widocznej karty, zakładki, odznaka demona, przełącznik AI), `app_pulse.js`, `app_tasks.js`, `app_task_preview.js`, `app_task_modal.js`, `app_signoff.js`, `app_settings_general.js`, `app_settings_daemon.js`, `app_models.js`, `app_planner_ideas.js`, `app_ideas_list.js`, `app_launch.js`, `app_init.js` (start `DOMContentLoaded`), każdy ≤ 400 linii. Przypisania `window.*` zostały w plikach swoich funkcji. Zachowanie dashboardu bez zmian; po aktualizacji wymagane przeładowanie strony bez pamięci podręcznej (Ctrl+F5). Kontrakt `pulse-api` bez zmian (`consumer` = `web/app.js`): konsumentem jest grupa skryptów `app.js` + `app_*.js`, którą testy statyczne, kontraktowe i serwera czytają przez `script_group_source` (`tests/web_sources.py`); lista startowa bramki jakości straciła 32 pozycje `web/app.js` (plik i 31 funkcji przeniesionych do nowych plików) (`AGP-117`).
+
 ## Niewydane — 2026-11-16 (AGP-096, tylko podział plików frontendu; Core bez zmiany wersji)
 
 ### Zmieniono

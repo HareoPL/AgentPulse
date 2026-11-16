@@ -1222,3 +1222,33 @@ def test_agp096_terminal_page_without_inline_code() -> None:
     for name in (*TERMINAL_CSS, *TERMINAL_JS):
         count = _read(name).count("\n")
         assert count <= MODULE_LINE_LIMIT, f"{name}: {count} linii > {MODULE_LINE_LIMIT}"
+
+
+# AGP-117: podział web/app.js — grupa skryptów `app` w kolejności płotu, zaraz po qa_pipeline.js, każdy plik w limicie
+APP_JS = (
+    "app.js",
+    "app_pulse.js",
+    "app_tasks.js",
+    "app_task_preview.js",
+    "app_task_modal.js",
+    "app_signoff.js",
+    "app_settings_general.js",
+    "app_settings_daemon.js",
+    "app_models.js",
+    "app_planner_ideas.js",
+    "app_ideas_list.js",
+    "app_launch.js",
+    "app_init.js",
+)
+
+
+def test_agp117_index_app_modules_in_order_and_limits() -> None:
+    assets = local_assets("index.html")
+    group = [ref for ref in assets if ref == "app.js" or ref.startswith("app_")]
+    assert group == list(APP_JS), f"skrypty grupy app w index.html: {group}"
+    start = assets.index("qa_pipeline.js") + 1
+    assert assets[start: start + len(APP_JS)] == list(APP_JS), "grupa app musi stać bezpośrednio po qa_pipeline.js"
+    for name in APP_JS:
+        count = _read(name).count("\n")
+        assert count <= MODULE_LINE_LIMIT, f"{name}: {count} linii > {MODULE_LINE_LIMIT}"
+    assert "const API_ENDPOINT = '/api/pulse';" in _read("app.js"), "app.js zostaje wejściem konsumenta pulse-api"
