@@ -2,10 +2,12 @@
 # Uruchomienie: docker compose -f docker/docker-compose.yml up -d
 # Walidacja: docker compose -f docker/docker-compose.yml config
 #
-# Kontener jest jednorazowy (D-10, AGP-038): cały stan aplikacji i agentów (`claude`, `agy`, Herdr, git) leży
-# w `${WORKSPACE_ROOT}/.apcfg/`. Poza `.apcfg` w `docker/.env` (wzór w docker/env.example) trafiają wyłącznie
-# `WORKSPACE_ROOT` oraz opcjonalny argument budowy obrazu `APPLIANCE_PROFILES` (D-25). Bez nazwanych wolumenów
-# i bez montowania profilu użytkownika hosta.
+# Dwie usługi: aplikacja `agentpulse` (bez portu na hoście — osiągalna tylko w sieci compose) oraz reverse proxy
+# `proxy` (Caddy na 80/443 z wewnętrznym CA, D-19, AGP-105). Kontenery są jednorazowe (D-10, AGP-038): cały stan
+# aplikacji i agentów (`claude`, `agy`, Herdr, git) oraz proxy (`.apcfg/proxy/`) leży w `${WORKSPACE_ROOT}/.apcfg/`
+# (klucz CA w `.apcfg/proxy/` jest przykryty przez `tmpfs` w kontenerze `agentpulse`). Poza `.apcfg` w `docker/.env`
+# (wzór w docker/env.example) trafiają wyłącznie `WORKSPACE_ROOT` oraz opcjonalny argument budowy obrazu
+# `APPLIANCE_PROFILES` (D-25). Bez nazwanych wolumenów i bez montowania profilu użytkownika hosta.
 
 services:
   agentpulse:
@@ -17,8 +19,6 @@ services:
     image: agentpulse-appliance:latest
     container_name: agentpulse-appliance
     restart: unless-stopped
-    ports:
-      - "8765:8765"
     # Klucze API (GEMINI_API_KEY, ANTHROPIC_API_KEY, GOOGLE_API_KEY) wyłącznie z `.apcfg/secrets.env`;
     # brak pliku nie blokuje startu. Nie dublować ich w `environment` — tam wygrywają nad env_file.
     env_file:
@@ -39,4 +39,30 @@ services:
       - ../web:/app/web:ro
       - ../contracts:/app/contracts:ro
       - ./.tmux.conf:/etc/tmux.conf:ro
+    tmpfs:
+      - /workspace/.apcfg/proxy:mode=0700
     working_dir: /workspace
+
+  proxy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    container_name: agentpulse-proxy
+    restart: unless-stopped
+    depends_on:
+      - agentpulse
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "80:80"
+      - "443:443"
+    env_file:
+      - path: ${WORKSPACE_ROOT:?Ustaw WORKSPACE_ROOT w docker/.env (wzór w docker/env.example)}/.apcfg/proxy/proxy.env
+        required: true
+    environment:
+      - XDG_DATA_HOME=/srv/proxy/data
+      - XDG_CONFIG_HOME=/srv/proxy/config
+    volumes:
+      - ${WORKSPACE_ROOT:?Ustaw WORKSPACE_ROOT w docker/.env (wzór w docker/env.example)}/.apcfg/proxy:/srv/proxy
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro

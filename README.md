@@ -161,8 +161,7 @@ Kontener:
 - Buduje obraz na bazie `python:3.12-slim-bookworm` (multi-stage build).
 - Montuje katalog roboczy gospodarza: `${WORKSPACE_ROOT:-C:/.Code/0_AI_Workspace}:/workspace`.
 - Montuje konfigurację Gita: `~/.gitconfig:/root/.gitconfig:ro`.
-- Wystawia port `8765:8765`.
-- Uruchamia serwer AgentPulse nasłuchujący na `0.0.0.0:8765`.
+- Nie wystawia portu aplikacji na hoście (serwer dostępny w sieci compose na `8765` za reverse proxy `agentpulse-proxy` na portach `80` i `443` z HTTPS i wewnętrznym CA; przed pierwszym `up` wymagane są `.apcfg/proxy/proxy.env` i `public_origin` w `.apcfg/agentpulse.json` — zobacz [„Dostęp z LAN przez HTTPS”](docker/README.md#dostęp-z-lan-przez-https-d-19-agp-105)).
 
 ### 2. Sprawdzenie stanu i logów:
 ```bash
@@ -182,7 +181,7 @@ docker compose -f docker/docker-compose.yml down
 
 ## 💻 Wbudowany Web Terminal (xterm.js + PTY) & Herder Multi-Agent Grid (Tmux)
 
-Pod adresem `http://localhost:8765/terminal` dostępny jest pełnoekranowy terminal zintegrowany z Agentem Zarządcą (Herder TUI) oraz wielookienną siatką kafelków **Herder Multi-Agent Grid** opartą o `tmux`:
+Pod adresem `https://<adres publiczny>/terminal` (przez reverse proxy Caddy) dostępny jest pełnoekranowy terminal zintegrowany z Agentem Zarządcą (Herder TUI) oraz wielookienną siatką kafelków **Herder Multi-Agent Grid** opartą o `tmux`:
 
 - **Interaktywny Pulpit Herdera (Supervisor TUI):** Po wejściu pod `/terminal` użytkownik natychmiast widzi pulpit Agenta Zarządcy z podglądem na żywo:
   - Aktualny stan Demona DAG (`AUTO` / `MANUAL`, pauza, interwał próbkowania).

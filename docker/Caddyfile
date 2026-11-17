@@ -1,0 +1,18 @@
+# Konfiguracja reverse proxy Caddy dla AgentPulse (D-19, AGP-105).
+# Adres publiczny {$AGENTPULSE_PUBLIC_HOST} pochodzi z <WORKSPACE_ROOT>/.apcfg/proxy/proxy.env
+# i musi być równy hostowi z `public_origin` (`https://<adres>`) w `.apcfg/agentpulse.json`.
+# `default_sni` jest wymagane przy połączeniu po adresie IP — klient nie wysyła wtedy SNI.
+# Szczegóły instalacji, certyfikatu CA i zaufania na urządzeniach: docker/README.md.
+
+{
+	skip_install_trust
+	default_sni {$AGENTPULSE_PUBLIC_HOST}
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$AGENTPULSE_PUBLIC_HOST} {
+	tls internal
+	reverse_proxy agentpulse:8765
+}

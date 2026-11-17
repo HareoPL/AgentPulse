@@ -4,6 +4,15 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-17 (AGP-105, dostęp z LAN tylko przez HTTPS z proxy Caddy; Core bez zmiany wersji)
+
+### Dodano
+- Reverse proxy Caddy (`caddy:2.11.9-alpine` przypięty digestem SHA-256) w `docker/docker-compose.yml` jako usługa `proxy` z wewnętrznym urzędem certyfikacji (`tls internal`, H1/H2, bez HTTP/3), działająca jako `1000:1000` bez uprawnień (`cap_drop: ALL`, `no-new-privileges:true`) i wystawiająca wyłącznie porty `80` (przekierowanie 308 na HTTPS) oraz `443` (`AGP-105`, D-19).
+- Konfiguracja `docker/Caddyfile` (`skip_install_trust`, `default_sni {$AGENTPULSE_PUBLIC_HOST}` dla połączeń po adresie IP bez SNI, `reverse_proxy agentpulse:8765`), szablon `docker/proxy.env.example` dla wymaganego pliku `.apcfg/proxy/proxy.env` (`AGENTPULSE_PUBLIC_HOST`), instrukcja instalacji certyfikatu CA na Windows, Androidzie, iOS/iPadOS i Linuksie w `docker/README.md` oraz testy konfiguracji `tests/test_proxy_config.py` (`AGP-105`).
+
+### Zmieniono
+- Aplikacja `agentpulse` w `docker/docker-compose.yml` bez publikacji portu `8765` na hoście (osiągalna wyłącznie przez proxy w sieci compose oraz na `localhost:8765` wewnątrz kontenera dla `herder_tui`), GUI i Web Terminal dostępne pod `https://<adres publiczny>/`, a podkatalog `.apcfg/proxy/` z kluczem prywatnym CA ukryty przed agentami w kontenerze aplikacji pustym montowaniem `tmpfs` (`AGP-105`, D-19).
+
 ## Niewydane — 2026-11-17 (AGP-104, logowanie sekretem instancji i ochrona żądań; Core bez zmiany wersji)
 
 ### Dodano

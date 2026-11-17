@@ -2,7 +2,9 @@
 
 | Plik | Cel |
 |---|---|
-| `appliance.Dockerfile`, `docker-compose.yml` | obraz i uruchomienie aplikacji (GUI `http://127.0.0.1:8765/`) |
+| `appliance.Dockerfile`, `docker-compose.yml` | obraz aplikacji (bez portu na hoście) oraz stos z reverse proxy Caddy (GUI pod `https://<adres publiczny>/`) |
+| `Caddyfile` | konfiguracja reverse proxy Caddy z wewnętrznym CA (`tls internal`, H1/H2, `default_sni`) |
+| `proxy.env.example` | wzór `<WORKSPACE_ROOT>/.apcfg/proxy/proxy.env` (`AGENTPULSE_PUBLIC_HOST`) |
 | `entrypoint.sh` | bootstrap `.apcfg/` przy starcie — tylko brakujące pliki z `defaults/apcfg/` |
 | `defaults/apcfg/` | wartości domyślne stanu w obrazie (konfiguracja Herdr, szablon sekretów, `mcp/`) |
 | `selftest.Dockerfile`, `test.Dockerfile`, `run-tests.sh`, `run-tests.ps1` | testy `pr-safe` bez sieci |
@@ -21,9 +23,10 @@ Cały stan aplikacji i agentów leży w `<WORKSPACE_ROOT>/.apcfg/`:
 | `.apcfg/home/` | `HOME` użytkownika `agent` (uid/gid 1000): `.claude.json`, `.claude/`, `.gemini/`, `.config/herdr/`, `.gitconfig` |
 | `.apcfg/secrets.env` | klucze API (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`) — opcjonalny `env_file` |
 | `.apcfg/instance_token` | sekret instancji do logowania w GUI i API (D-19, AGP-104) — patrz „Logowanie sekretem instancji” |
+| `.apcfg/proxy/` | `proxy.env` (adres publiczny), `data/` (CA i certyfikaty), `config/` (Caddy); niewidoczny w kontenerze aplikacji (`tmpfs`, AGP-105) |
 | `.apcfg/mcp/` | konfiguracje MCP per uruchomienie |
 
-- Jedyne montowanie danych to `${WORKSPACE_ROOT}:/workspace` (+ kod aplikacji `ro`). Profil użytkownika hosta
+- Jedyne montowanie danych to `${WORKSPACE_ROOT}:/workspace` (+ kod aplikacji `ro`) dla `agentpulse` oraz `${WORKSPACE_ROOT}/.apcfg/proxy:/srv/proxy` (i `Caddyfile:ro`) dla `proxy` (w kontenerze aplikacji `.apcfg/proxy` przykrywa pusty `tmpfs`). Profil użytkownika hosta
   (`~/.claude.json`, `~/.claude`, `~/.gemini`, `~/.config`, `~/.gitconfig`) **nie** jest montowany; nie ma nazwanych wolumenów.
 - Cache poza `.apcfg`: `XDG_CACHE_HOME=/tmp/cache`, `npm_config_cache=/tmp/npm`. Gniazdo Herdr:
   `HERDR_SOCKET_PATH=/workspace/.apcfg/home/.config/herdr/herdr.sock`.
@@ -44,18 +47,75 @@ Każde żądanie do `/api/` i `/ws/terminal` wymaga zalogowania; strony `web/` (
 - **Gdzie jest sekret:** serwer przy pierwszym starcie tworzy `/workspace/.apcfg/instance_token` (na hoście
   `<WORKSPACE_ROOT>/.apcfg/instance_token`) z prawami `0600`; kolejne starty czytają ten sam plik bez zmiany.
   Wartość sekretu nie trafia do logów ani do odpowiedzi API — log `agentpulse.security` podaje tylko ścieżkę pliku.
-- **Pierwsze logowanie:** otwórz `http://localhost:8765/` — przeglądarka przechodzi na `/login.html`; wklej zawartość
-  pliku sekretu (np. `cat <WORKSPACE_ROOT>/.apcfg/instance_token`). Serwer ustawia cookie sesji `ap_session`
-  (`HttpOnly; Secure; SameSite=Strict`). Sesje żyją w pamięci procesu: restart kontenera = ponowne logowanie.
-- **Klienci bez przeglądarki** (np. `curl`, pulpit Zarządcy `herder_tui`) wysyłają nagłówek
-  `Authorization: Bearer <sekret>`; `herder_tui` czyta sekret z `.apcfg/instance_token` przestrzeni roboczej sam.
-- **Rotacja sekretu:** usuń `<WORKSPACE_ROOT>/.apcfg/instance_token` i zrestartuj kontener
-  (`docker compose -f docker/docker-compose.yml restart`); powstaje nowy sekret, a wszystkie sesje wygasają.
-- **Dostęp tylko z tej maszyny do odbioru AGP-105:** serwer przyjmuje wyłącznie nagłówek `Host` równy
-  `localhost:8765`, `127.0.0.1:8765` albo `[::1]:8765` (i `Origin` `http://localhost:8765` / `http://127.0.0.1:8765`).
-  Wejście z innego urządzenia w LAN po adresie IP dostaje 403 `forbidden_host`; dostęp z LAN wraca po HTTPS
-  (reverse proxy AGP-105). Dodatkowe hosty i origin dopisuje ręcznie Właściciel w `.apcfg/agentpulse.json`
-  (`public_origin`, `trusted_hosts`) — API ich nie zapisuje, zmiana wymaga restartu.
+- **Pierwsze logowanie:** otwórz `https://<adres publiczny>/` (z hosta albo innego urządzenia w LAN) — przeglądarka
+  przechodzi na `/login.html`; wklej zawartość pliku sekretu (np. `cat <WORKSPACE_ROOT>/.apcfg/instance_token`).
+  Serwer ustawia cookie sesji `ap_session` (`HttpOnly; Secure; SameSite=Strict`). Sesje żyją w pamięci procesu:
+  restart kontenera = ponowne logowanie.
+- **Klienci bez przeglądarki** (np. pulpit Zarządcy `herder_tui`, sondy w kontenerze aplikacji) łączą się w kontenerze
+  pod `http://localhost:8765` z nagłówkiem `Authorization: Bearer <sekret>`; `herder_tui` czyta sekret z
+  `.apcfg/instance_token` przestrzeni roboczej sam. Z hosta `http://localhost:8765` nie działa (brak publikacji portu).
+- **Rotacja sekretu:** usuń `<WORKSPACE_ROOT>/.apcfg/instance_token` i zrestartuj kontener aplikacji
+  (`docker compose -f docker/docker-compose.yml restart agentpulse`); powstaje nowy sekret, a wszystkie sesje wygasają.
+- **Dostęp z LAN wyłącznie przez HTTPS (D-19, AGP-105):** aplikacja nie ma portu na hoście i przyjmuje ruch
+  z zewnątrz wyłącznie przez reverse proxy Caddy (`80` → `308` na `443`, `443` → HTTPS). Nadal działa straż
+  nagłówków `Host` i `Origin`: dozwolony `Origin` to `public_origin` (`https://<adres>`) w `.apcfg/agentpulse.json`
+  (API go nie zapisuje, zmiana wymaga restartu); żądanie z obcym `Host` dostaje od Caddy pustą odpowiedź albo od
+  aplikacji 403 `forbidden_host`, a z obcym `Origin` — 403 `forbidden_origin`.
+
+## Dostęp z LAN przez HTTPS (D-19, AGP-105)
+
+Reverse proxy `agentpulse-proxy` (`caddy:2.11.9-alpine` przypięty digestem SHA-256) wystawia porty `80` (przekierowanie
+308 na HTTPS) oraz `443` (HTTP/1.1 i HTTP/2, bez HTTP/3) i przekazuje ruch do `agentpulse:8765` wewnątrz sieci compose
+z certyfikatem wystawianym przez wewnętrzne CA Caddy (`tls internal`).
+
+- **Wybór adresu (jeden adres publiczny):** ten sam adres wpisujesz w `.apcfg/proxy/proxy.env`
+  (`AGENTPULSE_PUBLIC_HOST=<adres>`) oraz jako `"public_origin": "https://<adres>"` w `.apcfg/agentpulse.json`.
+  Zalecana jest nazwa (np. `agentpulse.lan`), jeśli router pozwala dopisać lokalny wpis DNS; w przeciwnym razie użyj
+  adresu IP ze stałą rezerwacją DHCP (telefony nie mają pliku `hosts`, więc sama nazwa bez DNS w routerze nie
+  zadziała). Origin jest jeden — drugi adres nawet z `trusted_hosts` przejdzie `Host`, ale dostanie `403 forbidden_origin`
+  dla `POST`, `DELETE` i `/ws/terminal`.
+- **Pierwsze uruchomienie:**
+  1. Utwórz `<WORKSPACE_ROOT>/.apcfg/proxy/proxy.env` z wzoru `docker/proxy.env.example` i wpisz `AGENTPULSE_PUBLIC_HOST=<adres>`.
+     Na **Linuksie** katalog `.apcfg/proxy/` musi należeć do `uid/gid 1000`:
+     `install -d -m 0700 -o 1000 -g 1000 <WORKSPACE_ROOT>/.apcfg/proxy`
+     (przy innym właścicielu proxy `1000:1000` nie zapisze `data/` i restartuje się w pętli, a migracja `entrypoint.sh`
+     go nie naprawi, bo w kontenerze aplikacji ten katalog przykrywa `tmpfs`).
+  2. Dopisz `"public_origin": "https://<adres>"` do `<WORKSPACE_ROOT>/.apcfg/agentpulse.json`.
+  3. Uruchom stos: `docker compose -f docker/docker-compose.yml up -d`.
+  Brak `.apcfg/proxy/proxy.env` zatrzymuje pełne `docker compose up` komunikatem z pełną ścieżką pliku (`required: true`)
+  przed utworzeniem kontenerów; pusta wartość `AGENTPULSE_PUBLIC_HOST=` kończy Caddy kodem `1`. Samą aplikację (tylko do
+  użytku wewnątrz kontenera) uruchamia `docker compose -f docker/docker-compose.yml up -d agentpulse`.
+- **Certyfikat główny CA i odcisk SHA-256:** certyfikat główny leży na hoście w
+  `<WORKSPACE_ROOT>/.apcfg/proxy/data/caddy/pki/authorities/local/root.crt`. Przed zaufaniem porównaj na urządzeniu
+  odcisk SHA-256:
+  ```sh
+  openssl x509 -in <WORKSPACE_ROOT>/.apcfg/proxy/data/caddy/pki/authorities/local/root.crt -noout -fingerprint -sha256
+  ```
+- **Instalacja zaufania certyfikatu CA na urządzeniach:**
+  - **Windows:** `certutil -user -addstore Root <WORKSPACE_ROOT>/.apcfg/proxy/data/caddy/pki/authorities/local/root.crt`
+    (Edge i Chrome korzystają z magazynu Windows; Firefox wymaga włączenia `security.enterprise_roots.enabled` w
+    `about:config` albo zaimportowania `root.crt` do własnego magazynu; `curl` Windows korzysta z magazynu systemu bez `--cacert`).
+  - **Android:** Ustawienia → Zabezpieczenia (lub Prywatność i bezpieczeństwo) → Szyfrowanie i dane logowania →
+    Zainstaluj certyfikat → Certyfikat CA → wskaż plik `root.crt`.
+  - **iOS / iPadOS:** prześlij `root.crt` na urządzenie i zainstaluj profil w Ustawieniach, a następnie w Ustawieniach →
+    Ogólne → To urządzenie → Ustawienia zaufania certyfikatów włącz pełne zaufanie dla certyfikatu głównego.
+  - **Linux:** skopiuj `root.crt` jako `/usr/local/share/ca-certificates/agentpulse-caddy-root.crt` i wykonaj
+    `sudo update-ca-certificates`.
+- **Cykl życia, zmiana adresu, migracja i rotacja CA:**
+  - Certyfikat główny Caddy jest ważny ~10 lat (`CA:TRUE, pathlen:1`), pośredni 7 dni, liścia 12 h — pośredni i liścia
+    są odnawiane automatycznie przez działający kontener `proxy`.
+  - **Zmiana adresu / migracja** (np. przeniesienie na Linux): wpisz nowy adres do `.apcfg/proxy/proxy.env` i
+    `public_origin` w `.apcfg/agentpulse.json`, a potem zrestartuj stos. Przenosząc `.apcfg/proxy/data/` razem z resztą
+    `.apcfg/`, zachowujesz ten sam urząd CA — urządzenia nadal mu ufają bez ponownej instalacji `root.crt`.
+  - **Rotacja CA:** usuń zawartość `<WORKSPACE_ROOT>/.apcfg/proxy/data/` i wykonaj
+    `docker compose -f docker/docker-compose.yml restart proxy`, a następnie zaufaj nowemu `root.crt` na urządzeniach.
+- **Klucz CA ukryty przed agentami i granica ochrony:** certyfikat główny Caddy nie ma ograniczeń nazw, więc posiadacz
+  `root.key` mógłby wystawiać zaufane na urządzeniach Właściciela certyfikaty dla dowolnej domeny. Dlatego kontener
+  `agentpulse` montuje na `/workspace/.apcfg/proxy` pusty `tmpfs` (`mode=0700`) — agenci w kontenerze aplikacji nie
+  widzą klucza ani `proxy.env`. Świadome ograniczenie do D-21 (S-13): `proxy` działa pod tym samym `uid/gid 1000` co
+  użytkownik `agent`, więc jedyną barierą w kontenerze aplikacji jest `tmpfs`; agent ma też dostęp do plików repozytorium
+  (w tym `docker/docker-compose.yml`) przed kolejnym `docker compose up` Właściciela. Log bezpieczeństwa
+  `agentpulse.security` zapisuje adres IP kontenera `proxy` w sieci compose zamiast adresu urządzenia w LAN.
 
 ## Jednorazowa migracja praw plików (uid 0 → `agent`)
 
@@ -82,17 +142,24 @@ Polecenia w kontenerze uruchamiaj jako `agent`: `docker compose -f docker/docker
 2. `cp docker/env.example docker/.env` i wpisz `WORKSPACE_ROOT` (katalog workspace na hoście).
    Linux: pliki workspace należące do root kontener przejmuje sam (migracja powyżej); pliki innego użytkownika
    hosta niż uid 1000 wymagają jednorazowo `chown -R 1000:1000 <WORKSPACE_ROOT>`.
-3. `docker compose -f docker/docker-compose.yml up -d --build` — pierwszy start tworzy `.apcfg/` z wartości domyślnych.
-4. Imię i e-mail autora commitów: klucze `git_user_name` i `git_user_email` w `.apcfg/agentpulse.json`
-   (pole w GUI Ustawień — osobny ticket), potem `docker compose -f docker/docker-compose.yml restart`.
-5. Opcjonalnie klucze API w `.apcfg/secrets.env`, potem `docker compose -f docker/docker-compose.yml up -d`.
-6. Logowanie agentów — raz, w karcie Herdr kontenera (GUI → terminal):
+3. Przygotuj adres publiczny proxy i aplikacji (przed pierwszym `up`):
+   - utwórz `<WORKSPACE_ROOT>/.apcfg/proxy/proxy.env` z wzoru `docker/proxy.env.example` i ustaw
+     `AGENTPULSE_PUBLIC_HOST=<adres>` (na Linuksie katalog musi mieć właściciela `1000:1000`:
+     `install -d -m 0700 -o 1000 -g 1000 <WORKSPACE_ROOT>/.apcfg/proxy`),
+   - dopisz `"public_origin": "https://<adres>"` w `<WORKSPACE_ROOT>/.apcfg/agentpulse.json`.
+4. `docker compose -f docker/docker-compose.yml up -d --build` — pierwszy start tworzy brakujące pliki `.apcfg/`
+   z wartości domyślnych i generuje certyfikat CA w `.apcfg/proxy/data/`. Następnie zainstaluj `root.crt` na swoich
+   urządzeniach (rozdział „Dostęp z LAN przez HTTPS”).
+5. Imię i e-mail autora commitów: klucze `git_user_name` i `git_user_email` w `.apcfg/agentpulse.json`
+   (pole w GUI Ustawień — osobny ticket), potem `docker compose -f docker/docker-compose.yml restart agentpulse`.
+6. Opcjonalnie klucze API w `.apcfg/secrets.env`, potem `docker compose -f docker/docker-compose.yml up -d`.
+7. Logowanie agentów — raz, w karcie Herdr kontenera (GUI `https://<adres publiczny>/` → terminal):
    - `claude` → `/login` i instrukcje na ekranie (token trafia do `.apcfg/home/.claude*`),
    - `agy` → logowanie wg komunikatu przy pierwszym uruchomieniu (stan w `.apcfg/home/.gemini/`).
    Po `docker compose down && docker compose up -d` logowanie zostaje.
 
-**Nigdy nie przekazuj** (zawierają tokeny, sesje i dane osobowe): `.apcfg/home/`, `.apcfg/secrets.env`, `.apcfg/agentpulse.db`.
-Każda osoba loguje się własnym kontem.
+**Nigdy nie przekazuj** (zawierają tokeny, sesje, klucze CA i dane osobowe): `.apcfg/home/`, `.apcfg/secrets.env`, `.apcfg/agentpulse.db`, `.apcfg/proxy/`.
+Każda osoba loguje się własnym kontem i generuje własne CA.
 
 ## Jednorazowa migracja z profilu hosta (dotychczasowa instalacja)
 
@@ -105,7 +172,7 @@ python scripts/migrate_host_profile.py --workspace-root C:/.Code/0_AI_Workspace 
 ```
 
 Do `.apcfg/home/.claude.json` trafiają tylko wpisy `projects` repozytoriów workspace (`C:/…` → `/workspace/…`)
-z polem `hasTrustDialogAccepted`. Logowanie `claude` / `agy` wykonaj potem raz w karcie Herdr (krok 6 powyżej).
+z polem `hasTrustDialogAccepted`. Logowanie `claude` / `agy` wykonaj potem raz w karcie Herdr (krok 7 powyżej).
 
 ## Przełączanie między wersjami obrazu
 
@@ -161,6 +228,7 @@ Każda budowa obrazu instaluje te same, sprawdzone sumą wersje narzędzi (ryzyk
 
 ## Testy
 
+- `python -m pytest tests/test_proxy_config.py -q` — konfiguracja reverse proxy Caddy, `Caddyfile`, `proxy.env.example` i dokumentacja (bez Dockera).
 - `python -m pytest tests/test_tool_pins.py -q` — konwencja pinów w `docker/*.Dockerfile`, bez Dockera.
 - `python -m pytest tests/test_appliance_config.py tests/test_migrate_host_profile.py -q` — konfiguracja appliance
   (parsowanie plików, `entrypoint.sh` przez `bash` na katalogu tymczasowym) i migracja, bez Dockera.
