@@ -1,4 +1,4 @@
-"""Wzorzec Builder poleceń CLI agentów (agy / claude) i terminala (AGP-032, AGP-040, AGP-071)."""
+"""Wzorzec Builder poleceń CLI agentów (agy / claude) i terminala (AGP-032, AGP-040, AGP-071, AGP-116)."""
 from __future__ import annotations
 
 import logging
@@ -18,6 +18,17 @@ logger = logging.getLogger("agentpulse.agent_command")
 SETTINGS_FLAG = "--settings"
 AGENT_FLAG = "--agent"
 AGENT_ROLE_RE = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def in_task_dir(command: str, work_dir: Path | str) -> str:
+    """Polecenie agenta wpisywane do interaktywnej powłoki panelu z `cd <drzewo> &&` (AGP-116); puste ⇒ pusty wynik.
+
+    Powłoka panelu Herdr może startować poza drzewem zadania (karta główna nowej przestrzeni ma katalog przestrzeni,
+    a `/etc/git-bash.bashrc` przy `/workspace` robi `cd /workspace/AgentPulse`), więc katalog agenta ustala polecenie.
+    """
+    if not command.strip():
+        return ""
+    return f"cd {shlex.quote(Path(work_dir).resolve().as_posix())} && {command}"
 
 
 class AgentCommandBuilder:

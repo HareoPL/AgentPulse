@@ -4,6 +4,11 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-17 (AGP-116, start agenta w drzewie zadania; Core bez zmiany wersji)
+
+### Naprawiono
+- Agent zadania (worker i recenzent QA) uruchomiony w panelu Herdr startuje w drzewie swojego zadania także wtedy, gdy start otwiera nową przestrzeń Herdr. Dotąd karta główna nowej przestrzeni miała katalog przestrzeni (dla produktu w układzie `flat` — `/workspace`), powłoka panelu przechodziła do `/workspace/AgentPulse`, a `agy` / `claude` startował w głównym repozytorium (`main`): `agy` pokazywał okno zaufania folderu w trakcie pracy i po kliknięciu dopisywał drzewo do globalnego `settings.json`, a względna ścieżka albo `git commit` agenta mogły trafić do `main`. Polecenie wpisywane do powłoki panelu zaczyna się teraz od `cd <drzewo zadania> &&` (nowa funkcja `in_task_dir` w `src/agent_command.py`; ścieżka cytowana `shlex.quote`); dotyczy nowej lub przejętej karty i bezczynnej powłoki istniejącej karty (`src/herdr_workers.py`) oraz karty recenzenta `<TICKET>-qa` (`src/qa_handoff.py`). Ścieżka zapasowa `hc run --cwd`, tmux i logika przestrzeni Herdr bez zmian (`AGP-116`).
+
 ## Niewydane — 2026-11-16 (AGP-118, tylko podział plików frontendu; Core bez zmiany wersji)
 
 ### Zmieniono

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from src import herdr_layout, herdr_ops, herdr_spaces, herdr_supervisor, tmux_ops
+from src.agent_command import in_task_dir
 
 logger = logging.getLogger("agentpulse.terminal_bridge")  # nazwa sprzed AGP-040: te same logi
 
@@ -174,7 +175,7 @@ def _herdr_open_worker_locked(
     if existing_tab_id:
         idle_pane = herdr_supervisor.idle_shell_pane(client, snap, existing_tab_id) if command else None
         if idle_pane:
-            client.send_terminal_input(idle_pane, command)
+            client.send_terminal_input(idle_pane, in_task_dir(command, wpath))
             logger.info("Agent %s uruchomiony w istniejącej karcie (panel %s z bezczynną powłoką).", ticket, idle_pane)
         client.send_socket_request("tab.focus", {"tab_id": existing_tab_id})
         return True
@@ -191,7 +192,7 @@ def _herdr_open_worker_locked(
         return False
     pane_id = herdr_spaces.root_pane_id(result)
     if command and pane_id:
-        client.send_terminal_input(pane_id, command)
+        client.send_terminal_input(pane_id, in_task_dir(command, wpath))
     return True
 
 

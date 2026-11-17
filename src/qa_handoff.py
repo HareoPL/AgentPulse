@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from src import herdr_layout, herdr_spaces
-from src.agent_command import AgentCommandBuilder
+from src.agent_command import AgentCommandBuilder, in_task_dir
 from src.agent_trust import trust_task_dir
 from src.git_ops import detect_base_branch, head_short_sha
 from src.git_runner import git_output, run_git_read, run_git_write
@@ -226,7 +226,7 @@ class ReviewRun:
         if err is not None or self.worktree is None:
             return err or _config_error("no_worktree", "brak worktree")
         prompt = self._prompt(self.worktree)
-        command = AgentCommandBuilder(self.cfg.tool).with_agent_profile(role).build_worker_cli_command()
+        command = in_task_dir(AgentCommandBuilder(self.cfg.tool).with_agent_profile(role).build_worker_cli_command(), self.worktree)
         label = f"{self.ticket}{herdr_layout.QA_LABEL_SUFFIX}"
         self.report(state="starting", last_error=None)
         opened = self.deps.tabs.open_tab(label, self.worktree)

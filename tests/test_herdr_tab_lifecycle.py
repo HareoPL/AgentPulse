@@ -231,7 +231,8 @@ def test_sync_reopens_tab_for_nested_product_worktree(fake: FakeHerdr, tmp_path:
 from src import herdr_spaces as herdr_spaces_mod  # noqa: E402
 from src import herdr_workers as herdr_workers_mod  # noqa: E402
 import src.herdr_supervisor as herdr_supervisor_mod  # noqa: E402
-from tests.test_herdr_spaces import AP, FakeHerdrServer  # noqa: E402
+from src.agent_command import in_task_dir  # noqa: E402
+from tests.test_herdr_spaces import AP, FakeHerdrServer, _setup_product  # noqa: E402
 
 AGENT_CMD = "claude 'Zrealizuj zadanie AGP-801'"
 CLAUDE_FG: list[dict[str, Any]] = [{"name": "node", "cmdline": ["node", "/usr/local/bin/claude"]}]
@@ -300,7 +301,7 @@ def test_agp080_a_first_launch_after_restart_sends_agent_not_git_banner(srv: Pro
 
     assert SYNC_MARK in herdr_supervisor_mod._SUPERVISOR_BOOTSTRAPPED_PANES, "synchronizacja kart musiała się odbyć"
     assert [t["label"] for t in srv.tabs].count("AGP-801") == 1
-    assert srv.inputs(srv.pane_of("AGP-801")) == [AGENT_CMD]
+    assert srv.inputs(srv.pane_of("AGP-801")) == [in_task_dir(AGENT_CMD, wt)]
     assert herdr_supervisor_mod._STARTING_WORKTREES == set(), "oznaczenie startu zwolnione po wyniku"
 
 
@@ -313,7 +314,7 @@ def test_agp080_b_sync_still_reopens_other_worktrees(srv: ProcessHerdr, ws80: Pa
 
     other = srv.inputs(srv.pane_of("AGP-802"))
     assert len(other) == 1 and BANNER in other[0]
-    assert srv.inputs(srv.pane_of("AGP-801")) == [AGENT_CMD]
+    assert srv.inputs(srv.pane_of("AGP-801")) == [in_task_dir(AGENT_CMD, wt)]
     assert herdr_supervisor_mod.sync_active_worktrees_to_herdr(ws80, skip_paths=[wt]) == 0
 
 
@@ -335,7 +336,7 @@ def test_agp080_c_idle_shell_tab_gets_agent_command(srv: ProcessHerdr, ws80: Pat
     assert herdr_workers_mod.herdr_open_worker("AGP-801", wt, command=AGENT_CMD, max_agents=5) is True
 
     assert srv.requested("tab.create") == []
-    assert srv.inputs(pane_id) == [AGENT_CMD]
+    assert srv.inputs(pane_id) == [in_task_dir(AGENT_CMD, wt)]
     assert srv.requested("tab.focus")[-1] == {"tab_id": tab_id}
 
 
@@ -379,6 +380,21 @@ def test_agp080_e_agents_list_skips_idle_worker_tabs(srv: ProcessHerdr, ws80: Pa
 
     assert "AGP-802" in names and "supervisor" in names
     assert "AGP-801" not in names
+
+
+# AGP-116: przebieg startu AGP-118 — w Herdr brak przestrzeni produktu, więc karta główna nowej przestrzeni
+# ma katalog przestrzeni (korzeń workspace), a nie drzewo zadania; katalog agenta ustala `cd` w poleceniu
+def test_agp116_first_worker_in_new_space_starts_in_task_tree(srv: ProcessHerdr, ws80: Path) -> None:
+    _setup_product(ws80, "ekosystem", (AP,))
+    wt = _task_worktree(ws80, "AGP-801")
+
+    assert herdr_workers_mod.herdr_open_worker("AGP-801", wt, command=AGENT_CMD) is True
+
+    created = [c for c in srv.requested("workspace.create") if c["label"] == "ekosystem"]
+    assert [c["cwd"] for c in created] == [str(ws80.resolve())]
+    assert created[0]["cwd"] != str(wt.resolve()), "przyczyna: przestrzeń startuje poza drzewem zadania"
+    assert [c for c in srv.requested("tab.create") if c["label"] == "AGP-801"] == []
+    assert srv.inputs(srv.pane_of("AGP-801")) == [in_task_dir(AGENT_CMD, wt)]
 
 
 # --- AGP-055: reset sesji Zarządcy, nowa sesja po nieudanym wznowieniu, ochrona kafla Zarządcy po etykiecie ---

@@ -20,6 +20,7 @@ import src.herdr_client as herdr_client_mod
 import src.herdr_ops as herdr_ops_mod
 import src.herdr_supervisor as herdr_supervisor_mod
 from src import herdr_layout, herdr_spaces, herdr_workers, workspace_repos
+from src.agent_command import in_task_dir
 from src.herdr_client import HerdrClient
 
 AP, MR = "AgentPulse", "monthly_report"
@@ -236,7 +237,7 @@ def test_c_first_task_of_repository_creates_its_space_and_adopts_root_tab(herdr:
     assert herdr.space_of("MR-012") == MR
     assert not any(t["label"] == "1" for t in herdr.tabs)
     assert herdr.requested("tab.create") == []
-    assert ("pane.send_input", {"pane_id": herdr.panes[-1]["pane_id"], "text": "echo start"}) in herdr.requests
+    assert ("pane.send_input", {"pane_id": herdr.panes[-1]["pane_id"], "text": in_task_dir("echo start", wt)}) in herdr.requests
 
 
 # (d) synchronizacja worktree i Terminal Gita podają przestrzeń repozytorium

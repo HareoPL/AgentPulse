@@ -20,6 +20,7 @@ from typing import Any
 import jsonschema
 import pytest
 
+from src.agent_command import in_task_dir
 from src.herdr_agents import AgentInfo, AgentResult
 from src.prompts import REVIEW_END_MARKER, VERDICT_LINE_RE
 from src.qa_handoff import HerdrTabPort, QAConfig, ReviewDeps, ReviewRun, parse_verdict
@@ -261,7 +262,7 @@ def test_start_pass_writes_verdict_commit_and_closes_single_tile_tab(repo: Path)
     assert outcome.status == "pass" and outcome.verdict == "PASS" and outcome.commit_hash
     assert order == ["trust:claude", "open_tab"], "zaufanie katalogu przed utworzeniem karty (n)"
     assert tabs.opened == [(f"{TICKET}-qa", repo.resolve())]
-    assert tabs.commands == [(PANE, f"claude --agent {ROLE}")]
+    assert tabs.commands == [(PANE, in_task_dir(f"claude --agent {ROLE}", repo))]
     assert targets(channel) == {PANE}, "(f) agent.* zawsze po pane_id, nigdy po etykiecie karty"
     assert tabs.closed_tabs == [TAB] and tabs.closed_panes == []
     body = run_git(repo, "log", "-n", "1", "--pretty=format:%B")
@@ -386,7 +387,7 @@ def test_n_profile_role_comes_from_resolve_agent_file(repo: Path) -> None:
     tabs = FakeTabs()
     run, _d, _b = make_run(repo, FakeChannel(screen=reply("WERDYKT: PASS")), tabs, profile_fn=profile)
     run.start()
-    assert seen == [ROLE] and tabs.commands[0][1] == f"claude --agent {ROLE}"
+    assert seen == [ROLE] and tabs.commands[0][1] == in_task_dir(f"claude --agent {ROLE}", repo)
 
 
 def test_n_trust_warning_is_config_error_with_message(repo: Path) -> None:
