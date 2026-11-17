@@ -2,8 +2,8 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.26.1",
-  "updated": "2026-11-13",
+  "version": "1.27.0",
+  "updated": "2026-11-17",
   "endpoint": "/api/pulse",
   "method": "GET",
   "producer": "src/server.py",
@@ -478,7 +478,61 @@
     }
   ],
   "deviations": [],
+  "common_error_responses": {
+    "description": "AGP-104 (D-19): odpowiedzi straży żądań wspólne dla wszystkich ścieżek, zanim żądanie trafi do obsługi endpointu; kolejność: Host, OPTIONS (204 bez nagłówków Access-Control-Allow-*), ścieżki publiczne (wszystko poza /api/ i /ws/ oraz POST /api/session — tylko kontrola typu treści), uwierzytelnienie (Authorization: Bearer <sekret instancji> albo cookie ap_session), typ treści, Origin dla POST / DELETE / uścisku /ws/terminal uwierzytelnionych samym cookie",
+    "error_schema_ref": "#/$defs/common_error_response",
+    "401": {
+      "description": "Brak ważnego tokenu Bearer i ważnej sesji cookie dla /api/ albo /ws/",
+      "reasons": ["unauthenticated"]
+    },
+    "403": {
+      "description": "forbidden_host: nagłówek Host spoza localhost:<port>, 127.0.0.1:<port>, [::1]:<port>, hosta public_origin i trusted_hosts z agentpulse.json; forbidden_origin: POST, DELETE albo uścisk /ws/terminal uwierzytelnione samym cookie bez Origin z listy (http://localhost:<port>, http://127.0.0.1:<port>, public_origin)",
+      "reasons": ["forbidden_host", "forbidden_origin"]
+    },
+    "415": {
+      "description": "POST albo DELETE z niepustym ciałem i Content-Type innym niż application/json",
+      "reasons": ["unsupported_media_type"]
+    },
+    "example": {
+      "status": "error",
+      "reason": "unauthenticated",
+      "message": "Wymagane zalogowanie sekretem instancji (POST /api/session)."
+    }
+  },
   "additional_endpoints": [
+    {
+      "path": "/api/session",
+      "method": "POST",
+      "description": "AGP-104 (D-19): logowanie sekretem instancji z .apcfg/instance_token (porównanie w stałym czasie); po 200 cookie sesji ap_session (HttpOnly; Secure; SameSite=Strict; Path=/) w nagłówku Set-Cookie, sesja w pamięci procesu bez wygasania (restart serwera = nowe logowanie); ścieżka publiczna",
+      "request": {
+        "content_type": "application/json",
+        "required_fields": ["token"],
+        "example": { "token": "<sekret instancji>" }
+      },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "example": { "status": "ok" },
+        "error_schema_ref": "#/$defs/common_error_response",
+        "error_responses": {
+          "401": {
+            "description": "Niepoprawny, pusty albo brakujący sekret (także ciało inne niż obiekt JSON z polem token typu string); wpis WARNING w logu agentpulse.security bez wartości sekretu",
+            "reasons": ["invalid_token"],
+            "example": { "status": "error", "reason": "invalid_token", "message": "Niepoprawny sekret instancji." }
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/session",
+      "method": "DELETE",
+      "description": "AGP-104 (D-19): wylogowanie — unieważnienie sesji z cookie ap_session i Set-Cookie z Max-Age=0; wymaga uwierzytelnienia jak każde /api/",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "example": { "status": "ok" }
+      }
+    },
     {
       "path": "/api/tasks/{repo_id}/{ticket}/signoff",
       "method": "POST",
@@ -611,7 +665,14 @@
       },
       "response": {
         "status_code": 200,
-        "content_type": "application/json"
+        "content_type": "application/json",
+        "error_responses": {
+          "400": {
+            "description": "AGP-104 (D-19): mode / agent_mode z ciała spoza listy trybów narzędzia tego startu (po nakładce przełącznika AI) albo bypassPermissions — Planista nie startuje; skip_permissions z ciała jest pomijane (wyłącznie z konfiguracji)",
+            "reasons": ["invalid_mode"],
+            "example": { "status": "error", "reason": "invalid_mode", "message": "Tryb spoza listy dozwolonych dla claude (dozwolone z GUI: accept-edits, auto, plan, manual, dontAsk)." }
+          }
+        }
       }
     },
     {
@@ -633,6 +694,16 @@
         },
         "error_schema_ref": "#/$defs/launch_agent_error_response",
         "error_responses": {
+          "400": {
+            "description": "AGP-104 (D-19): mode / agent_mode z ciała spoza listy trybów narzędzia tego startu albo bypassPermissions — agent nie startuje, gałąź i worktree nie są tworzone; skip_permissions z ciała jest pomijane (wyłącznie z konfiguracji)",
+            "reasons": ["invalid_mode"],
+            "example": {
+              "status": "error",
+              "reason": "invalid_mode",
+              "ticket": "AGP-034",
+              "message": "Tryb spoza listy dozwolonych dla claude (dozwolone z GUI: accept-edits, auto, plan, manual, dontAsk)."
+            }
+          },
           "409": {
             "description": "Zadanie nie może wystartować; gałąź i worktree nie są tworzone (ai_switch_pending: trwa zmiana AI, czekamy na zakończenie kart workerów w Herdr — AGP-035; launch_in_progress: start tego zadania już trwa — AGP-039; path_conflict: kolizja ścieżek z zadaniem w trakcie w repozytorium w trybie sequential, message wymienia kolidujące zadania — AGP-074; agent_limit: karty Herdr i starty w toku (rezerwacje) repozytorium bazowego osiągnęły limit, message podaje „w tym N uruchamiane” — AGP-079; git_locked: gałąź lub worktree nie powstały, bo repozytorium zajmuje inny proces git po wyczerpaniu ponowień kolejki git, bez częściowej gałęzi i worktree — AGP-079)",
             "reasons": ["agent_limit", "dependency_blocked", "dependency_cycle", "ai_switch_pending", "launch_in_progress", "path_conflict", "git_locked"],
@@ -831,7 +902,8 @@
         },
         "error_responses": {
           "400": {
-            "description": "AGP-037: tryb lub effort nieobsługiwany przez wybrane narzędzie CLI — plik konfiguracji bez zmian",
+            "description": "AGP-037: tryb lub effort nieobsługiwany przez wybrane narzędzie CLI — plik konfiguracji bez zmian; AGP-104 (D-19): invalid_config_key — klucz spoza optional_fields żądania (np. host, port, public_origin, trusted_hosts), message wymienia klucze, plik konfiguracji bez zmian",
+            "reasons": ["invalid_config_key"],
             "example": { "status": "error", "message": "Narzędzie agy nie obsługuje trybu 'dontAsk' (dozwolone: accept-edits, auto, plan)." }
           }
         }
@@ -1137,9 +1209,10 @@
             ]
           },
           "404": {
-            "description": "Repozytorium nie zostało znalezione w przestrzeni roboczej",
+            "description": "Repozytorium nie zostało znalezione w przestrzeni roboczej; invalid_repo_id (AGP-104, R16): repo_id po dekodowaniu spoza ^[A-Za-z0-9][A-Za-z0-9._-]*$ albo z '..' — bez operacji na plikach",
             "reasons": [
-              "repo_not_found"
+              "repo_not_found",
+              "invalid_repo_id"
             ]
           },
           "409": {
@@ -1176,9 +1249,10 @@
             ]
           },
           "404": {
-            "description": "Repozytorium nie zostało znalezione w katalogu .archive/",
+            "description": "Repozytorium nie zostało znalezione w katalogu .archive/; invalid_repo_id (AGP-104, R16): repo_id po dekodowaniu spoza ^[A-Za-z0-9][A-Za-z0-9._-]*$ albo z '..' — bez operacji na plikach",
             "reasons": [
-              "repo_not_found_in_archive"
+              "repo_not_found_in_archive",
+              "invalid_repo_id"
             ]
           },
           "409": {

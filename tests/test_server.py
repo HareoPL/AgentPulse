@@ -3,7 +3,7 @@
 Weryfikuje:
 - Dostępność i poprawność endpointu GET /api/pulse,
 - Zgodność zwracanego payloadu JSON ze schematem kontraktu (contracts/pulse-api.schema.json),
-- Poprawność nagłówków Content-Type oraz obsługę CORS,
+- Poprawność nagłówków Content-Type oraz brak nagłówków CORS (D-19, AGP-104),
 - Serwowanie plików statycznych z katalogu web/ oraz obsługę błędów 404.
 """
 from __future__ import annotations
@@ -115,7 +115,7 @@ def test_server(tmp_path: Path):
 
 
 def test_server_get_pulse_status_code_and_headers(test_server):
-    """Weryfikuje kod 200, Content-Type application/json oraz nagłówki CORS."""
+    """Weryfikuje kod 200, Content-Type application/json oraz brak nagłówków CORS (D-19, AGP-104)."""
     url = f"{test_server['url']}/api/pulse"
     req = urllib.request.Request(url)
 
@@ -123,7 +123,7 @@ def test_server_get_pulse_status_code_and_headers(test_server):
         assert resp.status == 200
         content_type = resp.headers.get("Content-Type", "")
         assert "application/json" in content_type
-        assert resp.headers.get("Access-Control-Allow-Origin") == "*"
+        assert resp.headers.get("Access-Control-Allow-Origin") is None
 
 
 def test_server_get_pulse_payload_schema_conformance(test_server):
@@ -190,14 +190,13 @@ def test_server_get_pulse_trailing_slash(test_server):
 
 
 def test_server_options_cors_preflight(test_server):
-    """Weryfikuje zapytanie OPTIONS (CORS preflight)."""
+    """AGP-104 (D-19): OPTIONS ⇒ 204 bez nagłówków `Access-Control-Allow-*` — brak CORS dla obcych originów."""
     url = f"{test_server['url']}/api/pulse"
-    req = urllib.request.Request(url, method="OPTIONS")
+    req = urllib.request.Request(url, method="OPTIONS", headers={"Origin": "http://evil.example"})
 
     with urllib.request.urlopen(req) as resp:
         assert resp.status == 204
-        assert resp.headers.get("Access-Control-Allow-Origin") == "*"
-        assert "GET" in resp.headers.get("Access-Control-Allow-Methods", "")
+        assert not [h for h in resp.headers.keys() if h.lower().startswith("access-control-")]
 
 
 def test_server_serves_static_file(test_server):
@@ -1266,7 +1265,8 @@ def test_server_launch_agent_and_planner_with_model_params(test_server, monkeypa
     assert kwargs_a["effort"] == "high"
     assert kwargs_a["interactive"] is True
     assert kwargs_a["sandbox"] is True
-    assert kwargs_a["skip_permissions"] is True
+    # AGP-104 (D-19): `skip_permissions` wyłącznie z konfiguracji (domyślnie False), nie z ciała żądania
+    assert kwargs_a["skip_permissions"] is False
 
     # 2. POST launch-planner
     url_planner = f"{test_server['url']}/api/tasks/AgentPulse/launch-planner"
@@ -1623,8 +1623,16 @@ def test_h_save_config_persists_only_explicit_keys(test_server):
         assert key not in stored
     assert data["config"]["host"] == "127.0.0.1" and data["config"]["default_ai_tool"] == "claude"
 
-    post({"host": "0.0.0.0"})
-    assert json.loads(config_file.read_text(encoding="utf-8"))["host"] == "0.0.0.0"
+    # AGP-104 (D-19): klucz spoza listy GUI ⇒ 400 invalid_config_key, plik bez zmian
+    before = config_file.read_text(encoding="utf-8")
+    req = urllib.request.Request(f"{test_server['url']}/api/config", data=json.dumps({"host": "0.0.0.0"}).encode("utf-8"),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    with pytest.raises(urllib.error.HTTPError) as excinfo:
+        urllib.request.urlopen(req)
+    assert excinfo.value.code == 400
+    error = json.loads(excinfo.value.read().decode("utf-8"))
+    assert error["reason"] == "invalid_config_key" and "host" in error["message"]
+    assert config_file.read_text(encoding="utf-8") == before
 
 
 # (h) AGP-057: przy wstępnym skanie zablokowanym na threading.Event GET /api/pulse zwraca 200
@@ -2711,3 +2719,141 @@ def test_agp092_create_server_shares_daemon_supervisor(tmp_path: Path) -> None:
         assert isinstance(alone.qa_supervisor, QASupervisor)
     finally:
         alone.server_close()
+
+
+# --- AGP-104 (D-19): ustawienia startu z konfiguracji (c) i identyfikator repozytorium bez ścieżek (d) ----------
+
+
+def _launch_mocks(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
+    from unittest.mock import MagicMock
+
+    import src.server as srv
+
+    agent, planner = MagicMock(return_value={"status": "ok"}), MagicMock(return_value={"status": "ok"})
+    monkeypatch.setattr(srv, "launch_agent_cli", agent)
+    monkeypatch.setattr(srv, "launch_planner_cli", planner)
+    return agent, planner
+
+
+def test_agp104_c_skip_permissions_only_from_config(test_server, monkeypatch: pytest.MonkeyPatch) -> None:
+    agent, planner = _launch_mocks(monkeypatch)
+    (test_server["repo_path"] / "agentpulse.json").write_text(json.dumps({"skip_permissions": False}), encoding="utf-8")
+    body = {"skip_permissions": True, "mode": "auto"}
+
+    assert _post_json(f"{test_server['url']}/api/tasks/AgentPulse/AGP-001/launch-agent", body)[0] == 200
+    assert _post_json(f"{test_server['url']}/api/tasks/AgentPulse/launch-planner", body)[0] == 200
+    assert agent.call_args.kwargs["skip_permissions"] is False
+    assert planner.call_args.kwargs["skip_permissions"] is False
+
+    (test_server["repo_path"] / "agentpulse.json").write_text(json.dumps({"skip_permissions": True}), encoding="utf-8")
+    assert _post_json(f"{test_server['url']}/api/tasks/AgentPulse/AGP-001/launch-agent", {"skip_permissions": False})[0] == 200
+    assert agent.call_args.kwargs["skip_permissions"] is True
+
+
+@pytest.mark.parametrize("mode_key", ["mode", "agent_mode"])
+@pytest.mark.parametrize("bad_mode", ["bypassPermissions", "nieznany", 5])
+def test_agp104_c_mode_outside_tool_list_is_invalid_mode(
+    test_server, monkeypatch: pytest.MonkeyPatch, mode_key: str, bad_mode: Any
+) -> None:
+    import jsonschema
+
+    agent, planner = _launch_mocks(monkeypatch)
+    body = {"ai_tool": "claude", mode_key: bad_mode}
+    status, data = _post_json(f"{test_server['url']}/api/tasks/AgentPulse/AGP-001/launch-agent", body)
+    assert status == 400 and data["reason"] == "invalid_mode" and data["ticket"] == "AGP-001"
+    jsonschema.validate(data, _schema_defs_validator("launch_agent_error_response"))
+    status, data = _post_json(f"{test_server['url']}/api/tasks/AgentPulse/launch-planner", body)
+    assert status == 400 and data["reason"] == "invalid_mode"
+    assert not agent.called and not planner.called
+
+
+def test_agp104_c_mode_from_tool_list_reaches_launcher_and_missing_mode_uses_config(
+    test_server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent, planner = _launch_mocks(monkeypatch)
+    (test_server["repo_path"] / "agentpulse.json").write_text(json.dumps({"agent_mode": "plan"}), encoding="utf-8")
+
+    assert _post_json(f"{test_server['url']}/api/tasks/AgentPulse/AGP-001/launch-agent", {"ai_tool": "claude", "mode": "dontAsk"})[0] == 200
+    assert agent.call_args.kwargs["mode"] == "dontAsk" and agent.call_args.kwargs["ai_tool"] == "claude"
+    assert _post_json(f"{test_server['url']}/api/tasks/AgentPulse/launch-planner", {"ai_tool": "agy", "agent_mode": "auto"})[0] == 200
+    assert planner.call_args.kwargs["mode"] == "auto"
+    assert _post_json(f"{test_server['url']}/api/tasks/AgentPulse/AGP-001/launch-agent", {"ai_tool": "agy"})[0] == 200
+    assert agent.call_args.kwargs["mode"] == "plan"
+    # agy nie zna trybu dontAsk z listy claude ⇒ invalid_mode (lista narzędzia tego startu)
+    status, data = _post_json(f"{test_server['url']}/api/tasks/AgentPulse/AGP-001/launch-agent", {"ai_tool": "agy", "mode": "dontAsk"})
+    assert status == 400 and data["reason"] == "invalid_mode"
+
+
+def test_agp104_c_config_accepts_every_gui_key(test_server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home-agp104"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+    gui_body = {
+        "default_ai_tool": "agy", "default_model": "gemini-3.8-flash-high", "agent_mode": "accept-edits", "effort": "high",
+        "interactive": True, "sandbox": False, "skip_permissions": False, "scan_interval_seconds": 30,
+        "git_user_name": "", "git_user_email": "",
+    }
+    status, data = _post_json(f"{test_server['url']}/api/config", gui_body)
+    assert status == 200, data
+    stored = json.loads((test_server["repo_path"] / "agentpulse.json").read_text(encoding="utf-8"))
+    assert {key: stored[key] for key in gui_body} == gui_body
+
+
+@pytest.mark.parametrize("key", ["host", "port", "repositories", "public_origin", "trusted_hosts", "extra_models"])
+def test_agp104_c_config_rejects_unknown_key_without_write(test_server, key: str) -> None:
+    config_file = test_server["repo_path"] / "agentpulse.json"
+    config_file.write_text('{"scan_interval_seconds": 30}\n', encoding="utf-8")
+    status, data = _post_json(f"{test_server['url']}/api/config", {"effort": "low", key: "x"})
+    assert status == 400 and data["reason"] == "invalid_config_key" and key in data["message"]
+    assert config_file.read_text(encoding="utf-8") == '{"scan_interval_seconds": 30}\n'
+
+
+def test_agp104_d_archive_and_restore_reject_path_ids(test_server, monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import MagicMock
+
+    import src.archive_api as archive_api
+
+    archive = MagicMock(return_value={"status": "ok", "repo": "AgentPulse"})
+    restore = MagicMock(return_value={"status": "ok", "repo": "AgentPulse"})
+    monkeypatch.setattr(archive_api, "archive_repository", archive)
+    monkeypatch.setattr(archive_api, "restore_repository", restore)
+
+    for path in ("/api/repos/%2Fetc/archive", "/api/repos/..%2Fx/archive", "/api/repos/%2E%2E/archive"):
+        status, data = _post_json(f"{test_server['url']}{path}", {"dry_run": True})
+        assert status == 404 and data["reason"] == "invalid_repo_id", path
+    for path in ("/api/repos/..%2Fx/restore", "/api/repos/%2Fetc/restore"):
+        status, data = _post_json(f"{test_server['url']}{path}", {})
+        assert status == 404 and data["reason"] == "invalid_repo_id", path
+    assert not archive.called and not restore.called
+
+    assert _post_json(f"{test_server['url']}/api/repos/AgentPulse/archive", {"dry_run": True})[0] == 200
+    assert archive.call_args.kwargs["repo_name"] == "AgentPulse"
+    assert _post_json(f"{test_server['url']}/api/repos/AgentPulse/restore", {})[0] == 200
+    assert restore.call_args.kwargs["repo_name"] == "AgentPulse"
+
+
+def test_agp104_d_task_lookup_never_leaves_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`..` i nazwa katalogu bieżącego procesu (dawny krok 4) nie wskazują repozytorium; nazwa w repo_root działa."""
+    fence = "# AGP-001 — Obce\n\n## Cel\nCel\n\n## Dozwolone ścieżki\n- `docs/`\n"
+    root = tmp_path / "root"
+    for repo in (tmp_path, tmp_path / "cwd" / "obce-repo", root / "wlasne-repo"):
+        (repo / "docs" / "tasks").mkdir(parents=True, exist_ok=True)
+        (repo / "docs" / "tasks" / "AGP-001.md").write_text(fence, encoding="utf-8")
+    monkeypatch.chdir(tmp_path / "cwd")
+    server = create_server(host="127.0.0.1", port=0, web_dir=tmp_path / "web", repo_root=root)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        for repo_id in ("..", "obce-repo"):
+            with pytest.raises(urllib.error.HTTPError) as excinfo:
+                urllib.request.urlopen(f"{base}/api/tasks/{repo_id}/AGP-001")
+            assert excinfo.value.code == 404, repo_id
+        with urllib.request.urlopen(f"{base}/api/tasks/wlasne-repo/AGP-001") as resp:
+            assert resp.status == 200 and json.loads(resp.read().decode("utf-8"))["ticket"] == "AGP-001"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

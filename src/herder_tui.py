@@ -13,19 +13,32 @@ from pathlib import Path
 from typing import Any
 
 from src import herdr_ops, herdr_supervisor, tmux_ops
+from src.adapters.instance_token import read_token
+from src.io_utils import resolve_apcfg_path
 
 logger = logging.getLogger("agentpulse.terminal_bridge")  # nazwa sprzed AGP-040: te same logi
 
+INSTANCE_TOKEN_FILE = "instance_token"
+
 
 def _herder_api_call(endpoint: str, data: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Wykonuje bezpieczne zapytanie HTTP GET lub POST do lokalnego REST API AgentPulse."""
+    """Zapytanie GET lub POST do lokalnego REST API AgentPulse z sekretem instancji (D-19, AGP-104).
+
+    Sekret z `.apcfg/instance_token` przestrzeni roboczej; brak pliku albo błąd ⇒ pusta odpowiedź `{}`.
+    """
+    token = read_token(resolve_apcfg_path(herdr_ops.get_workspace_root(), INSTANCE_TOKEN_FILE))
+    if not token:
+        return {}
     port = os.environ.get("AGENTPULSE_PORT", "8765")
     url = f"http://127.0.0.1:{port}{endpoint}"
+    headers = {"Authorization": f"Bearer {token}"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
     try:
         req = urllib.request.Request(
             url,
             data=json.dumps(data).encode("utf-8") if data is not None else None,
-            headers={"Content-Type": "application/json"} if data is not None else {},
+            headers=headers,
         )
         with urllib.request.urlopen(req, timeout=1.5) as resp:
             return json.loads(resp.read().decode("utf-8"))

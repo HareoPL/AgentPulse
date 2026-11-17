@@ -20,6 +20,7 @@ Cały stan aplikacji i agentów leży w `<WORKSPACE_ROOT>/.apcfg/`:
 | `.apcfg/agentpulse.json`, `ai_runtime.json`, `daemon_control.json`, `quick_actions.json`, `agentpulse.db` | stan AgentPulse |
 | `.apcfg/home/` | `HOME` użytkownika `agent` (uid/gid 1000): `.claude.json`, `.claude/`, `.gemini/`, `.config/herdr/`, `.gitconfig` |
 | `.apcfg/secrets.env` | klucze API (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`) — opcjonalny `env_file` |
+| `.apcfg/instance_token` | sekret instancji do logowania w GUI i API (D-19, AGP-104) — patrz „Logowanie sekretem instancji” |
 | `.apcfg/mcp/` | konfiguracje MCP per uruchomienie |
 
 - Jedyne montowanie danych to `${WORKSPACE_ROOT}:/workspace` (+ kod aplikacji `ro`). Profil użytkownika hosta
@@ -35,6 +36,26 @@ Cały stan aplikacji i agentów leży w `<WORKSPACE_ROOT>/.apcfg/`:
   leżą wyłącznie dwie wartości: `WORKSPACE_ROOT` (brak zmiennej ⇒ `docker compose config` kończy się błędem
   `Ustaw WORKSPACE_ROOT w docker/.env`) oraz opcjonalna `APPLIANCE_PROFILES` — używana wyłącznie przy budowie
   obrazu (D-25).
+
+## Logowanie sekretem instancji (D-19, AGP-104)
+
+Każde żądanie do `/api/` i `/ws/terminal` wymaga zalogowania; strony `web/` (w tym `login.html`) są publiczne.
+
+- **Gdzie jest sekret:** serwer przy pierwszym starcie tworzy `/workspace/.apcfg/instance_token` (na hoście
+  `<WORKSPACE_ROOT>/.apcfg/instance_token`) z prawami `0600`; kolejne starty czytają ten sam plik bez zmiany.
+  Wartość sekretu nie trafia do logów ani do odpowiedzi API — log `agentpulse.security` podaje tylko ścieżkę pliku.
+- **Pierwsze logowanie:** otwórz `http://localhost:8765/` — przeglądarka przechodzi na `/login.html`; wklej zawartość
+  pliku sekretu (np. `cat <WORKSPACE_ROOT>/.apcfg/instance_token`). Serwer ustawia cookie sesji `ap_session`
+  (`HttpOnly; Secure; SameSite=Strict`). Sesje żyją w pamięci procesu: restart kontenera = ponowne logowanie.
+- **Klienci bez przeglądarki** (np. `curl`, pulpit Zarządcy `herder_tui`) wysyłają nagłówek
+  `Authorization: Bearer <sekret>`; `herder_tui` czyta sekret z `.apcfg/instance_token` przestrzeni roboczej sam.
+- **Rotacja sekretu:** usuń `<WORKSPACE_ROOT>/.apcfg/instance_token` i zrestartuj kontener
+  (`docker compose -f docker/docker-compose.yml restart`); powstaje nowy sekret, a wszystkie sesje wygasają.
+- **Dostęp tylko z tej maszyny do odbioru AGP-105:** serwer przyjmuje wyłącznie nagłówek `Host` równy
+  `localhost:8765`, `127.0.0.1:8765` albo `[::1]:8765` (i `Origin` `http://localhost:8765` / `http://127.0.0.1:8765`).
+  Wejście z innego urządzenia w LAN po adresie IP dostaje 403 `forbidden_host`; dostęp z LAN wraca po HTTPS
+  (reverse proxy AGP-105). Dodatkowe hosty i origin dopisuje ręcznie Właściciel w `.apcfg/agentpulse.json`
+  (`public_origin`, `trusted_hosts`) — API ich nie zapisuje, zmiana wymaga restartu.
 
 ## Jednorazowa migracja praw plików (uid 0 → `agent`)
 

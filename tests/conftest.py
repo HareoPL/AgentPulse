@@ -15,7 +15,9 @@ import shlex
 import subprocess
 import sys
 import types
-from collections.abc import Callable
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any
 
@@ -147,6 +149,36 @@ def install_terminal_guard(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
 def _no_real_terminal_spawn(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     """Autouse dla każdego testu w `tests/`: blokuje prawdziwe okna terminala i procesy agentów."""
     return install_terminal_guard(monkeypatch)
+
+
+# AGP-104 (D-19): stały sekret instancji serwerów testowych — fikcyjny, nigdy nie trafia do `.apcfg`.
+TEST_INSTANCE_TOKEN = "agentpulse-test-token-fikcyjny-AGP-104"
+LOCAL_TEST_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost"})
+
+
+class LocalBearerHandler(urllib.request.BaseHandler):
+    """Dokłada `Authorization: Bearer <token testowy>` wyłącznie do żądań na `127.0.0.1` / `localhost`."""
+
+    def http_request(self, req: urllib.request.Request) -> urllib.request.Request:
+        host = urllib.parse.urlsplit(req.full_url).hostname
+        if host in LOCAL_TEST_HOSTS and not req.has_header("Authorization"):
+            req.add_unredirected_header("Authorization", f"Bearer {TEST_INSTANCE_TOKEN}")
+        return req
+
+    https_request = http_request
+
+
+@pytest.fixture(autouse=True)
+def _test_instance_session(monkeypatch: pytest.MonkeyPatch) -> Generator[str, None, None]:
+    """AGP-104: serwer testowy dostaje stały sekret, a `urlopen` testów — nagłówek `Authorization: Bearer`."""
+    import src.server
+
+    monkeypatch.setattr(src.server, "load_or_create_token", lambda path: TEST_INSTANCE_TOKEN)
+    urllib.request.install_opener(urllib.request.build_opener(LocalBearerHandler()))
+    try:
+        yield TEST_INSTANCE_TOKEN
+    finally:
+        urllib.request.install_opener(None)
 
 
 @pytest.fixture(autouse=True)

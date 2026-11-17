@@ -554,15 +554,15 @@ def test_launch_agent_error_responses_contract_parity(contract, schema):
     assert agent_ep is not None, "Brak endpointu /launch-agent w additional_endpoints"
 
     errors = agent_ep["response"].get("error_responses", {})
-    assert set(errors) == {"409", "503"}, "launch-agent musi dokumentować odpowiedzi 409 i 503"
+    assert set(errors) == {"400", "409", "503"}, "launch-agent musi dokumentować odpowiedzi 400 (AGP-104), 409 i 503"
     assert "agent_limit" in errors["409"]["reasons"]
     assert errors["503"]["reasons"] == ["terminal_unavailable"]
 
     error_schema = schema["$defs"]["launch_agent_error_response"]
     reason_enum = set(error_schema["properties"]["reason"]["enum"])
-    documented = set(errors["409"]["reasons"]) | set(errors["503"]["reasons"])
+    documented = {reason for code in ("400", "409", "503") for reason in errors[code]["reasons"]}
     assert documented == reason_enum, "Powody w kontrakcie i enum reason w schemacie muszą być identyczne"
-    for code in ("409", "503"):
+    for code in ("400", "409", "503"):
         jsonschema.validate(instance=errors[code]["example"], schema=error_schema)
 
     server_source = PRODUCER_PATH.read_text(encoding="utf-8")
@@ -1000,7 +1000,7 @@ def test_terminal_ui_config_contract_parity(contract, schema):
 
 def test_agp092_qa_dispatch_and_verify_contract_parity(contract, schema):
     """AGP-092: pole qa_dispatch, /verify 202/409, cleanup-worktree 409 i auto_qa_handoff w kontrakcie, schemacie i kodzie."""
-    assert contract["version"] == "1.26.1"
+    assert contract["version"] == "1.27.0"
     field = next(f for f in contract["fields"] if f["id"] == "repositories[].tasks[].qa_dispatch")
     assert field["producer_key"] == "qa_dispatch" and field["type"] == "object"
     deviations = _get_deviations(contract, "consumer")
@@ -1030,3 +1030,41 @@ def test_agp092_qa_dispatch_and_verify_contract_parity(contract, schema):
 
     server_source = PRODUCER_PATH.read_text(encoding="utf-8")
     assert '"qa_dispatch"' in server_source and "qa_in_progress" in server_source
+
+
+def test_agp104_session_and_guard_contract_parity(contract, schema):
+    """AGP-104 (D-19): /api/session, wspólne odpowiedzi straży i nowe powody w kontrakcie, schemacie i kodzie."""
+    from src.api import session_api
+    from src.domain import request_guard
+
+    defs = schema["$defs"]
+    common = contract["common_error_responses"]
+    guard_reasons = {
+        request_guard.REASON_UNAUTHENTICATED, request_guard.REASON_FORBIDDEN_HOST,
+        request_guard.REASON_FORBIDDEN_ORIGIN, request_guard.REASON_UNSUPPORTED_MEDIA_TYPE,
+    }
+    assert {r for code in ("401", "403", "415") for r in common[code]["reasons"]} == guard_reasons
+    assert common["401"]["reasons"] == ["unauthenticated"] and common["415"]["reasons"] == ["unsupported_media_type"]
+    assert set(defs["common_error_response"]["properties"]["reason"]["enum"]) == guard_reasons | {"invalid_token"}
+    assert set(request_guard.REFUSAL_MESSAGES) == guard_reasons | {request_guard.REASON_PREFLIGHT}
+
+    endpoints = {(e["path"], e["method"]): e for e in contract["additional_endpoints"]}
+    login = endpoints[("/api/session", "POST")]
+    assert login["request"]["required_fields"] == ["token"]
+    assert login["response"]["error_responses"]["401"]["reasons"] == [session_api.REASON_INVALID_TOKEN]
+    assert ("/api/session", "DELETE") in endpoints
+    assert request_guard.SESSION_PATH == "/api/session"
+
+    launch_reasons = endpoints[("/api/tasks/{repo_id}/{ticket}/launch-agent", "POST")]["response"]["error_responses"]
+    assert launch_reasons["400"]["reasons"] == ["invalid_mode"]
+    assert "invalid_mode" in defs["launch_agent_error_response"]["properties"]["reason"]["enum"]
+    planner = endpoints[("/api/tasks/{repo_id}/launch-planner", "POST")]["response"]["error_responses"]
+    assert planner["400"]["reasons"] == ["invalid_mode"]
+    assert endpoints[("/api/config", "POST")]["response"]["error_responses"]["400"]["reasons"] == ["invalid_config_key"]
+    for path in ("/api/repos/{repo_id}/archive", "/api/repos/{repo_id}/restore"):
+        assert "invalid_repo_id" in endpoints[(path, "POST")]["response"]["error_responses"]["404"]["reasons"]
+
+    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    for reason in ("invalid_mode", "invalid_config_key", "invalid_repo_id"):
+        assert f'"{reason}"' in server_source, reason
+    assert "send_header(\"Access-Control-" not in server_source

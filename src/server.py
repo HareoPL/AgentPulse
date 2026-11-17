@@ -45,6 +45,18 @@ if sys.stderr and hasattr(sys.stderr, "reconfigure"):
         pass
 
 from src.__version__ import __version__
+from src.adapters.instance_token import load_or_create_token
+from src.api.session_api import bearer_matches, handle_login, handle_logout, log_refusal, session_id_from_cookie
+from src.domain.request_guard import (
+    SESSION_PATH,
+    STATUS_PREFLIGHT,
+    GuardRequest,
+    build_policy,
+    check_request,
+    is_valid_repo_id,
+    normalize_origin,
+)
+from src.domain.sessions import SessionStore
 from src.agent_limits import agent_slots, effective_repo_config, execution_mode_from_config, load_control, slot_workers_snapshot
 from src.cross_repo_deps import apply_cross_repo_overlay, resolve_cross_repo
 from src.ai_switch import ACTIVE_OVERLAY_STATES, PENDING_REASON, AiSwitchService
@@ -121,6 +133,7 @@ from src.terminal_bridge import (
 )
 
 logger = logging.getLogger("agentpulse.server")
+security_logger = logging.getLogger("agentpulse.security")
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -132,6 +145,18 @@ PIPELINE_TASK_FIELDS = ("primary_role", "verifier_role", "verifier_kind", "verif
 
 # AGP-036: przyczyna dla błędów odbioru spoza `SignoffError` (np. odrzucenie commita przez bramkę gita).
 SIGNOFF_GENERIC_REASON = "signoff_failed"
+
+# AGP-104 (D-19): klucze zapisywane przez `POST /api/config` — wyłącznie pola wysyłane przez GUI.
+CONFIG_WRITABLE_KEYS: frozenset[str] = frozenset({
+    "default_ai_tool", "default_model", "agent_mode", "effort", "interactive", "sandbox", "skip_permissions",
+    "scan_interval_seconds", "git_user_name", "git_user_email",
+})
+# AGP-104 (D-19): tryb bez kontroli uprawnień nigdy z ciała żądania startu (tylko z pliku konfiguracji).
+BYPASS_PERMISSIONS_MODE = "bypassPermissions"
+REASON_INVALID_MODE = "invalid_mode"
+REASON_INVALID_CONFIG_KEY = "invalid_config_key"
+REASON_INVALID_REPO_ID = "invalid_repo_id"
+INSTANCE_TOKEN_FILE = "instance_token"
 
 # AGP-064: pole odpowiedzi `/api/pulse` z czasem wygenerowania — zmienia się co sekundę, więc nie wchodzi do ETag.
 PULSE_ETAG_VOLATILE_KEYS = ("timestamp",)
@@ -348,6 +373,8 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self) -> None:
         """Obsługuje zapytania GET do REST API oraz plików statycznych."""
+        if self._refuse_request():
+            return
         parsed_path = self.path.split("?")[0]
         if parsed_path in ("/api/pulse", "/api/pulse/"):
             self._handle_pulse()
@@ -372,7 +399,12 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:
         """Obsługuje zapytania POST do REST API (signoff, launcher, ideas, config, models, daemon, terminal)."""
+        if self._refuse_request():
+            return
         parsed_path = self.path.split("?")[0]
+        if parsed_path.rstrip("/") == SESSION_PATH:
+            handle_login(self, self.server.session_store, self.server.instance_token)
+            return
         if self._handle_terminal("POST", parsed_path):
             return
         if self._handle_daemon("POST", parsed_path):
@@ -397,8 +429,13 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         self._send_json(404, {"status": "error", "message": f"Nieznany endpoint POST: {parsed_path}"})
 
     def do_DELETE(self) -> None:
-        """Obsługuje zapytania DELETE do REST API (usuwanie pomysłów)."""
+        """Obsługuje zapytania DELETE do REST API (usuwanie pomysłów, wylogowanie)."""
+        if self._refuse_request():
+            return
         parsed_path = self.path.split("?")[0]
+        if parsed_path.rstrip("/") == SESSION_PATH:
+            handle_logout(self, self.server.session_store)
+            return
         if self._handle_ideas("DELETE", parsed_path):
             return
         self._send_json(404, {"status": "error", "message": f"Nieznany endpoint DELETE: {parsed_path}"})
@@ -632,14 +669,6 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 return True
         elif method == "POST":
             if parsed_path in ("/api/terminal/config", "/api/terminal/config/"):
-                media_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
-                if media_type != "application/json":
-                    self._send_json(400, {
-                        "status": "error",
-                        "reason": "invalid_terminal_config",
-                        "message": "Content-Type must be application/json",
-                    })
-                    return True
                 content_len_header = self.headers.get("Content-Length", "").strip()
                 try:
                     content_len = int(content_len_header) if content_len_header else 0
@@ -841,24 +870,46 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             self._send_json(500, {"status": "error", "message": str(e)})
 
     def do_OPTIONS(self) -> None:
-        """Obsługa CORS preflight dla zapytań przeglądarkowych."""
-        self.send_response(204)
-        self._send_cors_headers()
-        self.end_headers()
+        """Bez CORS (D-19): 204 bez nagłówków `Access-Control-Allow-*` albo 403 `forbidden_host` ze straży."""
+        if not self._refuse_request():
+            self.send_response(STATUS_PREFLIGHT)
+            self.end_headers()
 
-    def _send_cors_headers(self) -> None:
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, If-None-Match")
-        self.send_header("Access-Control-Expose-Headers", "ETag")
+    def _refuse_request(self) -> bool:
+        """Straż D-19 przed obsługą żądania; True ⇒ odpowiedź (odmowa albo 204 na `OPTIONS`) już wysłana."""
+        decision = check_request(self._guard_request(), self.server.guard_policy)
+        if decision is None:
+            return False
+        self.close_connection = True
+        if decision.status == STATUS_PREFLIGHT:
+            self.send_response(STATUS_PREFLIGHT)
+            self.end_headers()
+            return True
+        log_refusal(self, decision.status, decision.reason)
+        self._send_json(decision.status, {"status": "error", "reason": decision.reason, "message": decision.message})
+        return True
+
+    def _guard_request(self) -> GuardRequest:
+        """Nagłówki żądania i wynik sprawdzenia tokenu `Bearer` oraz cookie sesji dla straży D-19."""
+        sid = session_id_from_cookie(self.headers.get("Cookie"))
+        return GuardRequest(
+            method=self.command,
+            path=self.path.split("?", 1)[0],
+            host=self.headers.get("Host"),
+            origin=self.headers.get("Origin"),
+            content_type=self.headers.get("Content-Type"),
+            content_length=self.headers.get("Content-Length"),
+            upgrade=self.headers.get("Upgrade"),
+            bearer_valid=bearer_matches(self.headers.get("Authorization"), self.server.instance_token),
+            session_valid=bool(sid) and self.server.session_store.is_valid(sid),
+        )
 
     def _send_json(self, status_code: int, data: dict[str, Any]) -> None:
-        """Wysyła odpowiedź JSON z kodem statusu i nagłówkami CORS."""
+        """Wysyła odpowiedź JSON z kodem statusu (bez nagłówków CORS, D-19)."""
         body = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
         self.send_response(status_code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self._send_cors_headers()
         self.end_headers()
         self.wfile.write(body)
 
@@ -874,7 +925,9 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         return {}
 
     def _resolve_repo_path(self, repo_id: str) -> Path | None:
-        """Rozwiązuje identyfikator repozytorium do ścieżki w systemie plików."""
+        """Rozwiązuje identyfikator repozytorium do ścieżki; nazwa spoza `is_valid_repo_id` ⇒ `None` (R16, D-19)."""
+        if not is_valid_repo_id(repo_id):
+            return None
         # 1. Wyszukanie w bazie danych zarejestrowanych repozytoriów
         conn = None
         should_close = False
@@ -908,15 +961,10 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             except Exception:
                 pass
 
-        # 3. Sprawdzenie podfolderu w repo_root
+        # 3. Sprawdzenie podfolderu w repo_root (nazwa bez separatorów i `..` — sprawdzona na wejściu)
         sub = self.repo_root / repo_id
         if sub.is_dir():
             return sub
-
-        # 4. Sprawdzenie bezpośredniej ścieżki
-        direct = Path(repo_id).resolve()
-        if direct.is_dir():
-            return direct
 
         return None
 
@@ -1023,7 +1071,6 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             for k, v in headers.items():
                 self.send_header(k, v)
             self.send_header("Content-Length", str(len(data)))
-            self._send_cors_headers()
             self.end_headers()
             self.wfile.write(data)
         except (AssetSecurityError, PermissionError) as e:
@@ -1170,6 +1217,25 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             logger.exception("Błąd podczas realizacji odbioru zadania %s w %s: %s", ticket, repo_id, e)
             self._send_json(500, {"status": "error", "message": str(e)})
 
+    def _launch_mode(self, body: dict[str, Any], ai_tool: str, cfg: dict[str, Any], ticket: str = "") -> str | None:
+        """Tryb startu (D-19): z ciała tylko z listy trybów narzędzia i różny od `bypassPermissions`, brak ⇒ z pliku.
+
+        Inny tryb z ciała ⇒ 400 `invalid_mode` (agent nie startuje) i wynik `None`.
+        """
+        requested = body.get("mode") or body.get("agent_mode")
+        if requested is None or requested == "":
+            return str(cfg.get("agent_mode") or "")
+        allowed = [m["value"] for m in tool_capabilities(ai_tool)["modes"] if m["value"] != BYPASS_PERMISSIONS_MODE]
+        if isinstance(requested, str) and requested in allowed:
+            return requested
+        log_refusal(self, 400, REASON_INVALID_MODE)
+        error = {
+            "status": "error", "reason": REASON_INVALID_MODE,
+            "message": f"Tryb spoza listy dozwolonych dla {ai_tool} (dozwolone z GUI: {', '.join(allowed)}).",
+        }
+        self._send_json(400, {**error, "ticket": ticket} if ticket else error)
+        return None
+
     def _handle_launch_planner(self, repo_id: str) -> None:
         """Obsługuje POST /api/tasks/{repo_id}/launch-planner (uruchomienie Planera CLI wg D-06, AGP-010)."""
         body = self._read_json_body()
@@ -1182,11 +1248,13 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         if switch["state"] in ACTIVE_OVERLAY_STATES:
             # AGP-035: dopóki zmiana AI czeka na workerów, Planer pracuje na AI, które naprawdę działa.
             ai_tool, model = switch["active"]["tool"], switch["active"]["model"]
-        mode = body.get("mode") or body.get("agent_mode") or cfg.get("agent_mode", "")
+        mode = self._launch_mode(body, ai_tool, cfg)
+        if mode is None:
+            return
         effort = body.get("effort") or cfg.get("effort", "")
         interactive = bool(body.get("interactive", cfg.get("interactive", True)))
         sandbox = bool(body.get("sandbox", cfg.get("sandbox", False)))
-        skip_permissions = bool(body.get("skip_permissions", cfg.get("skip_permissions", False)))
+        skip_permissions = bool(cfg.get("skip_permissions", False))
 
         repo_path = self._resolve_repo_path(repo_id)
         repo_name = repo_path.name if repo_path else repo_id
@@ -1236,11 +1304,13 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         ai_tool = resolve_cli_tool(body.get("ai_tool", ""), cfg)
         use_worktree = bool(body.get("use_worktree", True))
         model = body.get("model") or cfg.get("default_model", "")
-        mode = body.get("mode") or body.get("agent_mode") or cfg.get("agent_mode", "")
+        mode = self._launch_mode(body, ai_tool, cfg, ticket=ticket)
+        if mode is None:
+            return
         effort = body.get("effort") or cfg.get("effort", "")
         interactive = bool(body.get("interactive", cfg.get("interactive", True)))
         sandbox = bool(body.get("sandbox", cfg.get("sandbox", False)))
-        skip_permissions = bool(body.get("skip_permissions", cfg.get("skip_permissions", False)))
+        skip_permissions = bool(cfg.get("skip_permissions", False))
 
         block = self._ai_switch_service().launch_block_message()
         if block:
@@ -1480,8 +1550,21 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             logger.exception("Błąd usuwania pomysłu %s dla %s: %s", idea_id, proj_name, e)
             self._send_json(500, {"status": "error", "message": str(e)})
 
+    def _reject_invalid_repo_id(self, repo_id: str) -> bool:
+        """R16 (D-19): nazwa po `unquote` z separatorem albo `..` ⇒ 404 `invalid_repo_id`; True = odmowa wysłana."""
+        if is_valid_repo_id(repo_id):
+            return False
+        log_refusal(self, 404, REASON_INVALID_REPO_ID)
+        self._send_json(404, {
+            "status": "error", "reason": REASON_INVALID_REPO_ID,
+            "message": "Niepoprawny identyfikator repozytorium (dozwolone litery, cyfry, '.', '_', '-', bez '..').",
+        })
+        return True
+
     def _handle_repo_archive(self, repo_id: str) -> None:
         """Obsługuje POST /api/repos/{repo_id}/archive (AGP-077)."""
+        if self._reject_invalid_repo_id(repo_id):
+            return
         from urllib.parse import parse_qs, urlsplit
         from src.archive_api import archive_repository, ArchivePreconditionsError
 
@@ -1522,6 +1605,8 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
 
     def _handle_repo_restore(self, repo_id: str) -> None:
         """Obsługuje POST /api/repos/{repo_id}/restore (AGP-077)."""
+        if self._reject_invalid_repo_id(repo_id):
+            return
         from src.archive_api import restore_repository
 
         ws_root = self.repo_root.parent if self.repo_root else None
@@ -1629,7 +1714,6 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             self.send_response(500)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(err_body)))
-            self._send_cors_headers()
             self.end_headers()
             self.wfile.write(err_body)
         finally:
@@ -1643,7 +1727,6 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             self.send_response(304)
             self.send_header("ETag", etag)
             self.send_header("Cache-Control", "no-cache")
-            self._send_cors_headers()
             self.end_headers()
             return
         body = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
@@ -1652,7 +1735,6 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("ETag", etag)
         self.send_header("Cache-Control", "no-cache")
-        self._send_cors_headers()
         self.end_headers()
         self.wfile.write(body)
 
@@ -1663,9 +1745,23 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         # AGP-056: `git_identity` — bieżąca tożsamość gita procesu (tylko do odczytu, poza `config`, więc nie wraca w POST).
         self._send_json(200, {"status": "ok", "config": cfg, "git_identity": read_global_git_identity(self.repo_root)})
 
+    def _reject_unknown_config_keys(self, body: Any) -> bool:
+        """D-19: klucz spoza `CONFIG_WRITABLE_KEYS` ⇒ 400 `invalid_config_key` z nazwami kluczy, plik bez zmian."""
+        unknown = sorted(str(key) for key in body if key not in CONFIG_WRITABLE_KEYS) if isinstance(body, dict) else []
+        if not unknown:
+            return False
+        log_refusal(self, 400, REASON_INVALID_CONFIG_KEY)
+        self._send_json(400, {
+            "status": "error", "reason": REASON_INVALID_CONFIG_KEY,
+            "message": f"Klucze spoza listy zapisywalnych ustawień: {', '.join(unknown)}.",
+        })
+        return True
+
     def _handle_save_config(self) -> None:
         """Obsługuje POST /api/config."""
         body = self._read_json_body()
+        if self._reject_unknown_config_keys(body):
+            return
         config_file = resolve_apcfg_path(self.repo_root, "agentpulse.json")
         try:
             previous = get_merged_config(config_file)
@@ -1757,7 +1853,25 @@ def create_server(
     # AGP-052: po werdykcie QA puls widzi nowy status od razu, bez czekania na BackgroundScanner (do 60 s).
     if db_path:
         server.qa_supervisor.set_verdict_listener(lambda p: rescan_repo_into_db(p, db_path))
+    install_request_guard(server, repo_root, agentpulse_cfg)
     return server
+
+
+def install_request_guard(server: HTTPServer, repo_root: Path | None, config_file: Path) -> None:
+    """D-19: sekret instancji, jeden `SessionStore` na serwer i polityka `Host`/`Origin` po związaniu gniazda.
+
+    `public_origin` i `trusted_hosts` czytane raz z `agentpulse.json`; zmiana wymaga restartu serwera.
+    """
+    cfg = atomic_read_json(config_file, default={}) or {}
+    cfg = cfg if isinstance(cfg, dict) else {}
+    public_origin = normalize_origin(cfg.get("public_origin"))
+    if cfg.get("public_origin") and public_origin is None:
+        security_logger.warning("Pominięto niepoprawny public_origin w %s (oczekiwano http(s)://host[:port])", config_file)
+    raw_hosts = cfg.get("trusted_hosts")
+    trusted_hosts = tuple(h for h in raw_hosts if isinstance(h, str)) if isinstance(raw_hosts, list) else ()
+    server.instance_token = load_or_create_token(resolve_apcfg_path(repo_root, INSTANCE_TOKEN_FILE))
+    server.session_store = SessionStore()
+    server.guard_policy = build_policy(server.server_address[1], public_origin, trusted_hosts)
 
 
 def resolve_listen_address(host: str | None, port: int | None, config: dict[str, Any]) -> tuple[str, int, str]:

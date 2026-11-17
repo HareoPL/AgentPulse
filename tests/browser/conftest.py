@@ -5,6 +5,7 @@ Zasady:
   jednym wywołaniem pytest.skip z tokenem AGP-119 w tej linii.
 - Przeglądarka Chromium Headless Shell (zakres sesji).
 - Serwer HTTP REST na dynamicznym porcie (zakres testu), baza WAL z danymi jak w test_server.py.
+- Sesja AgentPulse (AGP-104): `browser_context` dostaje cookie `ap_session` z `server.session_store`.
 - Ścisła dwuwarstwowa izolacja:
   1) Warstwa przeglądarki: kontekst przechwytuje i mockuje /api/terminal/**, /api/herdr/**,
      żądania inne niż GET oraz /ws/terminal.
@@ -22,6 +23,7 @@ from typing import Any
 
 import pytest
 
+from src.api.session_api import SESSION_COOKIE
 from src.db import init_schema, open_db, save_repository_scan
 from src.server import PulseRequestHandler, create_server
 
@@ -161,10 +163,19 @@ def _install_server_guards(monkeypatch: pytest.MonkeyPatch, server_counter: Serv
     monkeypatch.setattr(PulseRequestHandler, "do_DELETE", guarded_do_delete)
 
 
+class BrowserServer:
+    """Uruchomiony serwer testowy: obiekt serwera (sesje), adres bazowy i licznik strażników."""
+
+    def __init__(self, server: Any, base_url: str, counter: ServerCallCounter) -> None:
+        self.server = server
+        self.base_url = base_url
+        self.counter = counter
+
+
 @pytest.fixture
-def browser_server(
+def _browser_server_handle(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Generator[tuple[str, ServerCallCounter], None, None]:
+) -> Generator[BrowserServer, None, None]:
     """Testowy serwer HTTP AgentPulse z izolacją środowiska i licznikiem wywołań serwera."""
     db_file = tmp_path / "browser_test.db"
     _init_browser_test_db(db_file, tmp_path.as_posix())
@@ -192,9 +203,8 @@ def browser_server(
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
 
-    base_url = f"http://127.0.0.1:{port}"
     try:
-        yield base_url, server_counter
+        yield BrowserServer(server, f"http://127.0.0.1:{port}", server_counter)
     finally:
         server.shutdown()
         server.server_close()
@@ -202,32 +212,51 @@ def browser_server(
 
 
 @pytest.fixture
-def browser_context(session_browser: Any) -> Generator[Any, None, None]:
-    """Kontekst przeglądarki z izolacją tras sieciowych (REST / WebSocket)."""
+def browser_server(_browser_server_handle: BrowserServer) -> tuple[str, ServerCallCounter]:
+    """Adres bazowy serwera testowego i licznik wywołań zablokowanych przez strażników (AGP-119)."""
+    return _browser_server_handle.base_url, _browser_server_handle.counter
+
+
+def _route_filter(route: Any) -> None:
+    """Atrapy /api/terminal/**, /api/herdr/** i żądań innych niż GET; reszta idzie do serwera."""
+    request = route.request
+    url = request.url
+    method = request.method
+
+    if "/api/terminal/" in url or "/api/herdr/" in url or method != "GET":
+        route.fulfill(
+            status=200,
+            content_type="application/json",
+            body='{"status":"ok"}',
+        )
+        return
+    route.fallback()
+
+
+def _route_ws(ws: Any) -> None:
+    """Atrapa WebSocket bez łączenia z serwerem."""
+
+
+def new_isolated_context(session_browser: Any) -> Any:
+    """Kontekst przeglądarki z izolacją tras sieciowych (REST / WebSocket), bez cookie sesji."""
     context = session_browser.new_context()
+    context.route("**/*", _route_filter)
+    context.route_web_socket("**/ws/terminal**", _route_ws)
+    return context
 
-    def route_filter(route: Any) -> None:
-        request = route.request
-        url = request.url
-        method = request.method
 
-        if "/api/terminal/" in url or "/api/herdr/" in url or method != "GET":
-            route.fulfill(
-                status=200,
-                content_type="application/json",
-                body='{"status":"ok"}',
-            )
-            return
-        route.fallback()
-
-    context.route("**/*", route_filter)
-
-    def route_ws(ws: Any) -> None:
-        # Atrapa WebSocket bez łączenia z serwerem
-        pass
-
-    context.route_web_socket("**/ws/terminal**", route_ws)
-
+@pytest.fixture
+def browser_context(session_browser: Any, _browser_server_handle: BrowserServer) -> Generator[Any, None, None]:
+    """Kontekst z izolacją tras i sesją AgentPulse (AGP-104): cookie z `session_store`, bez `POST` z przeglądarki."""
+    context = new_isolated_context(session_browser)
+    context.add_cookies([{
+        "name": SESSION_COOKIE,
+        "value": _browser_server_handle.server.session_store.create(),
+        "url": _browser_server_handle.base_url,
+        "httpOnly": True,
+        "secure": True,
+        "sameSite": "Strict",
+    }])
     try:
         yield context
     finally:

@@ -248,8 +248,8 @@ def test_terminal_http_view_and_offline_assets(terminal_server: str):
     assert "unpkg.com" not in content
 
 
-def test_websocket_upgrade_handshake_integration(terminal_server: str):
-    """Weryfikuje integracyjny handshake HTTP 101 Switching Protocols na porcie serwera."""
+def test_websocket_upgrade_handshake_integration(terminal_server: str, _test_instance_session: str):
+    """Weryfikuje integracyjny handshake HTTP 101 Switching Protocols na porcie serwera (sesja tokenem, AGP-104)."""
     host = terminal_server.replace("http://", "").split(":")[0]
     port = int(terminal_server.replace("http://", "").split(":")[1])
 
@@ -264,6 +264,7 @@ def test_websocket_upgrade_handshake_integration(terminal_server: str):
             f"Connection: Upgrade\r\n"
             f"Sec-WebSocket-Key: {sample_key}\r\n"
             f"Sec-WebSocket-Version: 13\r\n"
+            f"Authorization: Bearer {_test_instance_session}\r\n"
             f"\r\n"
         )
         s.sendall(req.encode("utf-8"))
@@ -328,6 +329,28 @@ def test_herder_dashboard_render_with_mocked_api():
         assert "AGP-028" in output
         assert "[4/bash]" in output
         assert "Bash" in output
+
+
+def test_agp104_herder_api_call_sends_instance_secret(
+    terminal_server: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _test_instance_session: str
+) -> None:
+    """AGP-104 (e): pulpit Zarządcy wysyła `Authorization: Bearer` z `.apcfg/instance_token`; bez pliku `{}`."""
+    from src.herder_tui import _herder_api_call
+
+    urllib.request.install_opener(urllib.request.build_opener())  # bez nagłówka Bearer z tests/conftest.py
+    monkeypatch.setenv("AGENTPULSE_WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setenv("AGENTPULSE_PORT", terminal_server.rsplit(":", 1)[1])
+    token_file = tmp_path / ".apcfg" / "instance_token"
+
+    assert _herder_api_call("/api/terminal/status") == {}
+
+    token_file.parent.mkdir()
+    token_file.write_text("zly-sekret-fikcyjny\n", encoding="utf-8")
+    assert _herder_api_call("/api/terminal/status") == {}
+
+    token_file.write_text(_test_instance_session + "\n", encoding="utf-8")
+    data = _herder_api_call("/api/terminal/status")
+    assert data["status"] == "ok" and "active_sessions" in data
 
 
 def test_herder_dashboard_menu_has_grid_option():
@@ -1469,7 +1492,7 @@ def test_agp090_terminal_ui_config_endpoints(terminal_server: str, tmp_path: Pat
 
 
 def test_agp090_terminal_ui_config_requires_json_content_type(terminal_server: str, tmp_path: Path) -> None:
-    """AGP-090 runda 2 (P1): POST przyjmuje wyłącznie application/json; polecenie z cudzysłowem przechodzi bez zmian."""
+    """AGP-090 runda 2 (P1), AGP-104: inny typ niż application/json ⇒ 415 straży; polecenie z cudzysłowem bez zmian."""
     (tmp_path / ".apcfg").mkdir(parents=True, exist_ok=True)
     url = f"{terminal_server}/api/terminal/config"
     quoted_command = 'echo "a" && echo \'b\''
@@ -1480,9 +1503,9 @@ def test_agp090_terminal_ui_config_requires_json_content_type(terminal_server: s
             req = urllib.request.Request(url, data=body, headers={"Content-Type": bad_type}, method="POST")
             with pytest.raises(urllib.error.HTTPError) as excinfo:
                 urllib.request.urlopen(req)
-            assert excinfo.value.code == 400
+            assert excinfo.value.code == 415
             err_data = json.loads(excinfo.value.read().decode("utf-8"))
-            assert err_data["reason"] == "invalid_terminal_config"
+            assert err_data["reason"] == "unsupported_media_type"
 
         ok_req = urllib.request.Request(
             url,
