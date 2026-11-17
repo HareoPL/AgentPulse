@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AgentPulse — Logowanie</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-container">
+      <div class="brand">
+        <span class="logo-pulse"></span>
+        <h1>AgentPulse</h1>
+      </div>
+    </div>
+  </header>
+
+  <main class="main-container">
+    <section class="section-card" aria-labelledby="login-title">
+      <div class="section-header">
+        <h2 id="login-title">Logowanie sekretem instancji</h2>
+      </div>
+      <form id="login-form" autocomplete="off" novalidate>
+        <p>
+          Wklej zawartość pliku <code>&lt;WORKSPACE_ROOT&gt;/.apcfg/instance_token</code>
+          (w kontenerze <code>/workspace/.apcfg/instance_token</code>).
+        </p>
+        <p>
+          <label for="login-token">Sekret instancji</label><br>
+          <input id="login-token" name="token" type="password" required autofocus spellcheck="false">
+        </p>
+        <p>
+          <button id="login-submit" class="btn" type="submit">Zaloguj</button>
+        </p>
+        <p id="login-message" role="alert" hidden></p>
+      </form>
+    </section>
+  </main>
+
+  <script src="login.js"></script>
+</body>
+</html>

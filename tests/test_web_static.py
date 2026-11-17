@@ -1230,6 +1230,8 @@ TERMINAL_JS = (
     "terminal_init.js",
 )
 MODULE_LINE_LIMIT = 400
+# AGP-104 (D-19): powrót do logowania po 401 — pierwszy skrypt obu stron, przed vendor/ i resztą kodu
+AUTH_GUARD_JS = "auth_guard.js"
 
 
 def test_agp096_terminal_page_without_inline_code() -> None:
@@ -1237,7 +1239,7 @@ def test_agp096_terminal_page_without_inline_code() -> None:
     assert not re.search(r"<style\b", html), "web/terminal.html ma wklejony blok <style>"
     inline = [tag for tag in re.findall(r"<script\b[^>]*>", html) if not re.search(r"\bsrc\s*=", tag)]
     assert inline == [], f"web/terminal.html ma <script> bez src: {inline}"
-    assert local_assets("terminal.html", exclude=()) == [*STYLES_CSS, *TERMINAL_CSS, *TERMINAL_JS]
+    assert local_assets("terminal.html", exclude=()) == [*STYLES_CSS, *TERMINAL_CSS, AUTH_GUARD_JS, *TERMINAL_JS]
     for name in (*TERMINAL_CSS, *TERMINAL_JS):
         count = _read(name).count("\n")
         assert count <= MODULE_LINE_LIMIT, f"{name}: {count} linii > {MODULE_LINE_LIMIT}"
@@ -1300,3 +1302,35 @@ def test_agp118_styles_group_same_order_in_both_pages() -> None:
     for name in STYLES_CSS:
         count = _read(name).count("\n")
         assert count <= MODULE_LINE_LIMIT, f"{name}: {count} linii > {MODULE_LINE_LIMIT}"
+
+
+# --- AGP-104 (D-19): strona logowania i powrót do logowania po 401 -------------------------------------------------
+
+
+def _script_srcs(html_name: str) -> list[str]:
+    return re.findall(r'<script\b[^>]*\bsrc=["\']([^"\']+)["\']', _read(html_name))
+
+
+def test_agp104_auth_guard_is_first_script_of_both_pages() -> None:
+    for page in ("index.html", "terminal.html"):
+        srcs = _script_srcs(page)
+        assert srcs[0] == AUTH_GUARD_JS, f"{page}: pierwszy skrypt {srcs[0]}"
+        assert srcs.count(AUTH_GUARD_JS) == 1
+    guard = _read(AUTH_GUARD_JS)
+    assert "window.fetch = function" in guard and "response.status === 401" in guard
+    assert "/login.html" in guard and "encodeURIComponent(back)" in guard
+    assert "window.location.pathname + window.location.search" in guard
+    assert guard.count("\n") <= MODULE_LINE_LIMIT
+
+
+def test_agp104_login_page_without_inline_code_and_posts_json_session() -> None:
+    html = _read("login.html")
+    assert not re.search(r"<style\b", html) and "style=" not in html
+    inline = [tag for tag in re.findall(r"<script\b[^>]*>", html) if not re.search(r"\bsrc\s*=", tag)]
+    assert inline == [] and _script_srcs("login.html") == ["login.js"]
+    assert 'id="login-token"' in html and 'type="password"' in html and 'id="login-message"' in html
+    login = _read("login.js")
+    assert login.count("\n") <= MODULE_LINE_LIMIT
+    assert "'/api/session'" in login and "'Content-Type': 'application/json'" in login
+    assert "JSON.stringify({ token })" in login and "res.status === 401" in login
+    assert "window.location.assign(safeNextTarget(params.get('next')))" in login

@@ -20,10 +20,12 @@ import threading
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
 from src.api.session_api import SESSION_COOKIE
+from src.domain.request_guard import SESSION_PATH
 from src.db import init_schema, open_db, save_repository_scan
 from src.server import PulseRequestHandler, create_server
 
@@ -138,8 +140,15 @@ def _init_browser_test_repo(tmp_path: Path) -> None:
     subprocess.run(["git", "commit", "-m", "chore: init"], cwd=str(tmp_path), check=True)
 
 
+def _is_session_login(method: str, url_or_path: str) -> bool:
+    """AGP-104: jedyny wyjątek strażników — `POST /api/session` (logowanie w `test_browser_login.py`)."""
+    path = urlsplit(url_or_path).path if "://" in url_or_path else url_or_path.split("?", 1)[0]
+    return method == "POST" and path.rstrip("/") == SESSION_PATH
+
+
 def _install_server_guards(monkeypatch: pytest.MonkeyPatch, server_counter: ServerCallCounter) -> None:
     orig_handle_terminal = PulseRequestHandler._handle_terminal
+    orig_do_post = PulseRequestHandler.do_POST
 
     def guarded_handle_terminal(self: PulseRequestHandler, method: str, parsed_path: str) -> bool:
         if parsed_path.startswith(("/api/terminal/", "/api/herdr/", "/ws/terminal")):
@@ -150,6 +159,9 @@ def _install_server_guards(monkeypatch: pytest.MonkeyPatch, server_counter: Serv
 
     def guarded_do_post(self: PulseRequestHandler) -> None:
         parsed_path = self.path.split("?")[0]
+        if _is_session_login("POST", parsed_path):
+            orig_do_post(self)
+            return
         server_counter.record("POST", parsed_path)
         self._send_json(403, {"status": "error", "message": "Zablokowane żądanie POST (AGP-119)"})
 
@@ -218,11 +230,14 @@ def browser_server(_browser_server_handle: BrowserServer) -> tuple[str, ServerCa
 
 
 def _route_filter(route: Any) -> None:
-    """Atrapy /api/terminal/**, /api/herdr/** i żądań innych niż GET; reszta idzie do serwera."""
+    """Atrapy /api/terminal/**, /api/herdr/** i żądań innych niż GET (poza `POST /api/session`); reszta do serwera."""
     request = route.request
     url = request.url
     method = request.method
 
+    if _is_session_login(method, url):
+        route.fallback()
+        return
     if "/api/terminal/" in url or "/api/herdr/" in url or method != "GET":
         route.fulfill(
             status=200,
