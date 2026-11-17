@@ -4,6 +4,19 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-17 (AGP-108, kanał zleceń bez pisania na ślepo i koniec odpowiedzi przy idle; Core bez zmiany wersji)
+
+### Zmieniono
+- Długie zlecenie recenzenta QA zapisywane atomowo do pliku `.agentpulse/prompts/<KLUCZ>-NNN-qa.md` w drzewie zadania z wpisem `.agentpulse/` w `info/exclude` wspólnego katalogu gita, a do terminala trafia krótkie zlecenie odczytu zakończone `REVIEW_END_MARKER`; tożsamość recenzenta przy adopcji rozszerzona o `agent_session` (`AGP-108`).
+
+### Naprawiono
+- Wykrywanie końca odpowiedzi przy karcie z fokusem: stan `idle` z nowym niepustym `completion_seq` kończy oczekiwanie z wynikiem `done` bez czekania do limitu czasu, a wymiana procesu (`agent_not_found` lub zmiana `agent_session`) zwraca `replaced` (`AGP-108`).
+- Zlecenie (`delegate`) i odpowiedź (`reply`) sprawdzają stan agenta przed zapisem i zwracają `busy` zamiast pisać do zajętego panelu; w `blocked` klasyfikator ostatniego bloku opcji odróżnia okno z polem wolnego tekstu (znacznik `Type something.` w bloku albo dokładnie jedna opcja pod liniami samego `─` i znacznikiem) od okna zgody na narzędzie (`AGP-108`).
+- Pojedyncza cyfra opcji (`1`–`9`) w `blocked` wysyłana jest wprost klawiszem `pane.send_keys` bez `pane.send_input` ani `Enter` (unikając pominięcia cyfry w trybie bracketed paste i przypadkowego kliknięcia `1. Yes`); Konsultant Planisty (`allow_option=False`) nigdy nie wybiera opcji w oknie zgody i eskaluje pytanie z propozycją do człowieka, a niedoręczona odpowiedź z GUI (`/api/herdr/questions/answer` z `allow_option=True`) wraca w SQLite i buforze do `pending_human` (`AGP-108`).
+
+### Usunięto
+- Nieobsługiwane przez Herdr 0.9.5 wywołania `terminals.*` (`terminals.list`, `terminals.get`, `terminals.read`, `terminals.send`) z `src/herdr_client.py` oraz zapasowy wpis `pane.send_input` przy błędzie `agent.prompt` w `delegate` (`AGP-108`).
+
 ## Niewydane — 2026-11-17 (AGP-105, dostęp z LAN tylko przez HTTPS z proxy Caddy; Core bez zmiany wersji)
 
 ### Dodano

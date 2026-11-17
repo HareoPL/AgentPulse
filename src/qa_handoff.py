@@ -20,10 +20,11 @@ from src import herdr_layout, herdr_spaces
 from src.agent_command import AgentCommandBuilder, in_task_dir
 from src.agent_trust import trust_task_dir
 from src.git_ops import detect_base_branch, head_short_sha
-from src.git_runner import git_output, run_git_read, run_git_write
+from src.git_runner import git_output, repo_write_lock, run_git_read, run_git_write
 from src.herdr_agents import AgentChannel, AgentResult, HerdrAgentChannel
+from src.io_utils import atomic_write_text
 from src.launcher import resolve_agent_file
-from src.prompts import DEFAULT_DIFF_MAX_CHARS, build_reviewer_prompt, parse_verdict
+from src.prompts import DEFAULT_DIFF_MAX_CHARS, REVIEW_END_MARKER, build_reviewer_prompt, parse_verdict
 from src.scan_cache import invalidate as invalidate_scan_cache
 from src.scanner import scan_tasks
 
@@ -34,6 +35,8 @@ SCREEN_LINES = 200
 START_POLL_S = 1.0
 BLOCKED_POLL_S = 5.0
 BRANCH_TYPES = "feat|fix|refactor|perf|test|docs|build|ci|chore"
+AGENTPULSE_EXCLUDE_ENTRY = ".agentpulse/"
+PROMPT_REL_DIR = Path(".agentpulse") / "prompts"
 
 STATUS_PASS, STATUS_FAIL, STATUS_FAILED, STATUS_CONFIG_ERROR, STATUS_RUNNING = "pass", "fail", "failed", "config_error", "running"
 
@@ -177,6 +180,40 @@ def _config_error(code: str, message: str) -> AttemptOutcome:
     return AttemptOutcome(STATUS_CONFIG_ERROR, f"{code}: {message}")
 
 
+def _ensure_agentpulse_exclude(worktree: Path) -> None:
+    """Dopisuje `.agentpulse/` raz do `info/exclude` we wspólnym katalogu gita drzewa zadania."""
+    common_raw = _git_text(worktree, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    if not common_raw:
+        logger.warning("Nie ustalono wspólnego katalogu gita dla %s — pomijam info/exclude.", worktree)
+        return
+    common_dir = Path(common_raw)
+    if not common_dir.is_absolute():
+        common_dir = (worktree / common_dir).resolve()
+    exclude_path = common_dir / "info" / "exclude"
+    with repo_write_lock(worktree):
+        existing = exclude_path.read_text(encoding="utf-8") if exclude_path.is_file() else ""
+        entries = {line.strip() for line in existing.splitlines()}
+        if AGENTPULSE_EXCLUDE_ENTRY in entries or ".agentpulse" in entries:
+            return
+        prefix = existing if (not existing or existing.endswith("\n")) else f"{existing}\n"
+        atomic_write_text(exclude_path, f"{prefix}{AGENTPULSE_EXCLUDE_ENTRY}\n")
+
+
+def _prepare_review_order(worktree: Path, ticket: str, role: str, full_prompt: str) -> str:
+    """Zapisuje pełny prompt recenzji atomowo w worktree i buduje krótkie zlecenie z `REVIEW_END_MARKER`."""
+    _ensure_agentpulse_exclude(worktree)
+    rel_path = (PROMPT_REL_DIR / f"{ticket}-qa.md").as_posix()
+    content = full_prompt if full_prompt.endswith("\n") else f"{full_prompt}\n"
+    atomic_write_text(worktree / rel_path, content)
+    return (
+        f"Weryfikujesz zadanie {ticket} jako niezależny Recenzent ({role}) w trybie TYLKO DO ODCZYTU.\n"
+        f"Przeczytaj narzędziem Read plik `{rel_path}` w bieżącym katalogu roboczym "
+        f"i wykonaj dokładnie wszystkie zawarte w nim instrukcje oraz kryteria weryfikacji "
+        f"(ostatnia linia odpowiedzi: słowo WERDYKT, dwukropek, spacja i jedno ze słów PASS albo FAIL).\n"
+        f"{REVIEW_END_MARKER}"
+    )
+
+
 class ReviewRun:
     """Przebieg jednej próby dla jednego zadania: `start` (nowy recenzent), `watch` (adopcja) albo `finish` (ekran)."""
 
@@ -240,17 +277,28 @@ class ReviewRun:
         not_started = self._await_start(pane_id)
         if not_started is not None:
             return not_started
+        order = _prepare_review_order(self.worktree, self.ticket, role, prompt)
         self.report(state="running", reviewer_status="working")
         deadline = self.deps.clock() + self.cfg.review_timeout_s
-        res = self.deps.channel.delegate(pane_id, prompt, until=("done", "blocked"), timeout_s=self.cfg.review_timeout_s)
+        res = self.deps.channel.delegate(pane_id, order, until=("done", "blocked"), timeout_s=self.cfg.review_timeout_s)
         return self._supervise(pane_id, res, deadline)
+
+    def _report_start_ids(self, info: Any) -> None:
+        if info is None:
+            return
+        reported: dict[str, Any] = {}
+        if info.terminal_id:
+            reported["terminal_id"] = info.terminal_id
+        if info.session_id:
+            reported["agent_session"] = info.session_id
+        if reported:
+            self.report(**reported)
 
     def _await_start(self, pane_id: str) -> AttemptOutcome | None:
         deadline = self.deps.clock() + self.cfg.start_timeout_s
         while True:
             info = self.deps.channel.get(pane_id)
-            if info is not None and info.terminal_id:
-                self.report(terminal_id=info.terminal_id)
+            self._report_start_ids(info)
             if info is not None and (info.agent or "").lower() == self.cfg.tool and info.status == "idle":
                 return None
             if self.deps.clock() >= deadline:
@@ -284,7 +332,7 @@ class ReviewRun:
                 return self.finish(pane_id)
             if res.status == "timeout":
                 return self._on_timeout(pane_id)
-            code = "reviewer_missing" if res.status == "not_found" else "reviewer_error"
+            code = "reviewer_missing" if res.status in ("not_found", "replaced") else "reviewer_error"
             return _failed(code, f"{res.status}: {res.error or 'brak szczegółów'}")
 
     def register_question(self, question: str) -> None:

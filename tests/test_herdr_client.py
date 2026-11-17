@@ -82,6 +82,22 @@ def test_herdr_client_send_terminal_input_mocked() -> None:
         assert "tak\n" in call_args
 
 
+def test_agp108_herdr_client_never_calls_legacy_terminals_methods() -> None:
+    """Usunięte ścieżki `terminals.*`: bez gniazda klient schodzi wprost do `hc`, bez `terminals.*`."""
+    client = HerdrClient(HerdrSocketConfig(socket_path="/non/existent/sock"))
+
+    with patch.object(client, "is_socket_available", return_value=False), \
+         patch.object(client, "send_socket_request", return_value=None) as mock_sock, \
+         patch("subprocess.run", return_value=MagicMock(returncode=1, stdout="")):
+        assert client.list_terminals() == []
+        assert client.get_terminal("AGP-108") is None
+        assert client.read_terminal_output("AGP-108") == ""
+        assert client.send_terminal_input("AGP-108", "echo ok") is False
+
+    called_methods = [call.args[0] for call in mock_sock.call_args_list]
+    assert not any(m.startswith("terminals.") for m in called_methods)
+
+
 def test_herdr_client_socket_api_v22_snapshot_and_tabs() -> None:
     """Weryfikuje obsługę natywnego protokołu Herdr Socket API v22 (session.snapshot, tab/pane resolution)."""
     client = HerdrClient(HerdrSocketConfig(socket_path="/fake/herdr.sock"))

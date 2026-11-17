@@ -2480,9 +2480,20 @@ def test_agp076_pulse_hides_directory_without_git_before_prune(test_server, tmp_
     conn.close()
 
 
-def test_server_herdr_questions_rest_persistence(test_server: dict[str, Any], tmp_path: Path) -> None:
+def test_server_herdr_questions_rest_persistence(test_server: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Weryfikuje trwałość pytań i odpowiedzi REST w bazie SQLite WAL serwera (AGP-043, D-02, D-15)."""
     from src.question_buffer import get_question_buffer, reset_global_question_buffer
+
+    class DeliverableHerdrClient:
+        def resolve_pane_id(self, name_or_id: str | None = None) -> str | None:
+            return "w1:p1"
+
+        def send_socket_request(self, method: str, params: dict[str, Any] | None = None, req_id: str = "req-1") -> dict[str, Any]:
+            if method == "agent.get":
+                return {"result": {"agent": {"pane_id": "w1:p1", "agent_status": "idle"}}}
+            return {"result": {"type": "agent_prompted"}}
+
+    monkeypatch.setattr("src.herdr_client.HerdrClient", DeliverableHerdrClient)
 
     db_file = tmp_path / "test_server.db"
     buf = get_question_buffer(db_path=db_file)
@@ -2857,3 +2868,81 @@ def test_agp104_d_task_lookup_never_leaves_workspace(tmp_path: Path, monkeypatch
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+def test_agp108_questions_answer_busy_and_needs_human_allow_option(test_server, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`/api/herdr/questions/answer` przy `busy`/`needs_human` ⇒ `warning` i `sent_to_terminal: false`; cyfra (`allow_option=True`) ⇒ `ok`."""
+    calls: list[tuple[str, dict[str, Any] | None]] = []
+    perm_screen = "Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"
+
+    class WorkingClient:
+        def resolve_pane_id(self, name_or_id: str | None = None) -> str | None:
+            return "w1:p7"
+
+        def send_socket_request(self, method: str, params: dict[str, Any] | None = None, req_id: str = "req-1") -> dict[str, Any]:
+            calls.append((method, params))
+            return {"result": {"agent": {"pane_id": "w1:p7", "agent_status": "working"}}}
+
+    monkeypatch.setattr("src.herdr_client.HerdrClient", WorkingClient)
+    status, data = _post_json(f"{test_server['url']}/api/herdr/questions/answer", {"ticket": "AGP-108", "answer": "tak"})
+    assert status == 200 and data["status"] == "warning" and data["sent_to_terminal"] is False
+    assert [m for m, _ in calls] == ["agent.get"]
+
+    calls.clear()
+
+    class PermissionClient:
+        def resolve_pane_id(self, name_or_id: str | None = None) -> str | None:
+            return "w1:p7"
+
+        def send_socket_request(self, method: str, params: dict[str, Any] | None = None, req_id: str = "req-1") -> dict[str, Any]:
+            calls.append((method, params))
+            if method == "agent.get":
+                return {"result": {"agent": {"pane_id": "w1:p7", "agent_status": "blocked"}}}
+            if method == "agent.read":
+                return {"result": {"read": {"text": perm_screen}}}
+            return {"result": {"type": "ok"}}
+
+    monkeypatch.setattr("src.herdr_client.HerdrClient", PermissionClient)
+    st_nh, d_nh = _post_json(f"{test_server['url']}/api/herdr/questions/answer", {"ticket": "AGP-108", "answer": "nie"})
+    assert st_nh == 200 and d_nh["status"] == "warning" and d_nh["sent_to_terminal"] is False
+    assert "numer opcji" in d_nh["message"]
+    assert [m for m, _ in calls] == ["agent.get", "agent.read"]
+
+    calls.clear()
+    st_ok, data_ok = _post_json(f"{test_server['url']}/api/herdr/questions/answer", {"ticket": "AGP-108", "answer": "2"})
+    assert st_ok == 200 and data_ok["status"] == "ok" and data_ok["sent_to_terminal"] is True
+    assert calls == [
+        ("agent.get", {"target": "w1:p7"}),
+        ("agent.read", {"target": "w1:p7", "source": "visible", "lines": 25}),
+        ("pane.send_keys", {"pane_id": "w1:p7", "keys": ["2"]}),
+    ]
+
+
+def test_agp108_questions_answer_undelivered_restores_pending_human_in_sqlite(
+    test_server: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Niedoręczona odpowiedź z `question_id` wraca do `PENDING_HUMAN` w SQLite i po resecie bufora."""
+    from src.question_buffer import get_question_buffer, reset_global_question_buffer
+
+    class BusyClient:
+        def resolve_pane_id(self, name_or_id: str | None = None) -> str | None:
+            return "w1:p8"
+
+        def send_socket_request(self, method: str, params: dict[str, Any] | None = None, req_id: str = "req-1") -> dict[str, Any]:
+            return {"result": {"agent": {"pane_id": "w1:p8", "agent_status": "working"}}}
+
+    monkeypatch.setattr("src.herdr_client.HerdrClient", BusyClient)
+    db_file = tmp_path / "test_server.db"
+    q = get_question_buffer(db_path=db_file).add_or_update("AGP-108", "AGP-108", "Czy wykonać?", initial_state="PENDING_HUMAN")
+    st, data = _post_json(f"{test_server['url']}/api/herdr/questions/answer", {"ticket": "AGP-108", "question_id": q.id, "answer": "1"})
+    assert st == 200 and data["status"] == "warning" and data["sent_to_terminal"] is False
+
+    conn = open_db(db_file)
+    row = conn.execute("SELECT state, human_answer FROM questions WHERE id = ?;", (q.id,)).fetchone()
+    conn.close()
+    assert row is not None and row["state"] == "PENDING_HUMAN" and row["human_answer"] == "1"
+
+    reset_global_question_buffer()
+    with urllib.request.urlopen(f"{test_server['url']}/api/herdr/questions", timeout=3.0) as resp:
+        after = json.loads(resp.read().decode("utf-8"))
+    assert any(item["id"] == q.id for item in after.get("pending_human", {}).get("AGP-108", []))

@@ -360,3 +360,21 @@ def test_to_outcome_normalises_injected_review_results() -> None:
     failed = _to_outcome({"status": "error", "message": "boom"})
     assert failed.status == "failed" and failed.error == "boom"
     assert _to_outcome(AttemptOutcome("running")).status == "running"
+
+
+def test_agp108_adoption_compares_agent_session_only_when_both_known(tmp_path: Path) -> None:
+    repo = build_repo(tmp_path / "Repo")
+    seed_running_record(tmp_path, repo.name, agent_session="sess-1")
+    sup_diff = make_supervisor(tmp_path, deps=make_deps(FakeChannel(infos=[idle_info("working", cwd=str(repo), session_id="sess-2")]), FakeTabs()), clock=FakeClock())
+    assert poll(sup_diff, repo, [task_of(repo)]) == []
+    rec = sup_diff.store.get(repo.name, TICKET)
+    assert rec["state"] == "cooldown" and rec["last_error"].startswith("reviewer_missing") and rec["agent_session"] is None
+
+    null_dir = tmp_path / "null_case"
+    null_dir.mkdir()
+    seed_running_record(null_dir, repo.name, agent_session="sess-1")
+    sup_null = make_supervisor(null_dir, deps=make_deps(FakeChannel(infos=[idle_info("working", cwd=str(repo), session_id=None)], screen=reply("WERDYKT: PASS"), await_=[AgentResult("done")]), FakeTabs()))
+    entries = poll(sup_null, repo, [task_of(repo)])
+    assert len(entries) == 1 and entries[0]["launch_result"]["mode"] == "watch"
+    assert "agent_session" not in sup_null.snapshot(repo.name)[TICKET]
+    assert sup_null.wait_idle(20.0)

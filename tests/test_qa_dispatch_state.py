@@ -41,12 +41,12 @@ def test_states_match_contract_enum() -> None:
 
 
 def test_update_persists_under_repo_ticket_key_and_survives_reload(store: QADispatchStore, tmp_path: Path) -> None:
-    store.update("Repo", "AGP-1", round=1, state="running", attempts=1, pane_id="w1:p2", terminal_id="t-9", tab_id="w1:t2")
+    store.update("Repo", "AGP-1", round=1, state="running", attempts=1, pane_id="w1:p2", terminal_id="t-9", agent_session="sess-9", tab_id="w1:t2")
     raw = json.loads((tmp_path / "qa_dispatch.json").read_text(encoding="utf-8"))
     assert list(raw) == [make_key("Repo", "AGP-1")] == ["Repo::AGP-1"]
     reloaded = QADispatchStore(tmp_path / "qa_dispatch.json")
     rec = reloaded.get("Repo", "AGP-1")
-    assert rec is not None and rec["pane_id"] == "w1:p2" and rec["terminal_id"] == "t-9" and rec["attempts"] == 1
+    assert rec is not None and rec["pane_id"] == "w1:p2" and rec["terminal_id"] == "t-9" and rec["agent_session"] == "sess-9" and rec["attempts"] == 1
     assert not list(tmp_path.glob("*.tmp")), "zapis atomowy nie zostawia pliku .tmp"
 
 

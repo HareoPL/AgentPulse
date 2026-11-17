@@ -348,6 +348,26 @@ class BackgroundScanner(threading.Thread):
             logger.warning("Błąd podczas cyklicznego skanowania repozytoriów: %s", e)
 
 
+def _deliver_human_answer(ticket: str, answer: str, buf: Any, q_id: str) -> dict[str, Any]:
+    """Przekazuje odpowiedź człowieka przez `reply(allow_option=True)`; przy niedostarczeniu cofa do `pending_human`."""
+    from src.herdr_agents import AgentResult, HerdrAgentChannel
+    from src.herdr_client import HerdrClient
+
+    hc = HerdrClient()
+    pane_id = hc.resolve_pane_id(ticket)
+    res = HerdrAgentChannel(hc).reply(pane_id, answer, allow_option=True) if pane_id else AgentResult(status="not_found")
+    sent = res.status == "sent"
+    if sent:
+        msg = f"Odpowiedź przekazana do workera {ticket}."
+    elif res.status == "needs_human":
+        msg = f"Okno zgody na narzędzie workera {ticket} przyjmuje tylko jednocyfrowy numer opcji — nic nie wpisano."
+    else:
+        msg = f"Odpowiedź zapisana w buforze, ale terminal {ticket} nie przyjął wejścia."
+    if not sent and q_id:
+        buf.mark_escalated_to_human(q_id, reason=msg)
+    return {"status": "ok" if sent else "warning", "ticket": ticket, "question_id": q_id, "sent_to_terminal": sent, "message": msg}
+
+
 class PulseRequestHandler(SimpleHTTPRequestHandler):
     """Handler zapytań HTTP dla serwera AgentPulse."""
 
@@ -809,7 +829,6 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                     self._send_json(400, {"status": "error", "message": "Wymagane pola: ticket oraz answer"})
                     return True
 
-                from src.herdr_client import HerdrClient
                 from src.question_buffer import get_question_buffer
 
                 db_path = getattr(self, "db_path", None)
@@ -817,15 +836,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 if q_id:
                     buf.mark_resolved_by_human(q_id, answer)
 
-                hc = HerdrClient()
-                sent = hc.send_terminal_input(ticket, answer)
-                self._send_json(200, {
-                    "status": "ok" if sent else "warning",
-                    "ticket": ticket,
-                    "question_id": q_id,
-                    "sent_to_terminal": sent,
-                    "message": f"Odpowiedź przekazana do workera {ticket}." if sent else f"Odpowiedź zapisana w buforze, ale terminal {ticket} nie przyjął wejścia."
-                })
+                self._send_json(200, _deliver_human_answer(ticket, answer, buf, q_id))
                 return True
         return False
 

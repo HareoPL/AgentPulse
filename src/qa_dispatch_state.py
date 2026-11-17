@@ -1,8 +1,8 @@
 """Trwały stan nadzoru przekazania zadania recenzentowi QA (AGP-092, D-16).
 
 Jeden plik `.apcfg/qa_dispatch.json` (ten sam katalog co `daemon_control.json`), klucz `"<repo>::<ticket>"`.
-Stan przeżywa restart kontenera: po starcie `QASupervisor` adoptuje recenzenta wskazanego przez `pane_id`
-i `terminal_id` zamiast zlecać recenzję drugi raz.
+Stan przeżywa restart kontenera: po starcie `QASupervisor` adoptuje recenzenta wskazanego przez `pane_id`,
+`terminal_id` i `agent_session` zamiast zlecać recenzję drugi raz.
 
 `updated_at` zmienia się wyłącznie przy zmianie stanu, liczby prób albo `reviewer_status`, żeby ETag
 `/api/pulse` (AGP-064) nie unieważniał się bez zmiany treści.
@@ -42,7 +42,7 @@ TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 _STAMPING_FIELDS = ("state", "attempts", "reviewer_status")
 _RECORD_FIELDS = (
     "round", "state", "attempts", "last_error", "next_retry_at", "started_at", "updated_at",
-    "pane_id", "terminal_id", "tab_id", "reviewer_status",
+    "pane_id", "terminal_id", "agent_session", "tab_id", "reviewer_status",
 )
 
 

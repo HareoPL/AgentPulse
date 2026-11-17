@@ -47,8 +47,8 @@ class FakeMono:
         self.now += seconds
 
 
-def idle_info(status: str = "idle", cwd: str | None = None, terminal_id: str = "term-1") -> AgentInfo:
-    return AgentInfo(pane_id=PANE, status=status, agent="claude", terminal_id=terminal_id, cwd=cwd)
+def idle_info(status: str = "idle", cwd: str | None = None, terminal_id: str = "term-1", session_id: str | None = None) -> AgentInfo:
+    return AgentInfo(pane_id=PANE, status=status, agent="claude", terminal_id=terminal_id, cwd=cwd, session_id=session_id)
 
 
 class FakeChannel:
@@ -88,6 +88,10 @@ class FakeChannel:
     def answer(self, target: str, keys: Sequence[str]) -> bool:
         self.calls.append(("answer", target))
         return True
+
+    def reply(self, target: str, text: str, *, allow_option: bool = False) -> AgentResult:
+        self.calls.append(("reply", target))
+        return AgentResult("sent")
 
     def list_agents(self) -> list[AgentInfo]:
         return []
@@ -467,10 +471,46 @@ def test_prompt_sent_to_reviewer_carries_commits_and_ends_with_marker(repo: Path
     channel = FakeChannel(screen=reply("WERDYKT: PASS"))
     run, _d, _b = make_run(repo, channel, FakeTabs())
     run.start()
-    prompt = channel.prompts[0]
-    assert "Etap: implementacja-gotowa" in prompt and "Wyrocznia: test" in prompt
-    assert prompt.rstrip("\n").endswith(REVIEW_END_MARKER)
-    assert not VERDICT_LINE_RE.findall(prompt), "(o2) prompt nie zawiera linii pasującej do wzorca werdyktu"
+    short_order = channel.prompts[0]
+    rel_file = f".agentpulse/prompts/{TICKET}-qa.md"
+    assert rel_file in short_order
+    assert short_order.rstrip("\n").endswith(REVIEW_END_MARKER)
+    assert not VERDICT_LINE_RE.findall(short_order)
+    prompt_file = repo / rel_file
+    assert prompt_file.is_file()
+    full_prompt = prompt_file.read_text(encoding="utf-8")
+    assert "Etap: implementacja-gotowa" in full_prompt and "Wyrocznia: test" in full_prompt
+    assert full_prompt.rstrip("\n").endswith(REVIEW_END_MARKER)
+    assert not VERDICT_LINE_RE.findall(full_prompt), "(o2) prompt nie zawiera linii pasującej do wzorca werdyktu"
+    exclude = (repo / ".git" / "info" / "exclude").read_text(encoding="utf-8").splitlines()
+    assert exclude.count(".agentpulse/") == 1
+    assert run_git(repo, "status", "--porcelain") == ""
+
+
+def test_agp108_replaced_busy_and_worktree_prompt_file(tmp_path: Path, repo: Path) -> None:
+    """`replaced` ⇒ `reviewer_missing`, `busy` ⇒ `reviewer_error`, `agent_session` raportowany, worktree exclude raz."""
+    r_rep, _d, _b = make_run(repo, FakeChannel(delegate=[AgentResult("replaced", error="swapped")]), FakeTabs())
+    o_rep = r_rep.start()
+    assert o_rep.status == "failed" and o_rep.error.startswith("reviewer_missing")
+
+    r_busy, _d, _b = make_run(repo, FakeChannel(delegate=[AgentResult("busy", error="working")]), FakeTabs())
+    o_busy = r_busy.start()
+    assert o_busy.status == "failed" and o_busy.error.startswith("reviewer_error")
+
+    reports: list[dict[str, Any]] = []
+    wt = tmp_path / "wt-agp201"
+    run_git(repo, "worktree", "add", "-b", f"feat/{TICKET}-wt", str(wt))
+    r_wt, _d, _b = make_run(
+        repo, FakeChannel(infos=[idle_info("idle", session_id="sess-99")], screen=reply("WERDYKT: PASS")),
+        FakeTabs(), reports=reports, task=task_of(repo, worktree_path=str(wt)),
+    )
+    assert r_wt.start().status == "pass"
+    assert any(rep.get("agent_session") == "sess-99" for rep in reports)
+    assert (wt / ".agentpulse" / "prompts" / f"{TICKET}-qa.md").is_file()
+    from src.qa_handoff import _ensure_agentpulse_exclude
+    _ensure_agentpulse_exclude(wt)
+    exclude = (repo / ".git" / "info" / "exclude").read_text(encoding="utf-8").splitlines()
+    assert exclude.count(".agentpulse/") == 1 and run_git(wt, "status", "--porcelain") == ""
 
 
 def test_qa_config_defaults_and_invalid_values() -> None:

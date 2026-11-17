@@ -251,14 +251,7 @@ class HerdrClient:
                 })
             return result
 
-        # 2. Legacy metoda terminals.list
-        res = self.send_socket_request("terminals.list")
-        if res and isinstance(res.get("result"), list):
-            return res["result"]
-        if res and isinstance(res.get("terminals"), list):
-            return res["terminals"]
-
-        # 3. Fallback przez CLI hc ls
+        # 2. Fallback przez CLI hc ls
         hc = self._get_hc_bin()
         try:
             proc = subprocess.run([hc, "ls"], capture_output=True, text=True, check=False, timeout=self.config.timeout)
@@ -284,10 +277,6 @@ class HerdrClient:
                 if t.get("name") == name or t.get("id") == name or t.get("pane_id") == name:
                     return t
             return None
-
-        res = self.send_socket_request("terminals.get", {"name": name})
-        if res and isinstance(res.get("result"), dict):
-            return res["result"]
 
         hc = self._get_hc_bin()
         try:
@@ -322,10 +311,6 @@ class HerdrClient:
                 if isinstance(read_vis, dict) and "text" in read_vis:
                     return str(read_vis["text"])
 
-        res = self.send_socket_request("terminals.read", {"name": name, "lines": lines})
-        if res and "result" in res and isinstance(res["result"], str):
-            return str(res["result"])
-
         hc = self._get_hc_bin()
         try:
             proc = subprocess.run([hc, "read", name, "--lines", str(lines)], capture_output=True, text=True, check=False, timeout=self.config.timeout)
@@ -336,7 +321,7 @@ class HerdrClient:
         return ""
 
     def send_terminal_input(self, name: str, text: str) -> bool:
-        """Wstrzykuje tekst odpowiedzi do stdin procesu workera w Herdr (pane.send_input + pane.send_keys enter)."""
+        """Wstrzykuje polecenie lub wejście do kafelka w Herdr (pane.send_input + pane.send_keys enter; fallback hc)."""
         if self.is_socket_available():
             pane_id = self.resolve_pane_id(name) or name
             clean_text = text.rstrip("\r\n")
@@ -347,10 +332,6 @@ class HerdrClient:
 
         if not text.endswith("\n"):
             text += "\n"
-
-        res = self.send_socket_request("terminals.send", {"name": name, "text": text})
-        if res and (res.get("status") in ("ok", "success") or ("result" in res and "error" not in res)):
-            return True
 
         hc = self._get_hc_bin()
         try:

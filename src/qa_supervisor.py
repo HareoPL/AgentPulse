@@ -55,6 +55,15 @@ def _same_dir(a: str | None, b: str | None) -> bool:
     return str(a or "").replace("\\", "/").rstrip("/") == str(b or "").replace("\\", "/").rstrip("/")
 
 
+def _is_foreign_reviewer(info: Any, task: dict[str, Any], rec: dict[str, Any]) -> bool:
+    """True, gdy panel ma inny `terminal_id`, `agent_session` (gdy oba znane) albo `cwd` niż zapisany recenzent."""
+    if rec.get("terminal_id") and info.terminal_id and info.terminal_id != rec["terminal_id"]:
+        return True
+    if rec.get("agent_session") and info.session_id and info.session_id != rec["agent_session"]:
+        return True
+    return bool(task.get("worktree_path") and info.cwd and not _same_dir(info.cwd, task["worktree_path"]))
+
+
 def _to_outcome(result: Any) -> AttemptOutcome:
     """Wynik wstrzykniętej funkcji jednej próby (`qa_reviewer_func`) sprowadzony do `AttemptOutcome`."""
     if isinstance(result, AttemptOutcome):
@@ -177,7 +186,7 @@ class QASupervisor:
             rnd = int(task.get("verification_round", 0) or 0)
             state = STATE_ESCALATED if rnd >= MAX_ROUNDS else STATE_AWAITING_FIX
             self.store.update(repo, ticket, round=rnd, state=state, attempts=0, last_error=None, next_retry_at=None,
-                              pane_id=None, terminal_id=None, tab_id=None, reviewer_status=None)
+                              pane_id=None, terminal_id=None, agent_session=None, tab_id=None, reviewer_status=None)
         else:
             self.store.delete(repo, ticket)
         return None
@@ -237,9 +246,7 @@ class QASupervisor:
         if info is None and deps.tabs.snapshot() is None:
             logger.warning("Nadzór QA [%s]: Herdr nieosiągalny — pomijam sprawdzenie recenzenta %s.", repo, ticket)
             return None
-        wrong_terminal = info is not None and rec.get("terminal_id") and info.terminal_id and info.terminal_id != rec["terminal_id"]
-        wrong_cwd = info is not None and task.get("worktree_path") and info.cwd and not _same_dir(info.cwd, task["worktree_path"])
-        if info is None or wrong_terminal or wrong_cwd:
+        if info is None or _is_foreign_reviewer(info, task, rec):
             self._record_failure(repo, task, "reviewer_missing: panel recenzenta nie istnieje albo należy do innej sesji Herdr", clear_pane=True)
             return None
         self.store.update(repo, ticket, reviewer_status=info.status)
@@ -301,7 +308,7 @@ class QASupervisor:
             self.store.delete(repo, ticket)
         elif outcome.status == STATUS_FAIL:
             state = STATE_ESCALATED if rnd >= MAX_ROUNDS else STATE_AWAITING_FIX
-            self.store.update(repo, ticket, round=rnd, state=state, attempts=0, last_error=None, pane_id=None, terminal_id=None, tab_id=None, reviewer_status=None)
+            self.store.update(repo, ticket, round=rnd, state=state, attempts=0, last_error=None, pane_id=None, terminal_id=None, agent_session=None, tab_id=None, reviewer_status=None)
         elif outcome.status != STATUS_RUNNING:
             keeps_card = outcome.status == STATUS_CONFIG_ERROR or outcome.error.startswith(COMMIT_FAILED_PREFIX)
             self._record_failure(repo, task, outcome.error, config_error=outcome.status == STATUS_CONFIG_ERROR, clear_pane=not keeps_card)
@@ -318,6 +325,6 @@ class QASupervisor:
             "state": STATE_EXHAUSTED if exhausted else (STATE_CONFIG_ERROR if config_error else STATE_COOLDOWN),
         }
         if clear_pane:
-            fields.update(pane_id=None, terminal_id=None, tab_id=None, reviewer_status=None)
+            fields.update(pane_id=None, terminal_id=None, agent_session=None, tab_id=None, reviewer_status=None)
         self.store.update(repo, ticket, **fields)
         logger.warning("Nadzór QA [%s]: próba %d/%d dla %s nieudana: %s", repo, attempts, cfg.max_attempts, ticket, error)

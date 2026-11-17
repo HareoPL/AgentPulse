@@ -10,9 +10,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from src.herdr_agents import AgentResult
 from src.herdr_client import HerdrClient
 from src.planner_consultant import (
     TOKEN_NO_KNOWLEDGE,
+    _run_consultation,
     build_planner_consultation_prompt,
     consult_planner_headless,
     parse_planner_response,
@@ -71,7 +73,13 @@ def test_process_pending_questions_cycle_integration() -> None:
     ]
     mock_client.read_terminal_output.return_value = "Compiling...\nCzy dodać xterm.js do web/vendor? [y/N]"
     mock_client.extract_question_prompt.return_value = "Czy dodać xterm.js do web/vendor? [y/N]"
-    mock_client.send_terminal_input.return_value = True
+    mock_client.resolve_pane_id.return_value = "w1:p2"
+    mock_client.send_socket_request.side_effect = [
+        {"result": {"agent": {"pane_id": "w1:p2", "agent_status": "blocked"}}},
+        {"result": {"read": {"text": "Pytanie?\n  1. Tak\n  2. Type something.\n"}}},
+        {"result": {"type": "ok"}},
+        {"result": {"type": "ok"}},
+    ]
 
     buf = QuestionBuffer()
 
@@ -84,7 +92,11 @@ def test_process_pending_questions_cycle_integration() -> None:
         summary = buf.get_grouped_summary()
         assert len(summary["resolved_by_planner"]) == 1
         assert summary["total_pending_human_count"] == 0
-        mock_client.send_terminal_input.assert_called_with("AGP-027", "Tak, zgodnie z D-01 offline-first")
+        mock_client.resolve_pane_id.assert_called_with("AGP-027")
+        assert ("pane.send_input", {"pane_id": "w1:p2", "text": "Tak, zgodnie z D-01 offline-first"}) in [
+            c.args for c in mock_client.send_socket_request.call_args_list
+        ]
+        mock_client.send_terminal_input.assert_not_called()
 
     # Kolejny cykl dla nowego pytania, którego Planista NIE ZNA
     buf.clear()
@@ -115,6 +127,7 @@ class FakeHerdr:
         self.terminals = terminals
         self.screens = screens
         self.sent: list[tuple[str, str]] = []
+        self.socket_calls: list[str] = []
         self.read_barrier: threading.Barrier | None = None
 
     def get_blocked_terminals(self) -> list[dict[str, Any]]:
@@ -128,9 +141,25 @@ class FakeHerdr:
     def extract_question_prompt(self, output: str) -> str | None:
         return detect_question(output)
 
-    def send_terminal_input(self, name: str, text: str) -> bool:
-        self.sent.append((name, text))
-        return True
+    def resolve_pane_id(self, name_or_id: str | None = None) -> str | None:
+        return f"pane:{name_or_id}" if name_or_id else None
+
+    def send_socket_request(
+        self, method: str, params: dict[str, Any] | None = None, req_id: str = "req-1"
+    ) -> dict[str, Any] | None:
+        self.socket_calls.append(method)
+        p = params or {}
+        if method == "agent.get":
+            target = str(p.get("target") or "").removeprefix("pane:")
+            states = {t["name"]: t["state"] for t in self.terminals}
+            return {"result": {"agent": {"pane_id": f"pane:{target}", "agent_status": states.get(target, "unknown")}}}
+        if method == "agent.read":
+            target = str(p.get("target") or "").removeprefix("pane:")
+            return {"result": {"read": {"text": self.screens.get(target, "")}}}
+        if method == "pane.send_input":
+            self.sent.append((str(p.get("pane_id") or "").removeprefix("pane:"), str(p.get("text") or "")))
+            return {"result": {"type": "ok"}}
+        return {"result": {"type": "ok"}} if method == "pane.send_keys" else None
 
 
 class CountingConsult:
@@ -210,7 +239,7 @@ def test_g_parallel_cycles_consult_once() -> None:
 
 
 def test_h_cycle_returns_without_waiting_for_consultation() -> None:
-    """(h) Konsultacja zablokowana ⇒ cykl wraca < 0,5 s, stan `CONSULTING`; po zwolnieniu stan końcowy."""
+    """(h) Konsultacja zablokowana ⇒ cykl wraca < 0,5 s, stan `CONSULTING`; okno zgody z „1” eskaluje bez zapisu."""
     client = FakeHerdr([{"name": "AGP-058", "state": "blocked"}], {"AGP-058": PERMISSION_SCREEN})
     gate = threading.Event()
     consult = CountingConsult((True, "1"), gate)
@@ -229,8 +258,10 @@ def test_h_cycle_returns_without_waiting_for_consultation() -> None:
 
     gate.set()
     spawner.join_all()
-    assert item.state == STATE_RESOLVED_BY_PLANNER
-    assert client.sent == [("AGP-058", "1")]
+    assert item.state == STATE_PENDING_HUMAN
+    assert "okno zgody" in (item.planner_answer or "") and "1" in (item.planner_answer or "")
+    assert client.sent == []
+    assert not any(m in ("pane.send_input", "pane.send_keys", "agent.prompt", "agent.send_keys") for m in client.socket_calls)
 
 
 def test_h_consult_exception_escalates_instead_of_hanging() -> None:
@@ -280,3 +311,44 @@ def test_consultation_counter_logged(caplog: pytest.LogCaptureFixture) -> None:
     messages = [r.getMessage() for r in caplog.records if "Konsultacja Planisty #" in r.getMessage()]
     assert len(messages) == 1
     assert item.id in messages[0] and "(AGP-058)" in messages[0] and " s, wynik: eskalacja" in messages[0]
+
+
+def test_agp108_busy_agent_escalates_with_planner_answer_without_writing() -> None:
+    """Niedostarczenie odpowiedzi (np. agent busy/working) ⇒ eskalacja do człowieka z odpowiedzią Planisty."""
+    mock_client = MagicMock(spec=HerdrClient)
+    mock_client.get_blocked_terminals.return_value = [{"name": "AGP-108", "state": "blocked", "cwd": "/wt"}]
+    mock_client.read_terminal_output.return_value = "Czy kontynuować? [y/N]"
+    mock_client.extract_question_prompt.return_value = "Czy kontynuować? [y/N]"
+    mock_client.resolve_pane_id.return_value = "w1:p9"
+    mock_client.send_socket_request.return_value = {"result": {"agent": {"pane_id": "w1:p9", "agent_status": "working"}}}
+
+    buf = QuestionBuffer()
+    process_pending_questions_cycle(mock_client, buffer=buf, consult=lambda **_: (True, "Tak, D-15"), spawn=_run_now)
+    summary = buf.get_grouped_summary()
+    assert summary["resolved_by_planner"] == []
+    assert summary["total_pending_human_count"] == 1
+    escalated = summary["pending_human"]["AGP-108"][0]
+    assert "agent zajęty — odpowiedź niedostarczona: Tak, D-15" in escalated["planner_answer"]
+    assert [c.args[0] for c in mock_client.send_socket_request.call_args_list] == ["agent.get"]
+
+
+def test_agp108_run_consultation_injects_channel() -> None:
+    buf = QuestionBuffer()
+    item = buf.add_or_update("AGP-108", "AGP-108", "Pytanie?")
+    assert buf.claim_for_consultation(item.id)
+    fake_client = MagicMock(spec=HerdrClient)
+    fake_client.resolve_pane_id.return_value = "w1:p4"
+    fake_ch = MagicMock()
+    fake_ch.reply.return_value = AgentResult("sent")
+    _run_consultation(fake_client, buf, item, "/wt", lambda **_: (True, "Odpowiedź"), None, channel=fake_ch)
+    fake_ch.reply.assert_called_once_with("w1:p4", "Odpowiedź", allow_option=False)
+    assert item.state == STATE_RESOLVED_BY_PLANNER
+
+    item2 = buf.add_or_update("AGP-108", "AGP-108", "Zgoda?")
+    assert buf.claim_for_consultation(item2.id)
+    fake_ch.reset_mock()
+    fake_ch.reply.return_value = AgentResult("needs_human", error="okno zgody")
+    _run_consultation(fake_client, buf, item2, "/wt", lambda **_: (True, "1"), None, channel=fake_ch)
+    fake_ch.reply.assert_called_once_with("w1:p4", "1", allow_option=False)
+    assert item2.state == STATE_PENDING_HUMAN
+    assert "okno zgody" in (item2.planner_answer or "") and "propozycja Planisty: 1" in (item2.planner_answer or "")

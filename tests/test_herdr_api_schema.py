@@ -26,9 +26,6 @@ SOCKET_CALL = "send_socket_request"
 QA_HANDOFF = "qa_handoff.py"
 QA_CLOSE = "_close"
 HERDR_CLI_TIMEOUT_S = 30
-# Ścieżki zapasowe sprzed protokołu 22 w src/herdr_client.py (wołane tylko po porażce session.snapshot / pane.*,
-# za nimi jest jeszcze `hc`); nieznane Herdr 0.9.5. Usunięcie osobnym ticketem — ta lista nie rośnie.
-LEGACY_FALLBACK_METHODS = frozenset({"terminals.list", "terminals.get", "terminals.read", "terminals.send"})
 REQUIRED_METHODS = ("workspace.close", "pane.send_input", "agent.prompt", "session.snapshot")
 REMOVED_METHODS = ("workspace.destroy",)
 
@@ -123,14 +120,8 @@ def test_source_calls_use_literal_method_names():
 
 def test_source_methods_exist_in_herdr_api():
     methods, _ = source_methods()
-    unknown = {m: where for m, where in methods.items()
-               if m not in schema_methods(snapshot_schema()) and m not in LEGACY_FALLBACK_METHODS}
+    unknown = {m: where for m, where in methods.items() if m not in schema_methods(snapshot_schema())}
     assert unknown == {}, f"metody nieznane API Herdr {herdr_version()}: {unknown}"
-
-
-def test_legacy_fallback_exceptions_are_still_used():
-    methods, _ = source_methods()
-    assert LEGACY_FALLBACK_METHODS <= set(methods), LEGACY_FALLBACK_METHODS - set(methods)
 
 
 def test_source_methods_reader_on_synthetic_module(tmp_path: Path):

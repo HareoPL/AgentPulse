@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from src.cli_tool import load_ai_config, resolve_cli_tool
+from src.herdr_agents import AgentChannel, AgentResult, HerdrAgentChannel
 from src.herdr_client import HerdrClient
 from src.question_buffer import (
     STATE_PENDING_PLANNER,
@@ -118,6 +119,29 @@ def spawn_daemon_thread(job: Callable[[], None]) -> None:
     threading.Thread(target=job, name="planner-consultation", daemon=True).start()
 
 
+def _deliver_planner_answer(
+    herdr_client: HerdrClient,
+    buf: QuestionBuffer,
+    item: QuestionItem,
+    answer: str,
+    channel: AgentChannel | None = None,
+) -> None:
+    """Wysyła odpowiedź Planisty przez `reply(allow_option=False)`; porażka ⇒ eskalacja do Człowieka."""
+    ch = channel if channel is not None else HerdrAgentChannel(herdr_client)
+    pane_id = herdr_client.resolve_pane_id(item.worker_name)
+    res = ch.reply(pane_id, answer, allow_option=False) if pane_id else AgentResult(
+        status="not_found", error=f"Nie znaleziono panelu dla {item.worker_name}"
+    )
+    if res.status == "sent":
+        buf.mark_resolved_by_planner(item.id, answer)
+        return
+    if res.status == "needs_human":
+        buf.mark_escalated_to_human(item.id, reason=f"okno zgody na narzędzie — decyzja człowieka; propozycja Planisty: {answer}")
+        return
+    detail = "agent zajęty" if res.status == "busy" else f"błąd kanału ({res.status})"
+    buf.mark_escalated_to_human(item.id, reason=f"{detail} — odpowiedź niedostarczona: {answer}")
+
+
 def _run_consultation(
     herdr_client: HerdrClient,
     buf: QuestionBuffer,
@@ -125,6 +149,7 @@ def _run_consultation(
     cwd: str,
     consult: ConsultFn,
     second_brain_dir: Path | str | None,
+    channel: AgentChannel | None = None,
 ) -> None:
     """Konsultuje przejęte pytanie i kończy je stanem `RESOLVED_BY_PLANNER` albo `PENDING_HUMAN`."""
     number = _next_consultation_number()
@@ -144,11 +169,10 @@ def _run_consultation(
         number, item.id, item.ticket, time.monotonic() - started,
         "rozwiązane" if is_resolved else "eskalacja",
     )
-    if is_resolved:
-        buf.mark_resolved_by_planner(item.id, answer_or_reason)
-        herdr_client.send_terminal_input(item.worker_name, answer_or_reason)
-    else:
+    if not is_resolved:
         buf.mark_escalated_to_human(item.id, reason=answer_or_reason)
+        return
+    _deliver_planner_answer(herdr_client, buf, item, answer_or_reason, channel)
 
 
 def process_pending_questions_cycle(
