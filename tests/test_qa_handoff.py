@@ -694,3 +694,77 @@ def test_agp100_supervisor_injects_report_builder_unless_custom_provided(tmp_pat
     custom_deps = ReviewDeps(channel=channel, tabs=FakeTabs(), commit_msg_fn=custom_fn)
     sup_custom = QASupervisor(tmp_path / "custom.json", deps_factory=lambda: custom_deps)
     assert sup_custom._get_deps().commit_msg_fn is custom_fn
+
+
+# ---------------------------------------------------------------- AGP-137 (limit konta narzędzia)
+
+LIMIT_SCREEN_LINE = "You've hit your 5-hour limit · resets 4:20pm (UTC)"
+LIMIT_RESET_ISO = "2026-11-18T16:20:00Z"
+
+
+class LimitFnSpy:
+    """Atrapa funkcji limitu: zapisuje (ekran, sesja) i zwraca zadany wynik."""
+
+    def __init__(self, result: tuple[str | None, str] | None) -> None:
+        self.result = result
+        self.calls: list[tuple[str, str | None]] = []
+
+    def __call__(self, screen: str, session_id: str | None) -> tuple[str | None, str] | None:
+        self.calls.append((screen, session_id))
+        return self.result
+
+
+def test_agp137_finish_with_limit_is_limit_outcome_without_commit(repo: Path) -> None:
+    before = head(repo)
+    screen = reply(LIMIT_SCREEN_LINE)
+    spy = LimitFnSpy((LIMIT_RESET_ISO, "five_hour"))
+    channel = FakeChannel(screen=screen, infos=[idle_info(session_id="sess-137")])
+    run, _deps, _buf = make_run(repo, channel, FakeTabs(), nonce=NONCE, limit_fn=spy)
+    outcome = run.finish(PANE)
+    assert outcome.status == "limit" and outcome.reset_at == LIMIT_RESET_ISO and outcome.limit_kind == "five_hour"
+    assert outcome.error.startswith("usage_limit:") and LIMIT_SCREEN_LINE not in outcome.error
+    assert spy.calls == [(screen, "sess-137")]
+    assert head(repo) == before
+
+
+def test_agp137_finish_with_limit_in_past_or_without_time_is_still_limit(repo: Path) -> None:
+    for result in (("2020-01-01T00:00:00Z", "five_hour"), (None, "")):
+        run, _d, _b = make_run(repo, FakeChannel(screen=reply(LIMIT_SCREEN_LINE)), FakeTabs(), nonce=NONCE, limit_fn=LimitFnSpy(result))
+        outcome = run.finish(PANE)
+        assert outcome.status == "limit" and outcome.reset_at == result[0]
+
+
+def test_agp137_finish_no_limit_and_default_deps_give_no_verdict(repo: Path) -> None:
+    run_spy, _d, _b = make_run(repo, FakeChannel(screen=reply("bez werdyktu")), FakeTabs(), nonce=NONCE, limit_fn=LimitFnSpy(None))
+    assert run_spy.finish(PANE).error.startswith("no_verdict")
+    channel = FakeChannel(screen=reply(LIMIT_SCREEN_LINE))
+    run_default, _d2, _b2 = make_run(repo, channel, FakeTabs(), nonce=NONCE)
+    outcome = run_default.finish(PANE)
+    assert outcome.status == "failed" and outcome.error.startswith("no_verdict")
+    assert ("get", PANE) not in channel.calls, "domyślna funkcja limitu nie pyta o sesję"
+
+
+def test_agp137_finish_with_verdict_ignores_limit_fn(repo: Path) -> None:
+    spy = LimitFnSpy((LIMIT_RESET_ISO, "five_hour"))
+    run, _d, _b = make_run(repo, FakeChannel(screen=reply(LIMIT_SCREEN_LINE, f"WERDYKT-{NONCE}: PASS")), FakeTabs(), nonce=NONCE, limit_fn=spy)
+    assert run.finish(PANE).status == "pass" and spy.calls == []
+
+
+def test_agp137_resume_reports_running_delegates_once_and_commits_verdict(repo: Path) -> None:
+    channel = FakeChannel(screen=reply(LIMIT_SCREEN_LINE, f"WERDYKT-{NONCE}: PASS"), delegate=[AgentResult("done")])
+    tabs = FakeTabs()
+    reports: list[dict[str, Any]] = []
+    run, _d, _b = make_run(repo, channel, tabs, reports=reports, nonce=NONCE, limit_fn=LimitFnSpy(None))
+    outcome = run.resume(PANE, "Limit konta się odnowił. Dokończ zlecenie.")
+    assert outcome.status == "pass" and outcome.commit_hash
+    assert reports[0] == {"state": "running", "reviewer_status": "working"}
+    assert channel.prompts == ["Limit konta się odnowił. Dokończ zlecenie."]
+    assert tabs.opened == [] and targets(channel) == {PANE}
+    assert "Weryfikacja: PASS" in run_git(repo, "log", "-n", "1", "--pretty=format:%B")
+
+
+def test_agp137_resume_with_limit_again_is_limit_outcome(repo: Path) -> None:
+    run, _d, _b = make_run(
+        repo, FakeChannel(screen=reply(LIMIT_SCREEN_LINE)), FakeTabs(), nonce=NONCE, limit_fn=LimitFnSpy((LIMIT_RESET_ISO, "five_hour")),
+    )
+    assert run.resume(PANE, "wznowienie").status == "limit"

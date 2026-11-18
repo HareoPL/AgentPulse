@@ -141,3 +141,12 @@ def test_agp100_fix_fields_persist_without_changing_updated_at_and_unknown_rejec
     assert reloaded is not None and reloaded["fix_state"] == "delivered" and reloaded["fix_commit"] == "a1b2c3d"
     with pytest.raises(ValueError):
         store.update("R", "AGP-1", fix_unknown="x")
+
+
+def test_agp137_limit_wait_last_state_active_and_limit_fields_do_not_stamp(store: QADispatchStore, clock: Clock) -> None:
+    assert STATES[-1] == "limit_wait" and "limit_wait" in ACTIVE_STATES
+    first = store.update("R", "AGP-1", round=1, state="limit_wait", attempts=0)
+    clock.now += timedelta(seconds=30)
+    changed = store.update("R", "AGP-1", limit_until="2026-11-13T13:00:00Z", limit_resends=1)
+    assert changed["updated_at"] == first["updated_at"]
+    assert changed["limit_until"] == "2026-11-13T13:00:00Z" and changed["limit_resends"] == 1

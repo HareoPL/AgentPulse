@@ -662,3 +662,258 @@ def test_agp100_no_report_avoids_herdr_and_new_round_in_verification_clears_fix_
     poll(sup, repo_legacy, [make_task("IN_VERIFICATION", 2, worktree=str(repo_legacy))], auto=False)
     rec_r2 = sup.store.get(repo_legacy.name, TICKET)
     assert rec_r2 is None or rec_r2.get("fix_state") is None
+
+
+# ---------------------------------------------------------------- AGP-137 (limit konta narzędzia)
+
+import calendar  # noqa: E402 — import sekcji AGP-137 dopisanej na końcu pliku
+
+from tests.test_qa_handoff import FakeMono as _Mono  # noqa: E402
+
+SESS = "sess-137"
+EXEC_SESS = "exec-sess-137"
+RESET_AT = datetime(2026, 11, 13, 13, 0, 0, tzinfo=timezone.utc)
+LIMIT_LINE = "You've hit your 5-hour limit · resets 1pm (UTC)"
+CONTINUE_LINE = "Your claude.ai usage limit has reset. Continue the task you were working on when the limit was reached."
+
+
+def limit_rec(reset: datetime = RESET_AT) -> dict[str, Any]:
+    """Rekord limitu w kształcie z transkryptu `claude` (wartości fikcyjne)."""
+    epoch = calendar.timegm(reset.utctimetuple())
+    return {"type": "assistant", "error": "rate_limit", "isApiErrorMessage": True,
+            "quotaLimits": {"status": "rejected", "resetsAt": epoch, "rateLimitType": "five_hour"}}
+
+
+def continuation_rec() -> dict[str, Any]:
+    return {"type": "user", "message": {"content": CONTINUE_LINE}}
+
+
+class ReaderSpy:
+    """Atrapa odczytu transkryptu po `agent_session` (bez dysku)."""
+
+    def __init__(self, records: list[dict[str, Any]] | None) -> None:
+        self.records = records
+        self.calls: list[str] = []
+
+    def __call__(self, session_id: str) -> list[dict[str, Any]] | None:
+        self.calls.append(session_id)
+        return self.records
+
+
+class ScriptedChannel(FakeChannel):
+    """`FakeChannel`, w którym każde `delegate` może zmienić ekran i transkrypt (odpowiedź na zlecenie)."""
+
+    def __init__(self, *, after_delegate: list[tuple[str, list[dict[str, Any]]]], reader: ReaderSpy, **kw: Any) -> None:
+        super().__init__(**kw)
+        self.after_delegate = list(after_delegate)
+        self.reader = reader
+
+    def delegate(self, target: str, text: str, *, until: Any = (), timeout_s: float = 60.0) -> AgentResult:
+        res = super().delegate(target, text, until=until, timeout_s=timeout_s)
+        if self.after_delegate:
+            self.screen, self.reader.records = self.after_delegate.pop(0)
+        return res
+
+
+def limit_supervisor(state_dir: Path, deps: ReviewDeps, clock: FakeClock, reader: ReaderSpy) -> QASupervisor:
+    return QASupervisor(state_dir / "qa_dispatch.json", config_provider=dict, deps_factory=lambda: deps, clock=clock,
+                        transcript_reader=reader)
+
+
+def seed_limit_wait(path: Path, repo: str, clock: FakeClock, *, until: datetime, resends: int = 0) -> None:
+    store = QADispatchStore(path / "qa_dispatch.json")
+    store.update(repo, TICKET, round=1, state="limit_wait", attempts=0, pane_id=PANE, terminal_id="term-1", tab_id=TAB,
+                 nonce=NONCE, limit_until=format_time(until), limit_resends=resends, next_retry_at=format_time(clock.now))
+
+
+def test_agp137_limit_waits_in_same_card_then_grace_then_one_resume_commits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("src.qa_handoff.new_verdict_nonce", lambda: NONCE)
+    repo = build_repo(tmp_path / "Repo")
+    before = head(repo)
+    clock = FakeClock()
+    reader = ReaderSpy(None)
+    verdict = reply(LIMIT_LINE, CONTINUE_LINE, f"WERDYKT-{NONCE}: PASS")
+    channel = ScriptedChannel(
+        infos=[idle_info("idle", cwd=str(repo), session_id=SESS)], screen="",
+        after_delegate=[(reply(LIMIT_LINE), [limit_rec()]), (verdict, [limit_rec(), continuation_rec()])], reader=reader,
+    )
+    tabs = FakeTabs()
+    sup = limit_supervisor(tmp_path, make_deps(channel, tabs), clock, reader)
+
+    assert len(poll(sup, repo, [task_of(repo)])) == 1 and sup.wait_idle(20.0)
+    rec = sup.store.get(repo.name, TICKET)
+    assert rec["state"] == "limit_wait" and rec["attempts"] == 0, "limit nie jest liczony jako próba"
+    assert rec["pane_id"] == PANE and rec["nonce"] and rec["next_retry_at"] == format_time(RESET_AT)
+    assert rec["limit_until"] == format_time(RESET_AT) and reader.calls == [SESS]
+    assert "13:00" in rec["last_error"] and head(repo) == before
+    snap = sup.snapshot(repo.name)[TICKET]
+    assert snap["state"] == "limit_wait" and "limit_until" not in snap and "limit_resends" not in snap
+    assert sup.is_active(repo.name, TICKET)
+
+    clock.advance(1800)
+    assert poll(sup, repo, [task_of(repo)]) == [] and len(channel.prompts) == 1, "przed resetem nadzór nic nie zleca"
+
+    clock.now = RESET_AT + timedelta(seconds=60)
+    assert poll(sup, repo, [task_of(repo)])[0]["launch_result"]["mode"] == "finish" and sup.wait_idle(20.0)
+    rec = sup.store.get(repo.name, TICKET)
+    assert rec["state"] == "limit_wait" and rec["next_retry_at"] == format_time(clock.now + timedelta(seconds=30))
+    assert len(channel.prompts) == 1, "idle w oknie łaski — bez wznowienia"
+
+    clock.now = RESET_AT + timedelta(seconds=200)
+    poll(sup, repo, [task_of(repo)])
+    assert sup.wait_idle(20.0)
+    assert len(channel.prompts) == 2 and channel.prompts[1].startswith("Limit konta się odnowił")
+    assert len(tabs.opened) == 1, "wznowienie w tej samej karcie, bez nowej karty"
+    assert next(t for t in scan_tasks(repo) if t["ticket"] == TICKET)["status"] == "READY_FOR_REVIEW"
+    assert sup.store.get(repo.name, TICKET) is None
+
+
+def test_agp137_after_reset_working_reviewer_is_watched_and_commits(tmp_path: Path) -> None:
+    repo = build_repo(tmp_path / "Repo")
+    clock = FakeClock()
+    clock.now = RESET_AT + timedelta(seconds=70)
+    seed_limit_wait(tmp_path, repo.name, clock, until=RESET_AT)
+    channel = FakeChannel(infos=[idle_info("working", cwd=str(repo), session_id=SESS)],
+                          screen=reply(LIMIT_LINE, CONTINUE_LINE, f"WERDYKT-{NONCE}: PASS"), await_=[AgentResult("done")])
+    tabs = FakeTabs()
+    sup = limit_supervisor(tmp_path, make_deps(channel, tabs), clock, ReaderSpy([limit_rec(), continuation_rec()]))
+    assert poll(sup, repo, [task_of(repo)])[0]["launch_result"]["mode"] == "watch" and sup.wait_idle(20.0)
+    assert channel.prompts == [] and tabs.opened == []
+    assert next(t for t in scan_tasks(repo) if t["ticket"] == TICKET)["status"] == "READY_FOR_REVIEW"
+
+
+def test_agp137_no_verdict_after_resume_is_cooldown_with_attempt_and_cleared_limit(tmp_path: Path) -> None:
+    repo = build_repo(tmp_path / "Repo")
+    clock = FakeClock()
+    clock.now = RESET_AT + timedelta(seconds=400)
+    seed_limit_wait(tmp_path, repo.name, clock, until=RESET_AT)
+    reader = ReaderSpy([limit_rec(), continuation_rec()])
+    channel = FakeChannel(infos=[idle_info("idle", cwd=str(repo), session_id=SESS)], screen=reply("Przerwana analiza"))
+    sup = limit_supervisor(tmp_path, make_deps(channel, FakeTabs()), clock, reader)
+    poll(sup, repo, [task_of(repo)])
+    assert sup.wait_idle(20.0)
+    assert len(channel.prompts) == 1, "najwyżej jedno wznowienie na jedno oczekiwanie"
+    rec = sup.store.get(repo.name, TICKET)
+    assert rec["state"] == "cooldown" and rec["attempts"] == 1 and rec["last_error"].startswith("no_verdict")
+    assert rec["limit_until"] is None and rec["limit_resends"] == 0
+
+
+def test_agp137_new_limit_after_resume_waits_again(tmp_path: Path) -> None:
+    repo = build_repo(tmp_path / "Repo")
+    clock = FakeClock()
+    clock.now = RESET_AT + timedelta(seconds=400)
+    seed_limit_wait(tmp_path, repo.name, clock, until=RESET_AT)
+    reader = ReaderSpy([limit_rec(), continuation_rec()])
+    later = RESET_AT + timedelta(hours=5)
+    channel = ScriptedChannel(infos=[idle_info("idle", cwd=str(repo), session_id=SESS)], screen=reply("Przerwana analiza"),
+                              after_delegate=[(reply(LIMIT_LINE), [limit_rec(later)])], reader=reader)
+    sup = limit_supervisor(tmp_path, make_deps(channel, FakeTabs()), clock, reader)
+    poll(sup, repo, [task_of(repo)])
+    assert sup.wait_idle(20.0) and len(channel.prompts) == 1
+    rec = sup.store.get(repo.name, TICKET)
+    assert rec["state"] == "limit_wait" and rec["attempts"] == 0 and rec["next_retry_at"] == format_time(later)
+    assert rec["limit_until"] == format_time(later) and rec["limit_resends"] == 0 and rec["pane_id"] == PANE
+
+
+def test_agp137_screen_fallback_when_no_transcript(tmp_path: Path) -> None:
+    repo = build_repo(tmp_path / "Repo")
+    clock = FakeClock()
+    store = QADispatchStore(tmp_path / "qa_dispatch.json")
+    store.update(repo.name, TICKET, round=1, state="running", attempts=1, pane_id=PANE, terminal_id="term-1", tab_id=TAB, nonce=NONCE)
+    channel = FakeChannel(infos=[idle_info("idle", cwd=str(repo), session_id=SESS)], screen=reply(LIMIT_LINE))
+    sup = limit_supervisor(tmp_path, make_deps(channel, FakeTabs()), clock, ReaderSpy(None))
+    poll(sup, repo, [task_of(repo)])
+    assert sup.wait_idle(20.0)
+    rec = sup.store.get(repo.name, TICKET)
+    assert rec["state"] == "limit_wait" and rec["attempts"] == 1 and rec["next_retry_at"] == format_time(RESET_AT)
+
+
+def test_agp137_is_active_in_limit_wait(tmp_path: Path, repo_dir: Path) -> None:
+    sup = make_supervisor(tmp_path, review_fn=Gate())
+    sup.store.update(repo_dir.name, TICKET, round=1, state="limit_wait", limit_until="2026-11-13T13:00:00Z", limit_resends=0)
+    assert sup.is_active(repo_dir.name, TICKET) is True
+    assert set(sup.snapshot(repo_dir.name)[TICKET]) == {
+        "state", "round", "attempts", "max_attempts", "reviewer_status", "last_error", "next_retry_at", "started_at", "updated_at",
+    }
+
+
+def exec_agent_with_session(cwd: Path, *, tool: str = "claude", session: str | None = EXEC_SESS, status: str = "idle") -> AgentInfo:
+    return AgentInfo(pane_id=EXEC_PANE, status=status, agent=tool, tab_id=EXEC_TAB, cwd=str(cwd), completion_seq=4, session_id=session)
+
+
+class FixScriptedChannel(FixFakeChannel):
+    """`FixFakeChannel`, w którym każde `delegate` może zmienić transkrypt wykonawcy."""
+
+    def __init__(self, *, after_delegate: list[list[dict[str, Any]]], reader: ReaderSpy, **kw: Any) -> None:
+        super().__init__(**kw)
+        self.after_delegate = list(after_delegate)
+        self.reader = reader
+
+    def delegate(self, target: str, text: str, *, until: Any = (), timeout_s: float = 60.0) -> AgentResult:
+        res = super().delegate(target, text, until=until, timeout_s=timeout_s)
+        if self.after_delegate:
+            self.reader.records = self.after_delegate.pop(0)
+        return res
+
+
+def fix_limit_setup(tmp_path: Path, reader: ReaderSpy, after: list[list[dict[str, Any]]], agent: AgentInfo | None = None
+                    ) -> tuple[QASupervisor, FixScriptedChannel, _Mono, FakeClock, Path]:
+    repo = build_qa_failed_repo(tmp_path / "Repo")
+    exec_ag = agent or exec_agent_with_session(repo)
+    channel = FixScriptedChannel(agents=[exec_ag], infos=[exec_ag], delegate=[AgentResult("working")], after_delegate=after, reader=reader)
+    mono = _Mono()
+    deps = ReviewDeps(channel=channel, tabs=FixFakeTabs(cwd=str(repo)), clock=mono, sleep=mono.sleep)
+    clock = FakeClock()
+    return limit_supervisor(tmp_path, deps, clock, reader), channel, mono, clock, repo
+
+
+def test_agp137_fix_order_limit_waits_then_continuation_is_delivered_without_resend(tmp_path: Path) -> None:
+    reader = ReaderSpy(None)
+    sup, channel, mono, clock, repo = fix_limit_setup(tmp_path, reader, [[{"type": "user"}, limit_rec()]])
+    task = make_task("QA_FAILED", 1, worktree=str(repo))
+    poll(sup, repo, [task])
+    assert sup.wait_idle(10.0) and len(channel.prompts) == 1
+    rec = sup.store.get(repo.name, TICKET)
+    assert rec["fix_state"] == "limit_wait" and rec["fix_attempts"] == 0 and rec["fix_seq"] == 4
+    assert rec["fix_retry_at"] == format_time(RESET_AT + timedelta(seconds=180))
+    assert mono.now == 15.0 and reader.calls == [EXEC_SESS]
+
+    clock.now = RESET_AT + timedelta(seconds=60)
+    poll(sup, repo, [task])
+    assert sup.wait_idle(10.0) and len(channel.prompts) == 1 and sup.store.get(repo.name, TICKET)["fix_state"] == "limit_wait"
+
+    reader.records = [limit_rec(), continuation_rec()]
+    clock.now = RESET_AT + timedelta(seconds=181)
+    poll(sup, repo, [task])
+    assert sup.wait_idle(10.0)
+    assert len(channel.prompts) == 1 and sup.store.get(repo.name, TICKET)["fix_state"] == "delivered"
+
+
+def test_agp137_fix_order_limit_without_continuation_resends_once(tmp_path: Path) -> None:
+    reader = ReaderSpy(None)
+    sup, channel, _mono, clock, repo = fix_limit_setup(
+        tmp_path, reader, [[limit_rec()], [limit_rec(), {"type": "user"}, {"type": "assistant", "message": {}}]],
+    )
+    task = make_task("QA_FAILED", 1, worktree=str(repo))
+    poll(sup, repo, [task])
+    assert sup.wait_idle(10.0) and sup.store.get(repo.name, TICKET)["fix_state"] == "limit_wait"
+    clock.now = RESET_AT + timedelta(seconds=181)
+    poll(sup, repo, [task])
+    assert sup.wait_idle(10.0)
+    assert len(channel.prompts) == 2 and channel.prompts[0] == channel.prompts[1], "jedno ponowne dostarczenie tego samego zlecenia"
+    rec = sup.store.get(repo.name, TICKET)
+    assert rec["fix_state"] == "delivered" and rec["fix_attempts"] == 0
+    poll(sup, repo, [task])
+    assert sup.wait_idle(10.0) and len(channel.prompts) == 2
+
+
+@pytest.mark.parametrize(("tool", "session"), [("agy", EXEC_SESS), ("claude", None)])
+def test_agp137_fix_order_agy_or_no_session_skips_limit_check(tmp_path: Path, tool: str, session: str | None) -> None:
+    reader = ReaderSpy([limit_rec()])
+    repo_root = tmp_path / "Repo"
+    agent = exec_agent_with_session(repo_root, tool=tool, session=session)
+    sup, channel, mono, _clock, repo = fix_limit_setup(tmp_path, reader, [], agent=agent)
+    poll(sup, repo, [make_task("QA_FAILED", 1, worktree=str(repo))])
+    assert sup.wait_idle(10.0) and len(channel.prompts) == 1
+    assert sup.store.get(repo.name, TICKET)["fix_state"] == "delivered"
+    assert reader.calls == [] and mono.now == 0.0, "bez odczytu transkryptu i bez czekania"

@@ -6,7 +6,8 @@ Moduł bez operacji I/O — importuje wyłącznie bibliotekę standardową oraz 
 - neutralizację raportu przed osadzeniem w treści commita werdyktu (ochrona czytników stopek i hooka `commit-msg`),
 - budowę treści commita werdyktu z raportem i odczyt raportu z treści commita,
 - budowę pliku zlecenia poprawki `.agentpulse/prompts/<T>-fix-r<N>.md` i krótkiego zlecenia jednowierszowego,
-- czyste reguły przejść stanu dostarczania zlecenia poprawki (`fix_*`) dla `QASupervisor`.
+- czyste reguły przejść stanu dostarczania zlecenia poprawki (`fix_*`) dla `QASupervisor`,
+- oczekiwanie zlecenia poprawki na reset limitu konta wykonawcy `claude` (`limit_wait`, AGP-137).
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from src.domain.usage_limit import LIMIT_RESUME_GRACE_S
 from src.prompts import NONCE_VERDICT_LINE_RE, REVIEW_END_MARKER, VERDICT_LINE_RE
 
 MAX_REPORT_CHARS = 20_000
@@ -26,13 +28,15 @@ FIX_STATE_SENDING = "sending"
 FIX_STATE_DELIVERED = "delivered"
 FIX_STATE_GAVE_UP = "gave_up"
 FIX_STATE_NO_REPORT = "no_report"
+FIX_STATE_LIMIT_WAIT = "limit_wait"
 FIX_STATES: tuple[str | None, ...] = (
-    None, FIX_STATE_SENDING, FIX_STATE_DELIVERED, FIX_STATE_GAVE_UP, FIX_STATE_NO_REPORT,
+    None, FIX_STATE_SENDING, FIX_STATE_DELIVERED, FIX_STATE_GAVE_UP, FIX_STATE_NO_REPORT, FIX_STATE_LIMIT_WAIT,
 )
 FINAL_FIX_STATES: tuple[str, ...] = (FIX_STATE_DELIVERED, FIX_STATE_GAVE_UP, FIX_STATE_NO_REPORT)
 
 STEP_SKIP = "skip"
 STEP_RUN = "run"
+FIX_RESEND = "resend"
 
 TRANSIENT_OUTCOMES: tuple[str, ...] = ("busy", "no_executor", "ambiguous", "herdr_unavailable")
 FAILURE_OUTCOMES: tuple[str, ...] = ("unconfirmed", "error")
@@ -272,6 +276,8 @@ def decide_fix_step(
         return STEP_SKIP
     if fix_state == FIX_STATE_SENDING:
         return STEP_RUN
+    if fix_state == FIX_STATE_LIMIT_WAIT:
+        return STEP_SKIP if _is_retry_cooling(active_rec, now) else STEP_RUN
     if int(active_rec.get("fix_attempts") or 0) >= max_attempts or _is_retry_cooling(active_rec, now):
         return STEP_SKIP
     return STEP_RUN
@@ -334,3 +340,36 @@ def apply_fix_outcome(
     new_attempts = int(current.get("fix_attempts") or 0) + 1
     retry_at = "" if new_attempts >= max_attempts else _format_utc(now + timedelta(seconds=cooldown_s))
     return _failure_transition(old_last, new_attempts, norm, outcome, retry_at)
+
+
+def fix_limit_wait_transition(
+    rec: Mapping[str, Any] | None, reset_at: datetime | None, completion_seq: int | None, now: datetime,
+    cooldown_s: float = 300.0,
+) -> FixTransition:
+    """Wykonawca odpowiedział limitem konta po zleceniu poprawki ⇒ `limit_wait` do resetu + okno łaski (bez próby)."""
+    _ = rec
+    if reset_at is not None:
+        retry_at = reset_at + timedelta(seconds=LIMIT_RESUME_GRACE_S)
+        when = f"reset {_format_utc(reset_at)}"
+    else:
+        retry_at = now + timedelta(seconds=cooldown_s)
+        when = "czas resetu nieznany"
+    return FixTransition(
+        fields={
+            "fix_state": FIX_STATE_LIMIT_WAIT, "fix_last": FIX_STATE_LIMIT_WAIT,
+            "fix_retry_at": _format_utc(retry_at), "fix_seq": completion_seq,
+        },
+        log_level="warning",
+        message=f"wykonawca czeka na reset limitu konta ({when}) — sprawdzenie po {_format_utc(retry_at)}",
+    )
+
+
+def decide_after_fix_limit(
+    executor_status: str | None, completion_seq: int | None, fix_seq: int | None, last_is_limit: bool,
+) -> str:
+    """Po oczekiwaniu na reset: kontynuacja wykonawcy ⇒ `delivered`, inaczej jedno ponowne dostarczenie (`resend`)."""
+    if executor_status is None:
+        return FIX_RESEND
+    if executor_status == "working" or completion_seq != fix_seq or not last_is_limit:
+        return FIX_STATE_DELIVERED
+    return FIX_RESEND

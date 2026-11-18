@@ -2946,3 +2946,84 @@ def test_agp108_questions_answer_undelivered_restores_pending_human_in_sqlite(
     with urllib.request.urlopen(f"{test_server['url']}/api/herdr/questions", timeout=3.0) as resp:
         after = json.loads(resp.read().decode("utf-8"))
     assert any(item["id"] == q.id for item in after.get("pending_human", {}).get("AGP-108", []))
+
+
+# ---------------------------------------------------------------- AGP-137: qa_dispatch i nakładka zależności w szczegółach zadania
+
+def _get_task_json(url: str) -> dict[str, Any]:
+    with urllib.request.urlopen(url, timeout=5.0) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def test_agp137_get_task_qa_dispatch_follows_pulse_rule(qa_server: dict[str, Any]) -> None:
+    from tests.test_qa_handoff import SCHEMA_PATH
+    import jsonschema
+
+    base, repo = qa_server["url"], qa_server["repo"]
+    assert _get_task_json(f"{base}/api/tasks/QARepo/AGP-201")["qa_dispatch"] is None, "recenzent bez rekordu ⇒ null"
+
+    qa_server["sup"].store.update(
+        "QARepo", "AGP-201", round=1, state="limit_wait", attempts=0, reviewer_status="idle",
+        last_error="usage_limit: claude five_hour — wznowienie po 16:20 UTC", next_retry_at="2026-11-18T16:20:00Z",
+        started_at="2026-11-18T15:00:00Z", limit_until="2026-11-18T16:20:00Z", limit_resends=0,
+    )
+    details = _get_task_json(f"{base}/api/tasks/QARepo/AGP-201")["qa_dispatch"]
+    pulse, _etag = _pulse(base)
+    in_pulse = next(t for r in pulse["repositories"] for t in r["tasks"] if t["ticket"] == "AGP-201")["qa_dispatch"]
+    assert details == in_pulse and details["state"] == "limit_wait" and "limit_until" not in details
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    jsonschema.Draft202012Validator({"$ref": "#/$defs/qa_dispatch", "$defs": schema["$defs"]}).validate(details)
+
+    (repo / "docs" / "tasks" / "AGP-202.md").write_text(
+        "# AGP-202 — Zadanie bez recenzenta\n\n> **Rola:** python-backend-developer\n> **Wymaga:** brak\n\n"
+        "## Cel\nCel testowy\n\n## Dozwolone ścieżki\n- `src/solo.py`\n",
+        encoding="utf-8",
+    )
+    assert "qa_dispatch" not in _get_task_json(f"{base}/api/tasks/QARepo/AGP-202"), "zadanie bez recenzenta ⇒ bez pola"
+    (repo / "docs" / "plans" / "backlog.md").write_text(
+        "| Ticket | Tytuł | Ścieżki | Status |\n|---|---|---|---|\n| `AGP-203` | Pomysł bez płotu | `src/` | OTWARTY |\n",
+        encoding="utf-8",
+    )
+    row = _get_task_json(f"{base}/api/tasks/QARepo/AGP-203")
+    assert row["file_path"] == "docs/plans/backlog.md" and "qa_dispatch" not in row, "wiersz backlogu bez płotu ⇒ bez pola"
+
+
+def _agp137_git_repo(root: Path, ticket: str, requires: str) -> Path:
+    root.mkdir(parents=True)
+    subprocess.run(["git", "init", "-b", "main"], cwd=str(root), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=str(root), check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(root), check=True)
+    tasks = root / "docs" / "tasks"
+    tasks.mkdir(parents=True)
+    (tasks / f"{ticket}.md").write_text(
+        f"# {ticket} — Zadanie\n\n> **Rola:** python-backend-developer\n> **Wymaga:** {requires}\n\n"
+        f"## Cel\nCel {ticket}\n\n## Dozwolone ścieżki\n- `src/{ticket.lower()}\\.py`\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=str(root), check=True)
+    subprocess.run(["git", "commit", "-m", f"docs(tasks): {ticket}"], cwd=str(root), check=True, capture_output=True)
+    return root
+
+
+def test_agp137_get_task_cross_repo_overlay_from_db_repositories(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    from src.scanner import scan_and_save
+
+    repo_a = _agp137_git_repo(tmp_path / "repoA", "RA-001", "brak")
+    repo_b = _agp137_git_repo(tmp_path / "repoB", "RB-002", "RA-001")
+    db_file = tmp_path / "agentpulse.db"
+    conn = open_db(db_file)
+    init_schema(conn)
+    scan_and_save(repo_a, conn)
+    scan_and_save(repo_b, conn)
+    conn.close()
+    server = create_server(host="127.0.0.1", port=0, db_path=db_file, repo_root=tmp_path)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with caplog.at_level("WARNING"):
+            details = _get_task_json(f"http://127.0.0.1:{server.server_address[1]}/api/tasks/repoB/RB-002")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert details["blocked_by_repo"] == {"RA-001": "repoA"} and details["is_blocked"] is True
+    assert not any("Nie udało się wyznaczyć nakładki" in r.getMessage() for r in caplog.records)

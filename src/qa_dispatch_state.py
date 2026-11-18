@@ -29,12 +29,14 @@ STATE_EXHAUSTED = "exhausted"
 STATE_AWAITING_FIX = "awaiting_fix"
 STATE_ESCALATED = "escalated"
 STATE_CONFIG_ERROR = "config_error"
+STATE_LIMIT_WAIT = "limit_wait"
 STATES = (
     STATE_QUEUED, STATE_STARTING, STATE_RUNNING, STATE_BLOCKED, STATE_COOLDOWN,
-    STATE_EXHAUSTED, STATE_AWAITING_FIX, STATE_ESCALATED, STATE_CONFIG_ERROR,
+    STATE_EXHAUSTED, STATE_AWAITING_FIX, STATE_ESCALATED, STATE_CONFIG_ERROR, STATE_LIMIT_WAIT,
 )
-# Stany, w których recenzent jest (albo może być) żywy — karty worktree nie wolno wtedy sprzątać.
-ACTIVE_STATES = (STATE_QUEUED, STATE_STARTING, STATE_RUNNING, STATE_BLOCKED)
+# Stany, w których recenzent jest (albo może być) żywy — karty worktree nie wolno wtedy sprzątać
+# (`limit_wait`, AGP-137: karta recenzenta czeka na reset limitu konta).
+ACTIVE_STATES = (STATE_QUEUED, STATE_STARTING, STATE_RUNNING, STATE_BLOCKED, STATE_LIMIT_WAIT)
 REVIEWER_STATUSES = ("working", "idle", "done", "blocked", "missing")
 
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -44,6 +46,7 @@ _RECORD_FIELDS = (
     "round", "state", "attempts", "last_error", "next_retry_at", "started_at", "updated_at",
     "pane_id", "terminal_id", "agent_session", "tab_id", "reviewer_status", "nonce",
     "fix_state", "fix_last", "fix_attempts", "fix_retry_at", "fix_pane_id", "fix_seq", "fix_commit",
+    "limit_until", "limit_resends",
 )
 
 

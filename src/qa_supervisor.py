@@ -7,7 +7,9 @@ albo odczekać cooldown. `poll` nie blokuje cyklu (tylko decyzje i `submit`); me
 - tryb `manual` blokuje wyłącznie start nowych ticketów — dokończenie potoku działa w obu trybach (D-16);
 - `allow_auto=False` (pauza globalna, `auto_qa_handoff: false`) aktualizuje stan, ale nie startuje prób;
 - maks. `qa_max_attempts` prób na rundę, potem `exhausted` aż do `request(force=True)`;
-- `QA_FAILED` nie uruchamia recenzenta: runda 1 ⇒ `awaiting_fix`, runda ≥ 2 ⇒ `escalated` (D-09).
+- `QA_FAILED` nie uruchamia recenzenta: runda 1 ⇒ `awaiting_fix`, runda ≥ 2 ⇒ `escalated` (D-09);
+- limit konta narzędzia (AGP-137) ⇒ `limit_wait` w tej samej karcie bez liczenia próby, po resecie okno łaski
+  i najwyżej jedno wznowienie zlecenia w tym samym zadaniu puli.
 """
 from __future__ import annotations
 
@@ -20,19 +22,26 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from src.adapters.claude_transcript import read_session_records
 from src.adapters.qa_fix_order import STATUS_READY, deliver_fix_order, find_fail_verdict_commit, prepare_fix_executor
 from src.domain.qa_report import (
-    FIX_STATE_DELIVERED, FIX_STATE_NO_REPORT, FIX_STATE_SENDING, STEP_RUN, apply_fix_outcome, build_fix_order,
-    build_verdict_commit_from_screen, check_sending_recovery, decide_fix_step, extract_report_from_commit,
+    FIX_STATE_DELIVERED, FIX_STATE_LIMIT_WAIT, FIX_STATE_NO_REPORT, FIX_STATE_SENDING, STEP_RUN, FixTransition,
+    apply_fix_outcome, build_fix_order, build_verdict_commit_from_screen, check_sending_recovery,
+    decide_after_fix_limit, decide_fix_step, extract_report_from_commit, fix_limit_wait_transition,
     qa_failed_record_fields,
+)
+from src.domain.usage_limit import (
+    ACTION_FAIL, ACTION_RESUME, ACTION_WAIT, UsageLimit, build_resume_order, decide_limit_step, limit_from_records,
+    limit_from_screen,
 )
 from src.qa_dispatch_state import (
     ACTIVE_STATES, STATE_AWAITING_FIX, STATE_BLOCKED, STATE_CONFIG_ERROR, STATE_COOLDOWN, STATE_ESCALATED,
     STATE_EXHAUSTED, STATE_QUEUED, STATE_RUNNING, QADispatchStore, format_time, parse_time, utc_now,
 )
 from src.qa_handoff import (
-    STATUS_CONFIG_ERROR, STATUS_FAIL, STATUS_FAILED, STATUS_PASS, STATUS_RUNNING, AttemptOutcome, QAConfig,
-    ReviewDeps, ReviewRun, default_review_deps, default_verdict_commit_msg,
+    STATUS_CONFIG_ERROR, STATUS_FAIL, STATUS_FAILED, STATUS_LIMIT, STATUS_PASS, STATUS_RUNNING, AttemptOutcome,
+    QAConfig, ReviewDeps, ReviewRun, default_limit_fn, default_review_deps, default_verdict_commit_msg,
+    review_order_rel_path,
 )
 from src.scan_cache import invalidate as invalidate_scan_cache
 
@@ -44,6 +53,11 @@ REJECT_RUNNING, REJECT_INVALID = "already_running", "invalid_state"
 REJECT_AWAITING_FIX, REJECT_ESCALATED, REJECT_EXHAUSTED = STATE_AWAITING_FIX, STATE_ESCALATED, STATE_EXHAUSTED
 NO_STATE = "none"
 COMMIT_FAILED_PREFIX = "commit_failed"  # werdykt jest na ekranie recenzenta: kolejna próba czyta go ponownie, nie zleca od nowa
+NO_VERDICT_PREFIX = "no_verdict:"
+EXECUTOR_LIMIT_CHECK_DELAY_S = 15.0  # odpowiedź o limicie przychodzi ok. 1 s po zleceniu (pomiar Planisty 2026-11-18)
+LIMIT_CHECK_TOOL = "claude"  # format limitu `agy` nieznany (DZ-17)
+CLEARED_LIMIT = {"limit_until": None, "limit_resends": 0}
+TranscriptReader = Callable[[str], list[dict[str, Any]] | None]
 
 
 @dataclass(frozen=True)
@@ -83,6 +97,16 @@ def _to_outcome(result: Any) -> AttemptOutcome:
     return AttemptOutcome(STATUS_FAILED, str(get("message") or get("error") or f"status={status or 'brak'}"))
 
 
+def _is_limit_or_no_verdict(outcome: AttemptOutcome) -> bool:
+    return outcome.status == STATUS_LIMIT or (outcome.status == STATUS_FAILED and outcome.error.startswith(NO_VERDICT_PREFIX))
+
+
+def _limit_of(outcome: AttemptOutcome) -> UsageLimit | None:
+    if outcome.status != STATUS_LIMIT:
+        return None
+    return UsageLimit(parse_time(outcome.reset_at), outcome.limit_kind)
+
+
 class QASupervisor:
     """Rejestr prób recenzji w toku, stan trwały i reguły decyzji (jedna instancja na proces)."""
 
@@ -96,8 +120,10 @@ class QASupervisor:
         scan_fn: Callable[[Path], list[dict[str, Any]]] | None = None,
         clock: Callable[[], datetime] = utc_now,
         max_workers: int = 2,
+        transcript_reader: TranscriptReader = read_session_records,
     ) -> None:
         self._clock = clock
+        self._transcript_reader = transcript_reader
         self.store = QADispatchStore(state_path, clock=clock)
         self._config_provider = config_provider or (lambda: {})
         self._deps_factory = deps_factory or default_review_deps
@@ -137,8 +163,18 @@ class QASupervisor:
                 deps = self._deps_factory()
                 if deps.commit_msg_fn is default_verdict_commit_msg:
                     deps.commit_msg_fn = build_verdict_commit_from_screen
+                if deps.limit_fn is default_limit_fn:
+                    deps.limit_fn = self._detect_limit
                 self._deps = deps
             return self._deps
+
+    def _detect_limit(self, screen: str, session_id: str | None) -> tuple[str | None, str] | None:
+        """Limit z transkryptu sesji (gdy plik jest), inaczej z ekranu; czas resetu jako znacznik ISO UTC."""
+        records = self._transcript_reader(session_id) if session_id else None
+        limit = limit_from_records(records) if records is not None else limit_from_screen(screen, self._clock())
+        if limit is None:
+            return None
+        return (format_time(limit.reset_at) if limit.reset_at else None), limit.kind
 
     def _scan(self, repo_path: Path) -> list[dict[str, Any]]:
         if self._scan_fn is not None:
@@ -253,6 +289,9 @@ class QASupervisor:
         rec = self.store.get(repo, ticket) or {}
         if rec.get("fix_state") == FIX_STATE_SENDING and not self._recover_sending_fix(repo, ticket, rnd, rec):
             return
+        if rec.get("fix_state") == FIX_STATE_LIMIT_WAIT and self._fix_continued_after_limit(rec):
+            self._apply_fix_transition(repo, ticket, rnd, FIX_STATE_DELIVERED, pane_id=rec.get("fix_pane_id"), tool=LIMIT_CHECK_TOOL)
+            return
         wt, sha, report = self._resolve_fix_report(task, ticket)
         if wt is None or not sha or not report:
             self._apply_fix_transition(repo, ticket, rnd, FIX_STATE_NO_REPORT, commit_sha=sha)
@@ -275,14 +314,51 @@ class QASupervisor:
         order = build_fix_order(ticket, rnd, commit_sha, report)
         delivery = deliver_fix_order(deps.channel, wt, prep.pane_id, order)
         outcome = f"{delivery.status}: {delivery.detail}" if delivery.detail and delivery.status == "error" else delivery.status
-        self._apply_fix_transition(
-            repo, ticket, rnd, outcome, pane_id=prep.pane_id, tool=prep.tool or "", commit_sha=commit_sha,
+        meta = {"pane_id": prep.pane_id, "tool": prep.tool or "", "commit_sha": commit_sha}
+        limited = self._executor_limit(repo, ticket, prep.pane_id) if outcome == FIX_STATE_DELIVERED and prep.tool == LIMIT_CHECK_TOOL else None
+        if limited is not None:
+            self._store_fix_transition(repo, ticket, rnd, limited, **meta)
+            return
+        self._apply_fix_transition(repo, ticket, rnd, outcome, **meta)
+
+    def _executor_session(self, pane_id: str) -> tuple[Any, list[dict[str, Any]] | None]:
+        """Stan panelu wykonawcy i rekordy transkryptu jego sesji (`None`, gdy narzędzie inne niż `claude` albo brak sesji)."""
+        info = self._get_deps().channel.get(pane_id) if pane_id else None
+        if info is None or (info.agent or "").lower() != LIMIT_CHECK_TOOL or not info.session_id:
+            return info, None
+        return info, self._transcript_reader(info.session_id)
+
+    def _executor_limit(self, repo: str, ticket: str, pane_id: str) -> FixTransition | None:
+        """Po `delivered`: 15 s przez `ReviewDeps.sleep`, potem transkrypt sesji wykonawcy; limit ⇒ przejście `limit_wait`."""
+        info = self._get_deps().channel.get(pane_id)
+        if info is None or (info.agent or "").lower() != LIMIT_CHECK_TOOL or not info.session_id:
+            return None
+        self._get_deps().sleep(EXECUTOR_LIMIT_CHECK_DELAY_S)
+        info, records = self._executor_session(pane_id)
+        limit = limit_from_records(records) if records is not None else None
+        if limit is None:
+            return None
+        cfg = self.config()
+        seq = info.completion_seq if info is not None else None
+        return fix_limit_wait_transition(self.store.get(repo, ticket), limit.reset_at, seq, self._clock(), cfg.retry_cooldown_s)
+
+    def _fix_continued_after_limit(self, rec: dict[str, Any]) -> bool:
+        """Po `fix_retry_at`: kontynuacja wykonawcy (bez wysyłki) albo `False` = jedno ponowne dostarczenie zlecenia."""
+        info, records = self._executor_session(str(rec.get("fix_pane_id") or ""))
+        last_is_limit = records is not None and limit_from_records(records) is not None
+        decision = decide_after_fix_limit(
+            info.status if info is not None else None, info.completion_seq if info is not None else None,
+            rec.get("fix_seq"), last_is_limit,
         )
+        return decision == FIX_STATE_DELIVERED
 
     def _apply_fix_transition(self, repo: str, ticket: str, rnd: int, outcome: str, **meta: Any) -> None:
         cfg = self.config()
         rec = self.store.get(repo, ticket)
         trans = apply_fix_outcome(rec, outcome, self._clock(), cfg.retry_cooldown_s, cfg.max_attempts)
+        self._store_fix_transition(repo, ticket, rnd, trans, **meta)
+
+    def _store_fix_transition(self, repo: str, ticket: str, rnd: int, trans: FixTransition, **meta: Any) -> None:
         fields = dict(trans.fields)
         if meta.get("commit_sha") is not None:
             fields["fix_commit"] = meta["commit_sha"]
@@ -374,7 +450,7 @@ class QASupervisor:
                 return None
             fields: dict[str, Any] = {"round": int(task.get("verification_round", 0) or 0), "last_error": None, "next_retry_at": None}
             if mode == "start":
-                fields.update(state=STATE_QUEUED, attempts=attempts, started_at=format_time(self._clock()))
+                fields.update(state=STATE_QUEUED, attempts=attempts, started_at=format_time(self._clock()), **CLEARED_LIMIT)
             self.store.update(repo, ticket, **fields)
             self._jobs[key] = self._executor.submit(self._run_job, repo_path, task, mode, pane_id)
         return {
@@ -392,16 +468,19 @@ class QASupervisor:
         try:
             if self._review_fn is not None:
                 report(state=STATE_RUNNING)
-                outcome = _to_outcome(self._review_fn(repo_path=repo_path, task_data=task))
+                outcome: AttemptOutcome | None = _to_outcome(self._review_fn(repo_path=repo_path, task_data=task))
                 invalidate_scan_cache(repo_path)
             else:
                 nonce = (self.store.get(repo, ticket) or {}).get("nonce") if mode != "start" else None
                 run = ReviewRun(repo_path, task, self._get_deps(), self.config(), report, nonce=nonce)
                 outcome = run.start() if mode == "start" else (run.watch(pane_id or "") if mode == "watch" else run.finish(pane_id or ""))
+                outcome = self._settle_limit(repo, ticket, run, outcome)
         except Exception as exc:
             logger.exception("Nadzór QA [%s]: nieoczekiwany błąd próby %s.", repo, ticket)
             outcome = AttemptOutcome(STATUS_FAILED, f"unexpected_error: {exc}")
         try:
+            if outcome is None:
+                return
             if outcome.status in (STATUS_PASS, STATUS_FAIL):
                 self._notify_verdict(repo_path, ticket)
             self._apply(repo, task, outcome)
@@ -409,13 +488,35 @@ class QASupervisor:
             with self._lock:
                 self._jobs.pop((repo, ticket), None)
 
+    def _settle_limit(self, repo: str, ticket: str, run: ReviewRun, outcome: AttemptOutcome) -> AttemptOutcome | None:
+        """Decyzje limitu konta w tym samym zadaniu puli: `None` = rekord zapisany (czekanie), inaczej wynik do `_apply`."""
+        for _round in range(2):
+            if not _is_limit_or_no_verdict(outcome):
+                return outcome
+            cfg, now = self.config(), self._clock()
+            rec = self.store.get(repo, ticket) or {}
+            decision = decide_limit_step(rec, _limit_of(outcome), now, cfg.retry_cooldown_s)
+            if decision.action == ACTION_FAIL:
+                return outcome
+            if decision.action != ACTION_RESUME:
+                self.store.update(repo, ticket, **decision.fields)
+                if decision.action == ACTION_WAIT and decision.is_new_limit:
+                    logger.warning("Nadzór QA [%s]: %s — recenzent czeka na reset limitu konta (%s), próba bez zmian.",
+                                   repo, ticket, decision.fields.get("limit_until"))
+                return None
+            self.store.update(repo, ticket, **{**decision.fields, "limit_resends": 1})
+            order = build_resume_order(ticket, review_order_rel_path(ticket), run.nonce)
+            logger.info("Nadzór QA [%s]: %s — wznowienie recenzji po resecie limitu w tej samej karcie.", repo, ticket)
+            outcome = run.resume(str(rec.get("pane_id") or ""), order)
+        return outcome
+
     def _apply(self, repo: str, task: dict[str, Any], outcome: AttemptOutcome) -> None:
         ticket, rnd = str(task["ticket"]), int(task.get("verification_round", 0) or 0)
         if outcome.status == STATUS_PASS:
             self.store.delete(repo, ticket)
         elif outcome.status == STATUS_FAIL:
             state = STATE_ESCALATED if rnd >= MAX_ROUNDS else STATE_AWAITING_FIX
-            self.store.update(repo, ticket, round=rnd, state=state, attempts=0, last_error=None, pane_id=None, terminal_id=None, agent_session=None, tab_id=None, reviewer_status=None, nonce=None)
+            self.store.update(repo, ticket, round=rnd, state=state, attempts=0, last_error=None, pane_id=None, terminal_id=None, agent_session=None, tab_id=None, reviewer_status=None, nonce=None, **CLEARED_LIMIT)
         elif outcome.status != STATUS_RUNNING:
             keeps_card = outcome.status == STATUS_CONFIG_ERROR or outcome.error.startswith(COMMIT_FAILED_PREFIX)
             self._record_failure(repo, task, outcome.error, config_error=outcome.status == STATUS_CONFIG_ERROR, clear_pane=not keeps_card)
@@ -430,6 +531,7 @@ class QASupervisor:
         fields: dict[str, Any] = {
             "round": rnd, "attempts": attempts, "last_error": error, "next_retry_at": retry_at,
             "state": STATE_EXHAUSTED if exhausted else (STATE_CONFIG_ERROR if config_error else STATE_COOLDOWN),
+            **CLEARED_LIMIT,
         }
         if clear_pane:
             fields.update(pane_id=None, terminal_id=None, agent_session=None, tab_id=None, reviewer_status=None, nonce=None)

@@ -4,6 +4,18 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-18 (AGP-137, nadzór QA czeka na reset limitu konta narzędzia w tej samej karcie; Core bez zmiany wersji)
+
+### Dodano
+- Czekanie nadzoru QA na reset limitu konta narzędzia (`src/domain/usage_limit.py`, `src/adapters/claude_transcript.py`, `src/qa_handoff.py`, `src/qa_supervisor.py`): odpowiedź recenzenta „You've hit your … limit · resets …” zamiast werdyktu nie kończy już próby. Nadzór odczytuje czas resetu z transkryptu sesji `claude` (`~/.claude/projects/*/<agent_session>.jsonl`, ostatnie 256 KiB, bez dowiązań symbolicznych), a bez pliku — z ekranu karty, zapisuje stan `limit_wait` bez liczenia próby i bez zamykania karty, po resecie daje Claude Code 180 s na samodzielną kontynuację (sprawdzenie co 30 s), a gdy werdyktu nadal brak — raz wznawia zlecenie recenzji w tej samej karcie krótkim zleceniem; dopiero brak werdyktu po wznowieniu jest zwykłą nieudaną próbą (`AGP-137`).
+- Stan `limit_wait` nadzoru (`src/qa_dispatch_state.py`, `contracts/pulse-api.schema.json`, `contracts/pulse-api.json` `1.29.0`, `web/qa_pipeline.js`): nowy stan na końcu enumu `$defs/qa_dispatch.state`, chroni drzewo zadania przed `cleanup-worktree` jak `running`; GUI pokazuje „limit konta recenzenta — wznowienie po HH:MM (ta sama karta)” (bez czasu — „wznowienie po resecie limitu”), przycisk weryfikacji w tym stanie jest ukryty; pola `limit_until` i `limit_resends` są tylko w `.apcfg/qa_dispatch.json`, poza `/api/pulse` (`AGP-137`).
+- Zlecenie poprawki po FAIL odporne na limit wykonawcy `claude` (`src/domain/qa_report.py`, `src/qa_supervisor.py`): 15 s po dostarczeniu zlecenia nadzór czyta transkrypt sesji wykonawcy; odpowiedź o limicie ⇒ `fix_state=limit_wait` do resetu + 180 s bez liczenia próby, potem kontynuacja wykonawcy ⇒ `delivered`, a jej brak ⇒ jedno ponowne dostarczenie tego samego zlecenia; wykonawca `agy` i karta bez znanej sesji — bez sprawdzania (`AGP-137`).
+- `qa_dispatch` w szczegółach zadania `GET /api/tasks/{repo_id}/{ticket}` (`src/server.py`): zadanie z płotem i recenzentem dostaje ten sam obiekt co w pulsie (`null` bez wpisu nadzoru), zadanie bez recenzenta i wiersz backlogu bez płotu — bez pola (`AGP-137`).
+- Nowe zestawy testów `tests/test_usage_limit.py` i `tests/test_claude_transcript.py` oraz przypadki AGP-137 w `tests/test_qa_handoff.py`, `tests/test_qa_supervisor.py`, `tests/test_qa_dispatch_state.py`, `tests/test_qa_report.py`, `tests/test_qa_pipeline_js.py`, `tests/test_server.py` (`AGP-137`).
+
+### Naprawiono
+- Nakładka zależności między repozytoriami w szczegółach zadania (`src/server.py` `_handle_get_task`): lista repozytoriów pochodzi z bazy (`list_repository_rows`) zamiast nieistniejącej metody `_monitored_repos()`, więc szczegóły zadania z zależnością w innym repozytorium mają te same pola `is_blocked`, `blocked_by`, `blocked_by_repo` co puls, a w logu nie ma już ostrzeżenia „Nie udało się wyznaczyć nakładki cross-repo” (`AGP-137`, AGP-067).
+
 ## Niewydane — 2026-11-18 (AGP-139, start agenta wyłącznie z zacommitowanego płotu i w dozwolonym stanie; Core bez zmiany wersji)
 
 ### Zmieniono

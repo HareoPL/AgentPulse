@@ -67,7 +67,7 @@ from src.daemon import (
     load_daemon_control,
     save_daemon_control,
 )
-from src.db import build_pulse_payload, init_schema, open_db
+from src.db import build_pulse_payload, init_schema, list_repository_rows, open_db
 from src.fence_parser import ACTIVE_STATUSES, compute_task_status
 from src.cli_tool import SUPPORTED_TOOLS, resolve_cli_tool, tool_capabilities, validate_tool_settings
 from src.io_utils import atomic_read_json, atomic_write_json, resolve_apcfg_path  # noqa: F401  re-eksport zgodności wstecznej (AGP-032)
@@ -1035,9 +1035,15 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         try:
             task_data = parse_task_file(task_file, repo_path=repo_path)
             task_data["repo"] = repo_path.name
-            # AGP-067: nakładka zależności między repozytoriami
+            # AGP-067: nakładka zależności między repozytoriami (AGP-137: repozytoria zarejestrowane w bazie)
             try:
-                monitored = self._monitored_repos()
+                db_conn = open_db(self.db_path) if self.db_path else self.db_conn
+                try:
+                    repo_rows = list_repository_rows(db_conn) if db_conn is not None else []
+                finally:
+                    if self.db_path and db_conn is not None:
+                        db_conn.close()
+                monitored = [Path(row["path"]) for row in repo_rows]
                 cross_tasks: dict[str, list[dict[str, Any]]] = {
                     r.name: scan_tasks(r) for r in monitored if r.is_dir()
                 }
@@ -1050,6 +1056,10 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                     task_data.update(ov)
             except Exception as exc:
                 logger.warning("Nie udało się wyznaczyć nakładki cross-repo dla %s: %s", ticket, exc)
+            # AGP-137: stan nadzoru QA według tej samej reguły co puls (tylko zadania z recenzentem)
+            if task_data.get("verifier_role"):
+                qa_supervisor = getattr(self.server, "qa_supervisor", None)
+                task_data["qa_dispatch"] = qa_supervisor.snapshot(repo_path.name).get(ticket) if qa_supervisor is not None else None
             if "file_path" not in task_data:
                 try:
                     task_data["file_path"] = str(task_file.relative_to(repo_path)).replace("\\", "/")

@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.28.0",
+  "version": "1.29.0",
   "updated": "2026-11-18",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -473,7 +473,7 @@
       "id": "repositories[].tasks[].qa_dispatch",
       "name": "qa_dispatch",
       "type": "object",
-      "description": "AGP-092: stan nadzoru przekazania zadania recenzentowi QA (state, round, attempts, max_attempts, reviewer_status, last_error, next_retry_at, started_at, updated_at); obiekt albo null przy zadaniu z verifier_role, brak pola przy zadaniu bez recenzenta",
+      "description": "AGP-092: stan nadzoru przekazania zadania recenzentowi QA (state, round, attempts, max_attempts, reviewer_status, last_error, next_retry_at, started_at, updated_at); obiekt albo null przy zadaniu z verifier_role, brak pola przy zadaniu bez recenzenta; AGP-137: stan limit_wait — karta recenzenta czeka na reset limitu konta narzędzia bez liczenia próby, next_retry_at = czas resetu limitu albo najbliższego sprawdzenia po resecie",
       "producer_key": "qa_dispatch",
       "consumer_property": "qa_dispatch"
     },

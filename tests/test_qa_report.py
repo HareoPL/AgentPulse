@@ -277,3 +277,52 @@ def test_apply_fix_outcome_attempts_cooldown_and_gave_up() -> None:
     t3 = apply_fix_outcome(t2.fields, "error: socket closed", NOW, cooldown_s=300.0, max_attempts=3)
     assert (t3.fields["fix_state"], t3.fields["fix_attempts"], t3.log_level) == (FIX_STATE_GAVE_UP, 3, "error")
     assert GAVE_UP_MESSAGE in t3.message
+
+
+# ---------------------------------------------------------------- AGP-137 (limit konta wykonawcy po zleceniu poprawki)
+
+def test_agp137_limit_wait_is_non_final_fix_state() -> None:
+    from src.domain.qa_report import FINAL_FIX_STATES, FIX_STATES
+
+    assert "limit_wait" in FIX_STATES and "limit_wait" not in FINAL_FIX_STATES
+
+
+def test_agp137_decide_fix_step_runs_limit_wait_only_after_retry_at() -> None:
+    from src.domain.qa_report import decide_fix_step
+
+    rec = {"round": 1, "fix_state": "limit_wait", "fix_retry_at": "2026-11-18T16:23:00Z", "fix_attempts": 3}
+    before = datetime(2026, 11, 18, 16, 22, 59, tzinfo=timezone.utc)
+    after = datetime(2026, 11, 18, 16, 23, 0, tzinfo=timezone.utc)
+    assert decide_fix_step(rec, 1, True, False, 3, before) == "skip"
+    assert decide_fix_step(rec, 1, True, False, 3, after) == "run"
+
+
+def test_agp137_fix_limit_wait_transition_with_and_without_reset() -> None:
+    from src.domain.qa_report import fix_limit_wait_transition
+
+    now = datetime(2026, 11, 18, 15, 0, tzinfo=timezone.utc)
+    reset = datetime(2026, 11, 18, 16, 20, tzinfo=timezone.utc)
+    rec = {"fix_attempts": 2, "fix_last": "limit_wait"}
+    with_time = fix_limit_wait_transition(rec, reset, 7, now, 300.0)
+    assert with_time.fields == {"fix_state": "limit_wait", "fix_last": "limit_wait", "fix_retry_at": "2026-11-18T16:23:00Z", "fix_seq": 7}
+    assert with_time.log_level == "warning" and "2026-11-18T16:20:00Z" in with_time.message, "ostrzeżenie zawsze, z czasem resetu"
+    no_time = fix_limit_wait_transition(rec, None, None, now, 300.0)
+    assert no_time.fields["fix_retry_at"] == "2026-11-18T15:05:00Z" and "fix_attempts" not in no_time.fields
+    assert no_time.log_level == "warning"
+
+
+@pytest.mark.parametrize(
+    ("status", "seq", "last_is_limit", "expected"),
+    [
+        ("working", 4, True, "delivered"),
+        ("idle", 5, True, "delivered"),
+        ("idle", 4, False, "delivered"),
+        ("idle", 4, True, "resend"),
+        ("done", 4, True, "resend"),
+        (None, None, True, "resend"),
+    ],
+)
+def test_agp137_decide_after_fix_limit(status: str | None, seq: int | None, last_is_limit: bool, expected: str) -> None:
+    from src.domain.qa_report import decide_after_fix_limit
+
+    assert decide_after_fix_limit(status, seq, 4, last_is_limit) == expected

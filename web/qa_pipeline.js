@@ -119,6 +119,13 @@
         return 'eskalacja do Właściciela — odrzucone w rundzie ' + MAX_VERIFICATION_ROUNDS;
       case 'config_error':
         return 'błąd konfiguracji recenzji: ' + errorText(qa);
+      case 'limit_wait': {
+        // AGP-137: recenzent czeka na reset limitu konta w tej samej karcie; brak czasu w trakcie sprawdzenia.
+        var resetClock = formatClock(qa.next_retry_at);
+        return resetClock
+          ? 'limit konta recenzenta — wznowienie po ' + resetClock + ' (ta sama karta)'
+          : 'limit konta recenzenta — wznowienie po resecie limitu';
+      }
       default:
         return 'stan nadzoru: ' + String(qa.state || 'nieznany');
     }

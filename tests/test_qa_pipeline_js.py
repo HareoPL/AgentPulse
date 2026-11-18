@@ -210,3 +210,17 @@ def test_agp139_draft_status_presentation() -> None:
     assert result["pillClass"] == "pill-draft"
     assert "Szczegóły" in result["action"]["label"]
     assert result["action"]["kind"] == "details"
+
+
+def test_agp137_limit_wait_text_with_reset_clock() -> None:
+    text = _call("qaDispatchText", _qa("limit_wait", next_retry_at="2026-11-18T16:20:00+00:00"))
+    assert re.fullmatch(r"limit konta recenzenta — wznowienie po \d{2}:\d{2} \(ta sama karta\)", text)
+
+
+def test_agp137_limit_wait_text_without_time() -> None:
+    assert _call("qaDispatchText", _qa("limit_wait", next_retry_at=None)) == "limit konta recenzenta — wznowienie po resecie limitu"
+
+
+def test_agp137_limit_wait_hides_verify_button() -> None:
+    task = {"status": "IN_VERIFICATION", "ticket": "AGP-900", "qa_dispatch": _qa("limit_wait")}
+    assert _call("verifyButtonState", task) == {"visible": False, "label": "", "force": False}

@@ -5,6 +5,7 @@ werdykt, commit); decyzje „kiedy próbować” i stan trwały należą do `qa_
 
 - Agenci Herdr adresowani wyłącznie po `pane_id` (etykieta karty daje `agent_not_found`); recenzent tylko-do-odczytu (D-09).
 - Brak linii werdyktu ⇒ `no_verdict` bez commita; karta pracującego recenzenta nie jest zamykana po limicie czasu.
+- Odpowiedź o limicie konta narzędzia (AGP-137) ⇒ `limit` z czasem resetu; decyzję o czekaniu podejmuje nadzór.
 """
 from __future__ import annotations
 
@@ -41,6 +42,11 @@ AGENTPULSE_EXCLUDE_ENTRY = ".agentpulse/"
 PROMPT_REL_DIR = Path(".agentpulse") / "prompts"
 
 STATUS_PASS, STATUS_FAIL, STATUS_FAILED, STATUS_CONFIG_ERROR, STATUS_RUNNING = "pass", "fail", "failed", "config_error", "running"
+STATUS_LIMIT = "limit"
+LIMIT_ERROR_PREFIX = "usage_limit"
+
+# Funkcja limitu (AGP-137): (odczyt ekranu, `agent_session`) ⇒ `None` albo (czas resetu ISO | `None`, rodzaj limitu).
+LimitFn = Callable[[str, str | None], tuple[str | None, str] | None]
 
 
 class QuestionStorePort(Protocol):
@@ -120,12 +126,14 @@ class QAConfig:
 
 @dataclass(frozen=True)
 class AttemptOutcome:
-    """Wynik jednej próby: `pass`/`fail` (werdykt zapisany), `failed`, `config_error` albo `running` (recenzent żyje)."""
+    """Wynik jednej próby: `pass`/`fail` (werdykt zapisany), `failed`, `config_error`, `running` albo `limit` (AGP-137)."""
 
     status: str
     error: str = ""
     verdict: str | None = None
     commit_hash: str | None = None
+    reset_at: str | None = None
+    limit_kind: str = ""
 
 
 def default_git_commit(worktree_dir: Path, commit_msg: str) -> str:
@@ -147,6 +155,17 @@ def default_verdict_commit_msg(
     )
 
 
+def default_limit_fn(screen: str, session_id: str | None) -> tuple[str | None, str] | None:
+    """Domyślna funkcja limitu: bez rozpoznawania (nadzór wstrzykuje rozpoznanie z domeny, AGP-137)."""
+    _ = screen, session_id
+    return None
+
+
+def review_order_rel_path(ticket: str) -> str:
+    """Ścieżka pliku pełnego zlecenia recenzji względem worktree (`.agentpulse/prompts/<T>-qa.md`)."""
+    return (PROMPT_REL_DIR / f"{ticket}-qa.md").as_posix()
+
+
 @dataclass
 class ReviewDeps:
     """Zależności próby wstrzykiwane przez porty (DIP); domyślne implementacje ładowane leniwie."""
@@ -161,6 +180,7 @@ class ReviewDeps:
     scan_fn: Callable[[Path], list[dict[str, Any]]] = scan_tasks
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
+    limit_fn: LimitFn = default_limit_fn
 
 
 def default_review_deps() -> ReviewDeps:
@@ -216,7 +236,7 @@ def _ensure_agentpulse_exclude(worktree: Path) -> None:
 def _prepare_review_order(worktree: Path, ticket: str, role: str, full_prompt: str, nonce: str) -> str:
     """Zapisuje pełny prompt recenzji atomowo w worktree i buduje krótkie zlecenie z `REVIEW_END_MARKER`."""
     _ensure_agentpulse_exclude(worktree)
-    rel_path = (PROMPT_REL_DIR / f"{ticket}-qa.md").as_posix()
+    rel_path = review_order_rel_path(ticket)
     content = full_prompt if full_prompt.endswith("\n") else f"{full_prompt}\n"
     atomic_write_text(worktree / rel_path, content)
     return (
@@ -325,6 +345,13 @@ class ReviewRun:
                 return _failed("reviewer_not_started", f"{self.cfg.tool} nie wystartował w {self.cfg.start_timeout_s:.0f} s:\n{screen}")
             self.deps.sleep(START_POLL_S)
 
+    def resume(self, pane_id: str, order: str) -> AttemptOutcome:
+        """Wznowienie po resecie limitu konta w tej samej karcie: krótkie zlecenie i czuwanie jak w `start` (AGP-137)."""
+        self.report(state="running", reviewer_status="working")
+        deadline = self.deps.clock() + self.cfg.review_timeout_s
+        res = self.deps.channel.delegate(pane_id, order, until=("done", "blocked"), timeout_s=self.cfg.review_timeout_s)
+        return self._supervise(pane_id, res, deadline)
+
     def watch(self, pane_id: str) -> AttemptOutcome:
         """Adopcja żywego recenzenta (po restarcie): czuwanie bez ponownego promptu."""
         deadline = self.deps.clock() + self.cfg.review_timeout_s
@@ -379,6 +406,9 @@ class ReviewRun:
         screen = self.deps.channel.read(pane_id, lines=SCREEN_LINES)
         verdict = parse_verdict(screen, self.nonce)
         if verdict is None:
+            limit = self._usage_limit(pane_id, screen)
+            if limit is not None:
+                return limit
             msg = (
                 "brak linii WERDYKT z kodem tej próby w ekranie recenzenta (po znaczniku końca zlecenia, a bez znacznika — w całym odczycie)"
                 if self.nonce is not None
@@ -397,6 +427,19 @@ class ReviewRun:
         self._close_card(pane_id)
         invalidate_scan_cache(self.repo)
         return AttemptOutcome(STATUS_PASS if verdict == "PASS" else STATUS_FAIL, verdict=verdict, commit_hash=commit_hash)
+
+    def _usage_limit(self, pane_id: str, screen: str) -> AttemptOutcome | None:
+        """Odpowiedź o limicie konta zamiast werdyktu ⇒ `limit` z czasem resetu (opis bez treści ekranu)."""
+        if self.deps.limit_fn is default_limit_fn:
+            return None
+        info = self.deps.channel.get(pane_id)
+        found = self.deps.limit_fn(screen, info.session_id if info is not None else None)
+        if found is None:
+            return None
+        reset_at, kind = found
+        label = f"{self.cfg.tool} {kind}".strip()
+        when = f"reset {reset_at}" if reset_at else "czas resetu nieznany"
+        return AttemptOutcome(STATUS_LIMIT, f"{LIMIT_ERROR_PREFIX}: {label} — {when}", reset_at=reset_at, limit_kind=kind)
 
     def _commit_guard(self) -> AttemptOutcome | None:
         invalidate_scan_cache(self.repo)

@@ -476,7 +476,7 @@
       "properties": {
         "state": {
           "type": "string",
-          "enum": ["queued", "starting", "running", "blocked", "cooldown", "exhausted", "awaiting_fix", "escalated", "config_error"]
+          "enum": ["queued", "starting", "running", "blocked", "cooldown", "exhausted", "awaiting_fix", "escalated", "config_error", "limit_wait"]
         },
         "round": { "type": "integer", "minimum": 0 },
         "attempts": { "type": "integer", "minimum": 0 },
