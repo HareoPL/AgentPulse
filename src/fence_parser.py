@@ -18,6 +18,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+# Odstępstwo od pkt 3 kb_layer_packages.md przyjęte decyzją Właściciela w płocie docs/tasks/AGP-129.md (AGP-127).
+from src.domain.backlog_row import is_ticket_closed
 from src.io_utils import atomic_write_text
 from src.task_dependencies import parse_dependencies
 
@@ -284,12 +286,11 @@ _extract_receipt = extract_receipt
 
 
 def _is_closed_in_backlog(root: Path, ticket: str) -> bool:
-    """Sprawdza znacznik `**ZAMKNIĘTY` w wierszu ticketu w `docs/plans/backlog.md` katalogu `root`."""
+    """Sprawdza zamknięcie w kolumnie statusu wiersza ticketu w `docs/plans/backlog.md` katalogu `root`."""
     backlog_path = root / "docs" / "plans" / "backlog.md"
     if not backlog_path.is_file():
         return False
-    pattern = rf"\|\s*`?{re.escape(ticket)}`?\s*\|[^\n]*\*\*ZAMKNIĘT"
-    return bool(re.search(pattern, backlog_path.read_text(encoding="utf-8"), re.IGNORECASE))
+    return is_ticket_closed(backlog_path.read_text(encoding="utf-8"), ticket)
 
 
 def _fallback_status(target_repo: Path, ticket: str, has_verifier: bool, worktree_path: str | None) -> tuple[str, int]:

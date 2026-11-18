@@ -9,8 +9,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from src.domain.backlog_row import CLOSED_MARKER, is_closed_row
+
 TICKET_ROW_RE = re.compile(r"^\s*\|\s*`?([A-Z][A-Z0-9]+-\d+)`?\s*\|")
-CLOSED_MARKER = "**ZAMKNIĘT"
 HEADER_CONFLICT_KEY = "naglowek"
 FOOTER_CONFLICT_KEY = "stopka"
 
@@ -81,7 +82,7 @@ def _parse_backlog(text: str) -> _ParsedBacklog:
 
 
 def _has_closed_marker(row: str) -> bool:
-    return CLOSED_MARKER in row.upper()
+    return is_closed_row(row)
 
 
 def _resolve_closed_conflict(ours_row: str, theirs_row: str) -> str | None:

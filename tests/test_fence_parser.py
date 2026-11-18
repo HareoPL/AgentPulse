@@ -27,6 +27,7 @@ from src.fence_parser import (
     EVENT_FAIL,
     EVENT_PASS,
     EVENT_READY,
+    _is_closed_in_backlog,
     extract_receipt,
     extract_verification_events,
     parse_task_file,
@@ -500,3 +501,28 @@ def test_agp082_d_write_task_signoff_multiline_and_repeat(tmp_path: Path) -> Non
     assert "kolejna zmiana linia A\nkolejna zmiana linia B" in content2
     assert "nowa zmiana 1" not in content2
     assert "## Sekcja końcowa\nTreść końcowa nienaruszona." in content2
+
+
+def test_agp129_is_closed_in_backlog_checks_status_column_only(tmp_path: Path) -> None:
+    """AGP-129: `_is_closed_in_backlog` rozpoznaje zamknięcie wyłącznie z początku kolumny statusu."""
+    plans_dir = tmp_path / "docs" / "plans"
+    plans_dir.mkdir(parents=True)
+    backlog_file = plans_dir / "backlog.md"
+
+    backlog_file.write_text(
+        "# Backlog\n"
+        "| Ticket | Temat | Zakres | Kryterium |\n"
+        "|---|---|---|---|\n"
+        "| `AGP-125` | Opis zawierający `**ZAMKNIĘTY` w treści | `src/git_ops.py` | **ZAPLANOWANY (z płotem)** |\n",
+        encoding="utf-8",
+    )
+    assert _is_closed_in_backlog(tmp_path, "AGP-125") is False
+
+    backlog_file.write_text(
+        "# Backlog\n"
+        "| Ticket | Temat | Zakres | Kryterium |\n"
+        "|---|---|---|---|\n"
+        "| `AGP-125` | Opis zawierający `**ZAMKNIĘTY` w treści | `src/git_ops.py` | **ZAMKNIĘTY 2026-11-18** (commit abc1234) — kryterium |\n",
+        encoding="utf-8",
+    )
+    assert _is_closed_in_backlog(tmp_path, "AGP-125") is True

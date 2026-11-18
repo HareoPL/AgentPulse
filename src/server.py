@@ -47,6 +47,7 @@ if sys.stderr and hasattr(sys.stderr, "reconfigure"):
 from src.__version__ import __version__
 from src.adapters.instance_token import load_or_create_token
 from src.api.session_api import bearer_matches, handle_login, handle_logout, log_refusal, session_id_from_cookie
+from src.domain.backlog_row import is_closed_row
 from src.domain.request_guard import (
     SESSION_PATH,
     STATUS_PREFLIGHT,
@@ -1001,7 +1002,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                         if "|" in line and re.search(rf"\|\s*`?{re.escape(ticket)}`?\s*\|", line):
                             parts = [p.strip() for p in line.split("|") if p.strip()]
                             title = parts[1].strip("`* ") if len(parts) > 1 else ticket
-                            is_closed = bool(re.search(r"\*\*ZAMKNIĘT", line, re.IGNORECASE))
+                            is_closed = is_closed_row(line)
                             cached_entry = next((t for t in scan_tasks(repo_path) if t["ticket"] == ticket), None)
                             status = cached_entry["status"] if cached_entry else compute_task_status(
                                 is_closed=is_closed, has_fence=False, has_verifier=False,

@@ -20,6 +20,8 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from src.db import save_repository_scan
+# Odstępstwo od pkt 3 kb_layer_packages.md przyjęte decyzją Właściciela w płocie docs/tasks/AGP-129.md (AGP-127).
+from src.domain.backlog_row import is_closed_row, is_ticket_closed
 from src.fence_parser import (  # noqa: F401  extract_task_role re-eksportowany dla zgodności importów (AGP-028)
     ACTIVE_STATUSES,
     compute_task_status,
@@ -397,7 +399,7 @@ def parse_backlog_tasks(backlog_text: str) -> dict[str, dict[str, Any]]:
             continue
         ticket = m_ticket.group(1)
         title = cols[1].strip("`* ") if len(cols) > 1 else ticket
-        is_closed = bool(re.search(r"\*\*ZAMKNIĘT", line_str, re.IGNORECASE))
+        is_closed = is_closed_row(line_str)
         backlog_tasks[ticket] = {
             "ticket": ticket,
             "title": title or ticket,
@@ -459,9 +461,7 @@ def _scan_tasks_uncached(repo_path: Path) -> list[dict[str, Any]]:
         is_closed = False
         if ticket in backlog_tasks and backlog_tasks[ticket]["is_closed"]:
             is_closed = True
-        elif backlog_text and re.search(
-            rf"\|\s*`?{re.escape(ticket)}`?\s*\|[^\n]*\*\*ZAMKNIĘT", backlog_text, re.IGNORECASE
-        ):
+        elif backlog_text and is_ticket_closed(backlog_text, ticket):
             is_closed = True
         else:
             receipt = extract_receipt(text)

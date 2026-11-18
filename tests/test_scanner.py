@@ -967,3 +967,44 @@ def test_f_scan_warnings_backlog_lifecycle(caplog: pytest.LogCaptureFixture, tmp
     scan_tasks(repo3)
     w3_4 = peek_scan_warnings(repo3)
     assert w3_4 == []
+
+
+def test_scan_tasks_agp125_closed_marker_in_description_does_not_close_task(tmp_path: Path):
+    """AGP-129: znacznik `**ZAMKNIĘTY` w opisie wiersza backlogu nie zamyka zadania z płotem ani bez niego."""
+    from src.scan_cache import invalidate
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    plans_dir = tmp_path / "docs" / "plans"
+    tasks_dir.mkdir(parents=True)
+    plans_dir.mkdir(parents=True)
+
+    (tasks_dir / "AGP-125.md").write_text(
+        "# AGP-125 — Scalanie backlogu\n\n> **Rola:** python-backend-developer\n> **Wymaga:** brak\n\n"
+        "## Dozwolone ścieżki\n- `src/git_ops\\.py`\n\n"
+        "## Odbiór (po zmianie, pisze człowiek)\n- zmieniono:\n- zmierzono:\n",
+        encoding="utf-8",
+    )
+    backlog_file = plans_dir / "backlog.md"
+    backlog_file.write_text(
+        "# Backlog\n"
+        "| Ticket | Temat | Zakres | Kryterium |\n"
+        "|---|---|---|---|\n"
+        "| `AGP-125` | Opis zawierający `**ZAMKNIĘTY` w treści | `src/git_ops.py` | **ZAPLANOWANY (z płotem)** |\n",
+        encoding="utf-8",
+    )
+
+    invalidate(tmp_path)
+    open_tasks = {t["ticket"]: t for t in scan_tasks(tmp_path)}
+    assert open_tasks["AGP-125"]["status"] != "CLOSED"
+    assert open_tasks["AGP-125"]["status"] == "FENCED"
+
+    backlog_file.write_text(
+        "# Backlog\n"
+        "| Ticket | Temat | Zakres | Kryterium |\n"
+        "|---|---|---|---|\n"
+        "| `AGP-125` | Opis zawierający `**ZAMKNIĘTY` w treści | `src/git_ops.py` | **ZAMKNIĘTY 2026-11-18** (commit abc1234) — kryterium |\n",
+        encoding="utf-8",
+    )
+    invalidate(tmp_path)
+    closed_tasks = {t["ticket"]: t for t in scan_tasks(tmp_path)}
+    assert closed_tasks["AGP-125"]["status"] == "CLOSED"

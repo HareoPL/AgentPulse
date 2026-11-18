@@ -84,8 +84,8 @@ def test_a_scan_tasks_30_fences_and_backlog_runs_single_git_log(
     backlog_rows = ["# Backlog\n", "| Ticket | Temat | Zakres | Kryterium |\n", "|---|---|---|---|\n"]
     for idx in range(1, 36):
         ticket = f"AGP-{idx:03d}"
-        closed_suffix = " **ZAMKNIĘTY 2026-11-01**" if idx <= 3 else ""
-        backlog_rows.append(f"| `{ticket}` | Zadanie {idx} | src/ | Kryterium{closed_suffix} |\n")
+        closed_prefix = "**ZAMKNIĘTY 2026-11-01** — " if idx <= 3 else ""
+        backlog_rows.append(f"| `{ticket}` | Zadanie {idx} | src/ | {closed_prefix}Kryterium |\n")
         if idx <= 30:
             # AGP-028: płoty 5–10 w formacie wielorolowym (recenzent), reszta jednorolowa
             role_line = (

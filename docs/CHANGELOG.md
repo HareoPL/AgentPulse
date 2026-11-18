@@ -4,12 +4,11 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
-## Niewydane — 2026-11-18 (AGP-109, werdykt recenzenta QA z kodem próby; Core bez zmiany wersji)
+## Niewydane — 2026-11-18 (AGP-129, zamknięcie zadania wyłącznie z kolumny statusu backlogu; Core bez zmiany wersji)
 
-### Zmieniono
-- Werdykt recenzenta QA wymaga losowego 8-znakowego kodu próby (`WERDYKT-<nonce>: PASS|FAIL` z opcjonalnymi punktorami, pogrubieniem i znakami `` ` `` wokół linii): `ReviewRun.start()` generuje nowy kod przez `new_verdict_nonce()` (`secrets.token_hex(4)`), zapisuje go w pierwszym raporcie `starting` przed `pane_id` oraz przekazuje w opisie słownym do pełnego promptu i krótkiego zlecenia w panelu (`AGP-109`, R8).
-- `parse_verdict(screen, nonce)` przyjmuje wyłącznie ostatnią linię z bieżącym kodem próby po ostatnim znaczniku końca zlecenia, pomijając echo zlecenia, linie bez kodu oraz linie z obcym kodem; `_defang` neutralizuje w cytowanych fragmentach również linie w formacie `WERDYKT-<kod>:` (`AGP-109`).
-- Trwały rekord nadzoru w `.apcfg/qa_dispatch.json` (`_RECORD_FIELDS` w `src/qa_dispatch_state.py`) przechowuje pole `nonce` bez zmiany `updated_at` i bez publikacji w `/api/pulse` (`snapshot` oraz `last_error` przy `no_verdict` nie ujawniają wartości kodu); przy adopcji po restarcie (`watch` / `finish`) `QASupervisor` używa zapisanego kodu, przy `nonce=None` (rekord sprzed zmiany) czyta dawny format z ostrzeżeniem w logu, a przy czyszczeniu pól panelu zeruje `nonce=None` (`AGP-109`).
+### Naprawiono
+- Rozpoznawanie zamknięcia wiersza w `docs/plans/backlog.md` przeniesione do wspólnej logiki domenowej (`src/domain/backlog_row.py`: `status_cell`, `is_closed_row`, `is_ticket_closed`) i użyte w skanerze (`src/scanner.py`: `parse_backlog_tasks` i gałąź płotu zadania), parserze płotów (`src/fence_parser.py`: `_is_closed_in_backlog`), ścieżce odczytu zadania z backlogu (`src/server.py`: `_handle_get_task`) oraz scalaniu backlogu (`src/domain/backlog_merge.py`: `_has_closed_marker`) — znacznik `**ZAMKNIĘT` liczy się wyłącznie na początku czwartej kolumny (kolumny statusu) wiersza zaczynającego się od danego ticketu, dzięki czemu opis zakresu lub ścieżek zawierający ten znacznik nie zamyka otwartego zadania jako `CLOSED` i nie rozstrzyga konfliktu scalania (przypadek `AGP-125`) (`AGP-129`).
+- Nowe testy jednostkowe w `tests/test_backlog_row.py`, przypadki regresyjne dla przypadku `AGP-125` w `tests/test_scanner.py`, `tests/test_fence_parser.py` i `tests/test_backlog_merge.py` oraz ustawienie znacznika na początku komórki statusu w danych testowych `tests/test_scan_cache.py` (`AGP-129`).
 
 ## Niewydane — 2026-11-18 (AGP-107, utwardzenie kontenera aplikacji; Core bez zmiany wersji)
 
@@ -1431,3 +1430,10 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 ### Naprawiono
 - Odbiór z konfliktem w `docs/plans/backlog.md` nie cofa już wierszy zmienionych na gałęzi bazowej: `resolve_backlog_conflict` w `src/git_ops.py` odczytuje etap `:1` wspólnego przodka obok `:2` i `:3` i deleguje scalanie trójstronne do `src/domain/backlog_merge.py` (`merge_backlog_three_way`), zachowując zmiany wyłączne dla bazy albo zadania, usunięcia względem przodka, porządek wierszy oraz dotychczasową regułę `**ZAMKNIĘT` (`AGP-125`).
 - Rozbieżna zmiana tego samego wiersza (bez wyłącznego `**ZAMKNIĘT`), zmiana przeciw usunięciu oraz rozbieżna zmiana bloku nagłówka lub stopki zgłaszają konflikt (`BacklogMergeConflict` / `RebaseConflictError` z `docs/plans/backlog.md` po przerwaniu rebase) do rozstrzygnięcia przez człowieka zamiast nadpisywania zmian gałęzią zadania; w przypadku pliku dodanego po obu stronach bez etapu `:1` pozostaje fallback dwustronny z wpisem w logu (`AGP-125`).
+
+## Niewydane — 2026-11-18 (AGP-109, werdykt recenzenta QA z kodem próby; Core bez zmiany wersji)
+
+### Zmieniono
+- Werdykt recenzenta QA wymaga losowego 8-znakowego kodu próby (`WERDYKT-<nonce>: PASS|FAIL` z opcjonalnymi punktorami, pogrubieniem i znakami `` ` `` wokół linii): `ReviewRun.start()` generuje nowy kod przez `new_verdict_nonce()` (`secrets.token_hex(4)`), zapisuje go w pierwszym raporcie `starting` przed `pane_id` oraz przekazuje w opisie słownym do pełnego promptu i krótkiego zlecenia w panelu (`AGP-109`, R8).
+- `parse_verdict(screen, nonce)` przyjmuje wyłącznie ostatnią linię z bieżącym kodem próby po ostatnim znaczniku końca zlecenia, pomijając echo zlecenia, linie bez kodu oraz linie z obcym kodem; `_defang` neutralizuje w cytowanych fragmentach również linie w formacie `WERDYKT-<kod>:` (`AGP-109`).
+- Trwały rekord nadzoru w `.apcfg/qa_dispatch.json` (`_RECORD_FIELDS` w `src/qa_dispatch_state.py`) przechowuje pole `nonce` bez zmiany `updated_at` i bez publikacji w `/api/pulse` (`snapshot` oraz `last_error` przy `no_verdict` nie ujawniają wartości kodu); przy adopcji po restarcie (`watch` / `finish`) `QASupervisor` używa zapisanego kodu, przy `nonce=None` (rekord sprzed zmiany) czyta dawny format z ostrzeżeniem w logu, a przy czyszczeniu pól panelu zeruje `nonce=None` (`AGP-109`).

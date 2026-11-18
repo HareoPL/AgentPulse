@@ -260,3 +260,20 @@ def test_two_way_compatibility_and_conflict_exception():
     exc = BacklogMergeConflict(["TST-001", "stopka"])
     assert exc.conflicts == ("TST-001", "stopka")
     assert "TST-001" in str(exc)
+
+
+def test_closed_marker_in_description_does_not_resolve_conflict():
+    """AGP-129: znacznik `**ZAMKNIĘTY` w opisie po jednej stronie konfliktu nie zamyka i zgłasza konflikt."""
+    ancestor = _doc(_row("TST-001", topic="Opis", status="Otwarty"))
+    ours = _doc(_row("TST-001", topic="Opis", status="Sprint S-05"))
+    theirs = _doc(_row("TST-001", topic="Opis z **ZAMKNIĘTY** w treści", status="Horyzont: teraz"))
+
+    res_theirs = merge_backlog_three_way(ours, theirs, ancestor)
+    res_ours = merge_backlog_three_way(theirs, ours, ancestor)
+
+    assert res_theirs.text is None
+    assert res_theirs.has_conflicts
+    assert res_theirs.conflicts == ("TST-001",)
+    assert res_ours.text is None
+    assert res_ours.has_conflicts
+    assert res_ours.conflicts == ("TST-001",)
