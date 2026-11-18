@@ -1190,7 +1190,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         except PermissionError as e:
             logger.warning("Błąd uprawnień PermissionError podczas odbioru dla zadania %s w %s: %s", ticket, repo_id, e)
             hint_path = str(getattr(e, "filename", None) or repo_path)
-            msg = f"Brak uprawnień do zapisu ({e}). Napraw uprawnienia poleceniem: docker exec -u 0 agentpulse-appliance chown -R agent:agent {hint_path}"
+            msg = f"Brak uprawnień do zapisu ({e}). Napraw uprawnienia poleceniem: docker exec --privileged -u 0 agentpulse-appliance chown -R agent:agent {hint_path}"
             self._send_json(
                 403,
                 {
@@ -1361,7 +1361,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         except PermissionError as e:
             logger.warning("launch-agent %s w %s -> 403 (PermissionError): %s", ticket, repo_id, e)
             hint_path = str(getattr(e, "filename", None) or repo_path)
-            msg = f"Brak uprawnień do zapisu ({e}). Napraw uprawnienia poleceniem: docker exec -u 0 agentpulse-appliance chown -R agent:agent {hint_path}"
+            msg = f"Brak uprawnień do zapisu ({e}). Napraw uprawnienia poleceniem: docker exec --privileged -u 0 agentpulse-appliance chown -R agent:agent {hint_path}"
             self._send_json(
                 403,
                 {

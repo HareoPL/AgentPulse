@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.27.0",
+  "version": "1.27.1",
   "updated": "2026-11-17",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -559,14 +559,14 @@
         "error_schema_ref": "#/$defs/signoff_error_response",
         "error_responses": {
           "403": {
-            "description": "Brak uprawnień do zapisu w katalogu worktree lub metadanych gita .git/worktrees (AGP-086): is_conflict false, reason worktree_permission_denied; message zawiera komendę naprawczą docker exec -u 0 agentpulse-appliance chown -R agent:agent <ścieżka>",
+            "description": "Brak uprawnień do zapisu w katalogu worktree lub metadanych gita .git/worktrees (AGP-086): is_conflict false, reason worktree_permission_denied; message zawiera komendę naprawczą docker exec --privileged -u 0 agentpulse-appliance chown -R agent:agent <ścieżka>",
             "reasons": ["worktree_permission_denied"],
             "example": {
               "status": "error",
               "is_conflict": false,
               "reason": "worktree_permission_denied",
               "ticket": "AGP-086",
-              "message": "Brak uprawnień do zapisu w katalogu worktree '/workspace/.worktrees/AgentPulse-AGP-086'. Napraw uprawnienia poleceniem:\ndocker exec -u 0 agentpulse-appliance chown -R agent:agent /workspace/.worktrees/AgentPulse-AGP-086"
+              "message": "Brak uprawnień do zapisu w katalogu worktree '/workspace/.worktrees/AgentPulse-AGP-086'. Napraw uprawnienia poleceniem:\ndocker exec --privileged -u 0 agentpulse-appliance chown -R agent:agent /workspace/.worktrees/AgentPulse-AGP-086"
             }
           },
           "409": {

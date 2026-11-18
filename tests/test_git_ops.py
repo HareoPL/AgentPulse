@@ -656,13 +656,13 @@ def test_check_worktree_permissions_denied(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(os, "access", lambda p, m: False if Path(p).resolve() == wt_dir.resolve() and m == os.W_OK else orig_access(p, m))
     ok, msg = check_worktree_permissions(wt_dir, repo)
     assert ok is False
-    assert "docker exec -u 0 agentpulse-appliance chown -R agent:agent" in msg
+    assert "docker exec --privileged -u 0 agentpulse-appliance chown -R agent:agent" in msg
     assert str(wt_dir.as_posix()) in msg
 
     monkeypatch.setattr(os, "access", lambda p, m: False if "worktrees" in str(p) and m == os.W_OK else orig_access(p, m))
     ok2, msg2 = check_worktree_permissions(wt_dir, repo)
     assert ok2 is False
-    assert "docker exec -u 0 agentpulse-appliance chown -R agent:agent" in msg2
+    assert "docker exec --privileged -u 0 agentpulse-appliance chown -R agent:agent" in msg2
 
 
 def test_ensure_worktree_usable_raises_on_permission_denied(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -675,7 +675,7 @@ def test_ensure_worktree_usable_raises_on_permission_denied(tmp_path: Path, monk
         ensure_worktree_usable(repo, wt_dir)
 
     assert exc_info.value.reason == "worktree_permission_denied"
-    assert "docker exec -u 0 agentpulse-appliance chown -R agent:agent" in str(exc_info.value)
+    assert "docker exec --privileged -u 0 agentpulse-appliance chown -R agent:agent" in str(exc_info.value)
 
 
 # --- AGP-125: scalanie trójstronne backlogu podczas rebase ---

@@ -272,7 +272,7 @@ def prepare_worktree(repo: Path, ticket: str, title: str, base_branch: str, dry_
     if not dry_run and worktrees_parent.exists() and not os.access(worktrees_parent, os.W_OK):
         raise WorktreePermissionError(
             f"Brak uprawnień do zapisu w katalogu drzew roboczych '{worktrees_parent}'. "
-            f"Napraw uprawnienia poleceniem:\ndocker exec -u 0 agentpulse-appliance chown -R agent:agent {worktrees_parent.as_posix()}"
+            f"Napraw uprawnienia poleceniem:\ndocker exec --privileged -u 0 agentpulse-appliance chown -R agent:agent {worktrees_parent.as_posix()}"
         )
     worktrees_parent.mkdir(parents=True, exist_ok=True)
 
@@ -431,7 +431,7 @@ def check_worktree_permissions(worktree_path: Path | str, repo_path: Path | str)
     if wt.exists() and not os.access(wt, os.W_OK):
         msg = (
             f"Brak uprawnień do zapisu w katalogu worktree '{wt}'. "
-            f"Napraw uprawnienia poleceniem:\ndocker exec -u 0 agentpulse-appliance chown -R agent:agent {wt.as_posix()}"
+            f"Napraw uprawnienia poleceniem:\ndocker exec --privileged -u 0 agentpulse-appliance chown -R agent:agent {wt.as_posix()}"
         )
         return False, msg
 
@@ -469,7 +469,7 @@ def check_worktree_permissions(worktree_path: Path | str, repo_path: Path | str)
     if wt_git_dir and wt_git_dir.exists() and not os.access(wt_git_dir, os.W_OK):
         msg = (
             f"Brak uprawnień do zapisu w katalogu metadanych gita '{wt_git_dir}'. "
-            f"Napraw uprawnienia poleceniem:\ndocker exec -u 0 agentpulse-appliance chown -R agent:agent {wt_git_dir.as_posix()}"
+            f"Napraw uprawnienia poleceniem:\ndocker exec --privileged -u 0 agentpulse-appliance chown -R agent:agent {wt_git_dir.as_posix()}"
         )
         return False, msg
 

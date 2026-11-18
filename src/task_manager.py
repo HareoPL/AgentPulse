@@ -341,7 +341,7 @@ def signoff_task(
                         hint_p = str(getattr(exc, "filename", None) or task_file)
                         raise WorktreePermissionError(
                             f"Brak uprawnień do zapisu w pliku zadania '{hint_p}'. "
-                            f"Napraw uprawnienia poleceniem:\ndocker exec -u 0 agentpulse-appliance chown -R agent:agent {hint_p}"
+                            f"Napraw uprawnienia poleceniem:\ndocker exec --privileged -u 0 agentpulse-appliance chown -R agent:agent {hint_p}"
                         ) from exc
 
                     # 3. Aktualizacja docs/plans/backlog.md
@@ -352,7 +352,7 @@ def signoff_task(
                         hint_p = str(getattr(exc, "filename", None) or backlog_path)
                         raise WorktreePermissionError(
                             f"Brak uprawnień do zapisu w backlogu '{hint_p}'. "
-                            f"Napraw uprawnienia poleceniem:\ndocker exec -u 0 agentpulse-appliance chown -R agent:agent {hint_p}"
+                            f"Napraw uprawnienia poleceniem:\ndocker exec --privileged -u 0 agentpulse-appliance chown -R agent:agent {hint_p}"
                         ) from exc
 
                     # 4. Commit wewnątrz worktree
@@ -373,7 +373,7 @@ def signoff_task(
                         hint_p = str(getattr(exc, "filename", None) or task_worktree_path)
                         raise WorktreePermissionError(
                             f"Brak uprawnień do wykonania commita w worktree '{hint_p}'. "
-                            f"Napraw uprawnienia poleceniem:\ndocker exec -u 0 agentpulse-appliance chown -R agent:agent {hint_p}"
+                            f"Napraw uprawnienia poleceniem:\ndocker exec --privileged -u 0 agentpulse-appliance chown -R agent:agent {hint_p}"
                         ) from exc
                 else:
                     # Tryb Recovery Mode: zadanie w worktree posiada już wypełnioną sekcję odbioru

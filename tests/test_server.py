@@ -2261,7 +2261,7 @@ def test_signoff_permission_denied_returns_403(test_server, monkeypatch: pytest.
     def failing_signoff_wt(**_kwargs):
         raise WorktreePermissionError(
             "Brak uprawnień do zapisu w katalogu worktree '/workspace/.worktrees/AgentPulse-AGP-086'. "
-            "Napraw uprawnienia poleceniem:\ndocker exec -u 0 agentpulse-appliance chown -R agent:agent /workspace/.worktrees/AgentPulse-AGP-086"
+            "Napraw uprawnienia poleceniem:\ndocker exec --privileged -u 0 agentpulse-appliance chown -R agent:agent /workspace/.worktrees/AgentPulse-AGP-086"
         )
 
     monkeypatch.setattr(srv, "signoff_task", failing_signoff_wt)
@@ -2272,7 +2272,7 @@ def test_signoff_permission_denied_returns_403(test_server, monkeypatch: pytest.
     assert data["status"] == "error"
     assert data["is_conflict"] is False
     assert data["reason"] == "worktree_permission_denied"
-    assert "docker exec -u 0 agentpulse-appliance chown -R agent:agent" in data["message"]
+    assert "docker exec --privileged -u 0 agentpulse-appliance chown -R agent:agent" in data["message"]
     jsonschema.validate(instance=data, schema=_schema_defs_validator("signoff_error_response"))
 
     # 2. Symulacja rzucenia surowego PermissionError podczas signoff
@@ -2286,7 +2286,7 @@ def test_signoff_permission_denied_returns_403(test_server, monkeypatch: pytest.
     assert data2["status"] == "error"
     assert data2["is_conflict"] is False
     assert data2["reason"] == "worktree_permission_denied"
-    assert "docker exec -u 0 agentpulse-appliance chown -R agent:agent" in data2["message"]
+    assert "docker exec --privileged -u 0 agentpulse-appliance chown -R agent:agent" in data2["message"]
     jsonschema.validate(instance=data2, schema=_schema_defs_validator("signoff_error_response"))
 
 

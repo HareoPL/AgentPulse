@@ -4,6 +4,13 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-18 (AGP-130, podpowiedź naprawy praw z `--privileged`; Core bez zmiany wersji)
+
+### Naprawiono
+- Podpowiedź naprawy praw zapisu w komunikatach błędów (`src/git_ops.py`: `prepare_worktree`, `check_worktree_permissions`; `src/server.py`: `_handle_task_signoff`, `_handle_launch_agent`; `src/task_manager.py`: `signoff_task`) zmieniona z `docker exec -u 0` na `docker exec --privileged -u 0 agentpulse-appliance chown -R agent:agent <ścieżka>`, dzięki czemu polecenie działa po utwardzeniu kontenera z `cap_drop: ALL` zamiast kończyć się błędem „Operation not permitted” (`AGP-130`).
+- Kontrakt `contracts/pulse-api.json` 1.27.0 → 1.27.1: opis i przykład błędu 403 odbioru z `docker exec --privileged -u 0` (`AGP-130`).
+- Testy: zaktualizowano treść polecenia w asercjach `tests/test_git_ops.py` i `tests/test_server.py`, asercję wersji kontraktu w `tests/contract/test_pulse_contract.py` oraz dodano `tests/test_permission_hint.py` pilnujący braku polecenia `docker exec -u 0 agentpulse-appliance` bez `--privileged` w `src/**/*.py` i `contracts/pulse-api.json` (`AGP-130`).
+
 ## Niewydane — 2026-11-18 (AGP-129, zamknięcie zadania wyłącznie z kolumny statusu backlogu; Core bez zmiany wersji)
 
 ### Naprawiono
