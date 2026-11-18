@@ -9,7 +9,7 @@
 | `defaults/apcfg/` | wartości domyślne stanu w obrazie (konfiguracja Herdr, szablon sekretów, `mcp/`) |
 | `selftest.Dockerfile`, `test.Dockerfile`, `run-tests.sh`, `run-tests.ps1` | testy `pr-safe` bez sieci |
 | `.tmux.conf` | konfiguracja tmux (w kontenerze `/etc/tmux.conf`) |
-| `env.example` | wzór `docker/.env` (`WORKSPACE_ROOT`, `APPLIANCE_PROFILES`) |
+| `env.example` | wzór `docker/.env` (`WORKSPACE_ROOT`, `APPLIANCE_PROFILES`, opcjonalne `AGENTPULSE_MEM_LIMIT`, `AGENTPULSE_PIDS_LIMIT`) |
 | `profiles/` | opcjonalne profile instalowane przy budowie obrazu (D-25, np. `gui-test.sh`) |
 
 ## Zasada: `.apcfg/` jedynym katalogiem stanu (D-10, AGP-038)
@@ -36,9 +36,9 @@ Cały stan aplikacji i agentów leży w `<WORKSPACE_ROOT>/.apcfg/`:
   `antigravity-cli`, a `git config --global user.name/email` ustawia z kluczy `git_user_name` / `git_user_email`
   w `.apcfg/agentpulse.json`, jeśli są (zapis tylko przy różnicy).
 - Poza `.apcfg` w pliku `docker/.env` (poza gitem, tworzonym z wzoru `docker/env.example`: `cp docker/env.example docker/.env`)
-  leżą wyłącznie dwie wartości: `WORKSPACE_ROOT` (brak zmiennej ⇒ `docker compose config` kończy się błędem
-  `Ustaw WORKSPACE_ROOT w docker/.env`) oraz opcjonalna `APPLIANCE_PROFILES` — używana wyłącznie przy budowie
-  obrazu (D-25).
+  leżą cztery zmienne: wymagana `WORKSPACE_ROOT` (brak zmiennej ⇒ `docker compose config` kończy się błędem
+  `Ustaw WORKSPACE_ROOT w docker/.env`) oraz trzy opcjonalne — `APPLIANCE_PROFILES` do budowy obrazu (D-25),
+  `AGENTPULSE_MEM_LIMIT` (domyślnie `12g`) i `AGENTPULSE_PIDS_LIMIT` (domyślnie `4096`) dla kontenera aplikacji (AGP-107).
 
 ## Logowanie sekretem instancji (D-19, AGP-104)
 
@@ -117,31 +117,64 @@ z certyfikatem wystawianym przez wewnętrzne CA Caddy (`tls internal`).
   (w tym `docker/docker-compose.yml`) przed kolejnym `docker compose up` Właściciela. Log bezpieczeństwa
   `agentpulse.security` zapisuje adres IP kontenera `proxy` w sieci compose zamiast adresu urządzenia w LAN.
 
+## Utwardzenie i limity (AGP-107)
+
+Usługa `agentpulse` w `docker/docker-compose.yml` działa z tym samym zestawem izolacji co `proxy` oraz z limitem
+zasobów i procesem `init`:
+
+- `user: "1000:1000"` — pierwszy proces startuje od razu jako `agent` (bez fazy root); domyślny `docker compose exec agentpulse bash` działa jako `agent`;
+- `init: true` — proces `docker-init` jako PID 1 zbiera osierocone procesy (zero zombie) i przekazuje `SIGTERM` do serwera (`docker stop` kończy kontener w ułamku sekundy z kodem 143 zamiast zabijać po ~10 s kodem 137);
+- `cap_drop: [ALL]` i `security_opt: [no-new-privileges:true]` — brak uprawnień jądra (`CapEff: 0`) oraz blokada eskalacji uprawnień (`NoNewPrivs: 1`);
+- `mem_limit: ${AGENTPULSE_MEM_LIMIT:-12g}` i `pids_limit: ${AGENTPULSE_PIDS_LIMIT:-4096}` — siatka bezpieczeństwa: błąd albo pętla w poleceniu agenta zatrzymuje wyłącznie kontener aplikacji, nie zabija reverse proxy `proxy` i nie zawiesza Dockera.
+
+Zmiana limitów:
+- **trwale przez `docker/.env`:** wpisz `AGENTPULSE_MEM_LIMIT` / `AGENTPULSE_PIDS_LIMIT` (puste = domyślne `12g` / `4096`)
+  i odtwórz kontener aplikacji (bez przebudowy obrazu; kończy bieżące sesje Herdr):
+  `docker compose -f docker/docker-compose.yml up -d agentpulse`
+- **na żywo bez restartu** (obowiązuje do następnego `up`):
+  `docker update --memory <M> --memory-swap <2×M> --pids-limit <N> agentpulse-appliance`
+
+Naprawa praw pliku w działającym kontenerze wymaga `--privileged`, ponieważ `cap_drop: ALL` odbiera `CHOWN` także
+poleceniu `docker exec -u 0`:
+```sh
+docker exec --privileged -u 0 agentpulse-appliance chown -R agent:agent <ścieżka>
+```
+Uwaga: podpowiedzi błędów w samej aplikacji do czasu ticketu `AGP-130` podają jeszcze polecenie bez `--privileged`,
+które po `AGP-107` kończy się błędem `Operation not permitted`.
+
 ## Jednorazowa migracja praw plików (uid 0 → `agent`)
 
-Dawny kontener działał jako root, więc pliki, które zapisał w workspace, mają w metadanych Linuksa właściciela
-`root:root` (Docker Desktop na Windows: bind mount drvfs/9p z opcją `metadata`). Użytkownik `agent` nie może ich
-zmieniać (objaw: pętla restartu z komunikatem „katalog /workspace/.apcfg nie jest zapisywalny dla uid 1000”).
+`docker/docker-compose.yml` uruchamia usługę `agentpulse` od razu jako `agent` (`user: "1000:1000"`), więc przy
+normalnym starcie przez compose **omija** fazę root w `entrypoint.sh` (nie wykonuje jednorazowej migracji właściciela
+ani korekty praw `.worktrees`).
 
-Dlatego obraz startuje jako root, a `entrypoint.sh`:
-1. jeśli nie ma znacznika `.apcfg/.ownership_migrated` — wykonuje `find /workspace -xdev -uid 0 -exec chown -h 1000:1000 {} +`
-   (tylko workspace, bez innych montowań; dowiązania symboliczne zmieniane same, nigdy ich cel), loguje liczbę plików
-   i zapisuje znacznik;
-2. przechodzi na `agent` przez `setpriv --reuid 1000 --regid 1000 --init-groups` (bez `--reset-env` — `HOME`,
-   `HERDR_SOCKET_PATH` i reszta ENV zostają) i dopiero wtedy wykonuje bootstrap `.apcfg` i polecenie kontenera.
+- **Windows (Docker Desktop, drvfs/9p z `metadata`):** pliki i katalogi tworzone z hosta mają w kontenerze właściciela
+  uid 0 i prawa `777`, więc użytkownik `agent` może w nich pisać bez migracji właściciela; w obrazie zostaje
+  `git config --system --add safe.directory "*"` do czasu migracji na Linux (DZ-11).
+- **`exec` w compose:** `docker compose -f docker/docker-compose.yml exec agentpulse bash` działa domyślnie jako `agent`.
+- **Faza root `entrypoint.sh` zostaje w obrazie dla `docker run` bez `--user`:**
+  1. jeśli nie ma znacznika `.apcfg/.ownership_migrated` — wykonuje `find /workspace -xdev -uid 0 -exec chown -h 1000:1000 {} +`
+     (tylko workspace, bez innych montowań; dowiązania symboliczne zmieniane same, nigdy ich cel), loguje liczbę plików
+     i zapisuje znacznik;
+  2. przechodzi na `agent` przez `setpriv --reuid 1000 --regid 1000 --init-groups` (bez `--reset-env` — `HOME`,
+     `HERDR_SOCKET_PATH` i reszta ENV zostają) i dopiero wtedy wykonuje bootstrap `.apcfg` i polecenie kontenera.
 
 Zmieniane są **wyłącznie metadane Linuksa** widoczne w kontenerze — pliki i uprawnienia po stronie Windows zostają
-bez zmian. Kontener uruchomiony od razu jako uid 1000 (`--user 1000:1000`) pomija migrację.
-Ponowna migracja (np. po ręcznej pracy jako root w kontenerze): usuń `.apcfg/.ownership_migrated` i zrestartuj kontener.
-Polecenia w kontenerze uruchamiaj jako `agent`: `docker compose -f docker/docker-compose.yml exec -u agent agentpulse bash`
-(domyślny `exec` działa jako root i tworzyłby pliki `root:root`).
+bez zmian. Ponowna migracja (np. po starej instalacji lub ręcznej pracy jako root): usuń `.apcfg/.ownership_migrated`
+i uruchom jednorazowo fazę root przez `docker run` bez `--user`:
+```sh
+docker run --rm -v <WORKSPACE_ROOT>:/workspace agentpulse-appliance:latest true
+```
+Do naprawy praw wybranej ścieżki w działającym kontenerze użyj `docker exec --privileged -u 0 agentpulse-appliance chown -R agent:agent <ścieżka>`.
 
 ## Przekazanie AgentPulse innej osobie
 
 1. Sklonuj repozytorium AgentPulse do katalogu workspace (obok innych repozytoriów).
-2. `cp docker/env.example docker/.env` i wpisz `WORKSPACE_ROOT` (katalog workspace na hoście).
-   Linux: pliki workspace należące do root kontener przejmuje sam (migracja powyżej); pliki innego użytkownika
-   hosta niż uid 1000 wymagają jednorazowo `chown -R 1000:1000 <WORKSPACE_ROOT>`.
+2. `cp docker/env.example docker/.env` i wpisz `WORKSPACE_ROOT` (katalog workspace na hoście; opcjonalnie ustaw
+   `AGENTPULSE_MEM_LIMIT` i `AGENTPULSE_PIDS_LIMIT` albo zostaw puste dla domyślnych `12g` i `4096`).
+   **Linux:** cały `WORKSPACE_ROOT` (w tym pliki należące do `root` lub innego użytkownika hosta) musi należeć do
+   `uid/gid 1000` **przed pierwszym `up`**, bo compose startuje aplikację od razu jako `agent` (np.
+   `chown -R 1000:1000 <WORKSPACE_ROOT>`).
 3. Przygotuj adres publiczny proxy i aplikacji (przed pierwszym `up`):
    - utwórz `<WORKSPACE_ROOT>/.apcfg/proxy/proxy.env` z wzoru `docker/proxy.env.example` i ustaw
      `AGENTPULSE_PUBLIC_HOST=<adres>` (na Linuksie katalog musi mieć właściciela `1000:1000`:
@@ -228,7 +261,7 @@ Każda budowa obrazu instaluje te same, sprawdzone sumą wersje narzędzi (ryzyk
 
 ## Testy
 
-- `python -m pytest tests/test_proxy_config.py -q` — konfiguracja reverse proxy Caddy, `Caddyfile`, `proxy.env.example` i dokumentacja (bez Dockera).
+- `python -m pytest tests/test_proxy_config.py -q` — konfiguracja reverse proxy Caddy, utwardzenie i limity `agentpulse`, `Caddyfile`, `proxy.env.example` i dokumentacja (bez Dockera).
 - `python -m pytest tests/test_tool_pins.py -q` — konwencja pinów w `docker/*.Dockerfile`, bez Dockera.
 - `python -m pytest tests/test_appliance_config.py tests/test_migrate_host_profile.py -q` — konfiguracja appliance
   (parsowanie plików, `entrypoint.sh` przez `bash` na katalogu tymczasowym) i migracja, bez Dockera.

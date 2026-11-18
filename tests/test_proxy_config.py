@@ -217,3 +217,29 @@ def test_docker_readme_documents_https_lan_and_root_ca_path() -> None:
     section = text.split(README_HTTPS_HEADING, 1)[1].split("\n## ", 1)[0]
     assert ".apcfg/proxy/data/caddy/pki/authorities/local/root.crt" in section
     assert "https://<adres" in section
+
+
+MEM_LIMIT_RE = re.compile(r"^\$\{AGENTPULSE_MEM_LIMIT:-(\d+)([gGmM])\}$")
+PIDS_LIMIT_RE = re.compile(r"^\$\{AGENTPULSE_PIDS_LIMIT:-(\d+)\}$")
+
+
+def test_compose_agentpulse_service_hardening_and_limits() -> None:
+    _, services = _compose_services_map()
+    app = services["agentpulse"]
+    assert app.get("user", ("", []))[0] == "1000:1000", "usługa agentpulse musi startować jako 1000:1000"
+    assert app.get("init", ("", []))[0] == "true", "usługa agentpulse musi mieć init: true"
+    assert "cap_drop" in app and _list_items(app["cap_drop"][1]) == ["ALL"], "wymagane cap_drop: [ALL]"
+    assert "security_opt" in app and "no-new-privileges:true" in _list_items(app["security_opt"][1]), (
+        "wymagane no-new-privileges:true w security_opt"
+    )
+
+    mem_raw = app.get("mem_limit", ("", []))[0]
+    mem_match = MEM_LIMIT_RE.fullmatch(mem_raw)
+    assert mem_match is not None, f"mem_limit musi używać ${{AGENTPULSE_MEM_LIMIT:-<wartość>}}, jest: {mem_raw!r}"
+    mem_mib = int(mem_match.group(1)) * (1024 if mem_match.group(2).lower() == "g" else 1)
+    assert mem_mib >= 8 * 1024, f"domyślny mem_limit musi wynosić co najmniej 8g, jest: {mem_raw}"
+
+    pids_raw = app.get("pids_limit", ("", []))[0]
+    pids_match = PIDS_LIMIT_RE.fullmatch(pids_raw)
+    assert pids_match is not None, f"pids_limit musi używać ${{AGENTPULSE_PIDS_LIMIT:-<liczba>}}, jest: {pids_raw!r}"
+    assert int(pids_match.group(1)) >= 2048, f"domyślny pids_limit musi wynosić co najmniej 2048, jest: {pids_raw}"

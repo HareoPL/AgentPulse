@@ -2,12 +2,14 @@
 # Uruchomienie: docker compose -f docker/docker-compose.yml up -d
 # Walidacja: docker compose -f docker/docker-compose.yml config
 #
-# Dwie usługi: aplikacja `agentpulse` (bez portu na hoście — osiągalna tylko w sieci compose) oraz reverse proxy
-# `proxy` (Caddy na 80/443 z wewnętrznym CA, D-19, AGP-105). Kontenery są jednorazowe (D-10, AGP-038): cały stan
-# aplikacji i agentów (`claude`, `agy`, Herdr, git) oraz proxy (`.apcfg/proxy/`) leży w `${WORKSPACE_ROOT}/.apcfg/`
-# (klucz CA w `.apcfg/proxy/` jest przykryty przez `tmpfs` w kontenerze `agentpulse`). Poza `.apcfg` w `docker/.env`
-# (wzór w docker/env.example) trafiają wyłącznie `WORKSPACE_ROOT` oraz opcjonalny argument budowy obrazu
-# `APPLIANCE_PROFILES` (D-25). Bez nazwanych wolumenów i bez montowania profilu użytkownika hosta.
+# Dwie usługi: aplikacja `agentpulse` (bez portu na hoście — osiągalna tylko w sieci compose; startuje od razu jako
+# `agent` 1000:1000 z `init: true`, bez uprawnień jądra i z limitami pamięci/procesów, AGP-107 — faza root
+# `entrypoint.sh` tylko przy `docker run` bez `--user`) oraz reverse proxy `proxy` (Caddy na 80/443 z wewnętrznym CA,
+# D-19, AGP-105). Kontenery są jednorazowe (D-10, AGP-038): cały stan aplikacji i agentów (`claude`, `agy`, Herdr, git)
+# oraz proxy (`.apcfg/proxy/`) leży w `${WORKSPACE_ROOT}/.apcfg/` (klucz CA w `.apcfg/proxy/` jest przykryty przez
+# `tmpfs` w kontenerze `agentpulse`). Poza `.apcfg` w `docker/.env` (wzór w docker/env.example) trafiają:
+# `WORKSPACE_ROOT` oraz opcjonalne `APPLIANCE_PROFILES` (D-25), `AGENTPULSE_MEM_LIMIT` i `AGENTPULSE_PIDS_LIMIT`
+# (AGP-107). Bez nazwanych wolumenów i bez montowania profilu użytkownika hosta.
 
 services:
   agentpulse:
@@ -19,6 +21,14 @@ services:
     image: agentpulse-appliance:latest
     container_name: agentpulse-appliance
     restart: unless-stopped
+    user: "1000:1000"
+    init: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: ${AGENTPULSE_MEM_LIMIT:-12g}
+    pids_limit: ${AGENTPULSE_PIDS_LIMIT:-4096}
     # Klucze API (GEMINI_API_KEY, ANTHROPIC_API_KEY, GOOGLE_API_KEY) wyłącznie z `.apcfg/secrets.env`;
     # brak pliku nie blokuje startu. Nie dublować ich w `environment` — tam wygrywają nad env_file.
     env_file:
