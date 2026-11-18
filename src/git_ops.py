@@ -31,6 +31,12 @@ from src.io_utils import (
     parse_changelog,
     render_changelog,
 )
+# Odstępstwo od pkt 3 kb_layer_packages.md przyjęte decyzją Właściciela w płocie docs/tasks/AGP-125.md (AGP-127).
+from src.domain.backlog_merge import (
+    BacklogMergeConflict,
+    merge_backlog_three_way,
+    merge_backlog_two_way,
+)
 
 logger = logging.getLogger("agentpulse.git_ops")
 
@@ -75,6 +81,7 @@ __all__ = [
     "resolve_changelog_conflict",
     "rebase_onto_base",
     "merge_changelog_contents",
+    "BacklogMergeConflict",
     "merge_backlog_contents",
     "resolve_backlog_conflict",
     "parse_changelog",
@@ -711,92 +718,26 @@ def resolve_changelog_conflict(repo_path: Path | str) -> bool:
     return res_add.returncode == 0
 
 
-def merge_backlog_contents(base_text: str, task_text: str) -> str:
+def merge_backlog_contents(
+    base_text: str,
+    task_text: str,
+    ancestor_text: str | None = None,
+) -> str:
     """Semantycznie scala zawartość docs/plans/backlog.md z gałęzi bazowej i zadaniowej.
 
-    Zachowuje statusy ZAMKNIĘTY z obu gałęzi oraz łączy wiersze tabeli bez konfliktów (AGP-026).
+    Bez `ancestor_text` zachowuje regułę dwustronną z AGP-026; z `ancestor_text` wykonuje scalanie
+    trójstronne w `src.domain.backlog_merge` i przy konflikcie podnosi `BacklogMergeConflict` (AGP-125).
     """
-    if not (base_text or "").strip():
-        return task_text or ""
-    if not (task_text or "").strip():
-        return base_text or ""
-
-    base_lines = base_text.splitlines()
-    task_lines = task_text.splitlines()
-
-    ticket_pattern = re.compile(r"^\s*\|\s*`?([A-Z][A-Z0-9]+-\d+)`?\s*\|")
-
-    base_header_lines: list[str] = []
-    base_rows: dict[str, str] = {}
-    base_tickets_order: list[str] = []
-    base_trailing_lines: list[str] = []
-
-    in_table = False
-
-    for line in base_lines:
-        m = ticket_pattern.match(line)
-        if m:
-            in_table = True
-            t = m.group(1)
-            base_rows[t] = line
-            base_tickets_order.append(t)
-        elif not in_table:
-            base_header_lines.append(line)
-        else:
-            base_trailing_lines.append(line)
-
-    task_rows: dict[str, str] = {}
-    task_tickets_order: list[str] = []
-    for line in task_lines:
-        m = ticket_pattern.match(line)
-        if m:
-            t = m.group(1)
-            task_rows[t] = line
-            task_tickets_order.append(t)
-
-    # Połączona unikalna lista ticketów zachowująca kolejność z bazy
-    merged_tickets: list[str] = list(base_tickets_order)
-    for t in task_tickets_order:
-        if t not in merged_tickets:
-            merged_tickets.append(t)
-
-    merged_table_rows: list[str] = []
-    for t in merged_tickets:
-        b_row = base_rows.get(t)
-        t_row = task_rows.get(t)
-
-        if b_row is not None and t_row is None:
-            chosen = b_row
-        elif b_row is None and t_row is not None:
-            chosen = t_row
-        elif b_row is not None and t_row is not None:
-            if b_row == t_row:
-                chosen = b_row
-            elif "**ZAMKNIĘT" in t_row.upper() and "**ZAMKNIĘT" not in b_row.upper():
-                chosen = t_row
-            elif "**ZAMKNIĘT" in b_row.upper() and "**ZAMKNIĘT" not in t_row.upper():
-                chosen = b_row
-            else:
-                # W przypadku innych różnic wybieramy wersję z gałęzi zadaniowej
-                chosen = t_row
-        else:
-            continue
-
-        merged_table_rows.append(chosen)
-
-    header = "\n".join(base_header_lines) if base_header_lines else "\n".join(task_lines[:6])
-    table_part = "\n".join(merged_table_rows)
-    trailing = "\n".join(base_trailing_lines).strip()
-
-    result_parts = [header, table_part]
-    if trailing:
-        result_parts.append(trailing)
-
-    return "\n".join(result_parts).strip() + "\n"
+    if ancestor_text is None:
+        return merge_backlog_two_way(base_text, task_text)
+    result = merge_backlog_three_way(base_text, task_text, ancestor_text)
+    if result.conflicts or result.text is None:
+        raise BacklogMergeConflict(result.conflicts)
+    return result.text
 
 
 def resolve_backlog_conflict(repo_path: Path | str) -> bool:
-    """Odczytuje wersje docs/plans/backlog.md z indeksu Git (:2 i :3), scala je semantycznie i dodaje do indeksu."""
+    """Odczytuje etapy :1, :2 i :3 docs/plans/backlog.md z indeksu Git, scala je i dodaje do indeksu."""
     repo = Path(repo_path)
     res_base = run_git_read(repo, ["show", ":2:docs/plans/backlog.md"])
     res_task = run_git_read(repo, ["show", ":3:docs/plans/backlog.md"])
@@ -804,7 +745,20 @@ def resolve_backlog_conflict(repo_path: Path | str) -> bool:
         logger.warning("Nie udało się odczytać etapów :2 lub :3 docs/plans/backlog.md")
         return False
 
-    merged_text = merge_backlog_contents(res_base.stdout, res_task.stdout)
+    res_ancestor = run_git_read(repo, ["show", ":1:docs/plans/backlog.md"])
+    if res_ancestor.returncode != 0:
+        logger.warning("Brak etapu :1 docs/plans/backlog.md (plik dodany po obu stronach) — scalanie dwustronne")
+        merged_text = merge_backlog_two_way(res_base.stdout, res_task.stdout)
+    else:
+        result = merge_backlog_three_way(res_base.stdout, res_task.stdout, res_ancestor.stdout)
+        if result.conflicts or result.text is None:
+            logger.warning(
+                "Konflikt scalania docs/plans/backlog.md dla pozycji: %s",
+                ", ".join(result.conflicts),
+            )
+            return False
+        merged_text = result.text
+
     atomic_write_text(repo / "docs" / "plans" / "backlog.md", merged_text)
     res_add = run_git_write(repo, ["add", "docs/plans/backlog.md"])
     return res_add.returncode == 0

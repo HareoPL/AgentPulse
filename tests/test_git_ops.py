@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from src.git_ops import (
+    BacklogMergeConflict,
     RebaseConflictError,
     WorktreePermissionError,
     abort_rebase,
@@ -675,3 +676,149 @@ def test_ensure_worktree_usable_raises_on_permission_denied(tmp_path: Path, monk
 
     assert exc_info.value.reason == "worktree_permission_denied"
     assert "docker exec -u 0 agentpulse-appliance chown -R agent:agent" in str(exc_info.value)
+
+
+# --- AGP-125: scalanie trójstronne backlogu podczas rebase ---
+
+
+def _backlog_doc(*rows: str) -> str:
+    header = "# Backlog\n\n| Ticket | Temat | Zakres | Status |\n|---|---|---|---|\n"
+    return header + "\n".join(rows) + "\n"
+
+
+def _setup_three_row_backlog_repo(tmp_path: Path) -> Path:
+    _init_repo(tmp_path)
+    bl_path = tmp_path / "docs" / "plans" / "backlog.md"
+    bl_path.parent.mkdir(parents=True, exist_ok=True)
+    bl_path.write_text(
+        _backlog_doc(
+            "| `TST-001` | Pierwszy | src/ | Otwarty |",
+            "| `TST-002` | Drugi | src/ | Otwarty |",
+            "| `TST-003` | Trzeci | src/ | Otwarty |",
+        ),
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-m", "init"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "branch", "-M", "main"], check=True)
+    return bl_path
+
+
+def test_rebase_preserves_main_backlog_rows_during_conflict(tmp_path: Path) -> None:
+    """(b) Odtwarza pomiar Planisty: konflikt w backlogu zachowuje zmiany z `main` i gałęzi zadania (AGP-125)."""
+    bl_path = _setup_three_row_backlog_repo(tmp_path)
+
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "-b", "feat/TST-002"], check=True)
+    bl_path.write_text(
+        _backlog_doc(
+            "| `TST-001` | Pierwszy | src/ | Otwarty |",
+            "| `TST-002` | Drugi | src/ | **W REALIZACJI** |",
+            "| `TST-003` | Trzeci | src/ | Otwarty |",
+        ),
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-am", "task updates TST-002"], check=True)
+
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "main"], check=True)
+    bl_path.write_text(
+        _backlog_doc(
+            "| `TST-001` | Pierwszy | src/ | Otwarty — Sprint S-05, Gotowość: tak |",
+            "| `TST-002` | Drugi | src/ | Otwarty |",
+            "| `TST-003` | Trzeci | src/ | Otwarty — Sprint S-05, Gotowość: tak |",
+        ),
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-am", "planner updates TST-001 and TST-003"], check=True)
+
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "feat/TST-002"], check=True)
+    result = rebase_onto_base(tmp_path, base_branch="main", task_branch="feat/TST-002", ticket="TST-002")
+
+    assert result == {"rebased": True, "conflicts_resolved": ["docs/plans/backlog.md"]}
+    assert not is_rebase_in_progress(tmp_path)
+    assert is_tree_clean(tmp_path)
+    merged = bl_path.read_text(encoding="utf-8")
+    assert "| `TST-001` | Pierwszy | src/ | Otwarty — Sprint S-05, Gotowość: tak |" in merged
+    assert "| `TST-002` | Drugi | src/ | **W REALIZACJI** |" in merged
+    assert "| `TST-003` | Trzeci | src/ | Otwarty — Sprint S-05, Gotowość: tak |" in merged
+
+
+def test_rebase_aborts_on_both_sides_row_conflict(tmp_path: Path) -> None:
+    """(c) Zmiana tego samego wiersza po obu stronach bez `**ZAMKNIĘT` rzuca `RebaseConflictError` (AGP-125)."""
+    bl_path = _setup_three_row_backlog_repo(tmp_path)
+
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "-b", "feat/TST-002"], check=True)
+    bl_path.write_text(
+        _backlog_doc(
+            "| `TST-001` | Pierwszy | src/ | Otwarty |",
+            "| `TST-002` | Drugi | src/ | **W REALIZACJI** |",
+            "| `TST-003` | Trzeci | src/ | Otwarty |",
+        ),
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-am", "task updates TST-002"], check=True)
+
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "main"], check=True)
+    bl_path.write_text(
+        _backlog_doc(
+            "| `TST-001` | Pierwszy | src/ | Otwarty |",
+            "| `TST-002` | Drugi | src/ | Otwarty — Sprint S-05 |",
+            "| `TST-003` | Trzeci | src/ | Otwarty |",
+        ),
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-am", "main also updates TST-002"], check=True)
+
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "feat/TST-002"], check=True)
+    with pytest.raises(RebaseConflictError) as exc_info:
+        rebase_onto_base(tmp_path, base_branch="main", task_branch="feat/TST-002", ticket="TST-002")
+
+    assert "docs/plans/backlog.md" in exc_info.value.conflicted_files
+    assert not is_rebase_in_progress(tmp_path)
+    assert is_tree_clean(tmp_path)
+
+
+def test_rebase_backlog_without_ancestor_stage_uses_two_way(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Gdy `backlog.md` dodano po obu stronach (brak etapu `:1`), działa fallback dwustronny z logiem (AGP-125)."""
+    _init_repo(tmp_path)
+    (tmp_path / "README.md").write_text("# Repo\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-m", "init"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "branch", "-M", "main"], check=True)
+
+    bl_path = tmp_path / "docs" / "plans" / "backlog.md"
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "-b", "feat/TST-004"], check=True)
+    bl_path.parent.mkdir(parents=True, exist_ok=True)
+    bl_path.write_text(_backlog_doc("| `TST-004` | Z zadania | src/ | **ZAMKNIĘTY** |"), encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-m", "add backlog on task"], check=True)
+
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "main"], check=True)
+    bl_path.parent.mkdir(parents=True, exist_ok=True)
+    bl_path.write_text(_backlog_doc("| `TST-001` | Z main | src/ | Otwarty |"), encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-m", "add backlog on main"], check=True)
+
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "feat/TST-004"], check=True)
+    with caplog.at_level("WARNING"):
+        result = rebase_onto_base(tmp_path, base_branch="main", task_branch="feat/TST-004", ticket="TST-004")
+
+    assert result == {"rebased": True, "conflicts_resolved": ["docs/plans/backlog.md"]}
+    assert "Brak etapu :1" in caplog.text
+    merged = bl_path.read_text(encoding="utf-8")
+    assert "`TST-001`" in merged and "`TST-004`" in merged
+
+
+def test_merge_backlog_contents_three_way_and_conflict() -> None:
+    """Fasada `merge_backlog_contents` z `ancestor_text` scala trójstronnie i rzuca `BacklogMergeConflict`."""
+    ancestor = _backlog_doc("| `TST-001` | A | src/ | Otwarty |", "| `TST-002` | B | src/ | Otwarty |")
+    base = _backlog_doc("| `TST-001` | A | src/ | Sprint S-05 |", "| `TST-002` | B | src/ | Otwarty |")
+    task = _backlog_doc("| `TST-001` | A | src/ | Otwarty |", "| `TST-002` | B | src/ | W toku |")
+
+    merged = merge_backlog_contents(base, task, ancestor_text=ancestor)
+    assert "| `TST-001` | A | src/ | Sprint S-05 |" in merged
+    assert "| `TST-002` | B | src/ | W toku |" in merged
+
+    task_conflict = _backlog_doc("| `TST-001` | A | src/ | Inna zmiana |", "| `TST-002` | B | src/ | W toku |")
+    with pytest.raises(BacklogMergeConflict) as exc_info:
+        merge_backlog_contents(base, task_conflict, ancestor_text=ancestor)
+    assert exc_info.value.conflicts == ("TST-001",)

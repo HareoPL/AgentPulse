@@ -4,6 +4,12 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-18 (AGP-125, scalanie trójstronne backlogu przy odbiorze; Core bez zmiany wersji)
+
+### Naprawiono
+- Odbiór z konfliktem w `docs/plans/backlog.md` nie cofa już wierszy zmienionych na gałęzi bazowej: `resolve_backlog_conflict` w `src/git_ops.py` odczytuje etap `:1` wspólnego przodka obok `:2` i `:3` i deleguje scalanie trójstronne do `src/domain/backlog_merge.py` (`merge_backlog_three_way`), zachowując zmiany wyłączne dla bazy albo zadania, usunięcia względem przodka, porządek wierszy oraz dotychczasową regułę `**ZAMKNIĘT` (`AGP-125`).
+- Rozbieżna zmiana tego samego wiersza (bez wyłącznego `**ZAMKNIĘT`), zmiana przeciw usunięciu oraz rozbieżna zmiana bloku nagłówka lub stopki zgłaszają konflikt (`BacklogMergeConflict` / `RebaseConflictError` z `docs/plans/backlog.md` po przerwaniu rebase) do rozstrzygnięcia przez człowieka zamiast nadpisywania zmian gałęzią zadania; w przypadku pliku dodanego po obu stronach bez etapu `:1` pozostaje fallback dwustronny z wpisem w logu (`AGP-125`).
+
 ## Niewydane — 2026-11-17 (AGP-108, kanał zleceń bez pisania na ślepo i koniec odpowiedzi przy idle; Core bez zmiany wersji)
 
 ### Zmieniono
