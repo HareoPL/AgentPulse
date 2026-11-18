@@ -52,6 +52,12 @@ def dummy_repo(tmp_path: Path) -> Path:
     return repo
 
 
+def _commit_fences(repo: Path) -> None:
+    """Commituje zapisane pliki płotów na gałęzi bazowej repozytorium testowego."""
+    subprocess.run(["git", "add", "docs/tasks"], cwd=str(repo), check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "docs(tasks): commit fences"], cwd=str(repo), check=True)
+
+
 def test_load_and_save_daemon_control(tmp_path: Path) -> None:
     """Weryfikuje wczytywanie i atomowy zapis pliku daemon_control.json."""
     control_file = tmp_path / "daemon_control.json"
@@ -175,6 +181,7 @@ def test_daemon_sequential_mode_clean_repo_dispatches_first_unblocked(dummy_repo
         "# AGP-102 — Zadanie 2 zablokowane\n\n> **Rola:** fw-core-developer\n> **Wymaga:** AGP-101\n\n## Cel\nCel 102\n\n## Dozwolone ścieżki\n- `src/b.py`\n",
         encoding="utf-8",
     )
+    _commit_fences(dummy_repo)
 
     dispatched = []
 
@@ -321,6 +328,7 @@ def test_daemon_worktree_parallel_dispatch(dummy_repo: Path, tmp_path: Path) -> 
         "# AGP-103 — Moduł C\n\n> **Rola:** fw-core-developer\n> **Wymaga:** brak\n\n## Cel\nC\n\n## Dozwolone ścieżki\n- `src/module_c.py`\n",
         encoding="utf-8",
     )
+    _commit_fences(dummy_repo)
 
     dispatched = []
 
@@ -373,6 +381,7 @@ def test_daemon_worktree_path_conflicts_prevent_simultaneous_dispatch(dummy_repo
         "# AGP-102 — Zadanie 2\n\n> **Rola:** fw-core-developer\n> **Wymaga:** brak\n\n## Cel\n2\n\n## Dozwolone ścieżki\n- `src/shared.py`\n",
         encoding="utf-8",
     )
+    _commit_fences(dummy_repo)
 
     dispatched = []
 
@@ -796,6 +805,7 @@ def test_daemon_active_sprint_skips_outside_tasks(dummy_repo: Path, tmp_path: Pa
         "# AGP-102 — Zadanie poza Sprintem\n\n> **Rola:** fw-core-developer\n> **Wymaga:** brak\n\n## Cel\nCel 102\n\n## Dozwolone ścieżki\n- `src/`\n",
         encoding="utf-8",
     )
+    _commit_fences(dummy_repo)
 
     dispatched = []
 
@@ -851,6 +861,7 @@ def test_daemon_product_without_active_sprint_dispatches_normally(dummy_repo: Pa
         "# AGP-102 — Zadanie\n\n> **Rola:** fw-core-developer\n> **Wymaga:** brak\n\n## Cel\nCel 102\n\n## Dozwolone ścieżki\n- `src/`\n",
         encoding="utf-8",
     )
+    _commit_fences(dummy_repo)
 
     dispatched = []
 
@@ -885,6 +896,7 @@ def test_daemon_repository_outside_products_dispatches_normally(dummy_repo: Path
         "# AGP-102 — Zadanie\n\n> **Rola:** fw-core-developer\n> **Wymaga:** brak\n\n## Cel\nCel 102\n\n## Dozwolone ścieżki\n- `src/`\n",
         encoding="utf-8",
     )
+    _commit_fences(dummy_repo)
 
     dispatched = []
 

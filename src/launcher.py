@@ -23,6 +23,8 @@ from src.agent_limits import (
 from src.ai_switch import PENDING_REASON, launch_block_message
 from src.agent_trust import TrustResult, release_task_dir, trust_task_dir
 from src.cli_tool import resolve_cli_tool
+# Odstępstwo od pkt 3 kb_layer_packages.md przyjęte decyzją Właściciela w płocie docs/tasks/AGP-139.md (AGP-127).
+from src.domain.launch_policy import FENCE_NOT_COMMITTED_REASON, decide_launch
 from src.fence_parser import parse_task_file
 from src.git_ops import detect_base_branch, find_task_branch, prepare_branch, prepare_worktree, rollback_task_workspace, snapshot_task_workspace
 from src.git_runner import GIT_LOCKED_REASON, GitLockedError
@@ -237,8 +239,19 @@ def _launch_agent_locked(
             raise RuntimeError(f"Zadanie {ticket} nie posiada pliku płotu (stan: NEED_FENCE).")
 
     task_data = parse_task_file(task_file, repo_path=repo)
-    if task_data.get("status") == "CLOSED":
+    status = str(task_data.get("status") or "")
+    if status == "CLOSED":
         raise RuntimeError(f"Zadanie {ticket} posiada już status CLOSED. Nie można uruchomić agenta.")
+    launch_decision = decide_launch(status)
+    if not launch_decision.allowed:
+        if launch_decision.reason == FENCE_NOT_COMMITTED_REASON:
+            msg = (
+                f"Płot zadania {ticket} nie jest zacommitowany w gałęzi bazowej — "
+                "zacommituj płot (Planista) i spróbuj ponownie."
+            )
+        else:
+            msg = f"Zadanie {ticket} jest w stanie {status} — start agenta wykonawczego niedozwolony."
+        raise TaskBlockedError(msg, reason=launch_decision.reason or "task_not_launchable")
     _apply_launcher_cross_repo_overlay(repo, task_data)
     if task_data.get("has_dependency_cycle"):
         raise TaskBlockedError(f"Zadanie {ticket} posiada cykl w grafie zależności. Nie można uruchomić agenta.", reason="dependency_cycle")

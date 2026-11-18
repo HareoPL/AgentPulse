@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 STATUS_TO_COLUMN: dict[str, str] = {
     "NEED_FENCE": "BACKLOG",
+    "DRAFT": "BACKLOG",
     "FENCED": "READY",
     "IN_PROGRESS": "IN_PROGRESS",
     "IN_VERIFICATION": "IN_PROGRESS",

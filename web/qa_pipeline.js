@@ -24,6 +24,7 @@
   var STATUS_PRESENTATION = {
     NEED_FENCE: { label: '⏳ DO ZAPLANOWANIA', pillClass: 'pill-need-fence', action: ACTION_PLAN },
     OPEN: { label: '⏳ DO ZAPLANOWANIA', pillClass: 'pill-need-fence', action: ACTION_PLAN },
+    DRAFT: { label: '✏️ SZKIC — CZEKA NA COMMIT', pillClass: 'pill-draft', action: ACTION_DETAILS },
     FENCED: { label: '🛡️ ZAPŁOTOWANE', pillClass: 'pill-fenced', action: ACTION_LAUNCH },
     IN_PROGRESS: { label: '🔵 W REALIZACJI', pillClass: 'pill-in-progress', action: ACTION_DETAILS },
     IN_VERIFICATION: { label: '🟣 W WERYFIKACJI QA', pillClass: 'pill-verification', action: ACTION_DETAILS },

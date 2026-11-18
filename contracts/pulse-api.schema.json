@@ -232,7 +232,10 @@
                     "title": { "type": "string", "minLength": 1 },
                     "status": {
                       "type": "string",
-                      "enum": ["NEED_FENCE", "FENCED", "IN_PROGRESS", "IN_VERIFICATION", "QA_FAILED", "READY_FOR_REVIEW", "CLOSED", "OPEN"]
+                      "enum": ["NEED_FENCE", "DRAFT", "FENCED", "IN_PROGRESS", "IN_VERIFICATION", "QA_FAILED", "READY_FOR_REVIEW", "CLOSED", "OPEN"]
+                    },
+                    "fence_committed": {
+                      "type": "boolean"
                     },
                     "role": {
                       "type": "string"
@@ -451,7 +454,7 @@
       "required": ["status", "reason", "message"],
       "properties": {
         "status": { "type": "string", "const": "error" },
-        "reason": { "type": "string", "enum": ["agent_limit", "dependency_blocked", "dependency_cycle", "terminal_unavailable", "ai_switch_pending", "launch_in_progress", "path_conflict", "git_locked", "invalid_mode"] },
+        "reason": { "type": "string", "enum": ["agent_limit", "dependency_blocked", "dependency_cycle", "terminal_unavailable", "ai_switch_pending", "launch_in_progress", "path_conflict", "git_locked", "invalid_mode", "fence_not_committed", "task_not_launchable"] },
         "message": { "type": "string" },
         "is_blocked": { "type": "boolean" },
         "ticket": { "type": "string" },

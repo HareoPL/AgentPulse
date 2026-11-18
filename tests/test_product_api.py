@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 from src.product_api import (
@@ -47,13 +48,17 @@ def _create_task_fence(repo_path: Path, ticket: str, title: str, status: str, re
 
 def _init_git_repo(path: Path, gates_key: str | None = None) -> None:
     path.mkdir(parents=True, exist_ok=True)
-    git_dir = path / ".git"
-    git_dir.mkdir(parents=True, exist_ok=True)
-    (git_dir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-b", "main"], cwd=str(path), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test User"], cwd=str(path), check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(path), check=True)
     if gates_key is not None:
         gates_conf = path / "scripts" / "hooks" / "gates.conf"
         gates_conf.parent.mkdir(parents=True, exist_ok=True)
         gates_conf.write_text(f"SET@@KEY@@{gates_key}\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=str(path), check=True)
+        subprocess.run(["git", "commit", "-m", "chore: init"], cwd=str(path), check=True, capture_output=True)
+    else:
+        subprocess.run(["git", "commit", "--allow-empty", "-m", "chore: init"], cwd=str(path), check=True, capture_output=True)
 
 
 def test_map_status_to_column() -> None:
@@ -77,6 +82,8 @@ def test_product_api_live_sprint_progress_and_column(tmp_path: Path) -> None:
     # Zadanie 1 i 2 ogrodzone (FENCED)
     _create_task_fence(repo, "MYR-001", "Zadanie 1", status="FENCED")
     _create_task_fence(repo, "MYR-002", "Zadanie 2", status="FENCED")
+    subprocess.run(["git", "add", "."], cwd=str(repo), check=True)
+    subprocess.run(["git", "commit", "-m", "docs(tasks): MYR-001, MYR-002"], cwd=str(repo), check=True, capture_output=True)
 
     sb_dir = tmp_path / "secound-brain"
     proj_dir = sb_dir / "01_Projects" / "moj_produkt"
@@ -246,3 +253,12 @@ def test_product_api_planning_prompt_200_and_404(tmp_path: Path) -> None:
     assert "Cel Sprintu" in res["prompt"]
 
     assert build_product_planning_prompt_response("nieznany", second_brain_dir=sb_dir, workspace=tmp_path) is None
+
+
+def test_agp139_draft_maps_to_backlog() -> None:
+    """AGP-139: stan `DRAFT` jest jawnie mapowany na kolumnę `BACKLOG`."""
+    from src.product_api import STATUS_TO_COLUMN
+
+    assert "DRAFT" in STATUS_TO_COLUMN
+    assert STATUS_TO_COLUMN["DRAFT"] == "BACKLOG"
+    assert map_status_to_column("DRAFT") == "BACKLOG"

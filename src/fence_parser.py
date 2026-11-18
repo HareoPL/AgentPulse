@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from src.adapters.fence_commits import uncommitted_fences
 # Odstępstwo od pkt 3 kb_layer_packages.md przyjęte decyzją Właściciela w płocie docs/tasks/AGP-129.md (AGP-127).
 from src.domain.backlog_row import is_ticket_closed
 from src.io_utils import atomic_write_text
@@ -182,21 +183,23 @@ def compute_task_status(
     has_verifier: bool,
     commit_flags: Mapping[str, Any] | None,
     is_in_branch_or_worktree: bool,
+    fence_committed: bool = True,
 ) -> str:
     """Jedyna funkcja wyliczająca status zadania (D-09: z recenzentem stan wyznaczają stopki commitów)."""
     if is_closed:
         return "CLOSED"
     flags = commit_flags or {}
+    ready_status = "FENCED" if fence_committed else "DRAFT"
     if has_fence and has_verifier:
         state, _rounds = summarize_verification(flags.get("verification_events", ()))
         if state:
             return state
-        return "IN_PROGRESS" if flags.get("has_impl") or is_in_branch_or_worktree else "FENCED"
+        return "IN_PROGRESS" if flags.get("has_impl") or is_in_branch_or_worktree else ready_status
     if flags.get("has_impl"):
         return "READY_FOR_REVIEW"
     if is_in_branch_or_worktree:
         return "IN_PROGRESS"
-    return "FENCED" if has_fence else "NEED_FENCE"
+    return ready_status if has_fence else "NEED_FENCE"
 
 
 def extract_allowed_paths(lines: Sequence[str]) -> list[str]:
@@ -293,10 +296,27 @@ def _is_closed_in_backlog(root: Path, ticket: str) -> bool:
     return is_ticket_closed(backlog_path.read_text(encoding="utf-8"), ticket)
 
 
-def _fallback_status(target_repo: Path, ticket: str, has_verifier: bool, worktree_path: str | None) -> tuple[str, int]:
+def _resolve_fence_committed(target_repo: Path | None, task_path: Path) -> bool:
+    """Sprawdza zacommitowanie pojedynczego płotu w gałęzi bazowej; brak `.git` daje `True` bez wywołania adaptera."""
+    if target_repo is None or not target_repo.is_dir() or not (target_repo / ".git").exists():
+        return True
+    uncommitted = uncommitted_fences(target_repo, [task_path])
+    return uncommitted is not None and task_path.name not in uncommitted
+
+
+def _fallback_status(
+    target_repo: Path,
+    ticket: str,
+    has_verifier: bool,
+    worktree_path: str | None,
+    *,
+    fence_committed: bool | None = None,
+) -> tuple[str, int]:
     """Status dla płotu bez wpisu w pamięci skanu — te same flagi git co skaner, ta sama funkcja statusu."""
     from src import scanner  # import leniwy: skaner importuje ten moduł (parser ról i statusu)
 
+    if fence_committed is None:
+        fence_committed = _resolve_fence_committed(target_repo, target_repo / "docs" / "tasks" / f"{ticket}.md")
     flags = scanner.scan_commit_ticket_map(target_repo).get(ticket.upper())
     in_branch = bool(worktree_path)
     if not in_branch:
@@ -307,6 +327,7 @@ def _fallback_status(target_repo: Path, ticket: str, has_verifier: bool, worktre
     status = compute_task_status(
         is_closed=False, has_fence=True, has_verifier=has_verifier,
         commit_flags=flags, is_in_branch_or_worktree=in_branch,
+        fence_committed=fence_committed,
     )
     _state, rounds = summarize_verification((flags or {}).get("verification_events", ()))
     return status, rounds
@@ -366,16 +387,20 @@ def parse_task_file(task_path: Path, repo_path: Path | None = None) -> dict[str,
 
     has_verifier = roles.verifier is not None
     verification_round = int(found.get("verification_round", 0))
+    fence_committed = bool(found["fence_committed"]) if "fence_committed" in found else _resolve_fence_committed(target_repo, task_path)
     if is_closed:
         path_conflicts = []
     if not is_closed and "status" in found:
         status = found["status"]
     elif not is_closed and target_repo and target_repo.is_dir():
-        status, verification_round = _fallback_status(target_repo, ticket, has_verifier, worktree_path)
+        status, verification_round = _fallback_status(
+            target_repo, ticket, has_verifier, worktree_path, fence_committed=fence_committed,
+        )
     else:
         status = compute_task_status(
             is_closed=is_closed, has_fence=True, has_verifier=has_verifier,
             commit_flags=None, is_in_branch_or_worktree=bool(worktree_path),
+            fence_committed=fence_committed,
         )
     primary_role = roles.primary or _role_from_paths(allowed_paths)
     dependencies = parse_dependencies(text, own_ticket=ticket)
@@ -385,6 +410,7 @@ def parse_task_file(task_path: Path, repo_path: Path | None = None) -> dict[str,
         "ticket": ticket,
         "title": title,
         "status": status,
+        "fence_committed": fence_committed,
         "role": primary_role,
         "primary_role": primary_role,
         "verifier_role": roles.verifier,

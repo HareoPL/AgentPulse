@@ -427,7 +427,7 @@ def test_task_lifecycle_statuses_in_schema_and_contract(schema, contract):
     task_props = schema["$defs"]["pulse_response"]["properties"]["repositories"]["items"]["properties"]["tasks"]["items"]["properties"]
     status_enums = task_props["status"]["enum"]
     expected_statuses = {
-        "NEED_FENCE", "FENCED", "IN_PROGRESS", "IN_VERIFICATION", "QA_FAILED", "READY_FOR_REVIEW", "CLOSED", "OPEN",
+        "NEED_FENCE", "DRAFT", "FENCED", "IN_PROGRESS", "IN_VERIFICATION", "QA_FAILED", "READY_FOR_REVIEW", "CLOSED", "OPEN",
     }
     assert set(expected_statuses) == set(status_enums), (
         f"Schemat pulse-api.schema.json musi precyzyjnie definiować stany: {expected_statuses}"
@@ -798,16 +798,16 @@ def test_pipeline_roles_and_verification_states_contract_parity(contract, schema
     status_enum = set(task_schema["properties"]["status"]["enum"])
     produced: set[str] = set()
     event_lists = ([], [EVENT_READY], [EVENT_READY, EVENT_PASS], [EVENT_READY, EVENT_FAIL])
-    for closed, fence, verifier, branch, has_refs, has_impl, events in itertools.product(
-        (False, True), (False, True), (False, True), (False, True), (False, True), (False, True), event_lists
+    for closed, fence, verifier, branch, has_refs, has_impl, fence_committed, events in itertools.product(
+        (False, True), (False, True), (False, True), (False, True), (False, True), (False, True), (False, True), event_lists
     ):
         flags = {"has_refs": has_refs, "has_impl": has_impl, "verification_events": events}
         produced.add(compute_task_status(
             is_closed=closed, has_fence=fence, has_verifier=verifier,
-            commit_flags=flags, is_in_branch_or_worktree=branch,
+            commit_flags=flags, is_in_branch_or_worktree=branch, fence_committed=fence_committed,
         ))
     assert produced <= status_enum
-    assert {"IN_VERIFICATION", "QA_FAILED", "READY_FOR_REVIEW", "IN_PROGRESS", "FENCED", "NEED_FENCE", "CLOSED"} <= produced
+    assert {"IN_VERIFICATION", "QA_FAILED", "READY_FOR_REVIEW", "IN_PROGRESS", "FENCED", "DRAFT", "NEED_FENCE", "CLOSED"} <= produced
 
 
 def test_agp_065_assets_and_ideas_endpoints_contract_parity(contract):
@@ -1000,7 +1000,7 @@ def test_terminal_ui_config_contract_parity(contract, schema):
 
 def test_agp092_qa_dispatch_and_verify_contract_parity(contract, schema):
     """AGP-092: pole qa_dispatch, /verify 202/409, cleanup-worktree 409 i auto_qa_handoff w kontrakcie, schemacie i kodzie."""
-    assert contract["version"] == "1.27.1"
+    assert contract["version"] == "1.28.0"
     field = next(f for f in contract["fields"] if f["id"] == "repositories[].tasks[].qa_dispatch")
     assert field["producer_key"] == "qa_dispatch" and field["type"] == "object"
     deviations = _get_deviations(contract, "consumer")

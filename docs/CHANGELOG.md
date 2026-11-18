@@ -4,6 +4,15 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-18 (AGP-139, start agenta wyłącznie z zacommitowanego płotu i w dozwolonym stanie; Core bez zmiany wersji)
+
+### Zmieniono
+- Stan gotowości płotu zadania (`src/adapters/fence_commits.py`, `src/fence_parser.py`, `src/scanner.py`, `src/product_api.py`, `src/server.py`, `web/qa_pipeline.js`, `web/styles.css`, `contracts/pulse-api.json` `1.28.0`, `contracts/pulse-api.schema.json`, `docs/decisions.md` D-28): płot zadania otrzymuje status `FENCED` wyłącznie wtedy, gdy blob pliku na dysku (`git hash-object -- <ścieżki>`) jest identyczny z blobem w gałęzi bazowej (`main` lub `master`, `git ls-tree <baza> -- docs/tasks/`); plik nieśledzony, zmieniony po commicie, zacommitowany tylko na innej gałęzi lub w repozytorium bez gałęzi bazowej otrzymuje status `DRAFT` (`fence_committed: false`), prezentowany w GUI jako `✏️ SZKIC — CZEKA NA COMMIT` (`.pill-draft`), mapowany na kolumnę `BACKLOG` oraz liczony w `summary.open_tasks` poza `summary.active_fences` (`AGP-139`, D-28).
+- Reguła dopuszczalności startu agenta wykonawczego (`src/domain/launch_policy.py`, `src/launcher.py`): `decide_launch` dopuszcza pierwszy start wyłącznie ze stanu `FENCED` oraz ponowny start wyłącznie ze stanów `IN_PROGRESS` i `QA_FAILED`, odrzucając `DRAFT` z kodem 409 `fence_not_committed` oraz pozostałe stany z kodem 409 `task_not_launchable` przed nakładką zależności, utworzeniem gałęzi/worktree i fokusem karty w Herdr (`AGP-139`, D-28).
+
+### Naprawiono
+- Przedwczesny start zadania przez demona w trybie równoległym (`worktree`) dla płotu zapisanego na dysku bez commita w gałęzi bazowej oraz możliwość uruchomienia agenta wykonawczego przez API w stanach weryfikacji (`IN_VERIFICATION`) i oczekiwania na odbiór (`READY_FOR_REVIEW`); dodano zestawy testów `tests/test_fence_commits.py`, `tests/test_launch_policy.py` i `tests/test_launch_readiness.py` (`AGP-139`).
+
 ## Niewydane — 2026-11-18 (AGP-100, zlecenie poprawki dla wykonawcy po FAIL i raport w commicie werdyktu; Core bez zmiany wersji)
 
 ### Dodano

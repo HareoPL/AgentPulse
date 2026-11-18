@@ -526,3 +526,49 @@ def test_agp129_is_closed_in_backlog_checks_status_column_only(tmp_path: Path) -
         encoding="utf-8",
     )
     assert _is_closed_in_backlog(tmp_path, "AGP-125") is True
+
+
+def test_agp139_compute_task_status_fence_committed_flag() -> None:
+    """AGP-139: `fence_committed=False` daje `DRAFT` wyłącznie w miejscu `FENCED`; pozostałe stany bez zmian."""
+    from src.fence_parser import compute_task_status
+
+    for has_verifier in (False, True):
+        cases = [
+            (False, True, None, False, False, "DRAFT"),
+            (False, True, None, False, True, "FENCED"),
+            (False, False, None, False, False, "NEED_FENCE"),
+            (True, True, None, False, False, "CLOSED"),
+            (False, True, None, True, False, "IN_PROGRESS"),
+        ]
+        for is_closed, has_fence, flags, in_branch, committed, expected in cases:
+            assert (
+                compute_task_status(
+                    is_closed=is_closed,
+                    has_fence=has_fence,
+                    has_verifier=has_verifier,
+                    commit_flags=flags,
+                    is_in_branch_or_worktree=in_branch,
+                    fence_committed=committed,
+                )
+                == expected
+            )
+
+    pipeline_cases = [
+        (False, {"has_impl": True}, "READY_FOR_REVIEW"),
+        (True, {"has_impl": True, "verification_events": []}, "IN_PROGRESS"),
+        (True, {"has_impl": True, "verification_events": [EVENT_READY]}, "IN_VERIFICATION"),
+        (True, {"has_impl": True, "verification_events": [EVENT_READY, EVENT_FAIL]}, "QA_FAILED"),
+        (True, {"has_impl": True, "verification_events": [EVENT_READY, EVENT_PASS]}, "READY_FOR_REVIEW"),
+    ]
+    for has_verifier, flags, expected in pipeline_cases:
+        assert (
+            compute_task_status(
+                is_closed=False,
+                has_fence=True,
+                has_verifier=has_verifier,
+                commit_flags=flags,
+                is_in_branch_or_worktree=False,
+                fence_committed=False,
+            )
+            == expected
+        )

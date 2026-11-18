@@ -19,6 +19,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from src.adapters.fence_commits import uncommitted_fences
 from src.db import save_repository_scan
 # Odstępstwo od pkt 3 kb_layer_packages.md przyjęte decyzją Właściciela w płocie docs/tasks/AGP-129.md (AGP-127).
 from src.domain.backlog_row import is_closed_row, is_ticket_closed
@@ -434,12 +435,13 @@ def _scan_tasks_uncached(repo_path: Path) -> list[dict[str, Any]]:
     agents_dir = repo_path / ".claude" / "agents"
     tasks_dir = repo_path / "docs" / "tasks"
     tasks_files = sorted(tasks_dir.glob("*.md")) if tasks_dir.is_dir() else []
+    fence_files = [f for f in tasks_files if f.name != "TEMPLATE.md"]
+    uncommitted: frozenset[str] | None = uncommitted_fences(repo_path, fence_files) if has_git else frozenset()
+    if has_git and uncommitted is None:
+        logger.warning("[%s] nie udało się ustalić zacommitowania płotów w gałęzi bazowej", repo_path.name)
 
     fence_tickets: set[str] = set()
-    for task_file in tasks_files:
-        if task_file.name == "TEMPLATE.md":
-            continue
-
+    for task_file in fence_files:
         text = task_file.read_text(encoding="utf-8")
         lines = text.splitlines()
         if not lines:
@@ -471,12 +473,14 @@ def _scan_tasks_uncached(repo_path: Path) -> list[dict[str, Any]]:
         roles = parse_task_roles(text)
         primary_role = extract_task_role(text, allowed_paths)
         flags = commit_tickets.get(ticket.upper())
+        fence_committed = uncommitted is not None and task_file.name not in uncommitted
         status = compute_task_status(
             is_closed=is_closed,
             has_fence=True,
             has_verifier=roles.verifier is not None,
             commit_flags=flags,
             is_in_branch_or_worktree=ticket in worktrees or ticket in task_branches,
+            fence_committed=fence_committed,
         )
         _state, verification_round = summarize_verification((flags or {}).get("verification_events", ()))
 
@@ -487,6 +491,7 @@ def _scan_tasks_uncached(repo_path: Path) -> list[dict[str, Any]]:
                 "ticket": ticket,
                 "title": title,
                 "status": status,
+                "fence_committed": fence_committed,
                 "role": primary_role,
                 "primary_role": primary_role,
                 "verifier_role": roles.verifier,

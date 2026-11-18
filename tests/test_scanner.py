@@ -1008,3 +1008,65 @@ def test_scan_tasks_agp125_closed_marker_in_description_does_not_close_task(tmp_
     invalidate(tmp_path)
     closed_tasks = {t["ticket"]: t for t in scan_tasks(tmp_path)}
     assert closed_tasks["AGP-125"]["status"] == "CLOSED"
+
+
+def test_agp139_scan_tasks_draft_before_commit_and_fenced_after(tmp_path: Path) -> None:
+    """AGP-139: skan z płotem bez commita daje `DRAFT` i `fence_committed: False`, po commicie `FENCED` i `True`."""
+    from src.scan_cache import invalidate
+
+    subprocess.run(["git", "init", "-b", "main"], cwd=str(tmp_path), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test User"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "--allow-empty", "-m", "chore: init"], cwd=str(tmp_path), check=True, capture_output=True)
+
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+    fence = tasks_dir / "AGP-139.md"
+    fence.write_text(
+        "# AGP-139 — Start z zacommitowanego płotu\n\n> **Rola:** python-backend-developer\n> **Wymaga:** brak\n\n"
+        "## Dozwolone ścieżki\n- `src/`\n",
+        encoding="utf-8",
+    )
+
+    invalidate(tmp_path)
+    before = {t["ticket"]: t for t in scan_tasks(tmp_path)}
+    assert before["AGP-139"]["status"] == "DRAFT"
+    assert before["AGP-139"]["fence_committed"] is False
+
+    subprocess.run(["git", "add", "docs/tasks/AGP-139.md"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "docs(tasks): AGP-139"], cwd=str(tmp_path), check=True, capture_output=True)
+
+    invalidate(tmp_path)
+    after = {t["ticket"]: t for t in scan_tasks(tmp_path)}
+    assert after["AGP-139"]["status"] == "FENCED"
+    assert after["AGP-139"]["fence_committed"] is True
+
+
+def test_agp139_scan_tasks_uncommitted_fences_none_marks_all_draft_and_logs_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """AGP-139: `uncommitted_fences` = `None` ustawia `DRAFT` dla wszystkich płotów i loguje jedno ostrzeżenie na skan."""
+    import logging
+    import src.scanner as scanner_mod
+    from src.scan_cache import invalidate
+
+    subprocess.run(["git", "init", "-b", "main"], cwd=str(tmp_path), check=True, capture_output=True)
+    tasks_dir = tmp_path / "docs" / "tasks"
+    tasks_dir.mkdir(parents=True)
+    for idx in (1, 2):
+        (tasks_dir / f"AGP-80{idx}.md").write_text(
+            f"# AGP-80{idx} — Zadanie {idx}\n\n> **Rola:** python-backend-developer\n> **Wymaga:** brak\n\n"
+            "## Dozwolone ścieżki\n- `src/`\n",
+            encoding="utf-8",
+        )
+
+    monkeypatch.setattr(scanner_mod, "uncommitted_fences", lambda repo, files: None)
+    invalidate(tmp_path)
+    with caplog.at_level(logging.WARNING, logger="agentpulse.scanner"):
+        tasks = scan_tasks(tmp_path)
+
+    by_ticket = {t["ticket"]: t for t in tasks}
+    assert by_ticket["AGP-801"]["status"] == "DRAFT" and by_ticket["AGP-801"]["fence_committed"] is False
+    assert by_ticket["AGP-802"]["status"] == "DRAFT" and by_ticket["AGP-802"]["fence_committed"] is False
+    fence_warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "zacommitowania płotów" in r.getMessage()]
+    assert len(fence_warnings) == 1

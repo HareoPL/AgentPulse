@@ -460,6 +460,8 @@ def test_scan_tasks_and_parse_task_file_with_dated_backlog_closure(tmp_path: Pat
         "| MR-003 | Przegląd metod | studio/ | Oznaczenie metod pomocniczych i test parzystości |\n",
         encoding="utf-8",
     )
+    subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "docs(tasks): setup MR-001 and MR-003"], cwd=str(tmp_path), check=True)
 
     tasks = scan_tasks(tmp_path)
     by_ticket = {t["ticket"]: t for t in tasks}
@@ -667,6 +669,8 @@ def test_launch_agent_cli_dirty_tree_auto_worktree_or_explicit_fail(tmp_path: Pa
     tasks_dir = tmp_path / "docs" / "tasks"
     tasks_dir.mkdir(parents=True, exist_ok=True)
     (tasks_dir / "AGP-061.md").write_text("# AGP-061 — Test\n\n## Cel\nCel\n", encoding="utf-8")
+    subprocess.run(["git", "add", "docs/tasks/AGP-061.md"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "docs(tasks): AGP-061"], cwd=str(tmp_path), check=True)
 
     # Tworzymy brudny plik w drzewie roboczym
     (tmp_path / "dirty.txt").write_text("niezacommitowane zmiany", encoding="utf-8")
@@ -773,7 +777,7 @@ def test_launch_agent_cli_hardened_prompt_and_guardrails(tmp_path: Path):
     )
     (tasks_dir / "AGP-063.md").write_text(task_content, encoding="utf-8")
     subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
-    subprocess.run(["git", "commit", "-m", "docs(tasks): AGP-063\n\nRefs: AGP-063"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "docs(tasks): AGP-063\n\nRefs: AGP-001"], cwd=str(tmp_path), check=True)
 
     # Uruchomienie z ai_tool="agy"
     res = launch_agent_cli(tmp_path, "AGP-063", ai_tool="agy", dry_run=True)
@@ -1912,12 +1916,16 @@ def test_launch_agent_cli_auto_worktree_when_main_busy(tmp_path: Path, monkeypat
     subprocess.run(["git", "commit", "-m", "feat: AGP-105 in progress\n\nRefs: AGP-105"], cwd=str(tmp_path), check=True)
 
     # Zadanie 2 (FENCED, bez kolizji, np. web/)
+    subprocess.run(["git", "checkout", "main"], cwd=str(tmp_path), check=True)
     (tasks_dir / "AGP-106.md").write_text(
         "# AGP-106 — Równoległe zadanie\n\n> **Wymaga:** brak\n\n## Dozwolone ścieżki\n- `web/`\n\n## Odbiór\n- zmieniono:\n- zmierzono:\n",
         encoding="utf-8",
     )
     subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
     subprocess.run(["git", "commit", "-m", "chore: setup AGP-106"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "checkout", "feat/AGP-105-task"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "checkout", "main", "--", "docs/tasks/AGP-106.md"], cwd=str(tmp_path), check=True)
+    subprocess.run(["git", "commit", "-m", "chore: sync AGP-106 fence"], cwd=str(tmp_path), check=True)
 
     popen_called = []
     orig_popen = subprocess.Popen

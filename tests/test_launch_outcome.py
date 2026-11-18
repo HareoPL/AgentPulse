@@ -120,7 +120,7 @@ def test_c_preexisting_branch_with_commit_is_never_deleted(tmp_path: Path, herdr
     _git(repo, "checkout", "-b", branch)
     (repo / "praca.txt").write_text("praca agenta\n", encoding="utf-8")
     _git(repo, "add", "praca.txt")
-    _git(repo, "commit", "-m", f"feat({TICKET}): praca\n\nRefs: {TICKET}")
+    _git(repo, "commit", "-m", f"feat({TICKET}): praca w toku")
     work_commit = _git(repo, "rev-parse", "HEAD")
     _git(repo, "checkout", "main")
     herdr["opened"] = False

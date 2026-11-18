@@ -201,3 +201,12 @@ def test_verify_task_409_message_and_reason() -> None:
 def test_verify_task_network_error() -> None:
     out = _verify_with_fetch("throw new Error('ECONNREFUSED');")
     assert out["r"]["ok"] is False and out["r"]["kind"] == "error" and "ECONNREFUSED" in out["r"]["message"]
+
+
+def test_agp139_draft_status_presentation() -> None:
+    """AGP-139: stan `DRAFT` ma etykietę z „SZKIC”, klasę `pill-draft` i akcję „Szczegóły”."""
+    result = _call("taskStatusPresentation", {"status": "DRAFT"})
+    assert "SZKIC" in result["label"]
+    assert result["pillClass"] == "pill-draft"
+    assert "Szczegóły" in result["action"]["label"]
+    assert result["action"]["kind"] == "details"

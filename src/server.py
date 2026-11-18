@@ -1707,7 +1707,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 )
                 payload["summary"]["open_tasks"] = sum(
                     1 for t in all_tasks
-                    if t.get("status") in ("NEED_FENCE", "OPEN") or t.get("status") in working_statuses
+                    if t.get("status") in ("NEED_FENCE", "OPEN", "DRAFT") or t.get("status") in working_statuses
                 )
 
             self._send_pulse_body(payload)
