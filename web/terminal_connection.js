@@ -72,18 +72,13 @@ function connectWebSocket() {
   socket.onmessage = function (event) {
     if (ws !== socket) return;
     if (typeof event.data === 'string') {
-      inspectChunkForOsc52(event.data);
       term.write(event.data);
     } else if (event.data instanceof ArrayBuffer) {
-      const bytes = new Uint8Array(event.data);
-      try { inspectChunkForOsc52(new TextDecoder('utf-8').decode(bytes)); } catch (e) {}
-      term.write(bytes);
+      term.write(new Uint8Array(event.data));
     } else if (event.data instanceof Blob) {
       const reader = new FileReader();
       reader.onload = function () {
-        const bytes = new Uint8Array(reader.result);
-        try { inspectChunkForOsc52(new TextDecoder('utf-8').decode(bytes)); } catch (e) {}
-        term.write(bytes);
+        term.write(new Uint8Array(reader.result));
       };
       reader.readAsArrayBuffer(event.data);
     }

@@ -1025,7 +1025,7 @@ def test_terminal_clipboard_osc52_shortcuts_and_contextmenu():
 
     html_content = page_source("terminal.html")
     assert "registerOscHandler(52" in html_content
-    assert "inspectChunkForOsc52" in html_content
+    assert "inspectChunkForOsc52" not in html_content
     assert "normalizeCopiedTerminalText" in html_content
     assert "attachCustomKeyEventHandler" in html_content
     assert "pasteFromSystemClipboard" in html_content

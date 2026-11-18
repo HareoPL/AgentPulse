@@ -4,6 +4,12 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-18 (AGP-136, kopiowanie z Web Terminala tylko po potwierdzonym zapisie; Core bez zmiany wersji)
+
+### Naprawiono
+- Kopiowanie z Web Terminala (`web/terminal_xterm.js`, `web/terminal_connection.js`): sekwencje OSC 52 obsługiwane są wyłącznie jedną ścieżką przez parser `xterm.js` (usunięto zdublowany skaner `inspectChunkForOsc52`), numer kolejnej próby gwarantuje przewagę najnowszego zaznaczenia (starsza próba nie zmienia paska stanu ani przycisku i nie wykonuje zapasowego `execCommand('copy')`), kolejność zapisu zależy od źródła (OSC 52 najpierw `navigator.clipboard.writeText`, gest użytkownika najpierw synchronicznie `execCommand('copy')` i przy `false` `writeText`), komunikat sukcesu (`📋 Skopiowano: N zn. «początek»`) pojawia się wyłącznie po potwierdzonym zapisie, a przy porażce widoczny jest komunikat `⚠️ Nie skopiowano — kliknij przycisk` oraz pojedynczy przycisk `📋 Kliknij, aby skopiować (N zn.)` w `.status-left` bez cichego zapisu starego tekstu przez `pendingClipboardFlush` przy kolejnych gestach (`AGP-136`).
+- Nowe testy przeglądarkowe obsługi schowka, kolejności źródeł, przycisku ponowienia i wyścigów w `tests/browser/test_browser_terminal_clipboard.py` oraz aktualizacja asercji braku `inspectChunkForOsc52` w `tests/test_terminal_pty.py` (`AGP-136`).
+
 ## Niewydane — 2026-11-18 (AGP-130, podpowiedź naprawy praw z `--privileged`; Core bez zmiany wersji)
 
 ### Naprawiono

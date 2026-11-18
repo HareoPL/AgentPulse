@@ -75,7 +75,10 @@ const mainContainer = document.querySelector('.terminal-main-container');
 let lastCopiedText = '';
 let lastOsc52Time = 0;
 let copyConsumedByCtrlC = false;
-let pendingClipboardFlush = '';
+let clipboardAttemptSeq = 0;
+let clipboardRetryButton = null;
+let clipboardRetryText = '';
+let clipboardHintTimer = null;
 let lastPasteTimestamp = 0;
 
 function normalizeCopiedTerminalText(raw) {
@@ -104,7 +107,7 @@ function execCommandCopyFallback(text) {
     ta.focus({ preventScroll: true });
     ta.select();
     ta.setSelectionRange(0, text.length);
-    ok = document.execCommand('copy');
+    ok = Boolean(document.execCommand('copy'));
   } catch (e) {
     ok = false;
   }
@@ -115,53 +118,141 @@ function execCommandCopyFallback(text) {
 
 function showClipboardStatusHint(msg) {
   if (!statusLabel) return;
+  if (clipboardHintTimer) {
+    clearTimeout(clipboardHintTimer);
+    clipboardHintTimer = null;
+  }
   statusLabel.textContent = msg;
-  setTimeout(function () {
+  clipboardHintTimer = setTimeout(function () {
+    clipboardHintTimer = null;
     if (statusLabel.textContent === msg) {
       statusLabel.textContent = 'Połączono z sesją Herdr TUI (Socket API v22 aktywne)';
     }
   }, 2400);
 }
 
+function formatClipboardSuccessHint(text) {
+  const singleLine = text.replace(/\r\n|\r|\n/g, '⏎');
+  const preview = singleLine.length > 40 ? `${singleLine.slice(0, 40)}…` : singleLine;
+  return `📋 Skopiowano: ${text.length} zn. «${preview}»`;
+}
+
+function removeClipboardRetryButton() {
+  clipboardRetryText = '';
+  if (clipboardRetryButton && clipboardRetryButton.parentNode) {
+    clipboardRetryButton.parentNode.removeChild(clipboardRetryButton);
+  }
+  clipboardRetryButton = null;
+}
+
+function createClipboardRetryButton() {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.id = 'btn-clipboard-retry';
+  btn.className = 'btn-quick-action';
+  btn.title = 'Kliknij, aby zapisać zaznaczony tekst do schowka systemowego';
+  btn.addEventListener('click', function () {
+    const pendingText = clipboardRetryText;
+    if (pendingText) {
+      copyTextToSystemClipboard(pendingText, false);
+    }
+  });
+  return btn;
+}
+
+function showClipboardRetryButton(text) {
+  if (!statusLabel || !statusLabel.parentNode) return;
+  clipboardRetryText = text;
+  if (!clipboardRetryButton) {
+    clipboardRetryButton = createClipboardRetryButton();
+  }
+  clipboardRetryButton.textContent = `📋 Kliknij, aby skopiować (${text.length} zn.)`;
+  if (clipboardRetryButton.parentNode !== statusLabel.parentNode || clipboardRetryButton.previousElementSibling !== statusLabel) {
+    statusLabel.insertAdjacentElement('afterend', clipboardRetryButton);
+  }
+}
+
+function showClipboardFailureState(text) {
+  if (clipboardHintTimer) {
+    clearTimeout(clipboardHintTimer);
+    clipboardHintTimer = null;
+  }
+  if (statusLabel) {
+    statusLabel.textContent = '⚠️ Nie skopiowano — kliknij przycisk';
+  }
+  showClipboardRetryButton(text);
+}
+
+function canUseAsyncClipboardWrite() {
+  return Boolean(navigator.clipboard && typeof navigator.clipboard.writeText === 'function');
+}
+
+function invokeClipboardWriteText(text) {
+  try {
+    const p = navigator.clipboard.writeText(text);
+    return p && typeof p.then === 'function' ? p : Promise.resolve(p);
+  } catch (err) {
+    return Promise.reject(err);
+  }
+}
+
+function settleClipboardResult(text, attemptId, ok) {
+  if (attemptId !== clipboardAttemptSeq) return;
+  if (ok) {
+    removeClipboardRetryButton();
+    showClipboardStatusHint(formatClipboardSuccessHint(text));
+  } else {
+    showClipboardFailureState(text);
+  }
+}
+
+function copyFromOsc52(text, attemptId) {
+  if (!canUseAsyncClipboardWrite()) {
+    settleClipboardResult(text, attemptId, execCommandCopyFallback(text));
+    return;
+  }
+  invokeClipboardWriteText(text)
+    .then(function () {
+      settleClipboardResult(text, attemptId, true);
+    })
+    .catch(function () {
+      if (attemptId !== clipboardAttemptSeq) return;
+      const fallbackOk = execCommandCopyFallback(text);
+      settleClipboardResult(text, attemptId, fallbackOk);
+    });
+}
+
+function copyFromGesture(text, attemptId) {
+  if (execCommandCopyFallback(text)) {
+    settleClipboardResult(text, attemptId, true);
+    return;
+  }
+  if (!canUseAsyncClipboardWrite() || attemptId !== clipboardAttemptSeq) {
+    settleClipboardResult(text, attemptId, false);
+    return;
+  }
+  invokeClipboardWriteText(text)
+    .then(function () {
+      settleClipboardResult(text, attemptId, true);
+    })
+    .catch(function () {
+      settleClipboardResult(text, attemptId, false);
+    });
+}
+
 function copyTextToSystemClipboard(rawText, fromOsc52) {
   const text = normalizeCopiedTerminalText(rawText);
   if (!text) return;
+  const attemptId = ++clipboardAttemptSeq;
   lastCopiedText = text;
   if (fromOsc52) {
     lastOsc52Time = Date.now();
     copyConsumedByCtrlC = false;
+    copyFromOsc52(text, attemptId);
+    return;
   }
-  const syncOk = execCommandCopyFallback(text);
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text)
-      .then(function () {
-        pendingClipboardFlush = '';
-        showClipboardStatusHint('📋 Skopiowano zaznaczenie do schowka systemowego');
-      })
-      .catch(function () {
-        if (!syncOk) {
-          pendingClipboardFlush = text;
-        } else {
-          showClipboardStatusHint('📋 Skopiowano zaznaczenie do schowka systemowego');
-        }
-      });
-  } else if (syncOk) {
-    showClipboardStatusHint('📋 Skopiowano zaznaczenie do schowka systemowego');
-  }
+  copyFromGesture(text, attemptId);
 }
-
-// Jeśli przeglądarka zablokowała asynchroniczny zapis z WebSocketu, dopełnij zapis przy najbliższym geście użytkownika
-['mouseup', 'keydown', 'pointerup'].forEach(function (evName) {
-  window.addEventListener(evName, function () {
-    if (pendingClipboardFlush && navigator.clipboard && navigator.clipboard.writeText) {
-      const toWrite = pendingClipboardFlush;
-      pendingClipboardFlush = '';
-      navigator.clipboard.writeText(toWrite).catch(function () {
-        execCommandCopyFallback(toWrite);
-      });
-    }
-  }, true);
-});
 
 function decodeOsc52Payload(payload) {
   if (!payload) return '';
@@ -189,19 +280,6 @@ if (term.parser && typeof term.parser.registerOscHandler === 'function') {
     }
     return true;
   });
-}
-
-// Dodatkowy skaner strumienia WebSocket pod kątem sekwencji OSC 52 (\x1b]52;c;<base64>\x07)
-function inspectChunkForOsc52(strChunk) {
-  if (!strChunk || strChunk.indexOf(']52;') === -1) return;
-  const oscRegex = /\x1b\]52;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
-  let match;
-  while ((match = oscRegex.exec(strChunk)) !== null) {
-    const decoded = decodeOsc52Payload(match[1]);
-    if (decoded) {
-      copyTextToSystemClipboard(decoded, true);
-    }
-  }
 }
 
 // Automatyczne kopiowanie przy zaznaczeniu natywnym w xterm.js (np. Shift + przeciągnięcie myszą)
