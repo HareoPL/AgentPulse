@@ -103,3 +103,15 @@ def test_time_helpers_roundtrip() -> None:
     assert format_time(moment) == "2026-11-13T07:39:28Z"
     assert parse_time(format_time(moment)) == moment
     assert parse_time("nie-data") is None and parse_time(None) is None
+
+
+def test_agp109_nonce_persists_without_changing_updated_at(store: QADispatchStore, clock: Clock, tmp_path: Path) -> None:
+    first = store.update("R", "AGP-1", round=1, state="starting", attempts=0, nonce="3fa91c07")
+    clock.now += timedelta(seconds=30)
+    cleared = store.update("R", "AGP-1", nonce=None)
+    assert cleared["nonce"] is None and cleared["updated_at"] == first["updated_at"]
+    clock.now += timedelta(seconds=30)
+    updated = store.update("R", "AGP-1", nonce="deadbeef")
+    assert updated["nonce"] == "deadbeef" and updated["updated_at"] == first["updated_at"]
+    reloaded = QADispatchStore(tmp_path / "qa_dispatch.json").get("R", "AGP-1")
+    assert reloaded is not None and reloaded["nonce"] == "deadbeef"

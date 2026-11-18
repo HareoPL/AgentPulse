@@ -21,7 +21,7 @@ from src.qa_dispatch_state import QADispatchStore, format_time
 from src.qa_handoff import AttemptOutcome, ReviewDeps
 from src.qa_supervisor import QASupervisor, _to_outcome
 from src.scanner import scan_tasks
-from tests.test_qa_handoff import PANE, ROLE, TAB, TICKET, FakeChannel, FakeMono, FakeTabs, build_repo, head, idle_info, reply, run_git, task_of
+from tests.test_qa_handoff import NONCE, PANE, ROLE, TAB, TICKET, FakeChannel, FakeMono, FakeTabs, build_repo, head, idle_info, reply, run_git, task_of
 
 
 class FakeClock:
@@ -204,8 +204,8 @@ def seed_running_record(path: Path, repo: str, **extra: Any) -> None:
 
 def test_i_restart_adopts_working_reviewer_without_prompt(tmp_path: Path) -> None:
     repo = build_repo(tmp_path / "Repo")
-    seed_running_record(tmp_path, repo.name)
-    channel = FakeChannel(infos=[idle_info("working", cwd=str(repo))], screen=reply("WERDYKT: PASS"), await_=[AgentResult("done")])
+    seed_running_record(tmp_path, repo.name, nonce=NONCE)
+    channel = FakeChannel(infos=[idle_info("working", cwd=str(repo))], screen=reply(f"WERDYKT-{NONCE}: PASS"), await_=[AgentResult("done")])
     tabs = FakeTabs()
     sup = make_supervisor(tmp_path, deps=make_deps(channel, tabs))
     entries = poll(sup, repo, [task_of(repo)])
@@ -239,14 +239,14 @@ def test_unreachable_herdr_does_not_burn_an_attempt(tmp_path: Path) -> None:
 
 def test_idle_reviewer_with_verdict_on_screen_is_finished(tmp_path: Path) -> None:
     repo = build_repo(tmp_path / "Repo")
-    seed_running_record(tmp_path, repo.name)
-    channel = FakeChannel(infos=[idle_info("idle", cwd=str(repo))], screen=reply("WERDYKT: FAIL"))
+    seed_running_record(tmp_path, repo.name, nonce=NONCE)
+    channel = FakeChannel(infos=[idle_info("idle", cwd=str(repo))], screen=reply(f"WERDYKT-{NONCE}: FAIL"))
     sup = make_supervisor(tmp_path, deps=make_deps(channel, FakeTabs()))
     entries = poll(sup, repo, [task_of(repo)])
     assert entries[0]["launch_result"]["mode"] == "finish" and sup.wait_idle(20.0)
     assert "Weryfikacja: FAIL" in run_git(repo, "log", "-n", "1", "--pretty=format:%B")
     rec = sup.store.get(repo.name, TICKET)
-    assert rec["state"] == "awaiting_fix" and rec["attempts"] == 0 and rec["pane_id"] is None
+    assert rec["state"] == "awaiting_fix" and rec["attempts"] == 0 and rec["pane_id"] is None and rec["nonce"] is None
 
 
 def test_idle_reviewer_without_verdict_is_failed_attempt_no_commit(tmp_path: Path) -> None:
@@ -372,9 +372,68 @@ def test_agp108_adoption_compares_agent_session_only_when_both_known(tmp_path: P
 
     null_dir = tmp_path / "null_case"
     null_dir.mkdir()
-    seed_running_record(null_dir, repo.name, agent_session="sess-1")
-    sup_null = make_supervisor(null_dir, deps=make_deps(FakeChannel(infos=[idle_info("working", cwd=str(repo), session_id=None)], screen=reply("WERDYKT: PASS"), await_=[AgentResult("done")]), FakeTabs()))
+    seed_running_record(null_dir, repo.name, agent_session="sess-1", nonce=NONCE)
+    sup_null = make_supervisor(null_dir, deps=make_deps(FakeChannel(infos=[idle_info("working", cwd=str(repo), session_id=None)], screen=reply(f"WERDYKT-{NONCE}: PASS"), await_=[AgentResult("done")]), FakeTabs()))
     entries = poll(sup_null, repo, [task_of(repo)])
     assert len(entries) == 1 and entries[0]["launch_result"]["mode"] == "watch"
     assert "agent_session" not in sup_null.snapshot(repo.name)[TICKET]
     assert sup_null.wait_idle(20.0)
+
+
+def test_agp109_adoption_uses_record_nonce_and_rejects_foreign_nonce(tmp_path: Path) -> None:
+    repo_fin = build_repo(tmp_path / "RepoFin")
+    before_fin = head(repo_fin)
+    fin_dir = tmp_path / "fin"
+    fin_dir.mkdir()
+    seed_running_record(fin_dir, repo_fin.name, nonce=NONCE)
+    sup_fin = make_supervisor(
+        fin_dir, deps=make_deps(FakeChannel(infos=[idle_info("idle", cwd=str(repo_fin))], screen=reply("WERDYKT: PASS", "WERDYKT-deadbeef: PASS")), FakeTabs()),
+    )
+    assert poll(sup_fin, repo_fin, [task_of(repo_fin)])[0]["launch_result"]["mode"] == "finish"
+    assert sup_fin.wait_idle(20.0) and head(repo_fin) == before_fin
+    rec_fin = sup_fin.store.get(repo_fin.name, TICKET)
+    assert rec_fin["state"] == "cooldown" and rec_fin["last_error"].startswith("no_verdict")
+    assert NONCE not in rec_fin["last_error"] and "deadbeef" not in rec_fin["last_error"] and rec_fin["nonce"] is None
+
+    repo_watch = build_repo(tmp_path / "RepoWatch")
+    before_watch = head(repo_watch)
+    watch_dir = tmp_path / "watch"
+    watch_dir.mkdir()
+    seed_running_record(watch_dir, repo_watch.name, nonce=NONCE)
+    sup_watch = make_supervisor(
+        watch_dir,
+        deps=make_deps(
+            FakeChannel(infos=[idle_info("working", cwd=str(repo_watch))], screen=reply("WERDYKT: PASS", "WERDYKT-deadbeef: PASS"), await_=[AgentResult("done")]),
+            FakeTabs(),
+        ),
+    )
+    assert poll(sup_watch, repo_watch, [task_of(repo_watch)])[0]["launch_result"]["mode"] == "watch"
+    assert sup_watch.wait_idle(20.0) and head(repo_watch) == before_watch
+    rec_watch = sup_watch.store.get(repo_watch.name, TICKET)
+    assert rec_watch["state"] == "cooldown" and rec_watch["last_error"].startswith("no_verdict")
+    assert NONCE not in rec_watch["last_error"] and rec_watch["nonce"] is None
+
+
+def test_agp109_adoption_without_nonce_accepts_legacy_verdict_with_warning(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    repo = build_repo(tmp_path / "Repo")
+    seed_running_record(tmp_path, repo.name)
+    channel = FakeChannel(infos=[idle_info("idle", cwd=str(repo))], screen=reply("WERDYKT: PASS", nonce=None))
+    sup = make_supervisor(tmp_path, deps=make_deps(channel, FakeTabs()))
+    with caplog.at_level("WARNING"):
+        assert poll(sup, repo, [task_of(repo)])[0]["launch_result"]["mode"] == "finish"
+        assert sup.wait_idle(20.0)
+    assert next(t for t in scan_tasks(repo) if t["ticket"] == TICKET)["status"] == "READY_FOR_REVIEW"
+    assert any("nonce" in rec.message.lower() for rec in caplog.records)
+
+
+def test_agp109_snapshot_excludes_nonce_and_qa_failed_clears_it(tmp_path: Path, repo_dir: Path) -> None:
+    sup = make_supervisor(tmp_path, review_fn=Gate())
+    sup.store.update(repo_dir.name, TICKET, round=1, state="running", attempts=1, pane_id=PANE, nonce=NONCE)
+    snap = sup.snapshot(repo_dir.name)[TICKET]
+    assert set(snap) == {
+        "state", "round", "attempts", "max_attempts", "reviewer_status", "last_error", "next_retry_at", "started_at", "updated_at",
+    }
+    assert NONCE not in repr(snap)
+    poll(sup, repo_dir, [make_task("QA_FAILED", 1)])
+    rec = sup.store.get(repo_dir.name, TICKET)
+    assert rec["state"] == "awaiting_fix" and rec["nonce"] is None

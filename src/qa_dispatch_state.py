@@ -42,7 +42,7 @@ TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 _STAMPING_FIELDS = ("state", "attempts", "reviewer_status")
 _RECORD_FIELDS = (
     "round", "state", "attempts", "last_error", "next_retry_at", "started_at", "updated_at",
-    "pane_id", "terminal_id", "agent_session", "tab_id", "reviewer_status",
+    "pane_id", "terminal_id", "agent_session", "tab_id", "reviewer_status", "nonce",
 )
 
 

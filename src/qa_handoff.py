@@ -24,7 +24,9 @@ from src.git_runner import git_output, repo_write_lock, run_git_read, run_git_wr
 from src.herdr_agents import AgentChannel, AgentResult, HerdrAgentChannel
 from src.io_utils import atomic_write_text
 from src.launcher import resolve_agent_file
-from src.prompts import DEFAULT_DIFF_MAX_CHARS, REVIEW_END_MARKER, build_reviewer_prompt, parse_verdict
+from src.prompts import (
+    DEFAULT_DIFF_MAX_CHARS, REVIEW_END_MARKER, build_reviewer_prompt, new_verdict_nonce, parse_verdict,
+)
 from src.scan_cache import invalidate as invalidate_scan_cache
 from src.scanner import scan_tasks
 
@@ -199,7 +201,7 @@ def _ensure_agentpulse_exclude(worktree: Path) -> None:
         atomic_write_text(exclude_path, f"{prefix}{AGENTPULSE_EXCLUDE_ENTRY}\n")
 
 
-def _prepare_review_order(worktree: Path, ticket: str, role: str, full_prompt: str) -> str:
+def _prepare_review_order(worktree: Path, ticket: str, role: str, full_prompt: str, nonce: str) -> str:
     """Zapisuje pełny prompt recenzji atomowo w worktree i buduje krótkie zlecenie z `REVIEW_END_MARKER`."""
     _ensure_agentpulse_exclude(worktree)
     rel_path = (PROMPT_REL_DIR / f"{ticket}-qa.md").as_posix()
@@ -209,7 +211,7 @@ def _prepare_review_order(worktree: Path, ticket: str, role: str, full_prompt: s
         f"Weryfikujesz zadanie {ticket} jako niezależny Recenzent ({role}) w trybie TYLKO DO ODCZYTU.\n"
         f"Przeczytaj narzędziem Read plik `{rel_path}` w bieżącym katalogu roboczym "
         f"i wykonaj dokładnie wszystkie zawarte w nim instrukcje oraz kryteria weryfikacji "
-        f"(ostatnia linia odpowiedzi: słowo WERDYKT, dwukropek, spacja i jedno ze słów PASS albo FAIL).\n"
+        f"(ostatnia linia odpowiedzi: słowo WERDYKT, łącznik, kod próby `{nonce}`, dwukropek, spacja i jedno ze słów PASS albo FAIL).\n"
         f"{REVIEW_END_MARKER}"
     )
 
@@ -218,7 +220,8 @@ class ReviewRun:
     """Przebieg jednej próby dla jednego zadania: `start` (nowy recenzent), `watch` (adopcja) albo `finish` (ekran)."""
 
     def __init__(
-        self, repo_path: Path | str, task: Mapping[str, Any], deps: ReviewDeps, cfg: QAConfig, report: Callable[..., None]
+        self, repo_path: Path | str, task: Mapping[str, Any], deps: ReviewDeps, cfg: QAConfig,
+        report: Callable[..., None], nonce: str | None = None,
     ) -> None:
         self.repo = Path(repo_path).resolve()
         self.deps, self.cfg, self.report = deps, cfg, report
@@ -227,6 +230,7 @@ class ReviewRun:
         self.round = int(task.get("verification_round", 0) or 0)
         raw = task.get("worktree_path")
         self.worktree: Path | None = Path(str(raw)).resolve() if raw else None
+        self.nonce = nonce
 
     def _branch_ok(self, worktree: Path) -> bool:
         return bool(re.fullmatch(rf"(?:{BRANCH_TYPES})/{re.escape(self.ticket)}(?:-.*)?", _git_text(worktree, ["rev-parse", "--abbrev-ref", "HEAD"])))
@@ -248,13 +252,14 @@ class ReviewRun:
             return _config_error("trust_warning", str(trust.warning)), ""
         return None, role
 
-    def _prompt(self, wt: Path) -> str:
+    def _prompt(self, wt: Path, nonce: str) -> str:
         base = detect_base_branch(wt)
         diff = _git_text(wt, ["diff", f"{base}...HEAD"]) or _git_text(wt, ["diff", "HEAD~1"])
         return build_reviewer_prompt(
             _read_task_fence(self.repo, wt, self.ticket), self.ticket, diff, self.role,
             commit_log=_git_text(wt, ["log", "--reverse", "--format=commit %h%n%B", f"{base}..HEAD"]),
             diff_stat=_git_text(wt, ["diff", "--stat", f"{base}...HEAD"]), diff_max_chars=self.cfg.diff_max_chars,
+            nonce=nonce,
         )
 
     def start(self) -> AttemptOutcome:
@@ -262,10 +267,12 @@ class ReviewRun:
         err, role = self._preconditions()
         if err is not None or self.worktree is None:
             return err or _config_error("no_worktree", "brak worktree")
-        prompt = self._prompt(self.worktree)
+        nonce = new_verdict_nonce()
+        self.nonce = nonce
+        prompt = self._prompt(self.worktree, nonce)
         command = in_task_dir(AgentCommandBuilder(self.cfg.tool).with_agent_profile(role).build_worker_cli_command(), self.worktree)
         label = f"{self.ticket}{herdr_layout.QA_LABEL_SUFFIX}"
-        self.report(state="starting", last_error=None)
+        self.report(state="starting", last_error=None, nonce=nonce)
         opened = self.deps.tabs.open_tab(label, self.worktree)
         pane_id = herdr_spaces.root_pane_id(opened)
         if not opened or not pane_id:
@@ -277,7 +284,7 @@ class ReviewRun:
         not_started = self._await_start(pane_id)
         if not_started is not None:
             return not_started
-        order = _prepare_review_order(self.worktree, self.ticket, role, prompt)
+        order = _prepare_review_order(self.worktree, self.ticket, role, prompt, nonce)
         self.report(state="running", reviewer_status="working")
         deadline = self.deps.clock() + self.cfg.review_timeout_s
         res = self.deps.channel.delegate(pane_id, order, until=("done", "blocked"), timeout_s=self.cfg.review_timeout_s)
@@ -355,9 +362,16 @@ class ReviewRun:
 
     def finish(self, pane_id: str) -> AttemptOutcome:
         """Werdykt z ekranu recenzenta i pusty commit weryfikacji (D-09); karta zamykana po udanym commicie."""
-        verdict = parse_verdict(self.deps.channel.read(pane_id, lines=SCREEN_LINES))
+        if self.nonce is None:
+            logger.warning("Brak kodu próby (nonce) dla recenzji %s — czytam werdykt w dawnym formacie.", self.ticket)
+        verdict = parse_verdict(self.deps.channel.read(pane_id, lines=SCREEN_LINES), self.nonce)
         if verdict is None:
-            return _failed("no_verdict", "brak linii WERDYKT w ekranie recenzenta (po znaczniku końca zlecenia, a bez znacznika — w całym odczycie)")
+            msg = (
+                "brak linii WERDYKT z kodem tej próby w ekranie recenzenta (po znaczniku końca zlecenia, a bez znacznika — w całym odczycie)"
+                if self.nonce is not None
+                else "brak linii WERDYKT w ekranie recenzenta (po znaczniku końca zlecenia, a bez znacznika — w całym odczycie)"
+            )
+            return _failed("no_verdict", msg)
         guard = self._commit_guard()
         if guard is not None or self.worktree is None:
             return guard or _config_error("no_worktree", "brak worktree")

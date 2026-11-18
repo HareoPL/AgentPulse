@@ -11,6 +11,7 @@ Wyrocznia (atrapy kanału Herdr, kart i zegara; prawdziwe repozytorium git):
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -22,7 +23,7 @@ import pytest
 
 from src.agent_command import in_task_dir
 from src.herdr_agents import AgentInfo, AgentResult
-from src.prompts import REVIEW_END_MARKER, VERDICT_LINE_RE
+from src.prompts import NONCE_VERDICT_LINE_RE, REVIEW_END_MARKER, VERDICT_LINE_RE
 from src.qa_handoff import HerdrTabPort, QAConfig, ReviewDeps, ReviewRun, parse_verdict
 from src.question_buffer import QuestionBuffer
 from src.scanner import scan_tasks
@@ -32,6 +33,13 @@ TICKET = "AGP-201"
 ROLE = "contract-fence-reviewer"
 PANE = "w1:p9"
 TAB = "w1:t9"
+NONCE = "3fa91c07"
+
+
+@pytest.fixture
+def fixed_nonce(monkeypatch: pytest.MonkeyPatch) -> str:
+    monkeypatch.setattr("src.qa_handoff.new_verdict_nonce", lambda: NONCE)
+    return NONCE
 
 
 class FakeMono:
@@ -130,9 +138,14 @@ class FakeTabs:
         return True
 
 
-def reply(*lines: str, echo: bool = True) -> str:
+def reply(*lines: str, echo: bool = True, nonce: str | None = NONCE) -> str:
     """Ekran recenzenta: echo promptu z markerem końca zlecenia, potem odpowiedź."""
-    head = f"> Działasz jako niezależny Recenzent...\n{REVIEW_END_MARKER}\n" if echo else ""
+    rule = (
+        f"słowo WERDYKT, łącznik, kod próby `{nonce}`, dwukropek, spacja i jedno ze słów PASS albo FAIL"
+        if nonce is not None
+        else "słowo WERDYKT, dwukropek, spacja i jedno ze słów PASS albo FAIL"
+    )
+    head = f"> Działasz jako niezależny Recenzent... ({rule}).\n{REVIEW_END_MARKER}\n" if echo else ""
     return head + "\n".join(lines) + "\n"
 
 
@@ -180,7 +193,7 @@ def task_of(repo: Path, ticket: str = TICKET, **overrides: Any) -> dict[str, Any
 
 
 def make_run(repo: Path, channel: FakeChannel, tabs: FakeTabs, *, cfg: QAConfig | None = None, reports: list[dict[str, Any]] | None = None,
-             order: list[str] | None = None, task: dict[str, Any] | None = None, **deps_kw: Any) -> tuple[ReviewRun, ReviewDeps, QuestionBuffer]:
+             order: list[str] | None = None, task: dict[str, Any] | None = None, nonce: str | None = None, **deps_kw: Any) -> tuple[ReviewRun, ReviewDeps, QuestionBuffer]:
     mono = FakeMono()
     buffer = QuestionBuffer()
     trust_log = order if order is not None else []
@@ -194,7 +207,7 @@ def make_run(repo: Path, channel: FakeChannel, tabs: FakeTabs, *, cfg: QAConfig 
         profile_fn=deps_kw.pop("profile_fn", lambda r, role: (role, f".claude/agents/{role}.md")), clock=mono, sleep=mono.sleep, **deps_kw,
     )
     sink = reports if reports is not None else []
-    run = ReviewRun(repo, task or task_of(repo), deps, cfg or QAConfig(), lambda **fields: sink.append(fields))
+    run = ReviewRun(repo, task or task_of(repo), deps, cfg or QAConfig(), lambda **fields: sink.append(fields), nonce=nonce)
     return run, deps, buffer
 
 
@@ -205,58 +218,66 @@ def targets(channel: FakeChannel) -> set[str]:
 # ---------------------------------------------------------------- werdykt (k, k2)
 
 def test_k_last_verdict_line_after_last_marker_wins() -> None:
-    screen = reply("Analiza...", "WERDYKT: PASS", "Jednak po namyśle:", "**WERDYKT: FAIL**")
-    assert parse_verdict(screen) == "FAIL"
+    screen = reply("Analiza...", f"WERDYKT-{NONCE}: PASS", "Jednak po namyśle:", f"**WERDYKT-{NONCE}: FAIL**")
+    assert parse_verdict(screen, NONCE) == "FAIL"
 
 
 def test_k_verdict_before_last_marker_is_ignored() -> None:
-    screen = f"WERDYKT: PASS\n{REVIEW_END_MARKER}\n● Odpowiedź bez werdyktu\n"
-    assert parse_verdict(screen) is None
-    two_markers = f"{REVIEW_END_MARKER}\nWERDYKT: PASS\n{REVIEW_END_MARKER}\nWERDYKT: FAIL\n"
-    assert parse_verdict(two_markers) == "FAIL"
+    screen = f"WERDYKT-{NONCE}: PASS\n{REVIEW_END_MARKER}\n● Odpowiedź bez werdyktu\n"
+    assert parse_verdict(screen, NONCE) is None
+    two_markers = f"{REVIEW_END_MARKER}\nWERDYKT-{NONCE}: PASS\n{REVIEW_END_MARKER}\nWERDYKT-{NONCE}: FAIL\n"
+    assert parse_verdict(two_markers, NONCE) == "FAIL"
 
 
 @pytest.mark.parametrize("screen", ["", reply(), reply("Prawie PASS, ale bez linii werdyktu")])
 def test_k2_echo_only_gives_no_verdict(screen: str) -> None:
-    assert parse_verdict(screen) is None
+    assert parse_verdict(screen, NONCE) is None
 
 
 PASTED = "> [Pasted text #1 +412 lines]\n"
 
 
 def test_k3_collapsed_prompt_without_marker_uses_whole_screen() -> None:
-    assert parse_verdict(PASTED + "● Analiza kryteriów.\n● WERDYKT: PASS\n") == "PASS"
-    assert parse_verdict(PASTED + "WERDYKT: PASS\nPo namyśle:\nWERDYKT: FAIL\n") == "FAIL"
+    assert parse_verdict(PASTED + f"● Analiza kryteriów.\n● WERDYKT-{NONCE}: PASS\n", NONCE) == "PASS"
+    assert parse_verdict(PASTED + f"WERDYKT-{NONCE}: PASS\nPo namyśle:\nWERDYKT-{NONCE}: FAIL\n", NONCE) == "FAIL"
 
 
-@pytest.mark.parametrize("screen", [PASTED + "● Analiza bez werdyktu\n", PASTED + "● WERDYKT (cytat): PASS\n"])
+@pytest.mark.parametrize("screen", [PASTED + "● Analiza bez werdyktu\n", PASTED + f"● WERDYKT-{NONCE} (cytat): PASS\n"])
 def test_k3_collapsed_prompt_without_verdict_or_with_quote_gives_none(screen: str) -> None:
-    assert parse_verdict(screen) is None
+    assert parse_verdict(screen, NONCE) is None
 
 
-def test_k3_collapsed_prompt_pass_commits_and_no_verdict_does_not(repo: Path) -> None:
-    run, _d, _b = make_run(repo, FakeChannel(screen=PASTED + "● Wszystko spełnione.\n● WERDYKT: PASS\n"), FakeTabs())
+def test_k3_collapsed_prompt_pass_commits_and_no_verdict_does_not(repo: Path, fixed_nonce: str) -> None:
+    run, _d, _b = make_run(repo, FakeChannel(screen=PASTED + f"● Wszystko spełnione.\n● WERDYKT-{NONCE}: PASS\n"), FakeTabs())
     assert run.start().status == "pass"
     assert "Weryfikacja: PASS" in run_git(repo, "log", "-n", "1", "--pretty=format:%B")
 
 
-def test_k3_collapsed_prompt_without_verdict_gives_no_verdict_without_commit(repo: Path) -> None:
+def test_k3_collapsed_prompt_without_verdict_gives_no_verdict_without_commit(repo: Path, fixed_nonce: str) -> None:
     before = head(repo)
-    run, _d, _b = make_run(repo, FakeChannel(screen=PASTED + "● WERDYKT (cytat): PASS\n"), FakeTabs())
+    run, _d, _b = make_run(repo, FakeChannel(screen=PASTED + f"● WERDYKT-{NONCE} (cytat): PASS\n"), FakeTabs())
     outcome = run.start()
     assert outcome.status == "failed" and outcome.error.startswith("no_verdict") and head(repo) == before
 
 
-@pytest.mark.parametrize("line,expected", [("● WERDYKT: PASS", "PASS"), ("  - WERDYKT: FAIL", "FAIL"), ("**WERDYKT:** PASS", "PASS"), ("WERDYKT: PASSED", None)])
+@pytest.mark.parametrize(
+    "line,expected",
+    [
+        (f"● WERDYKT-{NONCE}: PASS", "PASS"),
+        (f"  - WERDYKT-{NONCE}: FAIL", "FAIL"),
+        (f"**WERDYKT-{NONCE}:** PASS", "PASS"),
+        (f"WERDYKT-{NONCE}: PASSED", None),
+    ],
+)
 def test_verdict_line_markers(line: str, expected: str | None) -> None:
-    assert parse_verdict(f"{REVIEW_END_MARKER}\n{line}\n") == expected
+    assert parse_verdict(f"{REVIEW_END_MARKER}\n{line}\n", NONCE) == expected
 
 
 # ---------------------------------------------------------------- przebieg próby
 
-def test_start_pass_writes_verdict_commit_and_closes_single_tile_tab(repo: Path) -> None:
+def test_start_pass_writes_verdict_commit_and_closes_single_tile_tab(repo: Path, fixed_nonce: str) -> None:
     order: list[str] = []
-    channel = FakeChannel(screen=reply("Płot spełniony.", "WERDYKT: PASS"))
+    channel = FakeChannel(screen=reply("Płot spełniony.", f"WERDYKT-{NONCE}: PASS"))
     tabs = FakeTabs(order)
     reports: list[dict[str, Any]] = []
     run, _deps, _buf = make_run(repo, channel, tabs, reports=reports, order=order)
@@ -277,8 +298,8 @@ def test_start_pass_writes_verdict_commit_and_closes_single_tile_tab(repo: Path)
     assert saved and saved[0]["pane_id"] == PANE and saved[0]["tab_id"] == TAB and saved[0]["terminal_id"] == "term-1"
 
 
-def test_start_fail_verdict_moves_task_to_qa_failed(repo: Path) -> None:
-    run, _d, _b = make_run(repo, FakeChannel(screen=reply("Poza płotem.", "WERDYKT: FAIL")), FakeTabs())
+def test_start_fail_verdict_moves_task_to_qa_failed(repo: Path, fixed_nonce: str) -> None:
+    run, _d, _b = make_run(repo, FakeChannel(screen=reply("Poza płotem.", f"WERDYKT-{NONCE}: FAIL")), FakeTabs())
     outcome = run.start()
     assert outcome.status == "fail" and outcome.verdict == "FAIL"
     task = next(t for t in scan_tasks(repo) if t["ticket"] == TICKET)
@@ -313,10 +334,10 @@ def test_reviewer_not_started_keeps_card_and_reports_screen_tail(repo: Path) -> 
     assert tabs.closed_tabs == [] and ("delegate", PANE) not in channel.calls
 
 
-def test_h_blocked_registers_one_question_one_prompt_then_commits(repo: Path) -> None:
+def test_h_blocked_registers_one_question_one_prompt_then_commits(repo: Path, fixed_nonce: str) -> None:
     question = "Read outside the working directories? (y/n)"
     channel = FakeChannel(
-        screen=reply("WERDYKT: PASS"),
+        screen=reply(f"WERDYKT-{NONCE}: PASS"),
         delegate=[AgentResult("blocked", output=question)],
         await_=[AgentResult("blocked", output=question), AgentResult("blocked", output=question), AgentResult("done")],
     )
@@ -344,16 +365,16 @@ def test_g_review_timeout_with_working_reviewer_keeps_card_and_state_running(rep
     assert reports[-1] == {"state": "running", "reviewer_status": "working"}
 
 
-def test_timeout_with_idle_reviewer_reads_verdict_from_screen(repo: Path) -> None:
-    channel = FakeChannel(screen=reply("WERDYKT: PASS"), delegate=[AgentResult("timeout")], infos=[idle_info("idle")])
+def test_timeout_with_idle_reviewer_reads_verdict_from_screen(repo: Path, fixed_nonce: str) -> None:
+    channel = FakeChannel(screen=reply(f"WERDYKT-{NONCE}: PASS"), delegate=[AgentResult("timeout")], infos=[idle_info("idle")])
     run, _d, _b = make_run(repo, channel, FakeTabs())
     assert run.start().status == "pass"
 
 
 def test_watch_adopts_without_new_prompt(repo: Path) -> None:
-    channel = FakeChannel(screen=reply("WERDYKT: PASS"), await_=[AgentResult("done")])
+    channel = FakeChannel(screen=reply(f"WERDYKT-{NONCE}: PASS"), await_=[AgentResult("done")])
     tabs = FakeTabs()
-    run, _d, _b = make_run(repo, channel, tabs)
+    run, _d, _b = make_run(repo, channel, tabs, nonce=NONCE)
     assert run.watch(PANE).status == "pass"
     assert channel.prompts == [] and tabs.opened == []
 
@@ -381,7 +402,7 @@ def test_n_missing_profile_in_worktree_is_config_error(repo: Path) -> None:
     assert outcome.status == "config_error" and "brak profilu recenzenta w worktree" in outcome.error and tabs.opened == []
 
 
-def test_n_profile_role_comes_from_resolve_agent_file(repo: Path) -> None:
+def test_n_profile_role_comes_from_resolve_agent_file(repo: Path, fixed_nonce: str) -> None:
     seen: list[str] = []
 
     def profile(repo_path: Path, role: str) -> tuple[str, str]:
@@ -389,7 +410,7 @@ def test_n_profile_role_comes_from_resolve_agent_file(repo: Path) -> None:
         return ROLE, f".claude/agents/{ROLE}.md"
 
     tabs = FakeTabs()
-    run, _d, _b = make_run(repo, FakeChannel(screen=reply("WERDYKT: PASS")), tabs, profile_fn=profile)
+    run, _d, _b = make_run(repo, FakeChannel(screen=reply(f"WERDYKT-{NONCE}: PASS")), tabs, profile_fn=profile)
     run.start()
     assert seen == [ROLE] and tabs.commands[0][1] == in_task_dir(f"claude --agent {ROLE}", repo)
 
@@ -401,9 +422,9 @@ def test_n_trust_warning_is_config_error_with_message(repo: Path) -> None:
     assert outcome.status == "config_error" and "Folder nie jest zaufany" in outcome.error and tabs.opened == []
 
 
-def test_l_wrong_branch_never_commits_on_main(repo: Path) -> None:
+def test_l_wrong_branch_never_commits_on_main(repo: Path, fixed_nonce: str) -> None:
     tabs = FakeTabs()
-    run, _d, _b = make_run(repo, FakeChannel(screen=reply("WERDYKT: PASS")), tabs)
+    run, _d, _b = make_run(repo, FakeChannel(screen=reply(f"WERDYKT-{NONCE}: PASS")), tabs)
     run_git(repo, "checkout", "main")
     before = head(repo)
     outcome = run.start()
@@ -415,8 +436,8 @@ def test_l_wrong_branch_never_commits_on_main(repo: Path) -> None:
     ("fix/AGP-201-x", True), ("feat/AGP-201", True), ("chore/AGP-201-porzadki", True),
     ("feat/AGP-2010-x", False), ("wip/AGP-201-x", False), ("release/AGP-201-x", False), ("AGP-201-x", False),
 ])
-def test_l_branch_pattern_type_ticket_with_optional_suffix(repo: Path, branch: str, ok: bool) -> None:
-    run, _d, _b = make_run(repo, FakeChannel(screen=reply("WERDYKT: PASS")), tabs := FakeTabs())
+def test_l_branch_pattern_type_ticket_with_optional_suffix(repo: Path, branch: str, ok: bool, fixed_nonce: str) -> None:
+    run, _d, _b = make_run(repo, FakeChannel(screen=reply(f"WERDYKT-{NONCE}: PASS")), tabs := FakeTabs())
     run_git(repo, "branch", "-m", branch)
     outcome = run.start()
     if ok:
@@ -433,7 +454,7 @@ def test_l_missing_worktree_is_config_error_without_card(repo: Path) -> None:
 
 
 def test_l_dirty_worktree_blocks_commit(repo: Path) -> None:
-    run, _d, _b = make_run(repo, FakeChannel(screen=reply("WERDYKT: PASS")), FakeTabs())
+    run, _d, _b = make_run(repo, FakeChannel(screen=reply(f"WERDYKT-{NONCE}: PASS")), FakeTabs(), nonce=NONCE)
     (repo / "src" / "brudy.py").write_text("x = 1\n", encoding="utf-8")
     before = head(repo)
     outcome = run.finish(PANE)
@@ -441,7 +462,7 @@ def test_l_dirty_worktree_blocks_commit(repo: Path) -> None:
 
 
 def test_l_state_change_before_commit_blocks_it(repo: Path) -> None:
-    run, deps, _b = make_run(repo, FakeChannel(screen=reply("WERDYKT: PASS")), FakeTabs())
+    run, deps, _b = make_run(repo, FakeChannel(screen=reply(f"WERDYKT-{NONCE}: PASS")), FakeTabs(), nonce=NONCE)
     deps.scan_fn = lambda _repo: [{"ticket": TICKET, "status": "READY_FOR_REVIEW", "verification_round": 1}]
     before = head(repo)
     outcome = run.finish(PANE)
@@ -453,7 +474,7 @@ def test_commit_failure_is_failed_attempt_not_pass_and_keeps_card(repo: Path) ->
         raise RuntimeError("hook odrzucił commit")
 
     tabs = FakeTabs()
-    run, _d, _b = make_run(repo, FakeChannel(screen=reply("WERDYKT: PASS")), tabs, commit_fn=boom)
+    run, _d, _b = make_run(repo, FakeChannel(screen=reply(f"WERDYKT-{NONCE}: PASS")), tabs, nonce=NONCE, commit_fn=boom)
     outcome = run.finish(PANE)
     assert outcome.status == "failed" and outcome.error.startswith("commit_failed") and tabs.closed_tabs == []
 
@@ -462,13 +483,13 @@ def test_commit_failure_is_failed_attempt_not_pass_and_keeps_card(repo: Path) ->
 
 def test_m2_multi_tile_card_closes_only_reviewer_pane(repo: Path) -> None:
     tabs = FakeTabs(extra_panes=2)
-    run, _d, _b = make_run(repo, FakeChannel(screen=reply("WERDYKT: PASS")), tabs)
+    run, _d, _b = make_run(repo, FakeChannel(screen=reply(f"WERDYKT-{NONCE}: PASS")), tabs, nonce=NONCE)
     assert run.finish(PANE).status == "pass"
     assert tabs.closed_panes == [PANE] and tabs.closed_tabs == []
 
 
-def test_prompt_sent_to_reviewer_carries_commits_and_ends_with_marker(repo: Path) -> None:
-    channel = FakeChannel(screen=reply("WERDYKT: PASS"))
+def test_prompt_sent_to_reviewer_carries_commits_and_ends_with_marker(repo: Path, fixed_nonce: str) -> None:
+    channel = FakeChannel(screen=reply(f"WERDYKT-{NONCE}: PASS"))
     run, _d, _b = make_run(repo, channel, FakeTabs())
     run.start()
     short_order = channel.prompts[0]
@@ -487,7 +508,7 @@ def test_prompt_sent_to_reviewer_carries_commits_and_ends_with_marker(repo: Path
     assert run_git(repo, "status", "--porcelain") == ""
 
 
-def test_agp108_replaced_busy_and_worktree_prompt_file(tmp_path: Path, repo: Path) -> None:
+def test_agp108_replaced_busy_and_worktree_prompt_file(tmp_path: Path, repo: Path, fixed_nonce: str) -> None:
     """`replaced` ⇒ `reviewer_missing`, `busy` ⇒ `reviewer_error`, `agent_session` raportowany, worktree exclude raz."""
     r_rep, _d, _b = make_run(repo, FakeChannel(delegate=[AgentResult("replaced", error="swapped")]), FakeTabs())
     o_rep = r_rep.start()
@@ -501,7 +522,7 @@ def test_agp108_replaced_busy_and_worktree_prompt_file(tmp_path: Path, repo: Pat
     wt = tmp_path / "wt-agp201"
     run_git(repo, "worktree", "add", "-b", f"feat/{TICKET}-wt", str(wt))
     r_wt, _d, _b = make_run(
-        repo, FakeChannel(infos=[idle_info("idle", session_id="sess-99")], screen=reply("WERDYKT: PASS")),
+        repo, FakeChannel(infos=[idle_info("idle", session_id="sess-99")], screen=reply(f"WERDYKT-{NONCE}: PASS")),
         FakeTabs(), reports=reports, task=task_of(repo, worktree_path=str(wt)),
     )
     assert r_wt.start().status == "pass"
@@ -562,3 +583,70 @@ def test_task_verify_and_qa_dispatch_defs_match_schema() -> None:
         validator("qa_dispatch").validate({**dispatch, "state": "zawieszony"})
     with pytest.raises(jsonschema.ValidationError):
         validator("qa_dispatch").validate({**dispatch, "extra": 1})
+
+
+# ---------------------------------------------------------------- AGP-109 (nonce próby)
+
+def test_agp109_parse_verdict_rejects_echo_legacy_and_foreign_nonce() -> None:
+    order_echo = (
+        f"Przeczytaj plik i wykonaj instrukcje "
+        f"(ostatnia linia odpowiedzi: słowo WERDYKT, łącznik, kod próby `{NONCE}`, dwukropek, spacja i jedno ze słów PASS albo FAIL)."
+    )
+    assert parse_verdict(f"{order_echo}\n{REVIEW_END_MARKER}\n", NONCE) is None
+    assert parse_verdict(f"{PASTED}{order_echo}\n", NONCE) is None
+    assert parse_verdict(reply("WERDYKT: PASS", "● WERDYKT: FAIL"), NONCE) is None
+    assert parse_verdict(reply("WERDYKT-deadbeef: PASS"), NONCE) is None
+    assert parse_verdict(reply(f"WERDYKT-{NONCE}: PASS", "WERDYKT-deadbeef: FAIL"), NONCE) == "PASS"
+
+
+@pytest.mark.parametrize(
+    "line,expected",
+    [
+        (f"WERDYKT-{NONCE}: PASS", "PASS"),
+        (f"WERDYKT-{NONCE}: FAIL", "FAIL"),
+        (f"● WERDYKT-{NONCE}: FAIL", "FAIL"),
+        (f"  - **WERDYKT-{NONCE}:** PASS", "PASS"),
+        (f"`WERDYKT-{NONCE}: PASS`", "PASS"),
+        (f"● `WERDYKT-{NONCE}: FAIL`", "FAIL"),
+        (f"**`WERDYKT-{NONCE}: PASS`**", "PASS"),
+        (f"`**WERDYKT-{NONCE}: FAIL**`", "FAIL"),
+    ],
+)
+def test_agp109_parse_verdict_accepts_nonce_formats_and_last_wins(line: str, expected: str) -> None:
+    assert parse_verdict(f"{REVIEW_END_MARKER}\n{line}\n", NONCE) == expected
+    assert parse_verdict(reply(f"WERDYKT-{NONCE}: PASS", f"WERDYKT-{NONCE}: FAIL"), NONCE) == "FAIL"
+
+
+def test_agp109_two_starts_generate_distinct_nonces_and_no_verdict_pattern(repo: Path) -> None:
+    reports1: list[dict[str, Any]] = []
+    ch1 = FakeChannel(delegate=[AgentResult("timeout")], infos=[idle_info("idle"), idle_info("working")])
+    run1, _d, _b = make_run(repo, ch1, FakeTabs(), reports=reports1)
+    assert run1.start().status == "running"
+
+    reports2: list[dict[str, Any]] = []
+    ch2 = FakeChannel(delegate=[AgentResult("timeout")], infos=[idle_info("idle"), idle_info("working")])
+    run2, _d, _b = make_run(repo, ch2, FakeTabs(), reports=reports2, nonce="00000000")
+    assert run2.start().status == "running"
+
+    assert reports1[0]["state"] == "starting" and "nonce" in reports1[0] and "pane_id" not in reports1[0]
+    assert all("nonce" not in r for r in reports1[1:]) and all("nonce" not in r for r in reports2[1:])
+    n1, n2 = reports1[0]["nonce"], reports2[0]["nonce"]
+    assert re.fullmatch(r"[0-9a-f]{8}", n1) and re.fullmatch(r"[0-9a-f]{8}", n2)
+    assert n1 != n2 and n2 != "00000000"
+    assert n1 in ch1.prompts[0] and n2 in ch2.prompts[0]
+    assert not VERDICT_LINE_RE.findall(ch2.prompts[0]) and not NONCE_VERDICT_LINE_RE.findall(ch2.prompts[0])
+    full_prompt = (repo / f".agentpulse/prompts/{TICKET}-qa.md").read_text(encoding="utf-8")
+    assert n2 in full_prompt
+    assert not VERDICT_LINE_RE.findall(full_prompt) and not NONCE_VERDICT_LINE_RE.findall(full_prompt)
+
+
+def test_agp109_no_verdict_hides_nonce_and_legacy_none_warns(repo: Path, caplog: pytest.LogCaptureFixture) -> None:
+    run, _d, _b = make_run(repo, FakeChannel(screen=reply("WERDYKT-deadbeef: PASS")), FakeTabs(), nonce=NONCE)
+    outcome = run.finish(PANE)
+    assert outcome.status == "failed" and outcome.error.startswith("no_verdict")
+    assert NONCE not in outcome.error and "deadbeef" not in outcome.error
+
+    legacy, _d, _b = make_run(repo, FakeChannel(screen=reply("WERDYKT: PASS", nonce=None)), FakeTabs(), nonce=None)
+    with caplog.at_level("WARNING"):
+        assert legacy.finish(PANE).status == "pass"
+    assert any("nonce" in rec.message.lower() for rec in caplog.records)

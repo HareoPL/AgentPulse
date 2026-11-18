@@ -186,7 +186,7 @@ class QASupervisor:
             rnd = int(task.get("verification_round", 0) or 0)
             state = STATE_ESCALATED if rnd >= MAX_ROUNDS else STATE_AWAITING_FIX
             self.store.update(repo, ticket, round=rnd, state=state, attempts=0, last_error=None, next_retry_at=None,
-                              pane_id=None, terminal_id=None, agent_session=None, tab_id=None, reviewer_status=None)
+                              pane_id=None, terminal_id=None, agent_session=None, tab_id=None, reviewer_status=None, nonce=None)
         else:
             self.store.delete(repo, ticket)
         return None
@@ -289,7 +289,8 @@ class QASupervisor:
                 outcome = _to_outcome(self._review_fn(repo_path=repo_path, task_data=task))
                 invalidate_scan_cache(repo_path)
             else:
-                run = ReviewRun(repo_path, task, self._get_deps(), self.config(), report)
+                nonce = (self.store.get(repo, ticket) or {}).get("nonce") if mode != "start" else None
+                run = ReviewRun(repo_path, task, self._get_deps(), self.config(), report, nonce=nonce)
                 outcome = run.start() if mode == "start" else (run.watch(pane_id or "") if mode == "watch" else run.finish(pane_id or ""))
         except Exception as exc:
             logger.exception("Nadzór QA [%s]: nieoczekiwany błąd próby %s.", repo, ticket)
@@ -308,7 +309,7 @@ class QASupervisor:
             self.store.delete(repo, ticket)
         elif outcome.status == STATUS_FAIL:
             state = STATE_ESCALATED if rnd >= MAX_ROUNDS else STATE_AWAITING_FIX
-            self.store.update(repo, ticket, round=rnd, state=state, attempts=0, last_error=None, pane_id=None, terminal_id=None, agent_session=None, tab_id=None, reviewer_status=None)
+            self.store.update(repo, ticket, round=rnd, state=state, attempts=0, last_error=None, pane_id=None, terminal_id=None, agent_session=None, tab_id=None, reviewer_status=None, nonce=None)
         elif outcome.status != STATUS_RUNNING:
             keeps_card = outcome.status == STATUS_CONFIG_ERROR or outcome.error.startswith(COMMIT_FAILED_PREFIX)
             self._record_failure(repo, task, outcome.error, config_error=outcome.status == STATUS_CONFIG_ERROR, clear_pane=not keeps_card)
@@ -325,6 +326,6 @@ class QASupervisor:
             "state": STATE_EXHAUSTED if exhausted else (STATE_CONFIG_ERROR if config_error else STATE_COOLDOWN),
         }
         if clear_pane:
-            fields.update(pane_id=None, terminal_id=None, agent_session=None, tab_id=None, reviewer_status=None)
+            fields.update(pane_id=None, terminal_id=None, agent_session=None, tab_id=None, reviewer_status=None, nonce=None)
         self.store.update(repo, ticket, **fields)
         logger.warning("Nadzór QA [%s]: próba %d/%d dla %s nieudana: %s", repo, attempts, cfg.max_attempts, ticket, error)

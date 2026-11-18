@@ -4,6 +4,13 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-18 (AGP-109, werdykt recenzenta QA z kodem próby; Core bez zmiany wersji)
+
+### Zmieniono
+- Werdykt recenzenta QA wymaga losowego 8-znakowego kodu próby (`WERDYKT-<nonce>: PASS|FAIL` z opcjonalnymi punktorami, pogrubieniem i znakami `` ` `` wokół linii): `ReviewRun.start()` generuje nowy kod przez `new_verdict_nonce()` (`secrets.token_hex(4)`), zapisuje go w pierwszym raporcie `starting` przed `pane_id` oraz przekazuje w opisie słownym do pełnego promptu i krótkiego zlecenia w panelu (`AGP-109`, R8).
+- `parse_verdict(screen, nonce)` przyjmuje wyłącznie ostatnią linię z bieżącym kodem próby po ostatnim znaczniku końca zlecenia, pomijając echo zlecenia, linie bez kodu oraz linie z obcym kodem; `_defang` neutralizuje w cytowanych fragmentach również linie w formacie `WERDYKT-<kod>:` (`AGP-109`).
+- Trwały rekord nadzoru w `.apcfg/qa_dispatch.json` (`_RECORD_FIELDS` w `src/qa_dispatch_state.py`) przechowuje pole `nonce` bez zmiany `updated_at` i bez publikacji w `/api/pulse` (`snapshot` oraz `last_error` przy `no_verdict` nie ujawniają wartości kodu); przy adopcji po restarcie (`watch` / `finish`) `QASupervisor` używa zapisanego kodu, przy `nonce=None` (rekord sprzed zmiany) czyta dawny format z ostrzeżeniem w logu, a przy czyszczeniu pól panelu zeruje `nonce=None` (`AGP-109`).
+
 ## Niewydane — 2026-11-18 (AGP-107, utwardzenie kontenera aplikacji; Core bez zmiany wersji)
 
 ### Zmieniono
