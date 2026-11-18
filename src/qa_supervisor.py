@@ -20,13 +20,19 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from src.adapters.qa_fix_order import STATUS_READY, deliver_fix_order, find_fail_verdict_commit, prepare_fix_executor
+from src.domain.qa_report import (
+    FIX_STATE_DELIVERED, FIX_STATE_NO_REPORT, FIX_STATE_SENDING, STEP_RUN, apply_fix_outcome, build_fix_order,
+    build_verdict_commit_from_screen, check_sending_recovery, decide_fix_step, extract_report_from_commit,
+    qa_failed_record_fields,
+)
 from src.qa_dispatch_state import (
     ACTIVE_STATES, STATE_AWAITING_FIX, STATE_BLOCKED, STATE_CONFIG_ERROR, STATE_COOLDOWN, STATE_ESCALATED,
     STATE_EXHAUSTED, STATE_QUEUED, STATE_RUNNING, QADispatchStore, format_time, parse_time, utc_now,
 )
 from src.qa_handoff import (
     STATUS_CONFIG_ERROR, STATUS_FAIL, STATUS_FAILED, STATUS_PASS, STATUS_RUNNING, AttemptOutcome, QAConfig,
-    ReviewDeps, ReviewRun, default_review_deps,
+    ReviewDeps, ReviewRun, default_review_deps, default_verdict_commit_msg,
 )
 from src.scan_cache import invalidate as invalidate_scan_cache
 
@@ -128,7 +134,10 @@ class QASupervisor:
     def _get_deps(self) -> ReviewDeps:
         with self._deps_lock:
             if self._deps is None:
-                self._deps = self._deps_factory()
+                deps = self._deps_factory()
+                if deps.commit_msg_fn is default_verdict_commit_msg:
+                    deps.commit_msg_fn = build_verdict_commit_from_screen
+                self._deps = deps
             return self._deps
 
     def _scan(self, repo_path: Path) -> list[dict[str, Any]]:
@@ -183,13 +192,110 @@ class QASupervisor:
         if status == "IN_VERIFICATION":
             return self._on_in_verification(repo_path, task, allow_new=allow_auto, manual=False)
         if status == "QA_FAILED":
-            rnd = int(task.get("verification_round", 0) or 0)
-            state = STATE_ESCALATED if rnd >= MAX_ROUNDS else STATE_AWAITING_FIX
-            self.store.update(repo, ticket, round=rnd, state=state, attempts=0, last_error=None, next_retry_at=None,
-                              pane_id=None, terminal_id=None, agent_session=None, tab_id=None, reviewer_status=None, nonce=None)
+            self._on_qa_failed(repo_path, task, allow_auto)
         else:
             self.store.delete(repo, ticket)
         return None
+
+    def _on_qa_failed(self, repo_path: Path, task: dict[str, Any], allow_auto: bool) -> None:
+        repo, ticket = repo_path.name, str(task["ticket"])
+        rnd = int(task.get("verification_round", 0) or 0)
+        prev = self.store.get(repo, ticket)
+        rec = self.store.update(repo, ticket, **qa_failed_record_fields(prev, rnd, MAX_ROUNDS))
+        step = decide_fix_step(
+            rec, rnd, allow_auto, self._review_fn is not None, self.config().max_attempts, self._clock(),
+        )
+        if step != STEP_RUN:
+            return
+        key = (repo, ticket)
+        with self._lock:
+            if key in self._jobs and not self._jobs[key].done():
+                return
+            self._jobs[key] = self._executor.submit(self._run_fix_job, repo_path, task, rnd)
+
+    def _run_fix_job(self, repo_path: Path, task: dict[str, Any], rnd: int) -> None:
+        repo, ticket = repo_path.name, str(task["ticket"])
+        try:
+            self._execute_fix_step(repo_path, task, rnd)
+        except Exception as exc:
+            logger.exception("Nadzór QA [%s]: nieoczekiwany błąd zlecenia poprawki %s.", repo, ticket)
+            self._apply_fix_transition(repo, ticket, rnd, f"error: {exc}")
+        finally:
+            with self._lock:
+                self._jobs.pop((repo, ticket), None)
+
+    def _recover_sending_fix(self, repo: str, ticket: str, rnd: int, rec: dict[str, Any]) -> bool:
+        """Obsługuje stan `sending` po restarcie: `False` gdy zakończono (`delivered`/`gave_up`), `True` gdy ponowić."""
+        pane_id = str(rec.get("fix_pane_id") or "")
+        info = self._get_deps().channel.get(pane_id) if pane_id else None
+        decision = check_sending_recovery(rec, info.status if info else None, info.completion_seq if info else None)
+        if decision == FIX_STATE_DELIVERED:
+            tool = str((info.agent if info else None) or "unknown")
+            self._apply_fix_transition(repo, ticket, rnd, FIX_STATE_DELIVERED, pane_id=pane_id, tool=tool)
+            return False
+        attempts = int(rec.get("fix_attempts") or 0) + 1
+        if attempts >= self.config().max_attempts:
+            self._apply_fix_transition(repo, ticket, rnd, "unconfirmed: przerwane wysyłanie przed restartem")
+            return False
+        self.store.update(repo, ticket, fix_state=None, fix_attempts=attempts)
+        return True
+
+    def _resolve_fix_report(self, task: dict[str, Any], ticket: str) -> tuple[Path | None, str | None, str | None]:
+        raw_wt = task.get("worktree_path")
+        wt = Path(str(raw_wt)).resolve() if raw_wt else None
+        verdict_commit = find_fail_verdict_commit(wt, ticket) if wt is not None and wt.is_dir() else None
+        if verdict_commit is None:
+            return wt, None, None
+        return wt, verdict_commit.sha, extract_report_from_commit(verdict_commit.body)
+
+    def _execute_fix_step(self, repo_path: Path, task: dict[str, Any], rnd: int) -> None:
+        repo, ticket = repo_path.name, str(task["ticket"])
+        rec = self.store.get(repo, ticket) or {}
+        if rec.get("fix_state") == FIX_STATE_SENDING and not self._recover_sending_fix(repo, ticket, rnd, rec):
+            return
+        wt, sha, report = self._resolve_fix_report(task, ticket)
+        if wt is None or not sha or not report:
+            self._apply_fix_transition(repo, ticket, rnd, FIX_STATE_NO_REPORT, commit_sha=sha)
+            return
+        self._deliver_fix_to_herdr(repo, ticket, rnd, wt, sha, report)
+
+    def _deliver_fix_to_herdr(
+        self, repo: str, ticket: str, rnd: int, wt: Path, *order_parts: str,
+    ) -> None:
+        commit_sha, report = order_parts[0], order_parts[1]
+        deps = self._get_deps()
+        prep = prepare_fix_executor(deps.channel, deps.tabs, ticket, wt)
+        if prep.status != STATUS_READY or not prep.pane_id:
+            self._apply_fix_transition(repo, ticket, rnd, prep.status, commit_sha=commit_sha)
+            return
+        self.store.update(
+            repo, ticket, fix_state=FIX_STATE_SENDING, fix_pane_id=prep.pane_id,
+            fix_seq=prep.completion_seq, fix_commit=commit_sha,
+        )
+        order = build_fix_order(ticket, rnd, commit_sha, report)
+        delivery = deliver_fix_order(deps.channel, wt, prep.pane_id, order)
+        outcome = f"{delivery.status}: {delivery.detail}" if delivery.detail and delivery.status == "error" else delivery.status
+        self._apply_fix_transition(
+            repo, ticket, rnd, outcome, pane_id=prep.pane_id, tool=prep.tool or "", commit_sha=commit_sha,
+        )
+
+    def _apply_fix_transition(self, repo: str, ticket: str, rnd: int, outcome: str, **meta: Any) -> None:
+        cfg = self.config()
+        rec = self.store.get(repo, ticket)
+        trans = apply_fix_outcome(rec, outcome, self._clock(), cfg.retry_cooldown_s, cfg.max_attempts)
+        fields = dict(trans.fields)
+        if meta.get("commit_sha") is not None:
+            fields["fix_commit"] = meta["commit_sha"]
+        self.store.update(repo, ticket, **fields)
+        if trans.log_level == "info":
+            logger.info(
+                "Nadzór QA [%s]: dostarczono zlecenie poprawki %s (runda %d, panel %s, narzędzie %s).",
+                repo, ticket, rnd, meta.get("pane_id") or "", meta.get("tool") or "",
+            )
+        elif trans.log_level == "error":
+            logger.error("Nadzór QA [%s]: %s (runda %d) — %s", repo, ticket, rnd, trans.message)
+        elif trans.log_level == "warning":
+            logger.warning("Nadzór QA [%s]: %s (runda %d) — %s", repo, ticket, rnd, trans.message)
 
     def request(self, repo_path: Path | str, ticket: str, *, force: bool = False) -> SubmitResult:
         """Ręczne żądanie recenzji (`POST /verify`): działa w `manual` i przy pauzie, odrzuca duplikat i stany bez recenzenta."""

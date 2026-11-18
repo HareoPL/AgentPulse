@@ -437,3 +437,228 @@ def test_agp109_snapshot_excludes_nonce_and_qa_failed_clears_it(tmp_path: Path, 
     poll(sup, repo_dir, [make_task("QA_FAILED", 1)])
     rec = sup.store.get(repo_dir.name, TICKET)
     assert rec["state"] == "awaiting_fix" and rec["nonce"] is None
+
+
+# ---------------------------------------------------------------- AGP-100 (zlecenie poprawki po FAIL)
+
+EXEC_PANE = "w1:p1"
+EXEC_TAB = "w1:t1"
+
+
+class FixFakeChannel(FakeChannel):
+    """Podklasa `FakeChannel` obsługująca `list_agents` i `until=("working", "done", "blocked")` dla zlecenia poprawki."""
+
+    def __init__(
+        self,
+        *,
+        agents: list[AgentInfo] | None = None,
+        infos: list[AgentInfo | None] | None = None,
+        delegate: list[AgentResult] | None = None,
+        screen: str = "",
+    ) -> None:
+        super().__init__(screen=screen, infos=infos, delegate=delegate or [AgentResult("working")])
+        self._agents = list(agents or [])
+        self.until_calls: list[tuple[str, ...]] = []
+
+    def list_agents(self) -> list[AgentInfo]:
+        self.calls.append(("list_agents", ""))
+        return list(self._agents)
+
+    def delegate(self, target: str, text: str, *, until: Any = (), timeout_s: float = 60.0) -> AgentResult:
+        self.calls.append(("delegate", target))
+        self.prompts.append(text)
+        self.until_calls.append(tuple(until))
+        return self._next(self._delegate)
+
+
+class FixFakeTabs(FakeTabs):
+    """Podklasa `FakeTabs` zwracająca migawkę z kartą wykonawcy `TICKET` oraz panelami."""
+
+    def __init__(self, *, label: str = TICKET, pane_id: str = EXEC_PANE, tab_id: str = EXEC_TAB, cwd: str = "") -> None:
+        super().__init__()
+        self.snap_data: dict[str, Any] | None = {
+            "tabs": [{"tab_id": tab_id, "label": label}],
+            "panes": [{"pane_id": pane_id, "tab_id": tab_id, "cwd": cwd}],
+        }
+
+    def snapshot(self) -> dict[str, Any] | None:
+        return self.snap_data
+
+
+def build_qa_failed_repo(root: Path, *, with_report: bool = True) -> Path:
+    """Tworzy repozytorium z commitem werdyktu FAIL (z raportem albo bez raportu — sprzed AGP-100)."""
+    from src.domain.qa_report import build_verdict_commit_message
+
+    repo = build_repo(root)
+    report = f"Ustalenie P1: brak testu krawędziowego.\nWERDYKT-{NONCE}: FAIL" if with_report else ""
+    msg = build_verdict_commit_message(TICKET, "FAIL", ROLE, report)
+    run_git(repo, "commit", "--allow-empty", "-m", msg)
+    return repo
+
+
+def make_exec_agent(cwd: Path, *, status: str = "idle", seq: int | None = 4, tool: str = "claude") -> AgentInfo:
+    return AgentInfo(pane_id=EXEC_PANE, status=status, agent=tool, tab_id=EXEC_TAB, cwd=str(cwd), completion_seq=seq)
+
+
+def test_agp100_delivered_once_across_two_polls_and_snapshot_unchanged(tmp_path: Path) -> None:
+    repo = build_qa_failed_repo(tmp_path / "Repo")
+    exec_ag = make_exec_agent(repo)
+    channel = FixFakeChannel(agents=[exec_ag], infos=[exec_ag], delegate=[AgentResult("working")])
+    tabs = FixFakeTabs(cwd=str(repo))
+    sup = make_supervisor(tmp_path, deps=make_deps(channel, tabs))
+    task = make_task("QA_FAILED", 1, worktree=str(repo))
+
+    assert poll(sup, repo, [task]) == [] and sup.wait_idle(10.0)
+    assert poll(sup, repo, [task]) == [] and sup.wait_idle(10.0)
+    assert len(channel.prompts) == 1
+    assert channel.until_calls == [("working", "done", "blocked")]
+    rec = sup.store.get(repo.name, TICKET)
+    assert rec is not None and rec["state"] == "awaiting_fix" and rec["fix_state"] == "delivered"
+    assert rec["last_error"] is None and rec["fix_commit"]
+    assert (repo / f".agentpulse/prompts/{TICKET}-fix-r1.md").is_file()
+    snap = sup.snapshot(repo.name)[TICKET]
+    assert set(snap) == {
+        "state", "round", "attempts", "max_attempts", "reviewer_status", "last_error", "next_retry_at", "started_at", "updated_at",
+    }
+
+
+def test_agp100_busy_retries_next_poll_without_counting_attempt_and_no_executor_logs_once(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    repo = build_qa_failed_repo(tmp_path / "Repo")
+    exec_ag = make_exec_agent(repo)
+    channel = FixFakeChannel(
+        agents=[exec_ag],
+        infos=[exec_ag],
+        delegate=[AgentResult("busy", error="Agent is working"), AgentResult("working")],
+    )
+    sup = make_supervisor(tmp_path, deps=make_deps(channel, FixFakeTabs(cwd=str(repo))))
+    task = make_task("QA_FAILED", 1, worktree=str(repo))
+
+    poll(sup, repo, [task])
+    assert sup.wait_idle(10.0)
+    rec1 = sup.store.get(repo.name, TICKET)
+    assert rec1 is not None and rec1["fix_state"] is None and rec1["fix_attempts"] == 0 and rec1["fix_last"] == "busy"
+
+    poll(sup, repo, [task])
+    assert sup.wait_idle(10.0)
+    rec2 = sup.store.get(repo.name, TICKET)
+    assert rec2 is not None and rec2["fix_state"] == "delivered" and rec2["fix_attempts"] == 0
+
+    no_exec_dir = tmp_path / "no_exec"
+    no_exec_dir.mkdir()
+    sup_ne = make_supervisor(no_exec_dir, deps=make_deps(FixFakeChannel(agents=[]), FixFakeTabs(cwd=str(repo))))
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        for _ in range(3):
+            poll(sup_ne, repo, [task])
+            assert sup_ne.wait_idle(10.0)
+    ne_logs = [r for r in caplog.records if "no_executor" in r.message]
+    assert len(ne_logs) == 1
+
+
+def test_agp100_unconfirmed_counts_attempts_respects_cooldown_and_gives_up(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    repo = build_qa_failed_repo(tmp_path / "Repo")
+    exec_ag = make_exec_agent(repo)
+    channel = FixFakeChannel(agents=[exec_ag], infos=[exec_ag], delegate=[AgentResult("timeout")])
+    clock = FakeClock()
+    sup = make_supervisor(tmp_path, deps=make_deps(channel, FixFakeTabs(cwd=str(repo))), clock=clock)
+    task = make_task("QA_FAILED", 1, worktree=str(repo))
+
+    poll(sup, repo, [task])
+    assert sup.wait_idle(10.0) and len(channel.prompts) == 1
+    rec1 = sup.store.get(repo.name, TICKET)
+    assert rec1 is not None and rec1["fix_attempts"] == 1 and rec1["fix_state"] is None
+
+    clock.advance(60)
+    poll(sup, repo, [task])
+    assert sup.wait_idle(10.0) and len(channel.prompts) == 1, "przed upływem cooldownu brak wysyłki"
+
+    for expected_prompts in (2, 3):
+        clock.advance(301)
+        with caplog.at_level("ERROR"):
+            poll(sup, repo, [task])
+            assert sup.wait_idle(10.0)
+        assert len(channel.prompts) == expected_prompts
+
+    rec_end = sup.store.get(repo.name, TICKET)
+    assert rec_end is not None and rec_end["fix_state"] == "gave_up" and rec_end["fix_attempts"] == 3
+    assert any("zlecenie poprawki nie dotarło — wymagany Właściciel" in r.message for r in caplog.records)
+    clock.advance(1000)
+    poll(sup, repo, [task])
+    assert sup.wait_idle(10.0) and len(channel.prompts) == 3
+
+
+def test_agp100_restart_with_sending_changed_seq_marks_delivered_and_same_seq_resends(tmp_path: Path) -> None:
+    repo = build_qa_failed_repo(tmp_path / "Repo")
+    task = make_task("QA_FAILED", 1, worktree=str(repo))
+
+    dir_changed = tmp_path / "changed"
+    dir_changed.mkdir()
+    QADispatchStore(dir_changed / "qa_dispatch.json").update(
+        repo.name, TICKET, round=1, state="awaiting_fix", fix_state="sending", fix_pane_id=EXEC_PANE, fix_seq=4,
+    )
+    ch_changed = FixFakeChannel(agents=[make_exec_agent(repo, seq=5)], infos=[make_exec_agent(repo, seq=5)])
+    sup_changed = make_supervisor(dir_changed, deps=make_deps(ch_changed, FixFakeTabs(cwd=str(repo))))
+    poll(sup_changed, repo, [task])
+    assert sup_changed.wait_idle(10.0)
+    assert ch_changed.prompts == []
+    assert sup_changed.store.get(repo.name, TICKET)["fix_state"] == "delivered"
+
+    dir_same = tmp_path / "same"
+    dir_same.mkdir()
+    QADispatchStore(dir_same / "qa_dispatch.json").update(
+        repo.name, TICKET, round=1, state="awaiting_fix", fix_state="sending", fix_pane_id=EXEC_PANE, fix_seq=4,
+    )
+    ch_same = FixFakeChannel(
+        agents=[make_exec_agent(repo, seq=4)],
+        infos=[make_exec_agent(repo, seq=4)],
+        delegate=[AgentResult("working")],
+    )
+    sup_same = make_supervisor(dir_same, deps=make_deps(ch_same, FixFakeTabs(cwd=str(repo))))
+    poll(sup_same, repo, [task])
+    assert sup_same.wait_idle(10.0)
+    rec_same = sup_same.store.get(repo.name, TICKET)
+    assert len(ch_same.prompts) == 1 and rec_same["fix_state"] == "delivered" and rec_same["fix_attempts"] == 1
+
+
+def test_agp100_skips_on_round2_allow_auto_false_review_fn_no_report_and_apply_fail(tmp_path: Path) -> None:
+    repo = build_qa_failed_repo(tmp_path / "Repo")
+    exec_ag = make_exec_agent(repo)
+    channel = FixFakeChannel(agents=[exec_ag], infos=[exec_ag])
+    sup = make_supervisor(tmp_path, deps=make_deps(channel, FixFakeTabs(cwd=str(repo))))
+
+    poll(sup, repo, [make_task("QA_FAILED", 1, worktree=str(repo))], auto=False)
+    assert sup.wait_idle(10.0) and channel.calls == []
+
+    poll(sup, repo, [make_task("QA_FAILED", 2, worktree=str(repo))], auto=True)
+    assert sup.wait_idle(10.0) and channel.calls == []
+    assert sup.store.get(repo.name, TICKET)["state"] == "escalated"
+
+    sup_fn = make_supervisor(tmp_path / "fn", review_fn=Gate(), deps=make_deps(channel, FixFakeTabs(cwd=str(repo))))
+    (tmp_path / "fn").mkdir(exist_ok=True)
+    poll(sup_fn, repo, [make_task("QA_FAILED", 1, worktree=str(repo))], auto=True)
+    assert sup_fn.wait_idle(10.0) and channel.calls == []
+
+    sup._apply(repo.name, make_task("IN_VERIFICATION", 1, worktree=str(repo)), AttemptOutcome("fail", verdict="FAIL"))
+    assert channel.calls == []
+
+
+def test_agp100_no_report_avoids_herdr_and_new_round_in_verification_clears_fix_fields(tmp_path: Path) -> None:
+    repo_legacy = build_qa_failed_repo(tmp_path / "RepoLegacy", with_report=False)
+    channel = FixFakeChannel(agents=[make_exec_agent(repo_legacy)], infos=[make_exec_agent(repo_legacy)])
+    sup = make_supervisor(tmp_path, deps=make_deps(channel, FixFakeTabs(cwd=str(repo_legacy))))
+    task = make_task("QA_FAILED", 1, worktree=str(repo_legacy))
+
+    poll(sup, repo_legacy, [task])
+    assert sup.wait_idle(10.0)
+    rec = sup.store.get(repo_legacy.name, TICKET)
+    assert rec is not None and rec["fix_state"] == "no_report" and channel.calls == []
+    poll(sup, repo_legacy, [task])
+    assert sup.wait_idle(10.0) and channel.calls == []
+
+    poll(sup, repo_legacy, [make_task("IN_VERIFICATION", 2, worktree=str(repo_legacy))], auto=False)
+    rec_r2 = sup.store.get(repo_legacy.name, TICKET)
+    assert rec_r2 is None or rec_r2.get("fix_state") is None

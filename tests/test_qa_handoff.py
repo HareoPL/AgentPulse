@@ -650,3 +650,47 @@ def test_agp109_no_verdict_hides_nonce_and_legacy_none_warns(repo: Path, caplog:
     with caplog.at_level("WARNING"):
         assert legacy.finish(PANE).status == "pass"
     assert any("nonce" in rec.message.lower() for rec in caplog.records)
+
+
+def test_agp100_default_review_run_writes_trailers_only_and_reads_screen_once(repo: Path) -> None:
+    channel = FakeChannel(screen=reply("Ustalenie P1: brak testu.", f"WERDYKT-{NONCE}: FAIL"))
+    run, _d, _b = make_run(repo, channel, FakeTabs(), nonce=NONCE)
+    outcome = run.finish(PANE)
+    assert outcome.status == "fail"
+    assert [m for m, _t in channel.calls].count("read") == 1
+    body = run_git(repo, "log", "-n", "1", "--pretty=format:%B").strip()
+    assert body == (
+        f"docs(qa): werdykt weryfikacji zadania {TICKET} (FAIL)\n\n"
+        f"Etap: weryfikacja\nWeryfikacja: FAIL\nRecenzent: {ROLE}\nRefs: {TICKET}"
+    )
+
+
+def test_agp100_supervisor_injects_report_builder_unless_custom_provided(tmp_path: Path, repo: Path) -> None:
+    from src.qa_supervisor import QASupervisor
+
+    channel = FakeChannel(
+        infos=[idle_info("idle", cwd=str(repo))],
+        screen=reply("Ustalenie P1: błąd w kodzie.", f"WERDYKT-{NONCE}: FAIL"),
+    )
+    mono = FakeMono()
+    deps = ReviewDeps(
+        channel=channel,
+        tabs=FakeTabs(),
+        trust_fn=lambda *_a: SimpleNamespace(warning=None),
+        profile_fn=lambda r, role: (role, f".claude/agents/{role}.md"),
+        clock=mono,
+        sleep=mono.sleep,
+    )
+    sup = QASupervisor(tmp_path / "qa_dispatch.json", deps_factory=lambda: deps)
+    sup.store.update(repo.name, TICKET, round=1, state="running", attempts=1, pane_id=PANE, terminal_id="term-1", tab_id=TAB, nonce=NONCE)
+    sup.poll(repo, [task_of(repo)], allow_auto=True)
+    assert sup.wait_idle(20.0)
+    body = run_git(repo, "log", "-n", "1", "--pretty=format:%B")
+    assert f"Raport recenzenta (cytat z ekranu karty {TICKET}-qa):" in body
+    assert "> Ustalenie P1: błąd w kodzie." in body
+    assert body.strip().endswith(f"Etap: weryfikacja\nWeryfikacja: FAIL\nRecenzent: {ROLE}\nRefs: {TICKET}")
+
+    custom_fn = lambda t, v, r, s, n: f"docs(qa): custom {t} ({v})\n\nEtap: weryfikacja\nWeryfikacja: {v}\nRecenzent: {r}\nRefs: {t}"
+    custom_deps = ReviewDeps(channel=channel, tabs=FakeTabs(), commit_msg_fn=custom_fn)
+    sup_custom = QASupervisor(tmp_path / "custom.json", deps_factory=lambda: custom_deps)
+    assert sup_custom._get_deps().commit_msg_fn is custom_fn

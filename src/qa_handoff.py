@@ -136,6 +136,17 @@ def default_git_commit(worktree_dir: Path, commit_msg: str) -> str:
     return head_short_sha(worktree_dir)
 
 
+def default_verdict_commit_msg(
+    ticket: str, verdict: str, role: str, screen: str = "", nonce: str | None = None
+) -> str:
+    """Domyślna treść commita werdyktu (same stopki, bez raportu recenzenta)."""
+    _ = screen, nonce
+    return (
+        f"docs(qa): werdykt weryfikacji zadania {ticket} ({verdict})\n\n"
+        f"Etap: weryfikacja\nWeryfikacja: {verdict}\nRecenzent: {role}\nRefs: {ticket}"
+    )
+
+
 @dataclass
 class ReviewDeps:
     """Zależności próby wstrzykiwane przez porty (DIP); domyślne implementacje ładowane leniwie."""
@@ -144,6 +155,7 @@ class ReviewDeps:
     tabs: TabPort
     question_store: QuestionStorePort | None = None
     commit_fn: Callable[[Path, str], str] = default_git_commit
+    commit_msg_fn: Callable[[str, str, str, str, str | None], str] = default_verdict_commit_msg
     trust_fn: Callable[[str, Path, Path, str], Any] = trust_task_dir
     profile_fn: Callable[[Path, str], tuple[str, str]] = resolve_agent_file
     scan_fn: Callable[[Path], list[dict[str, Any]]] = scan_tasks
@@ -364,7 +376,8 @@ class ReviewRun:
         """Werdykt z ekranu recenzenta i pusty commit weryfikacji (D-09); karta zamykana po udanym commicie."""
         if self.nonce is None:
             logger.warning("Brak kodu próby (nonce) dla recenzji %s — czytam werdykt w dawnym formacie.", self.ticket)
-        verdict = parse_verdict(self.deps.channel.read(pane_id, lines=SCREEN_LINES), self.nonce)
+        screen = self.deps.channel.read(pane_id, lines=SCREEN_LINES)
+        verdict = parse_verdict(screen, self.nonce)
         if verdict is None:
             msg = (
                 "brak linii WERDYKT z kodem tej próby w ekranie recenzenta (po znaczniku końca zlecenia, a bez znacznika — w całym odczycie)"
@@ -375,10 +388,7 @@ class ReviewRun:
         guard = self._commit_guard()
         if guard is not None or self.worktree is None:
             return guard or _config_error("no_worktree", "brak worktree")
-        message = (
-            f"docs(qa): werdykt weryfikacji zadania {self.ticket} ({verdict})\n\n"
-            f"Etap: weryfikacja\nWeryfikacja: {verdict}\nRecenzent: {self.role}\nRefs: {self.ticket}"
-        )
+        message = self.deps.commit_msg_fn(self.ticket, verdict, self.role, screen, self.nonce)
         try:
             commit_hash = self.deps.commit_fn(self.worktree, message)
         except Exception as exc:

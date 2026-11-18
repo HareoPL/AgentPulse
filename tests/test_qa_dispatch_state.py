@@ -115,3 +115,29 @@ def test_agp109_nonce_persists_without_changing_updated_at(store: QADispatchStor
     assert updated["nonce"] == "deadbeef" and updated["updated_at"] == first["updated_at"]
     reloaded = QADispatchStore(tmp_path / "qa_dispatch.json").get("R", "AGP-1")
     assert reloaded is not None and reloaded["nonce"] == "deadbeef"
+
+
+def test_agp100_fix_fields_persist_without_changing_updated_at_and_unknown_rejected(
+    store: QADispatchStore, clock: Clock, tmp_path: Path
+) -> None:
+    first = store.update("R", "AGP-1", round=1, state="awaiting_fix", attempts=0)
+    clock.now += timedelta(seconds=45)
+    updated = store.update(
+        "R",
+        "AGP-1",
+        fix_state="sending",
+        fix_last="busy",
+        fix_attempts=1,
+        fix_retry_at="2026-11-13T12:05:00Z",
+        fix_pane_id="w1:p3",
+        fix_seq=7,
+        fix_commit="a1b2c3d",
+    )
+    assert updated["updated_at"] == first["updated_at"]
+    clock.now += timedelta(seconds=45)
+    delivered = store.update("R", "AGP-1", fix_state="delivered", fix_last="delivered", fix_retry_at=None)
+    assert delivered["updated_at"] == first["updated_at"]
+    reloaded = QADispatchStore(tmp_path / "qa_dispatch.json").get("R", "AGP-1")
+    assert reloaded is not None and reloaded["fix_state"] == "delivered" and reloaded["fix_commit"] == "a1b2c3d"
+    with pytest.raises(ValueError):
+        store.update("R", "AGP-1", fix_unknown="x")

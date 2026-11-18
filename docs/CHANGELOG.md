@@ -4,6 +4,13 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-18 (AGP-100, zlecenie poprawki dla wykonawcy po FAIL i raport w commicie werdyktu; Core bez zmiany wersji)
+
+### Dodano
+- Raport recenzenta QA w treści commita werdyktu (`src/domain/qa_report.py`, `src/qa_handoff.py`, `src/qa_supervisor.py`): odczyt ekranu z `finish` jest wycinany po ostatnim `REVIEW_END_MARKER` do ostatniej linii werdyktu z kodem próby włącznie (z obcięciem ponad 20 000 znaków od początku), oczyszczany ze znaków sterujących C0/U+007F po `splitlines()`, neutralizowany przed czytnikami stopek (`refs (cytat):`, `wyrocznia (cytat):`, `generated (cytat) with`, `noreply (at) anthropic.com`, `[robot]`) i cytowany przedrostkiem `> ` pod nagłówkiem `Raport recenzenta (cytat z ekranu karty <T>-qa):` przed czterema stopkami weryfikacji (`AGP-100`, D-09).
+- Automatyczne zlecenie poprawki dla wykonawcy po werdykcie FAIL w rundzie 1 (`src/domain/qa_report.py`, `src/adapters/qa_fix_order.py`, `src/qa_supervisor.py`, `src/qa_dispatch_state.py`): dla zadania `QA_FAILED` w stanie `awaiting_fix` nadzór wyszukuje najnowszy commit FAIL z raportem, wybiera kartę wykonawcy o etykiecie równej ticketowi z agentem `claude`/`agy` w drzewie zadania, zapisuje plik `.agentpulse/prompts/<T>-fix-r1.md` i dostarcza jednowierszowe zlecenie przez `channel.delegate(..., until=("working", "done", "blocked"), timeout_s=60)` z obsługą ponowień, cooldownu, stanu `gave_up`, adopcji `sending` po restarcie oraz pól `fix_*` w `.apcfg/qa_dispatch.json` bez zmiany `updated_at` (`AGP-100`, D-15, D-16).
+- Nowe zestawy testów jednostkowych i integracyjnych w `tests/test_qa_report.py` oraz `tests/test_qa_fix_order.py` wraz z przypadkami regresyjnymi w `tests/test_qa_handoff.py`, `tests/test_qa_supervisor.py` i `tests/test_qa_dispatch_state.py` (`AGP-100`).
+
 ## Niewydane — 2026-11-18 (AGP-136, kopiowanie z Web Terminala tylko po potwierdzonym zapisie; Core bez zmiany wersji)
 
 ### Naprawiono

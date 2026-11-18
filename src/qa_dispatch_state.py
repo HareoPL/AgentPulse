@@ -43,6 +43,7 @@ _STAMPING_FIELDS = ("state", "attempts", "reviewer_status")
 _RECORD_FIELDS = (
     "round", "state", "attempts", "last_error", "next_retry_at", "started_at", "updated_at",
     "pane_id", "terminal_id", "agent_session", "tab_id", "reviewer_status", "nonce",
+    "fix_state", "fix_last", "fix_attempts", "fix_retry_at", "fix_pane_id", "fix_seq", "fix_commit",
 )
 
 
