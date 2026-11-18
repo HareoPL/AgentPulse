@@ -4,11 +4,10 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
-## Niewydane — 2026-11-18 (AGP-125, scalanie trójstronne backlogu przy odbiorze; Core bez zmiany wersji)
+## Niewydane — 2026-11-18 (AGP-128, polecenie z API w nowej karcie Herdr; Core bez zmiany wersji)
 
 ### Naprawiono
-- Odbiór z konfliktem w `docs/plans/backlog.md` nie cofa już wierszy zmienionych na gałęzi bazowej: `resolve_backlog_conflict` w `src/git_ops.py` odczytuje etap `:1` wspólnego przodka obok `:2` i `:3` i deleguje scalanie trójstronne do `src/domain/backlog_merge.py` (`merge_backlog_three_way`), zachowując zmiany wyłączne dla bazy albo zadania, usunięcia względem przodka, porządek wierszy oraz dotychczasową regułę `**ZAMKNIĘT` (`AGP-125`).
-- Rozbieżna zmiana tego samego wiersza (bez wyłącznego `**ZAMKNIĘT`), zmiana przeciw usunięciu oraz rozbieżna zmiana bloku nagłówka lub stopki zgłaszają konflikt (`BacklogMergeConflict` / `RebaseConflictError` z `docs/plans/backlog.md` po przerwaniu rebase) do rozstrzygnięcia przez człowieka zamiast nadpisywania zmian gałęzią zadania; w przypadku pliku dodanego po obu stronach bez etapu `:1` pozostaje fallback dwustronny z wpisem w logu (`AGP-125`).
+- Polecenie z `POST /api/terminal/pane/action` (`new_tab` / `create_tab` z polem `command`) jest wykonywane w nowej karcie Herdr, a nie tylko wpisywane: `create_terminal_tab` (`src/herdr_workers.py`) w obu ścieżkach Herdr (`workspace_id` i `open_tab_in_space`) wysyła `pane.send_input` bez nieobsługiwanego w Herdr 0.9.5 parametru `submit` oraz `pane.send_keys` z `["enter"]` (`AGP-128`).
 
 ## Niewydane — 2026-11-17 (AGP-108, kanał zleceń bez pisania na ślepo i koniec odpowiedzi przy idle; Core bez zmiany wersji)
 
@@ -1412,3 +1411,9 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
 ### Naprawiono
 - Agent zadania (worker i recenzent QA) uruchomiony w panelu Herdr startuje w drzewie swojego zadania także wtedy, gdy start otwiera nową przestrzeń Herdr. Dotąd karta główna nowej przestrzeni miała katalog przestrzeni (dla produktu w układzie `flat` — `/workspace`), powłoka panelu przechodziła do `/workspace/AgentPulse`, a `agy` / `claude` startował w głównym repozytorium (`main`): `agy` pokazywał okno zaufania folderu w trakcie pracy i po kliknięciu dopisywał drzewo do globalnego `settings.json`, a względna ścieżka albo `git commit` agenta mogły trafić do `main`. Polecenie wpisywane do powłoki panelu zaczyna się teraz od `cd <drzewo zadania> &&` (nowa funkcja `in_task_dir` w `src/agent_command.py`; ścieżka cytowana `shlex.quote`); dotyczy nowej lub przejętej karty i bezczynnej powłoki istniejącej karty (`src/herdr_workers.py`) oraz karty recenzenta `<TICKET>-qa` (`src/qa_handoff.py`). Ścieżka zapasowa `hc run --cwd`, tmux i logika przestrzeni Herdr bez zmian (`AGP-116`).
+
+## Niewydane — 2026-11-18 (AGP-125, scalanie trójstronne backlogu przy odbiorze; Core bez zmiany wersji)
+
+### Naprawiono
+- Odbiór z konfliktem w `docs/plans/backlog.md` nie cofa już wierszy zmienionych na gałęzi bazowej: `resolve_backlog_conflict` w `src/git_ops.py` odczytuje etap `:1` wspólnego przodka obok `:2` i `:3` i deleguje scalanie trójstronne do `src/domain/backlog_merge.py` (`merge_backlog_three_way`), zachowując zmiany wyłączne dla bazy albo zadania, usunięcia względem przodka, porządek wierszy oraz dotychczasową regułę `**ZAMKNIĘT` (`AGP-125`).
+- Rozbieżna zmiana tego samego wiersza (bez wyłącznego `**ZAMKNIĘT`), zmiana przeciw usunięciu oraz rozbieżna zmiana bloku nagłówka lub stopki zgłaszają konflikt (`BacklogMergeConflict` / `RebaseConflictError` z `docs/plans/backlog.md` po przerwaniu rebase) do rozstrzygnięcia przez człowieka zamiast nadpisywania zmian gałęzią zadania; w przypadku pliku dodanego po obu stronach bez etapu `:1` pozostaje fallback dwustronny z wpisem w logu (`AGP-125`).

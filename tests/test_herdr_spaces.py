@@ -640,3 +640,55 @@ def test_agp087_get_workspaces_summary(herdr: FakeHerdrServer, ws: Path) -> None
     assert fallback_active == "default"
     assert len(fallback_summary) == 1
     assert fallback_summary[0]["workspace_id"] == "default"
+
+
+# AGP-128: polecenie z API w nowej karcie Herdr przez pane.send_input + pane.send_keys ["enter"] (bez submit)
+def test_agp128_create_terminal_tab_with_workspace_id_submits_with_enter(
+    herdr: FakeHerdrServer, ws: Path, no_supervisor_start: None
+) -> None:
+    """AGP-128 Wyrocznia (i): ścieżka z workspace_id wysyła pane.send_input (bez submit), potem pane.send_keys enter."""
+    ids = _session(herdr, ws)
+
+    out = herdr_workers.create_terminal_tab("git-0128", command="echo x", workspace_id=ids["ap"])
+    pid = out["pane_id"]
+
+    assert out["status"] == "ok"
+    assert out["workspace_id"] == ids["ap"]
+    assert [(m, p) for m, p in herdr.requests if p.get("pane_id") == pid] == [
+        ("pane.send_input", {"pane_id": pid, "text": "echo x"}),
+        ("pane.send_keys", {"pane_id": pid, "keys": ["enter"]}),
+    ]
+    assert all("submit" not in p for _, p in herdr.requests)
+
+
+def test_agp128_create_terminal_tab_without_workspace_id_submits_with_enter(
+    herdr: FakeHerdrServer, ws: Path, no_supervisor_start: None
+) -> None:
+    """AGP-128 Wyrocznia (ii): ścieżka open_tab_in_space wysyła pane.send_input (bez submit), potem pane.send_keys enter."""
+    _session(herdr, ws)
+
+    out = herdr_workers.create_terminal_tab("git-0128", command="echo x")
+    pid = out["pane_id"]
+
+    assert out["status"] == "ok"
+    assert out["mode"] == "herdr"
+    assert herdr.space_of("git-0128") == AP
+    assert [(m, p) for m, p in herdr.requests if p.get("pane_id") == pid] == [
+        ("pane.send_input", {"pane_id": pid, "text": "echo x"}),
+        ("pane.send_keys", {"pane_id": pid, "keys": ["enter"]}),
+    ]
+    assert all("submit" not in p for _, p in herdr.requests)
+
+
+def test_agp128_create_terminal_tab_without_command_sends_no_input(
+    herdr: FakeHerdrServer, ws: Path, no_supervisor_start: None
+) -> None:
+    """AGP-128 Wyrocznia (iii): brak command nie wysyła żądań do panelu nowej karty (obie ścieżki)."""
+    ids = _session(herdr, ws)
+
+    out_ws = herdr_workers.create_terminal_tab("git-0128", workspace_id=ids["ap"])
+    out_space = herdr_workers.create_terminal_tab("git-0128b")
+
+    assert [(m, p) for m, p in herdr.requests if p.get("pane_id") == out_ws["pane_id"]] == []
+    assert [(m, p) for m, p in herdr.requests if p.get("pane_id") == out_space["pane_id"]] == []
+    assert all("submit" not in p for _, p in herdr.requests)

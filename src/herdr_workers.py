@@ -221,6 +221,12 @@ def herdr_close_worker(ticket: str) -> bool:
         return False
 
 
+def _submit_command(client: Any, pane_id: str, command: str) -> None:
+    """Wpisuje polecenie do panelu Herdr i zatwierdza Enterem (AGP-128: Herdr 0.9.5 ignoruje `submit`)."""
+    client.send_socket_request("pane.send_input", {"pane_id": pane_id, "text": command})
+    client.send_socket_request("pane.send_keys", {"pane_id": pane_id, "keys": ["enter"]})
+
+
 def create_terminal_tab(
     name: str | None = None, command: str | None = None, session_name: str = "herder-grid", repo: Path | str | None = None, workspace_id: str | None = None
 ) -> dict[str, Any]:
@@ -254,7 +260,7 @@ def create_terminal_tab(
                         tab_id = str((raw_data.get("tab") or {}).get("tab_id") or raw_data.get("tab_id") or tab_name)
                         pane_id = herdr_spaces.root_pane_id(raw_data) or tab_id
                         if command and pane_id:
-                            client.send_socket_request("pane.send_input", {"pane_id": pane_id, "text": command, "submit": True})
+                            _submit_command(client, pane_id, command)
                         return {"status": "ok", "id": tab_id, "pane_id": pane_id, "name": tab_name, "mode": "herdr", "workspace_id": workspace_id}
                 space = herdr_spaces.space_label_for_repo(git_cwd)
                 result = herdr_spaces.open_tab_in_space(client, tab_name, git_cwd, space, focus=True)
@@ -262,7 +268,7 @@ def create_terminal_tab(
                     tab_id = str((result.get("tab") or {}).get("tab_id") or result.get("tab_id") or tab_name)
                     pane_id = herdr_spaces.root_pane_id(result) or tab_id
                     if command and pane_id:
-                        client.send_socket_request("pane.send_input", {"pane_id": pane_id, "text": command, "submit": True})
+                        _submit_command(client, pane_id, command)
                     return {"status": "ok", "id": tab_id, "pane_id": pane_id, "name": tab_name, "mode": "herdr"}
         ok = herdr_open_worker(ticket=tab_name, work_dir=git_cwd, command=command)
         return {"status": "ok" if ok else "warning", "id": tab_name, "name": tab_name, "mode": "herdr"}
