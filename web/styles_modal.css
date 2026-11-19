@@ -157,6 +157,25 @@
   margin-top: 0.3rem;
 }
 
+/* AGP-140: nagłówek ścieżek płotu z przyciskiem „Pokaż płot” i noty stanu nad paskiem akcji */
+.task-paths-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.modal-state-note {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0.75rem 0;
+}
+
+.modal-state-note .feedback-msg {
+  margin: 0;
+}
+
 .section-subtitle {
   font-size: 0.95rem;
   font-weight: 600;

@@ -241,7 +241,8 @@ function matchesTaskStatusFilter(task, filter) {
     return task.status === 'CLOSED';
   }
   if (filter === 'NEED_FENCE') {
-    return task.status === 'NEED_FENCE' || task.status === 'OPEN';
+    // AGP-140: szkic płotu (DRAFT) też czeka na pracę Planisty.
+    return task.status === 'NEED_FENCE' || task.status === 'OPEN' || task.status === 'DRAFT';
   }
   if (filter === QA_STATUS_FILTER) {
     return QaPipeline.isQaStatus(task.status);

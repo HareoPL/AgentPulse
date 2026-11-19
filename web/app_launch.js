@@ -137,11 +137,11 @@ async function fetchRunningAgentNames() {
   }
 }
 
-/** Przycisk widoczny tylko dla `IN_PROGRESS` bez wpisu w `/api/terminal/agents`; nieznana lista ⇒ ukryty. */
+/** Przycisk tylko dla `relaunchCandidate` (`IN_PROGRESS`, `QA_FAILED`) bez wpisu w `/api/terminal/agents`; nieznana lista ⇒ ukryty. */
 async function refreshRelaunchButton(task) {
   const btn = ensureRelaunchButton();
   if (!btn) return;
-  if (!task || task.status !== 'IN_PROGRESS') {
+  if (!task || !TaskModalView.taskModalView(task).relaunchCandidate) {
     btn.classList.add('hidden');
     return;
   }
@@ -156,10 +156,16 @@ async function refreshRelaunchButton(task) {
   btn.removeAttribute('aria-busy');
 }
 
+function hideRelaunchButtonFor(repoName, ticket) {
+  const btn = document.getElementById(RELAUNCH_BUTTON_ID);
+  const isModalTask = currentTask && currentTask.repoName === repoName && currentTask.ticket === ticket;
+  if (btn && isModalTask) btn.classList.add('hidden');
+}
+
 function relaunchAgentFromModal() {
   if (!currentTask) return;
   const { repoName, ticket } = currentTask;
-  if (!confirm(`Karta zadania ${ticket} nie ma działającego agenta. Uruchomić agenta ponownie w tym samym worktree?`)) return;
+  if (!confirm(TaskModalView.relaunchConfirmText(currentTask))) return;
   launchAgentForTask(repoName, ticket);
 }
 
@@ -201,14 +207,16 @@ async function launchAgentForTask(repoName, ticket) {
       return;
     }
 
-    const message = data.already_running ? `✓ Agent ${ticket} już działa` : `✓ Agent ${ticket} uruchomiony w karcie Herdr`;
+    const message = data.already_running ? TaskModalView.alreadyRunningText(ticket) : `✓ Agent ${ticket} uruchomiony w karcie Herdr`;
     showToast(message, 'success', TOAST_SUCCESS_MS, toast);
-    showLaunchAgentFeedback(ticket, `✓ ${data.message || message}`, false);
+    // AGP-140: działający agent ⇒ fokus jego karty bez nowego startu — bez czekania na zmianę stanu i bez ponownego startu.
+    showLaunchAgentFeedback(ticket, data.already_running ? message : `✓ ${data.message || message}`, false);
+    if (data.already_running) hideRelaunchButtonFor(repoName, ticket);
     if (data.trust_warning) {
       // AGP-071: korzeń repozytorium niezaufany w agy/claude — agent zapyta o zaufanie folderu.
       showToast(`⚠️ ${ticket}: ${data.trust_warning}`, 'warning');
     }
-    beginAwaitingLaunchStatus(repoName, ticket);
+    if (!data.already_running) beginAwaitingLaunchStatus(repoName, ticket);
   } catch (err) {
     console.error('Błąd uruchamiania agenta:', err);
     showToast(`❌ ${ticket}: błąd uruchamiania agenta: ${err.message}`, 'error', 0, toast);

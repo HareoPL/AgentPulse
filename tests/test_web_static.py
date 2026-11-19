@@ -716,9 +716,12 @@ def test_agp079_h_agent_limit_disables_only_repository_on_limit(app_js: str) -> 
 
 
 def test_agp080_e_relaunch_button_only_for_in_progress_without_agent(app_js: str) -> None:
-    """(e) przycisk tylko dla `IN_PROGRESS` bez wpisu w `/api/terminal/agents`; lista nieznana ⇒ przycisk ukryty."""
+    """(e) przycisk tylko dla `relaunchCandidate` (AGP-140: `IN_PROGRESS`, `QA_FAILED`) bez wpisu w `/api/terminal/agents`; lista nieznana ⇒ ukryty."""
     refresh = _function_body(app_js, "refreshRelaunchButton")
-    assert re.search(r"if \(!task \|\| task\.status !== 'IN_PROGRESS'\) \{\s*btn\.classList\.add\('hidden'\);\s*return;", refresh)
+    assert re.search(
+        r"if \(!task \|\| !TaskModalView\.taskModalView\(task\)\.relaunchCandidate\) \{\s*btn\.classList\.add\('hidden'\);\s*return;",
+        refresh,
+    )
     assert "const runningNames = await fetchRunningAgentNames();" in refresh
     assert "runningNames === null || runningNames.has(String(task.ticket).toUpperCase())" in refresh
     assert "btn.classList.toggle('hidden', hasAgent);" in refresh
@@ -1162,11 +1165,34 @@ def test_agp052_no_shared_top_level_names(app_js: str, qa_pipeline_js: str) -> N
     assert "root.QaPipeline = api" in qa_pipeline_js and "window.QaPipeline =" not in app_js
 
 
+def test_agp140_task_modal_view_loaded_before_qa_pipeline_without_shared_names(app_js: str, index_html: str) -> None:
+    """AGP-140: `task_modal_view.js` przed `qa_pipeline.js` (grupa `app` dalej bezpośrednio po nim), jedyna nazwa globalna."""
+    assets = local_assets("index.html")
+    assert "task_modal_view.js" in assets, "index.html nie ładuje web/task_modal_view.js"
+    assert assets.index("task_modal_view.js") < assets.index("qa_pipeline.js")
+    view_js = _read("task_modal_view.js")
+    assert TOP_LEVEL_NAME.findall(view_js) == [], "web/task_modal_view.js deklaruje nazwy poza IIFE"
+    iife_names = set(re.findall(r"^  (?:async\s+)?(?:function|var|const|let|class)\s+([A-Za-z_$][\w$]*)", view_js, re.M))
+    shared = set(TOP_LEVEL_NAME.findall(app_js)) & iife_names
+    assert not shared, f"wspólne nazwy web/task_modal_view.js i grupy app: {sorted(shared)}"
+    assert "root.TaskModalView = api" in view_js and "window.TaskModalView =" not in app_js
+    for element_id in ("modal-state-note", "btn-modal-fence-preview", "signoff-section-title"):
+        assert f'id="{element_id}"' in index_html
+    assert index_html.find('id="modal-state-note"') < index_html.find('id="modal-agent-actions"'), "nota nad paskiem akcji"
+    signoff = index_html[index_html.index('id="signoff-section"'): index_html.index('id="closed-task-section"')]
+    assert 'id="modal-state-note"' not in signoff, "nota stanu poza sekcją odbioru"
+
+
 def test_agp052_modal_qa_stage_hides_signoff_and_planner(app_js: str, index_html: str) -> None:
     modal = _function_body(app_js, "updateModalViewByStatus")
-    assert "const isSignoffLocked = isInProgress || isQaStage;" in modal
-    assert "if (el) el.disabled = isClosed || isSignoffLocked;" in modal
-    assert "grp.style.display = isSignoffLocked ? 'none' : '';" in modal
+    # AGP-140: odbiór ukryty według tabeli `TaskModalView` — dla stanów QA `signoff: hidden` i `qaPipeline: true`.
+    assert "const view = TaskModalView.taskModalView(task);" in modal
+    assert "const isReadyForReview = view.signoff === 'edit';" in modal
+    assert "const isQaStage = view.qaPipeline;" in modal
+    assert "applySignoffSectionView(view.signoff);" in modal
+    section = _function_body(app_js, "applySignoffSectionView")
+    assert "section.classList.toggle('hidden', signoff === 'hidden');" in section
+    assert "el.disabled = signoff !== 'edit';" in section
     assert "applySignoffIdentityGuard(isReadyForReview);" in modal
     qa_branch = modal[modal.find("} else if (isQaStage) {"):]
     assert "btnLaunchPlanner.classList.add('hidden')" in qa_branch[: qa_branch.find("} else {")]

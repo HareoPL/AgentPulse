@@ -135,7 +135,7 @@
           <button type="button" class="filter-pill" id="filter-task-ready-review" data-filter="READY_FOR_REVIEW" onclick="setTaskStatusFilter('READY_FOR_REVIEW')">🟡 Do odbioru (READY_FOR_REVIEW)</button>
           <button type="button" class="filter-pill hidden" id="filter-task-ready-signoff" data-filter="READY_FOR_SIGNOFF" onclick="setTaskStatusFilter('READY_FOR_REVIEW')" style="display:none;" aria-hidden="true"></button>
           <button type="button" class="filter-pill" id="filter-task-closed" data-filter="CLOSED" onclick="setTaskStatusFilter('CLOSED')">✓ Odebrane (CLOSED)</button>
-          <button type="button" class="filter-pill" id="filter-task-need-fence" data-filter="NEED_FENCE" onclick="setTaskStatusFilter('NEED_FENCE')">⏳ Brak płotu (NEED_FENCE)</button>
+          <button type="button" class="filter-pill" id="filter-task-need-fence" data-filter="NEED_FENCE" onclick="setTaskStatusFilter('NEED_FENCE')">⏳ Brak płotu / szkic</button>
           <button type="button" class="filter-pill" id="filter-task-qa-verification" data-filter="QA_VERIFICATION" onclick="setTaskStatusFilter('QA_VERIFICATION')">🟣 Weryfikacja QA</button>
         </div>
       </div>
@@ -201,9 +201,16 @@
             <div><span class="info-label">Wymagania:</span> <span id="modal-task-deps">—</span></div>
           </div>
           <div class="task-paths-section">
-            <div class="info-label">Dozwolone ścieżki płotu:</div>
+            <div class="task-paths-header">
+              <div class="info-label">Dozwolone ścieżki płotu:</div>
+              <!-- AGP-140: podgląd pliku płotu z okna zadania (widoczność z TaskModalView.taskModalView) -->
+              <button type="button" id="btn-modal-fence-preview" class="btn btn-sm btn-secondary hidden" onclick="openFencePreviewFromModal()">📄 Pokaż płot</button>
+            </div>
             <div id="modal-allowed-paths" class="paths-box">—</div>
           </div>
+
+          <!-- AGP-140: noty stanu zadania (także przy ukrytej sekcji odbioru) -->
+          <div id="modal-state-note" class="modal-state-note hidden" role="status"></div>
 
           <!-- Pasek Akcji Agenta Wykonawczego / Planera -->
           <div id="modal-agent-actions" class="modal-agent-actions hidden">
@@ -221,7 +228,7 @@
 
           <!-- Formularz Odbioru Technicznego (D-05) -->
           <div id="signoff-section" class="signoff-section">
-            <div class="section-subtitle">Odbiór Techniczny Właściciela (4 Pytania)</div>
+            <div class="section-subtitle" id="signoff-section-title">Odbiór Techniczny Właściciela (4 Pytania)</div>
             <form id="signoff-form" novalidate onsubmit="submitSignoff(event)">
               <div class="form-group">
                 <label for="signoff-zmieniono">1. Co zmieniono <span class="required">*</span></label>
@@ -790,6 +797,7 @@
   <script src="markdown_preview.js"></script>
   <script src="scrum_board.js"></script>
   <script src="conflict_resolver.js"></script>
+  <script src="task_modal_view.js"></script>
   <script src="qa_pipeline.js"></script>
   <script src="app.js"></script>
   <script src="app_pulse.js"></script>

@@ -4,6 +4,18 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-19 (AGP-140, okno zadania według stanu ze szczegółami z serwera; Core bez zmiany wersji)
+
+### Zmieniono
+- Okno szczegółów zadania według stanu (`web/task_modal_view.js`, `web/app_task_modal.js`, `web/index.html`, `web/styles_modal.css`): nowy czysty moduł `TaskModalView` z tabelą widoków jest jedynym źródłem reguły, które sekcje i akcje okno pokazuje w danym stanie. Sekcja odbioru jest widoczna tylko w „Do odbioru” (pola edytowalne) i w „Zamknięte” (pola tylko do odczytu, puste pole jako „—”, nagłówek „Odbiór Techniczny Właściciela (zapisany)”, bez przycisku zapisu i bez paska akcji). W pozostałych stanach jest ukryta w całości. Noty stanu (powód blokady „Realizuj”, nota realizacji, nota etapu QA, nota planowania, nota odbioru) trafiają do nowego `#modal-state-note` nad paskiem akcji, a `#signoff-feedback` niesie już tylko wynik zapisu odbioru. Nowe noty: szkic płotu `DRAFT` (bez przycisku „Realizuj”), nieznany stan („tylko podgląd”) oraz ostrzeżenie, gdy `fence_committed: false` poza `DRAFT` i `CLOSED`. Przycisk „📄 Pokaż płot” w nagłówku ścieżek otwiera podgląd pliku płotu bez zamykania okna (`AGP-140`).
+- Ponowny start wykonawcy z okna (`web/app_launch.js`): „🔁 Uruchom agenta ponownie” pojawia się w „W realizacji” i w „Odrzucone przez QA”, gdy karta nie ma działającego agenta. W `QA_FAILED` okno prosi o potwierdzenie z informacją o zleceniu poprawki od nadzoru QA. Odpowiedź `already_running: true` daje komunikat „✓ Agent <T> już działa — przełączono na jego kartę” bez etykiety uruchomienia i bez czekania na zmianę stanu (`AGP-140`).
+- Filtr listy infra „⏳ Brak płotu / szkic” (`web/app_pulse.js`, `web/index.html`) obejmuje także zadania w stanie `DRAFT` (`AGP-140`).
+
+### Naprawiono
+- Puste ścieżki płotu w oknie zadania otwartym z tablicy Scrum (`web/app_task_modal.js`): okno pokazuje się od razu z napisem „Wczytywanie szczegółów…”, a po `GET /api/tasks/{repo_id}/{ticket}` przepisuje tytuł, `allowed_paths`, `fence_committed`, rundę weryfikacji i role. Dopiero potem rysuje ścieżki i widok. Błąd odpowiedzi albo sieci daje komunikat „Nie udało się wczytać szczegółów zadania (…) — zamknij okno i spróbuj ponownie.” bez akcji i bez sekcji odbioru. Odpowiedź spóźniona po przełączeniu albo zamknięciu okna jest pomijana (`AGP-140`).
+- Formularz odbioru widoczny poza „Do odbioru”: w „Do zaplanowania”, „Gotowe” i stanach QA okno nie pokazuje już pustych, edytowalnych pól odbioru ani samego nagłówka sekcji (`AGP-140`).
+- Nowe zestawy testów `tests/test_task_modal_view_js.py` (`node`, cała tabela widoków i każdy stan z kontraktu) i `tests/browser/test_browser_task_modal.py` (Chromium: karty w każdej kolumnie i „Poza Sprintem”, widoki stanów, błąd szczegółów, podgląd płotu, `already_running`, szybkie przełączenie i zamknięcie okna, lista infra) (`AGP-140`).
+
 ## Niewydane — 2026-11-18 (AGP-137, nadzór QA czeka na reset limitu konta narzędzia w tej samej karcie; Core bez zmiany wersji)
 
 ### Dodano

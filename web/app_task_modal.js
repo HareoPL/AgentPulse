@@ -53,27 +53,94 @@ function buildContractsHtml(allContracts) {
 
 window.openTaskModal = openTaskModal;
 
+const SIGNOFF_FIELD_KEYS = {
+  'signoff-zmieniono': 'zmieniono',
+  'signoff-zmierzono': 'zmierzono',
+  'signoff-nie-uruchomiono': 'nie_uruchomiono',
+  'signoff-co-by-to-obalilo': 'co_by_to_obaliło',
+};
+// Pola zadania przepisywane ze szczegółów serwera (AGP-140); `qa_dispatch` i inne pola pulsu zostają z `loadedTasks`.
+const TASK_DETAIL_FIELDS = [
+  'title', 'allowed_paths', 'fence_committed', 'verification_round', 'primary_role', 'verifier_role',
+  'depends_on', 'dependency_warnings', 'is_blocked', 'blocked_by', 'blocked_by_repo', 'path_conflicts_with',
+];
+// Numer otwarcia okna: odpowiedź starszego otwarcia (okno przełączone albo zamknięte) jest pomijana.
+let taskModalOpenSeq = 0;
+
+function isTaskModalOpenCurrent(openSeq) {
+  return openSeq === taskModalOpenSeq && currentTask !== null;
+}
+
+/** Okno bez akcji i bez sekcji odbioru (wczytywanie albo błąd szczegółów); `text` w polach roli, stanu, zależności i ścieżek. */
+function showTaskModalPlaceholder(text) {
+  ['modal-task-role', 'modal-status-badge', 'modal-task-deps', 'modal-allowed-paths'].forEach(id => setText(id, text));
+  const statusBadge = document.getElementById('modal-status-badge');
+  if (statusBadge) statusBadge.className = 'pill';
+  ['modal-agent-actions', 'signoff-section', 'closed-task-section', 'modal-qa-pipeline', 'modal-state-note', 'btn-modal-fence-preview']
+    .forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.classList.add('hidden');
+    });
+}
+
+async function fetchTaskDetails(repoName, ticket) {
+  try {
+    const res = await fetch(`/api/tasks/${encodeURIComponent(repoName)}/${encodeURIComponent(ticket)}`);
+    if (!res.ok) return { error: `HTTP ${res.status}` };
+    return { details: await res.json() };
+  } catch (err) {
+    console.warn('Nie udało się pobrać szczegółów zadania:', err);
+    return { error: err.message || 'błąd sieci' };
+  }
+}
+
+function renderModalAllowedPaths(paths) {
+  const pathsBox = document.getElementById('modal-allowed-paths');
+  if (!pathsBox) return;
+  if (paths && paths.length > 0) {
+    pathsBox.innerHTML = paths.map(p => `<div><code>${escapeHtml(p)}</code></div>`).join('');
+  } else {
+    pathsBox.textContent = TaskModalView.NO_PATHS_TEXT;
+  }
+}
+
 async function openTaskModal(repoName, ticket) {
   const modal = document.getElementById('task-modal');
   if (!modal) return;
   modal.querySelectorAll('.launch-agent-feedback, .task-status-change-note').forEach(el => el.remove());
+  const openSeq = ++taskModalOpenSeq;
 
-  const task = loadedTasks.find(t => t.repoName === repoName && t.ticket === ticket) || {
-    ticket,
-    repoName,
-    title: ticket,
-    status: 'OPEN',
-    allowed_paths: [],
-  };
+  const listed = loadedTasks.find(t => t.repoName === repoName && t.ticket === ticket);
+  currentTask = { ...(listed || { title: ticket }), ticket, repoName };
 
-  currentTask = task;
+  setText('modal-ticket-badge', ticket);
+  setText('modal-task-title', currentTask.title || ticket);
+  setText('modal-repo-name', repoName);
+  showTaskModalPlaceholder(TaskModalView.LOADING_TEXT);
+  Object.keys(SIGNOFF_FIELD_KEYS).forEach(id => setVal(id, ''));
+  const feedback = document.getElementById('signoff-feedback');
+  if (feedback) feedback.className = 'feedback-msg hidden';
+  const conflictBox = document.getElementById('signoff-conflict-box');
+  if (conflictBox) conflictBox.classList.add('hidden');
+  modal.classList.remove('hidden');
 
-  // Ustawienie podstawowych pól modala
-  setText('modal-ticket-badge', task.ticket);
-  setText('modal-task-title', task.title);
-  setText('modal-repo-name', task.repoName);
-  setText('modal-task-role', task.role || '—');
+  const { details, error } = await fetchTaskDetails(repoName, ticket);
+  if (!isTaskModalOpenCurrent(openSeq)) return;
+  if (error) {
+    showTaskModalPlaceholder(TaskModalView.loadErrorText(error));
+    return;
+  }
 
+  TASK_DETAIL_FIELDS.forEach(field => {
+    if (details[field] !== undefined) currentTask[field] = details[field];
+  });
+  if (details.role) currentTask.role = details.role;
+  if (details.status) currentTask.status = details.status;
+  const receipt = details.receipt || {};
+  Object.entries(SIGNOFF_FIELD_KEYS).forEach(([id, key]) => setVal(id, receipt[key] || ''));
+
+  setText('modal-task-title', currentTask.title || ticket);
+  setText('modal-task-role', currentTask.role || '—');
   const statusBadge = document.getElementById('modal-status-badge');
   const updateBadge = (status) => {
     if (!statusBadge) return;
@@ -81,58 +148,8 @@ async function openTaskModal(repoName, ticket) {
     statusBadge.className = `pill ${presentation.pillClass}`;
     statusBadge.textContent = presentation.label;
   };
-  updateBadge(task.status);
-
-  const pathsBox = document.getElementById('modal-allowed-paths');
-  if (pathsBox) {
-    if (task.allowed_paths && task.allowed_paths.length > 0) {
-      pathsBox.innerHTML = task.allowed_paths.map(p => `<div><code>${escapeHtml(p)}</code></div>`).join('');
-    } else {
-      pathsBox.textContent = 'Brak zdefiniowanych ścieżek płotu.';
-    }
-  }
-
-  // Czyszczenie pól formularza
-  setVal('signoff-zmieniono', '');
-  setVal('signoff-zmierzono', '');
-  setVal('signoff-nie-uruchomiono', '');
-  setVal('signoff-co-by-to-obalilo', '');
-
-  const feedback = document.getElementById('signoff-feedback');
-  if (feedback) feedback.className = 'feedback-msg hidden';
-  const conflictBox = document.getElementById('signoff-conflict-box');
-  if (conflictBox) conflictBox.classList.add('hidden');
-
-  // Pobranie szczegółów z backendu
-  try {
-    const res = await fetch(`/api/tasks/${encodeURIComponent(repoName)}/${encodeURIComponent(ticket)}`);
-    if (res.ok) {
-      const details = await res.json();
-      if (details.receipt) {
-        setVal('signoff-zmieniono', details.receipt.zmieniono || '');
-        setVal('signoff-zmierzono', details.receipt.zmierzono || '');
-        setVal('signoff-nie-uruchomiono', details.receipt.nie_uruchomiono || '');
-        setVal('signoff-co-by-to-obalilo', details.receipt.co_by_to_obaliło || '');
-      }
-      if (details.role) {
-        currentTask.role = details.role;
-        setText('modal-task-role', details.role);
-      }
-      if (details.status) {
-        currentTask.status = details.status;
-        updateBadge(details.status);
-      }
-      if (details.depends_on !== undefined) currentTask.depends_on = details.depends_on;
-      if (details.dependency_warnings !== undefined) currentTask.dependency_warnings = details.dependency_warnings;
-      if (details.is_blocked !== undefined) currentTask.is_blocked = details.is_blocked;
-      if (details.blocked_by !== undefined) currentTask.blocked_by = details.blocked_by;
-      if (details.blocked_by_repo !== undefined) currentTask.blocked_by_repo = details.blocked_by_repo;
-      if (details.path_conflicts_with !== undefined) currentTask.path_conflicts_with = details.path_conflicts_with;
-    }
-  } catch (err) {
-    console.warn('Nie udało się pobrać szczegółów zadania:', err);
-  }
-
+  updateBadge(currentTask.status);
+  renderModalAllowedPaths(currentTask.allowed_paths);
   const depsEl = document.getElementById('modal-task-deps');
   if (depsEl) {
     const modalDepWarning = buildDependencyWarningBadge(currentTask.dependency_warnings);
@@ -159,17 +176,54 @@ async function openTaskModal(repoName, ticket) {
   }
 
   if (currentTask.status === 'READY_FOR_REVIEW') await refreshGitIdentity();
+  if (!isTaskModalOpenCurrent(openSeq)) return;
   updateModalViewByStatus(currentTask.status);
-  modal.classList.remove('hidden');
+}
+
+/** Sekcja odbioru według `view.signoff`: `hidden` — cała ukryta, `edit` — pola edytowalne, `readonly` — zapis tylko do odczytu. */
+function applySignoffSectionView(signoff) {
+  const section = document.getElementById('signoff-section');
+  if (section) section.classList.toggle('hidden', signoff === 'hidden');
+  const isReadonly = signoff === 'readonly';
+  setText('signoff-section-title', isReadonly ? TaskModalView.SIGNOFF_TITLE_READONLY : TaskModalView.SIGNOFF_TITLE_EDIT);
+  Object.keys(SIGNOFF_FIELD_KEYS).forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (el.dataset.placeholder === undefined) el.dataset.placeholder = el.placeholder;
+    el.readOnly = isReadonly;
+    el.disabled = signoff !== 'edit';
+    el.placeholder = isReadonly ? '' : el.dataset.placeholder;
+    if (isReadonly && !el.value.trim()) el.value = TaskModalView.EMPTY_ANSWER;
+  });
+}
+
+/** Noty stanu w `#modal-state-note` nad paskiem akcji (`#signoff-feedback` niesie tylko wynik zapisu odbioru). */
+function renderModalStateNotes(task) {
+  const box = document.getElementById('modal-state-note');
+  if (!box) return;
+  const hasConflict = taskPathConflicts(task).length > 0;
+  const notes = TaskModalView.stateNotes(task, {
+    conflictTitle: hasConflict ? (sequentialConflictBlockTitle(task) || PATH_CONFLICT_PILL_TITLES.worktree) : '',
+    qaNote: QaPipeline.isQaStatus(task.status) ? QaPipeline.modalStageNote(task) : '',
+  });
+  box.replaceChildren(...notes.map(note => {
+    const line = document.createElement('div');
+    line.className = `feedback-msg alert-${note.kind}`;
+    line.textContent = note.text;
+    return line;
+  }));
+  box.classList.toggle('hidden', notes.length === 0);
+}
+
+function openFencePreviewFromModal() {
+  if (currentTask) openTaskPreviewModal(currentTask.repoName, currentTask.ticket);
 }
 
 function updateModalViewByStatus(status) {
-  const isClosed = status === 'CLOSED';
-  const isInProgress = status === 'IN_PROGRESS';
-  const isReadyForReview = status === 'READY_FOR_REVIEW';
-  const isQaStage = QaPipeline.isQaStatus(status);
-  // AGP-052: w weryfikacji QA i po odrzuceniu formularz Odbioru jest ukryty i zablokowany jak w realizacji.
-  const isSignoffLocked = isInProgress || isQaStage;
+  const task = { ...(currentTask || {}), status };
+  const view = TaskModalView.taskModalView(task);
+  const isReadyForReview = view.signoff === 'edit';
+  const isQaStage = view.qaPipeline;
 
   const submitBtn = document.getElementById('btn-submit-signoff');
   const cleanupBtn = document.getElementById('btn-cleanup-worktree');
@@ -177,46 +231,25 @@ function updateModalViewByStatus(status) {
   const agentActions = document.getElementById('modal-agent-actions');
   const btnLaunchAgent = document.getElementById('btn-modal-launch-agent');
   const btnLaunchPlanner = document.getElementById('btn-modal-launch-planner');
+  const btnFencePreview = document.getElementById('btn-modal-fence-preview');
 
   if (cleanupBtn) {
     cleanupBtn.classList.add('hidden');
     cleanupBtn.style.display = 'none';
   }
 
-  const textareas = [
-    'signoff-zmieniono',
-    'signoff-zmierzono',
-    'signoff-nie-uruchomiono',
-    'signoff-co-by-to-obalilo',
-  ];
-
-  textareas.forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.disabled = isClosed || isSignoffLocked;
-  });
-
-  // Ukrycie lub pokazanie pól formularza odbioru w zależności od stanu
-  const signoffFormGroups = document.querySelectorAll('#signoff-form .form-group');
-  signoffFormGroups.forEach(grp => {
-    grp.style.display = isSignoffLocked ? 'none' : '';
-  });
-
+  applySignoffSectionView(view.signoff);
   if (submitBtn) {
     submitBtn.style.display = isReadyForReview ? 'inline-block' : 'none';
   }
   applySignoffIdentityGuard(isReadyForReview);
 
-  if (closedSection) {
-    if (isClosed) {
-      closedSection.classList.remove('hidden');
-    } else {
-      closedSection.classList.add('hidden');
-    }
-  }
+  if (closedSection) closedSection.classList.toggle('hidden', !view.closedBanner);
+  if (btnFencePreview) btnFencePreview.classList.toggle('hidden', !view.fencePreview);
 
-  // Obsługa przycisków launchera agenta / planera w modalu
+  // Obsługa przycisków launchera agenta / planera w modalu — wyłącznie według tabeli `TaskModalView`.
   if (agentActions) {
-    if (status === 'FENCED') {
+    if (view.launch) {
       agentActions.classList.remove('hidden');
       if (btnLaunchAgent) {
         btnLaunchAgent.classList.remove('hidden');
@@ -245,17 +278,17 @@ function updateModalViewByStatus(status) {
         }
       }
       if (btnLaunchPlanner) btnLaunchPlanner.classList.add('hidden');
-    } else if (status === 'NEED_FENCE' || status === 'OPEN') {
+    } else if (view.planner) {
       agentActions.classList.remove('hidden');
       if (btnLaunchAgent) btnLaunchAgent.classList.add('hidden');
       if (btnLaunchPlanner) btnLaunchPlanner.classList.remove('hidden');
-    } else if (isInProgress) {
-      // AGP-080: „Uruchom agenta ponownie” pojawia się dopiero po sprawdzeniu `/api/terminal/agents`.
+    } else if (isQaStage) {
+      // AGP-052: pasek akcji niesie przycisk weryfikacji QA (widoczność z refreshModalQaPanel) i ponowny start dla QA_FAILED.
       agentActions.classList.remove('hidden');
       if (btnLaunchAgent) btnLaunchAgent.classList.add('hidden');
       if (btnLaunchPlanner) btnLaunchPlanner.classList.add('hidden');
-    } else if (isQaStage) {
-      // AGP-052: pasek akcji niesie tylko przycisk weryfikacji QA (widoczność z refreshModalQaPanel).
+    } else if (view.relaunchCandidate) {
+      // AGP-080: „Uruchom agenta ponownie” pojawia się dopiero po sprawdzeniu `/api/terminal/agents`.
       agentActions.classList.remove('hidden');
       if (btnLaunchAgent) btnLaunchAgent.classList.add('hidden');
       if (btnLaunchPlanner) btnLaunchPlanner.classList.add('hidden');
@@ -266,42 +299,7 @@ function updateModalViewByStatus(status) {
   refreshRelaunchButton(currentTask);
   renderModalQaPipeline(currentTask, isQaStage);
   refreshModalQaPanel(currentTask);
-
-  const feedback = document.getElementById('signoff-feedback');
-  if (feedback && !isClosed) {
-    if (isReadyForReview) {
-      feedback.className = 'feedback-msg alert-warning';
-      feedback.textContent = '🟡 Zadanie posiada commity w Git — jest gotowe do odbioru technicznego.';
-    } else if (isInProgress) {
-      feedback.className = 'feedback-msg alert-info';
-      feedback.textContent = `🔵 Agent aktualnie realizuje zadanie w worktree na gałęzi feat/... Oczekiwanie na commit ze stopką Refs: ${currentTask?.ticket || ''}.`;
-    } else if (status === 'FENCED') {
-      if (currentTask && currentTask.is_blocked) {
-        feedback.className = 'feedback-msg alert-warning';
-        const blockedByRepo = currentTask.blocked_by_repo || {};
-        const blockedDesc = (currentTask.blocked_by || []).map(b => {
-          const repo = blockedByRepo[b];
-          return repo ? `${b} (${repo})` : b;
-        }).join(', ');
-        feedback.textContent = `🔒 Zadanie jest zablokowane przez niezamknięte zadania: ${blockedDesc || (currentTask.blocked_by || []).join(', ')}. Wymagane wcześniejsze zamknięcie poprzedników.`;
-      } else if (currentTask && taskPathConflicts(currentTask).length > 0) {
-        feedback.className = 'feedback-msg alert-warning';
-        feedback.textContent = `⚠️ ${sequentialConflictBlockTitle(currentTask) || PATH_CONFLICT_PILL_TITLES.worktree}`;
-      } else {
-        feedback.className = 'feedback-msg alert-info';
-        feedback.textContent = `🛡️ Zadanie posiada zdefiniowany płot i rolę (${currentTask?.role || 'agent'}). Użyj przycisku, aby uruchomić realizację w terminalu.`;
-      }
-    } else if (isQaStage) {
-      feedback.className = status === 'QA_FAILED' ? 'feedback-msg alert-warning' : 'feedback-msg alert-info';
-      feedback.textContent = QaPipeline.modalStageNote(currentTask ? { ...currentTask, status } : { status });
-    } else if (status === 'NEED_FENCE' || status === 'OPEN') {
-      feedback.className = 'feedback-msg alert-info';
-      feedback.textContent = `⏳ Zadanie wymaga zaplanowania płotu w docs/tasks/${currentTask?.ticket || ''}.md.`;
-    } else {
-      feedback.className = 'feedback-msg alert-warning';
-      feedback.textContent = `${statusLabel(status)} — nieznany stan zadania; sprawdź wersję AgentPulse Core.`;
-    }
-  }
+  renderModalStateNotes(task);
 }
 
 function closeTaskModal() {
