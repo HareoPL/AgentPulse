@@ -591,6 +591,9 @@ def test_ai_switch_contract_parity(contract, schema, tmp_path):
     jsonschema.validate(instance=status_ep["response"]["example"], schema=validator)
 
     class _Port:
+        def ensure_ready(self):
+            return True
+
         def list_workers(self):
             return ["AGP-901"]
 
@@ -1000,7 +1003,7 @@ def test_terminal_ui_config_contract_parity(contract, schema):
 
 def test_agp092_qa_dispatch_and_verify_contract_parity(contract, schema):
     """AGP-092: pole qa_dispatch, /verify 202/409, cleanup-worktree 409 i auto_qa_handoff w kontrakcie, schemacie i kodzie."""
-    assert contract["version"] == "1.29.0"
+    assert contract["version"] == "1.29.1"
     field = next(f for f in contract["fields"] if f["id"] == "repositories[].tasks[].qa_dispatch")
     assert field["producer_key"] == "qa_dispatch" and field["type"] == "object"
     deviations = _get_deviations(contract, "consumer")

@@ -4,6 +4,20 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-20 (AGP-141, Herdr startuje razem z serwerem AgentPulse, Zarządca wstaje na wybranym AI, zmiana AI nie utyka w „failed” bez gniazda; Core bez zmiany wersji, kontrakt `pulse-api` 1.29.1)
+
+### Dodano
+- Automatyczny start serwera Herdr i Agenta Zarządcy w tle razem z serwerem AgentPulse (`src/herdr_supervisor.py`, `src/server.py`): `run_server` wywołuje `start_herdr_runtime_in_background()`, który w wątku `HerdrStartup` (`daemon=True`) uruchamia `ensure_herdr_supervisor()` (wyjątki logowane przez `logger.exception` bez przerywania serwera), dzięki czemu serwer Herdr, przestrzeń `Supervisor`, Zarządca na wybranym AI i karty aktywnych worktree są gotowe od razu po restarcie kontenera bez otwierania Web Terminala (`AGP-141`).
+- Wspólna funkcja `ensure_herdr_server` z pomocnikiem `_spawn_herdr_server` (`src/herdr_supervisor.py`): uruchamia `herdr server`, czeka do 5 s (`HERDR_SERVER_START_TIMEOUT_S = 5.0`) na otwarcie gniazda, czyści znaczniki `_SUPERVISOR_BOOTSTRAPPED_PANES` po starcie nowego serwera i stosuje 30-sekundowe okno przerwy po nieudanej próbie (`HERDR_SERVER_RETRY_S = 30.0`, zamek `_HERDR_SERVER_LOCK`, stan przerwy `_HERDR_SERVER_FAILED_AT`) oraz zamek `_SUPERVISOR_LOCK` chroniący przed równoległym rozruchem Zarządcy (`AGP-141`).
+- Nowy zestaw testów `tests/test_herdr_server.py` (przypadki s1–s18), przypadki t1–t5 w `tests/test_ai_switch.py`, test startu wątku w `tests/test_server.py` oraz fixture `_reset_herdr_server_backoff` w `tests/conftest.py` izolująca okno przerwy między testami (`AGP-141`).
+
+### Zmieniono
+- Port `SupervisorPort.ensure_ready` i automat przełączenia AI (`src/ai_switch.py`, `src/herdr_workers.py`, `contracts/pulse-api.json` `1.29.1`): `AiSwitchService.try_switch` przed `list_workers()` sprawdza `port.ensure_ready()`; gdy gniazdo Herdr jest niedostępne, zmiana pozostaje w stanie `pending` z `waiting_for = []` i `last_error = HERDR_NOT_READY` („gniazdo Herdr Socket API jest niedostępne, ponowię w kolejnym cyklu Demona.”), `block_message` zwraca „Trwa zmiana AI na {target} — {last_error}”, a Demon ponawia próbę w kolejnym cyklu; po powrocie gniazda `last_error` jest czyszczone. Zaktualizowano opisy endpointów `GET /api/ai-switch` i `POST /api/herdr/supervisor/reset` w kontrakcie `pulse-api.json` (`1.29.1`, `updated: 2026-11-20`) (`AGP-141`).
+
+### Naprawiono
+- Zmiana AI (`POST /api/config`) i ręczny reset Zarządcy (`POST /api/herdr/supervisor/reset`) bez działającego serwera Herdr (`src/ai_switch.py`, `src/herdr_workers.py`, `src/herdr_supervisor.py`): zamiast natychmiastowej porażki `failed` i trwałej blokady `409 ai_switch_pending` przy „Realizuj zadanie” system najpierw uruchamia `herdr server` przez `ensure_herdr_server`, a przy chwilowym braku gniazda czeka w `pending` (zmiana AI) albo zwraca czytelny błąd `503` („Gniazdo Herdr Socket API jest niedostępne — serwer Herdr nie wystartował.”) przy resecie (`AGP-141`).
+- Wyścig przy zimnym starcie Zarządcy, w którym wznowienie sesji innego narzędzia CLI przez Herdr (np. `agy` przy ustawieniu `claude`) nie było wykrywane przed pojawieniem się procesu na pierwszym planie (`src/herdr_supervisor.py`): przy pierwszym rozruchu panelu w procesie `ensure_herdr_supervisor` używa `_settled_supervisor_foreground` i pola `panes[].agent` z `session.snapshot` (do `SUPERVISOR_SETTLE_TIMEOUT_S = 5.0` s), czekając na wznowienie `agy`/`claude` albo jego niepowodzenie zanim zastąpi kartę lub uruchomi nową sesję (`AGP-141`).
+
 ## Niewydane — 2026-11-20 (AGP-131, sprzątanie procesów zakończonego zadania po udanym odbiorze i w zamiataniu demona; Core bez zmiany wersji)
 
 ### Dodano

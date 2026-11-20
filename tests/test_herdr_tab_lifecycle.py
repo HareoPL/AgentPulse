@@ -459,6 +459,7 @@ def test_agp055_d_reset_endpoint_replaces_supervisor_and_leaves_workers(srv: Pro
 
 def test_agp055_d_reset_endpoint_reports_herdr_failure(srv: ProcessHerdr, test_server: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     monkeypatch.setattr(srv, "is_socket_available", lambda: False)
+    monkeypatch.setattr(herdr_supervisor_mod.time, "sleep", lambda _s: None)
 
     code, body = _post(f"{test_server['url']}/api/herdr/supervisor/reset")
 

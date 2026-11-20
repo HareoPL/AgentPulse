@@ -2,8 +2,8 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.29.0",
-  "updated": "2026-11-18",
+  "version": "1.29.1",
+  "updated": "2026-11-20",
   "endpoint": "/api/pulse",
   "method": "GET",
   "producer": "src/server.py",
@@ -921,7 +921,7 @@
     {
       "path": "/api/ai-switch",
       "method": "GET",
-      "description": "Stan globalnego przełączenia AI (AGP-035): active (działa), requested (z ustawień) — narzędzie, model, effort i tryb (AGP-055), state idle|pending|switching|failed, requested_at, waiting_for (karty workerów w Herdr), last_error, message (komunikat blokady lub null)",
+      "description": "Stan globalnego przełączenia AI (AGP-035): active (działa), requested (z ustawień) — narzędzie, model, effort i tryb (AGP-055), state idle|pending|switching|failed, requested_at, waiting_for (karty workerów w Herdr), last_error, message (komunikat blokady lub null); state pending z last_error ≠ null — serwer Herdr nie otworzył gniazda, zmiana czeka na kolejny cykl Demona (AGP-141)",
       "response": {
         "status_code": 200,
         "content_type": "application/json",
@@ -951,7 +951,7 @@
     {
       "path": "/api/herdr/supervisor/reset",
       "method": "POST",
-      "description": "Ręczny reset sesji Agenta Zarządcy (AGP-055): nowa karta supervisor w przestrzeni Supervisor z bieżącym CLI powstaje przed zamknięciem starej; historia rozmowy świadomie przepada; karty workerów nie są ruszane, więc reset nie czeka na ich zakończenie; stan przełączenia AI bez zmian; GUI wymaga potwierdzenia",
+      "description": "Ręczny reset sesji Agenta Zarządcy (AGP-055): nowa karta supervisor w przestrzeni Supervisor z bieżącym CLI powstaje przed zamknięciem starej; historia rozmowy świadomie przepada; karty workerów nie są ruszane, więc reset nie czeka na ich zakończenie; stan przełączenia AI bez zmian; GUI wymaga potwierdzenia; bez gniazda Herdr reset najpierw uruchamia serwer Herdr (AGP-141)",
       "request": { "content_type": "application/json", "optional_fields": [] },
       "response": {
         "status_code": 200,

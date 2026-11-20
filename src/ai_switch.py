@@ -31,6 +31,7 @@ BLOCKING_STATES: frozenset[str] = frozenset({"pending", "switching", "failed"})
 # Stany, w których Planer i Konsultant pracują na `active` (przełączenie jeszcze nie nastąpiło).
 ACTIVE_OVERLAY_STATES: frozenset[str] = frozenset({"pending", "failed"})
 PENDING_REASON = "ai_switch_pending"
+HERDR_NOT_READY = "gniazdo Herdr Socket API jest niedostępne, ponowię w kolejnym cyklu Demona."
 SUPPORTED_TOOLS: tuple[str, ...] = ("agy", "claude")
 FALLBACK_TOOL = "agy"
 
@@ -39,7 +40,11 @@ _SWITCH_LOCK = threading.RLock()
 
 
 class SupervisorPort(Protocol):
-    """Port do runtime'u terminali (Herdr): karty workerów i restart karty `supervisor`."""
+    """Port do runtime'u terminali (Herdr): gotowość gniazda, karty workerów i restart karty `supervisor`."""
+
+    def ensure_ready(self) -> bool:
+        """Runtime terminali przyjmuje polecenia; Herdr: gniazdo, w razie potrzeby nowy `herdr server`."""
+        ...
 
     def list_workers(self) -> list[str]:
         """Nazwy otwartych kart workerów (bez `supervisor`)."""
@@ -142,6 +147,8 @@ def block_message(state: dict[str, Any]) -> str | None:
     target = _label(state["requested"])
     if state["state"] == "failed":
         return f"Zmiana AI na {target} nieudana: {state.get('last_error') or 'nieznany błąd'} — ponów w Ustawieniach (POST /api/ai-switch/retry)."
+    if state["state"] == "pending" and state.get("last_error"):
+        return f"Trwa zmiana AI na {target} — {state['last_error']}"
     waiting = ", ".join(state.get("waiting_for") or []) or "restart Agenta Zarządcy"
     return f"Trwa zmiana AI na {target} — czekam na zakończenie: {waiting}."
 
@@ -202,6 +209,11 @@ class AiSwitchService:
                 state["state"] = "pending"
             if state["state"] != "pending":
                 return self.status()
+            if not self.port.ensure_ready():
+                state.update(waiting_for=[], last_error=HERDR_NOT_READY)
+                save_state(self.root, state)
+                return self.status()
+            state["last_error"] = None
             workers = list(self.port.list_workers())
             state["waiting_for"] = workers
             if workers:
@@ -230,7 +242,10 @@ class AiSwitchService:
         """
         with _SWITCH_LOCK:
             try:
-                ok, error = self.port.restart_supervisor()
+                if not self.port.ensure_ready():
+                    ok, error = False, "Gniazdo Herdr Socket API jest niedostępne — serwer Herdr nie wystartował."
+                else:
+                    ok, error = self.port.restart_supervisor()
             except Exception as e:  # błąd portu Herdr wraca do GUI jako komunikat, nie 500 bez treści
                 logger.exception("Reset sesji Agenta Zarządcy nie powiódł się.")
                 ok, error = False, str(e)

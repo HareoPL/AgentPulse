@@ -44,6 +44,7 @@ if sys.stderr and hasattr(sys.stderr, "reconfigure"):
     except Exception:
         pass
 
+from src import herdr_supervisor
 from src.__version__ import __version__
 from src.adapters.instance_token import load_or_create_token
 from src.api.process_cleanup import ProcessCleaningTerminalPort
@@ -2003,6 +2004,7 @@ def run_server(
     if scanner_thread:
         scanner_thread.start()
     daemon_thread.start()
+    herdr_supervisor.start_herdr_runtime_in_background()
 
     try:
         server.serve_forever()

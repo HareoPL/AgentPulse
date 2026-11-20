@@ -22,7 +22,7 @@ import src.herdr_ops as herdr_ops_mod
 import src.herdr_supervisor as herdr_supervisor_mod
 import src.server as srv
 import src.terminal_bridge as bridge
-from src.ai_switch import PENDING_REASON, AiSwitchService, launch_block_message, load_state
+from src.ai_switch import HERDR_NOT_READY, PENDING_REASON, AiSwitchService, launch_block_message, load_state
 from src.cli_tool import load_ai_config
 from src.daemon import TaskDaemon
 from src.git_ops import find_task_branch
@@ -40,14 +40,27 @@ CLAUDE_SEL = {"tool": "claude", "model": "opus", "effort": "high", "mode": "acce
 
 
 class FakePort:
-    """Atrapa `SupervisorPort`: lista kart workerów i wynik restartu Zarządcy."""
+    """Atrapa `SupervisorPort`: gotowość gniazda, lista kart workerów i wynik restartu Zarządcy."""
 
-    def __init__(self, workers: list[str] | None = None, results: list[tuple[bool, str]] | None = None) -> None:
+    def __init__(
+        self,
+        workers: list[str] | None = None,
+        results: list[tuple[bool, str]] | None = None,
+        ready: bool | list[bool] = True,
+    ) -> None:
         self.workers = list(workers or [])
         self.results = list(results or [])
+        self._ready = list(ready) if isinstance(ready, list) else ready
         self.restarts = 0
+        self.list_calls = 0
+
+    def ensure_ready(self) -> bool:
+        if isinstance(self._ready, list):
+            return self._ready.pop(0) if self._ready else True
+        return bool(self._ready)
 
     def list_workers(self) -> list[str]:
+        self.list_calls += 1
         return list(self.workers)
 
     def restart_supervisor(self) -> tuple[bool, str]:
@@ -402,3 +415,78 @@ def test_http_ai_switch_endpoints_and_409(test_server: dict[str, Any], monkeypat
     code, body = _request(f"{url}/api/ai-switch/retry", "POST", {})
     assert code == 200 and body["state"] == "idle" and (body["active"]["tool"], body["active"]["model"]) == ("claude", "opus")
     jsonschema.validate(body, STATUS_SCHEMA)
+
+
+# --- AGP-141: ensure_ready w try_switch i reset_supervisor (pending zamiast failed bez gniazda Herdr) ---
+def test_agp141_t1_ensure_ready_false_keeps_pending_with_herdr_error(ws: Path) -> None:
+    port = FakePort(workers=["AGP-034"], ready=False)
+    service = AiSwitchService(ws, port=port)
+
+    status = service.on_config_saved(AGY, CLAUDE)
+
+    jsonschema.validate(status, STATUS_SCHEMA)
+    assert status["state"] == "pending"
+    assert status["last_error"] == HERDR_NOT_READY
+    assert status["waiting_for"] == []
+    assert port.restarts == 0 and port.list_calls == 0
+    assert status["message"].startswith("Trwa zmiana AI na ") and HERDR_NOT_READY in status["message"]
+    block = launch_block_message(ws)
+    assert block is not None and block.startswith("Trwa zmiana AI na ") and HERDR_NOT_READY in block
+
+
+def test_agp141_t2_next_try_switch_with_ensure_ready_true_clears_error_and_switches(ws: Path) -> None:
+    port = FakePort(workers=["AGP-034"], ready=[False, True, True])
+    service = AiSwitchService(ws, port=port)
+
+    first = service.on_config_saved(AGY, CLAUDE)
+    assert first["state"] == "pending" and first["last_error"] == HERDR_NOT_READY and port.restarts == 0
+
+    with_worker = service.try_switch()
+    jsonschema.validate(with_worker, STATUS_SCHEMA)
+    assert with_worker["state"] == "pending"
+    assert with_worker["last_error"] is None
+    assert with_worker["waiting_for"] == ["AGP-034"]
+    assert "czekam na zakończenie: AGP-034" in with_worker["message"]
+
+    port.workers = []
+    switched = service.try_switch()
+    jsonschema.validate(switched, STATUS_SCHEMA)
+    assert switched["state"] == "idle"
+    assert switched["last_error"] is None
+    assert switched["active"] == CLAUDE_SEL
+    assert port.restarts == 1
+
+
+def test_agp141_t3_interrupted_switching_with_ensure_ready_false_becomes_pending(ws: Path) -> None:
+    port = FakePort(workers=["AGP-034"], ready=False)
+    service = AiSwitchService(ws, port=port)
+    service.on_config_saved(AGY, CLAUDE)
+    path = ws / ".apcfg" / "ai_runtime.json"
+    path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "state": "switching"}), encoding="utf-8")
+
+    status = service.try_switch()
+
+    jsonschema.validate(status, STATUS_SCHEMA)
+    assert status["state"] == "pending"
+    assert status["last_error"] == HERDR_NOT_READY
+    assert status["waiting_for"] == []
+    assert port.restarts == 0 and port.list_calls == 0
+
+
+def test_agp141_t4_reset_supervisor_with_ensure_ready_false_reports_error_without_restart(ws: Path) -> None:
+    port = FakePort(ready=False)
+
+    ok, error = AiSwitchService(ws, port=port).reset_supervisor()
+
+    assert ok is False
+    assert error.startswith("Gniazdo Herdr")
+    assert error == "Gniazdo Herdr Socket API jest niedostępne — serwer Herdr nie wystartował."
+    assert port.restarts == 0
+
+
+def test_agp141_t5_herdr_supervisor_port_ensure_ready_delegates_to_ensure_herdr_server(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[Path | str | None] = []
+    monkeypatch.setattr(herdr_supervisor_mod, "ensure_herdr_server", lambda workspace=None, **kw: calls.append(workspace) or True)
+
+    assert bridge.HerdrSupervisorPort(ws).ensure_ready() is True
+    assert calls == [ws.resolve()]

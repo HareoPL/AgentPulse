@@ -23,6 +23,14 @@ logger = logging.getLogger("agentpulse.terminal_bridge")  # nazwa sprzed AGP-040
 
 _SUPERVISOR_BOOTSTRAPPED_PANES: set[str] = set()
 
+HERDR_SERVER_START_TIMEOUT_S = 5.0
+HERDR_SERVER_RETRY_S = 30.0
+SUPERVISOR_SETTLE_TIMEOUT_S = 5.0
+
+_HERDR_SERVER_LOCK = threading.Lock()
+_HERDR_SERVER_FAILED_AT: list[float] = []
+_SUPERVISOR_LOCK = threading.RLock()
+
 
 def _resolve_supervisor_agent_cmd(ws: Path) -> str:
     """Zwraca komendę startową Agenta Zarządcy (agy / claude) wg Ustawień Globalnych (AGP-032).
@@ -89,6 +97,30 @@ def _pane_foreground(client: Any, pane_id: str) -> list[dict[str, Any]]:
     pinfo = client.send_socket_request("pane.process_info", {"pane_id": pane_id})
     fg = ((pinfo or {}).get("result") or {}).get("process_info", {}).get("foreground_processes", [])
     return fg if isinstance(fg, list) else []
+
+
+def _pane_agent_field(client: Any, pane_id: str) -> str | None:
+    """Pole `agent` panelu z `client.get_snapshot()['panes']` (pusty napis / brak ⇒ None; AGP-141)."""
+    snap = client.get_snapshot()
+    panes = snap.get("panes", []) if isinstance(snap, dict) else ()
+    for pane in panes if isinstance(panes, list) else ():
+        if isinstance(pane, dict) and str(pane.get("pane_id") or "") == pane_id:
+            agent = str(pane.get("agent") or "").strip()
+            return agent or None
+    return None
+
+
+def _settled_supervisor_foreground(client: Any, pane_id: str) -> list[dict[str, Any]]:
+    """Czeka na pojawienie się wznawianego przez Herdr CLI (`agy`/`claude`) na pierwszym planie panelu (AGP-141)."""
+    fg = _pane_foreground(client, pane_id)
+    for _ in range(int(SUPERVISOR_SETTLE_TIMEOUT_S / 0.1)):
+        if detect_agent_tool(fg) is not None:
+            return fg
+        if detect_agent_tool([{"name": _pane_agent_field(client, pane_id) or ""}]) is None:
+            return fg
+        time.sleep(0.1)
+        fg = _pane_foreground(client, pane_id)
+    return fg
 
 
 _IDLE_SHELL_NAMES = frozenset({"bash", "sh", "zsh", ""})
@@ -182,7 +214,8 @@ def restart_herdr_supervisor(workspace: Path | str | None = None) -> tuple[bool,
         client = HerdrClient()
         if not client.is_socket_available():
             return False, "Gniazdo Herdr Socket API jest niedostępne."
-        return _replace_supervisor_pane(client, ws)
+        with _SUPERVISOR_LOCK:
+            return _replace_supervisor_pane(client, ws)
     try:
         subprocess.run([hc, "kill", "supervisor"], capture_output=True, check=False, timeout=3.0)
         subprocess.run([hc, "rm", "supervisor"], capture_output=True, check=False, timeout=3.0)
@@ -318,6 +351,51 @@ def _bootstrap_supervisor_pane(client: Any, pane_id: str, foreground: list[dict[
         client.send_terminal_input(pane_id, _resolve_supervisor_agent_cmd(ws))
 
 
+def _spawn_herdr_server(client: Any, ws: Path) -> bool:
+    """Uruchamia proces `herdr server` i czeka do `HERDR_SERVER_START_TIMEOUT_S` s na gniazdo (AGP-141)."""
+    herdr_ops._ensure_herdr_config_file()
+    try:
+        subprocess.Popen(
+            ["herdr", "server"],
+            start_new_session=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            cwd=str(ws),
+        )
+    except Exception as e:
+        logger.warning("Nie udało się uruchomić serwera herdr: %s", e)
+        return False
+    for _ in range(int(HERDR_SERVER_START_TIMEOUT_S / 0.1)):
+        time.sleep(0.1)
+        if client.is_socket_available():
+            _SUPERVISOR_BOOTSTRAPPED_PANES.clear()
+            return True
+    logger.warning("Serwer herdr nie otworzył gniazda w ciągu %.1f s.", HERDR_SERVER_START_TIMEOUT_S)
+    return False
+
+
+def ensure_herdr_server(client: Any | None = None, workspace: Path | str | None = None) -> bool:
+    """Zapewnia dostępne gniazdo Herdr Socket API; w razie potrzeby uruchamia `herdr server` z przerwą po porażce (AGP-141)."""
+    if not herdr_ops.is_herdr_available() or herdr_ops.get_herdr_bin() != "herdr":
+        return True
+    if client is None:
+        from src.herdr_client import HerdrClient
+
+        client = HerdrClient()
+    ws = Path(workspace).resolve() if workspace else herdr_ops.get_workspace_root().resolve()
+    with _HERDR_SERVER_LOCK:
+        if client.is_socket_available():
+            _HERDR_SERVER_FAILED_AT.clear()
+            return True
+        if _HERDR_SERVER_FAILED_AT and (time.monotonic() - _HERDR_SERVER_FAILED_AT[-1]) < HERDR_SERVER_RETRY_S:
+            return False
+        if _spawn_herdr_server(client, ws):
+            _HERDR_SERVER_FAILED_AT.clear()
+            return True
+        _HERDR_SERVER_FAILED_AT[:] = [time.monotonic()]
+        return False
+
+
 def ensure_herdr_supervisor(workspace: Path | str | None = None) -> bool:
     """Uruchamia serwer Herdr, czat Agenta Zarządcy (supervisor) oraz karty aktywnych worktrees.
 
@@ -331,57 +409,47 @@ def ensure_herdr_supervisor(workspace: Path | str | None = None) -> bool:
     hc = herdr_ops.get_herdr_bin()
     if hc == "herdr":
         from src.herdr_client import HerdrClient
-        herdr_ops._ensure_herdr_config_file()
-        client = HerdrClient()
-        if not client.is_socket_available():
-            try:
-                subprocess.Popen(
-                    [hc, "server"],
-                    start_new_session=True,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    cwd=str(ws),
-                )
-                for _ in range(15):
-                    time.sleep(0.1)
-                    if client.is_socket_available():
-                        break
-            except Exception as e:
-                logger.warning("Nie udało się uruchomić serwera herdr: %s", e)
-        if client.is_socket_available():
-            client.send_socket_request("server.reload_config", {})
-            client.send_socket_request("popup.close", {})
-            cleanup_orphaned_herdr_panes(client)
-            snap = client.get_snapshot()
-            created_ws = not snap or not snap.get("workspaces")
-            # AGP-061: Zarządca mieszka w przestrzeni `Supervisor` (nowa, zmigrowana albo istniejąca).
-            herdr_spaces.ensure_supervisor_space(client, ws)
-            herdr_layout.repair_herdr_tab_labels(client)
-            snap = client.get_snapshot()
-            sup_tab_id = client.resolve_tab_id("supervisor") if snap and snap.get("tabs") else None
-            sup_pane_id = client.resolve_pane_id("supervisor") if sup_tab_id else None
-            if not sup_tab_id or not sup_pane_id:
-                logger.warning("Herdr: brak karty Zarządcy (supervisor) w przestrzeni %s — start Zarządcy pominięty.", herdr_spaces.SUPERVISOR_SPACE)
-            else:
-                fg = _pane_foreground(client, sup_pane_id)
-                running_tool = detect_agent_tool(fg)
-                expected_tool = _expected_supervisor_tool(ws) if running_tool else None
-                if running_tool and expected_tool and running_tool != expected_tool:
-                    # AGP-035: ustawienie wygrywa ze wznowieniem sesji przez Herdr (np. `agy --conversation <id>`).
-                    logger.info("Zarządca działa na '%s', a ustawienie to '%s' — zastępuję kartę supervisor.", running_tool, expected_tool)
-                    ok, error = _replace_supervisor_pane(client, ws)
-                    if ok:
-                        sup_tab_id = client.resolve_tab_id("supervisor") or sup_tab_id
-                    else:
-                        logger.warning("Nie udało się zastąpić Zarządcy: %s", error)
-                elif sup_pane_id not in _SUPERVISOR_BOOTSTRAPPED_PANES:
-                    _bootstrap_supervisor_pane(client, sup_pane_id, fg, ws)
-            if created_ws or "__worktrees_synced__" not in _SUPERVISOR_BOOTSTRAPPED_PANES:
-                _SUPERVISOR_BOOTSTRAPPED_PANES.add("__worktrees_synced__")
-                opened = sync_active_worktrees_to_herdr(ws)
-                if sup_tab_id and (created_ws or opened > 0):
-                    client.send_socket_request("tab.focus", {"tab_id": sup_tab_id})
-            return True
+        with _SUPERVISOR_LOCK:
+            herdr_ops._ensure_herdr_config_file()
+            client = HerdrClient()
+            if ensure_herdr_server(client, ws):
+                client.send_socket_request("server.reload_config", {})
+                client.send_socket_request("popup.close", {})
+                cleanup_orphaned_herdr_panes(client)
+                snap = client.get_snapshot()
+                created_ws = not snap or not snap.get("workspaces")
+                # AGP-061: Zarządca mieszka w przestrzeni `Supervisor` (nowa, zmigrowana albo istniejąca).
+                herdr_spaces.ensure_supervisor_space(client, ws)
+                herdr_layout.repair_herdr_tab_labels(client)
+                snap = client.get_snapshot()
+                sup_tab_id = client.resolve_tab_id("supervisor") if snap and snap.get("tabs") else None
+                sup_pane_id = client.resolve_pane_id("supervisor") if sup_tab_id else None
+                if not sup_tab_id or not sup_pane_id:
+                    logger.warning("Herdr: brak karty Zarządcy (supervisor) w przestrzeni %s — start Zarządcy pominięty.", herdr_spaces.SUPERVISOR_SPACE)
+                else:
+                    fg = (
+                        _settled_supervisor_foreground(client, sup_pane_id)
+                        if sup_pane_id not in _SUPERVISOR_BOOTSTRAPPED_PANES
+                        else _pane_foreground(client, sup_pane_id)
+                    )
+                    running_tool = detect_agent_tool(fg)
+                    expected_tool = _expected_supervisor_tool(ws) if running_tool else None
+                    if running_tool and expected_tool and running_tool != expected_tool:
+                        # AGP-035: ustawienie wygrywa ze wznowieniem sesji przez Herdr (np. `agy --conversation <id>`).
+                        logger.info("Zarządca działa na '%s', a ustawienie to '%s' — zastępuję kartę supervisor.", running_tool, expected_tool)
+                        ok, error = _replace_supervisor_pane(client, ws)
+                        if ok:
+                            sup_tab_id = client.resolve_tab_id("supervisor") or sup_tab_id
+                        else:
+                            logger.warning("Nie udało się zastąpić Zarządcy: %s", error)
+                    elif sup_pane_id not in _SUPERVISOR_BOOTSTRAPPED_PANES:
+                        _bootstrap_supervisor_pane(client, sup_pane_id, fg, ws)
+                if created_ws or "__worktrees_synced__" not in _SUPERVISOR_BOOTSTRAPPED_PANES:
+                    _SUPERVISOR_BOOTSTRAPPED_PANES.add("__worktrees_synced__")
+                    opened = sync_active_worktrees_to_herdr(ws)
+                    if sup_tab_id and (created_ws or opened > 0):
+                        client.send_socket_request("tab.focus", {"tab_id": sup_tab_id})
+                return True
 
     if herdr_ops.herdr_has_terminal("supervisor"):
         return True
@@ -394,3 +462,17 @@ def ensure_herdr_supervisor(workspace: Path | str | None = None) -> bool:
     except Exception as e:
         logger.warning("Błąd uruchamiania Zarządcy w Herdr: %s", e)
         return False
+
+
+def start_herdr_runtime_in_background() -> threading.Thread:
+    """Uruchamia serwer Herdr i Zarządcę w tle razem z serwerem AgentPulse (AGP-141)."""
+
+    def _run() -> None:
+        try:
+            ensure_herdr_supervisor()
+        except Exception:
+            logger.exception("Błąd startu runtime'u Herdr w tle.")
+
+    thread = threading.Thread(target=_run, daemon=True, name="HerdrStartup")
+    thread.start()
+    return thread

@@ -124,6 +124,9 @@ class HerdrSupervisorPort:
     def __init__(self, workspace: Path | str | None = None) -> None:
         self.workspace = Path(workspace).resolve() if workspace else herdr_ops.get_workspace_root()
 
+    def ensure_ready(self) -> bool:
+        return herdr_supervisor.ensure_herdr_server(workspace=self.workspace)
+
     def list_workers(self) -> list[str]:
         return list_active_herdr_workers()
 

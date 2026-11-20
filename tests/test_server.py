@@ -3027,3 +3027,31 @@ def test_agp137_get_task_cross_repo_overlay_from_db_repositories(tmp_path: Path,
         server.server_close()
     assert details["blocked_by_repo"] == {"RA-001": "repoA"} and details["is_blocked"] is True
     assert not any("Nie udało się wyznaczyć nakładki" in r.getMessage() for r in caplog.records)
+
+
+def test_agp141_run_server_starts_herdr_runtime_in_background_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import src.herdr_supervisor as herdr_supervisor_mod
+    import src.server as srv
+
+    repo = tmp_path / "AgentPulse"
+    (repo / ".git").mkdir(parents=True)
+    config_file = tmp_path / "agentpulse.json"
+    config_file.write_text(json.dumps({"host": "127.0.0.1", "repositories": [str(repo)], "discover_directories": []}), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    class FakeServer:
+        server_address = ("127.0.0.1", 8765)
+
+        def serve_forever(self) -> None:
+            raise KeyboardInterrupt
+
+        def server_close(self) -> None:
+            return None
+
+    starts: list[str] = []
+    monkeypatch.setattr(srv, "create_server", lambda host, port, **kwargs: FakeServer())
+    monkeypatch.setattr(herdr_supervisor_mod, "start_herdr_runtime_in_background", lambda: starts.append("started"))
+
+    srv.run_server(host="127.0.0.1", port=8765, db_path=tmp_path / "t.db", config_path=config_file, scan_interval=0)
+
+    assert starts == ["started"]

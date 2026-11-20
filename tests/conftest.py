@@ -151,6 +151,14 @@ def _no_real_terminal_spawn(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     return install_terminal_guard(monkeypatch)
 
 
+@pytest.fixture(autouse=True)
+def _reset_herdr_server_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    """AGP-141: izoluje okno przerwy startu serwera Herdr między testami."""
+    import src.herdr_supervisor
+
+    monkeypatch.setattr(src.herdr_supervisor, "_HERDR_SERVER_FAILED_AT", [])
+
+
 # AGP-104 (D-19): stały sekret instancji serwerów testowych — fikcyjny, nigdy nie trafia do `.apcfg`.
 TEST_INSTANCE_TOKEN = "agentpulse-test-token-fikcyjny-AGP-104"
 LOCAL_TEST_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost"})
