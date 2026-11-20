@@ -46,6 +46,7 @@ if sys.stderr and hasattr(sys.stderr, "reconfigure"):
 
 from src.__version__ import __version__
 from src.adapters.instance_token import load_or_create_token
+from src.api.process_cleanup import ProcessCleaningTerminalPort
 from src.api.session_api import bearer_matches, handle_login, handle_logout, log_refusal, session_id_from_cookie
 from src.domain.backlog_row import is_closed_row
 from src.domain.request_guard import (
@@ -1173,7 +1174,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 zmierzono=zmierzono,
                 nie_uruchomiono=nie_uruchomiono,
                 co_by_to_obaliło=co_by_to_obaliło,
-                terminal=HerdrTaskTerminalPort(),
+                terminal=ProcessCleaningTerminalPort(HerdrTaskTerminalPort()),
             )
             # AGP-089: Asynchroniczny ponowny skan po odbiorze w osobnym wątku tła po odesłaniu 200
             def _async_rescan() -> None:
@@ -1418,7 +1419,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             return
 
         try:
-            result = cleanup_task_worktree(repo_path, ticket, terminal=HerdrTaskTerminalPort())
+            result = cleanup_task_worktree(repo_path, ticket, terminal=ProcessCleaningTerminalPort(HerdrTaskTerminalPort()))
             result["rescan_ok"] = self._rescan_repo_now(repo_path)
             self._send_json(200, result)
         except RuntimeError as e:

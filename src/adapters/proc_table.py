@@ -1,0 +1,149 @@
+"""Adapter odczytu tabeli procesów z `/proc` (AGP-131).
+
+Warstwa `adapters`: importuje wyłącznie `src.ports` i bibliotekę standardową.
+Z `environ` odczytywana jest wyłącznie wartość `HERDR_PANE_ID`, a z `cmdline` tylko
+nazwa programu i znacznik `herdr server` — reszta danych nie jest przechowywana ani logowana (R15).
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from src.ports.processes import ProcessRecord
+
+_PANE_ENV_PREFIX = b"HERDR_PANE_ID="
+_STAT_STARTTIME_INDEX = 19  # pole 22 w /proc/<pid>/stat (0-based po ostatnim ')')
+
+
+def _parse_stat(raw: str) -> tuple[str, str, int, int] | None:
+    """Parsuje `/proc/<pid>/stat` po ostatnim `)` ⇒ `(comm, state, ppid, start_time)` albo `None`."""
+    lparen = raw.find("(")
+    rparen = raw.rfind(")")
+    if lparen < 0 or rparen <= lparen:
+        return None
+    comm = raw[lparen + 1 : rparen]
+    fields = raw[rparen + 2 :].split()
+    if len(fields) <= _STAT_STARTTIME_INDEX:
+        return None
+    try:
+        state = fields[0]
+        ppid = int(fields[1])
+        start_time = int(fields[_STAT_STARTTIME_INDEX])
+    except ValueError:
+        return None
+    return comm, state, ppid, start_time
+
+
+def _read_program_and_herdr(entry: Path, comm: str) -> tuple[str, bool]:
+    """Odczytuje z `cmdline` wyłącznie nazwę pliku pierwszego argumentu i znacznik `herdr server`."""
+    try:
+        raw = (entry / "cmdline").read_bytes()
+    except OSError:
+        return comm, False
+    if not raw:
+        return comm, False
+    parts = raw.split(b"\x00")
+    first = parts[0].decode("utf-8", errors="replace") if parts[0] else ""
+    program = os.path.basename(first) if first else comm
+    second = parts[1].decode("utf-8", errors="replace") if len(parts) > 1 else ""
+    herdr_server = comm == "herdr" and second == "server"
+    return program, herdr_server
+
+
+def _read_herdr_pane_id(entry: Path) -> str | None:
+    """Odczytuje z `environ` wyłącznie wartość `HERDR_PANE_ID` (bez przechowywania innych zmiennych)."""
+    try:
+        raw = (entry / "environ").read_bytes()
+    except OSError:
+        return None
+    for item in raw.split(b"\x00"):
+        if item.startswith(_PANE_ENV_PREFIX):
+            val = item[len(_PANE_ENV_PREFIX) :].decode("utf-8", errors="replace").strip()
+            return val or None
+    return None
+
+
+def _read_cwd(entry: Path) -> str:
+    try:
+        return os.readlink(entry / "cwd")
+    except OSError:
+        return ""
+
+
+def _read_comm(entry: Path, fallback: str) -> str:
+    try:
+        text = (entry / "comm").read_text(encoding="utf-8", errors="replace").strip()
+        return text or fallback
+    except OSError:
+        return fallback
+
+
+class ProcTable:
+    """Implementacja `ProcessTable` czytająca katalogi liczbowe `/proc` należące do jednego `uid`."""
+
+    def __init__(self, root: Path = Path("/proc"), uid: int | None = None) -> None:
+        self._root = Path(root)
+        self._uid = os.getuid() if uid is None else int(uid)
+
+    def _is_owned(self, entry: Path) -> bool:
+        try:
+            return entry.stat().st_uid == self._uid
+        except OSError:
+            return False
+
+    def _read_process(self, entry: Path, pid: int) -> ProcessRecord | None:
+        if not self._is_owned(entry):
+            return None
+        try:
+            stat_text = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+        parsed = _parse_stat(stat_text)
+        if parsed is None:
+            return None
+        stat_comm, state, ppid, start_time = parsed
+        comm = _read_comm(entry, stat_comm)
+        program, herdr_server = _read_program_and_herdr(entry, comm)
+        cwd = _read_cwd(entry)
+        pane_id = _read_herdr_pane_id(entry)
+        return ProcessRecord(
+            pid=pid,
+            ppid=ppid,
+            start_time=start_time,
+            state=state,
+            comm=comm,
+            program=program,
+            herdr_server=herdr_server,
+            cwd=cwd,
+            herdr_pane_id=pane_id,
+        )
+
+    def list_processes(self) -> list[ProcessRecord]:
+        """Zwraca wszystkie czytelne procesy należące do `self._uid`; błędy pojedynczych PID pomija."""
+        try:
+            entries = list(self._root.iterdir())
+        except OSError:
+            return []
+        records: list[ProcessRecord] = []
+        for entry in entries:
+            if not entry.name.isdigit():
+                continue
+            record = self._read_process(entry, int(entry.name))
+            if record is not None:
+                records.append(record)
+        return records
+
+    def identity(self, pid: int) -> tuple[int, str] | None:
+        """Zwraca `(start_time, state)` procesu `pid` należącego do `self._uid` albo `None`."""
+        entry = self._root / str(pid)
+        if not self._is_owned(entry):
+            return None
+        try:
+            stat_text = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+        parsed = _parse_stat(stat_text)
+        if parsed is None:
+            return None
+        _, state, _, start_time = parsed
+        return start_time, state

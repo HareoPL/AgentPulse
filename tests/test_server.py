@@ -1128,7 +1128,7 @@ def test_server_signoff_and_cleanup_inject_terminal_port():
     """AGP-039: serwer wstrzykuje `HerdrTaskTerminalPort` do odbioru i sprzątania (bez importu terminal_bridge w task_manager)."""
     root = Path(__file__).resolve().parent.parent
     server_src = (root / "src" / "server.py").read_text(encoding="utf-8")
-    assert server_src.count("terminal=HerdrTaskTerminalPort()") == 2
+    assert server_src.count("terminal=ProcessCleaningTerminalPort(HerdrTaskTerminalPort())") == 2
     assert "from src.terminal_bridge" not in (root / "src" / "task_manager.py").read_text(encoding="utf-8")
 
 

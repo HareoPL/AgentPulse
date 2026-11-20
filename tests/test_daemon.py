@@ -600,12 +600,61 @@ def test_agp071_sweep_orphans_reports_claude_and_agy_traces(monkeypatch: pytest.
     """AGP-071 (f): cykl sierot demona zamiata przez fasadę wpisy claude i pliki sesji agy."""
     import src.daemon as daemon_mod
 
+    monkeypatch.setattr(daemon_mod, "remember_worker_panes", lambda: {})
     monkeypatch.setattr(daemon_mod, "sweep_orphan_worker_tabs", lambda predicate: [])
+    monkeypatch.setattr(daemon_mod, "sweep_task_processes", lambda repos, closed: [])
     monkeypatch.setattr(daemon_mod.agent_trust, "sweep_orphans", lambda: {"claude": ["/w/.worktrees/R-AGP-1"], "agy": ["R-AGP-2.json"]})
 
     result = daemon_mod.sweep_orphans([tmp_path / "Repo"], set(), 0)
 
     assert result["trust_removed"] == ["/w/.worktrees/R-AGP-1", "R-AGP-2.json"]
+    assert result["processes_terminated"] == []
+
+
+def test_agp131_sweep_orphans_order_and_processes_terminated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """AGP-131: kolejność remember_worker_panes -> zamknięcie kart -> sweep_task_processes i klucz wyniku."""
+    import src.daemon as daemon_mod
+
+    order: list[str] = []
+    monkeypatch.setattr(daemon_mod, "remember_worker_panes", lambda: order.append("remember") or {})
+    monkeypatch.setattr(daemon_mod, "sweep_orphan_worker_tabs", lambda predicate: order.append("tabs") or ["AGP-1"])
+    monkeypatch.setattr(
+        daemon_mod,
+        "sweep_task_processes",
+        lambda repos, closed: order.append(f"procs:{sorted(closed)}") or [{"pid": 42, "ticket": "AGP-1", "via": "pane", "program": "sleep"}],
+    )
+    monkeypatch.setattr(daemon_mod.agent_trust, "sweep_orphans", lambda: {"claude": [], "agy": []})
+    monkeypatch.setattr(daemon_mod, "_sweep_empty_product_repo_spaces", lambda repos: [])
+
+    result = daemon_mod.sweep_orphans([tmp_path / "Repo"], {"agp-1"}, 0)
+
+    assert order == ["remember", "tabs", "procs:['AGP-1']"]
+    assert result["tabs_closed"] == ["AGP-1"]
+    assert result["processes_terminated"] == [{"pid": 42, "ticket": "AGP-1", "via": "pane", "program": "sleep"}]
+
+
+def test_agp131_sweep_orphans_exception_in_process_cleanup_continues(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """AGP-131: wyjątek sprzątania procesów daje `processes_terminated: []` i nie przerywa dalszych kroków."""
+    import logging
+    import src.daemon as daemon_mod
+
+    monkeypatch.setattr(daemon_mod, "remember_worker_panes", lambda: {})
+    monkeypatch.setattr(daemon_mod, "sweep_orphan_worker_tabs", lambda predicate: ["AGP-2"])
+    monkeypatch.setattr(daemon_mod, "sweep_task_processes", lambda repos, closed: (_ for _ in ()).throw(RuntimeError("proc error")))
+    monkeypatch.setattr(daemon_mod.agent_trust, "sweep_orphans", lambda: {"claude": ["c1"], "agy": []})
+    monkeypatch.setattr(daemon_mod, "_sweep_empty_product_repo_spaces", lambda repos: [])
+
+    with caplog.at_level(logging.ERROR):
+        result = daemon_mod.sweep_orphans([tmp_path / "Repo"], {"AGP-2"}, 0)
+
+    assert result["tabs_closed"] == ["AGP-2"]
+    assert result["processes_terminated"] == []
+    assert result["trust_removed"] == ["c1"]
+    assert "proc error" in caplog.text
 
 
 # AGP-066 (h): repozytorium dodane między cyklami jest przetwarzane bez restartu, usunięte znika

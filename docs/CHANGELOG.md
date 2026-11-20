@@ -4,6 +4,16 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-20 (AGP-131, sprzątanie procesów zakończonego zadania po udanym odbiorze i w zamiataniu demona; Core bez zmiany wersji)
+
+### Dodano
+- Automatyczne sprzątanie ocalałych procesów zadania po udanym odbiorze oraz w cyklicznym zamiataniu demona (`src/ports/processes.py`, `src/domain/process_attribution.py`, `src/adapters/proc_table.py`, `src/adapters/process_signals.py`, `src/api/process_cleanup.py`): procesy, które przeżyły zamknięcie karty (np. uruchomione z `setsid`), są przypisywane do zadania po zapamiętanym przed zamknięciem `HERDR_PANE_ID`, katalogu roboczym w `.worktrees/` (także z dopiskiem ` (deleted)`) lub łańcuchu przodków `ppid` i kończone wyłącznie dla zadań zamkniętych albo bez istniejącego katalogu drzewa (`SIGTERM`, a po 10 s `SIGKILL` po weryfikacji niezmienionego `start_time` i stanu ≠ `Z`). Nigdy nie są kończone PID 1, serwer i jego potomkowie spoza Herdr, procesy `herdr`, polecenia z `docker exec`, procesy żywych paneli (w tym `supervisor`, `planner`, Terminale Gita, kafel przeniesiony `pane.move`, recenzenci QA i ich potomkowie), procesy `unknown_pane`, zadania otwarte z istniejącym drzewem oraz procesy nieprzypisane. Odczyt `/proc` nie przechowuje ani nie loguje środowiska poza `HERDR_PANE_ID` ani argumentów poza nazwą programu i znacznikiem `herdr server` (R15) (`AGP-131`).
+- Nowe zestawy testów jednostkowych `tests/test_process_attribution.py`, `tests/test_proc_table.py`, `tests/test_process_signals.py`, `tests/test_process_cleanup.py` oraz testy kolejności i odporności na błędy w `tests/test_daemon.py` (`AGP-131`).
+
+### Zmieniono
+- Odbiór i czyszczenie worktree (`src/server.py`, `tests/test_server.py`): port terminala wstrzykiwany do `signoff_task` i `cleanup_task_worktree` opakowany w `ProcessCleaningTerminalPort(HerdrTaskTerminalPort())`, który zapamiętuje panele workerów przed zamknięciem karty, a po nim sprząta ocalałe procesy zadania bez przerywania odbioru przy błędzie (`AGP-131`).
+- Zamiatanie sierot w demonie (`src/daemon.py`): `sweep_orphans` wywołuje `remember_worker_panes()` przed zamknięciem kart oraz `sweep_task_processes()` po ich zamknięciu, zwracając nowy klucz `processes_terminated` w słowniku wyniku zamiatania; wyjątek sprzątania loguje `ERROR` i nie przerywa dalszych kroków zamiatania (`AGP-131`).
+
 ## Niewydane — 2026-11-19 (AGP-140, okno zadania według stanu ze szczegółami z serwera; Core bez zmiany wersji)
 
 ### Zmieniono

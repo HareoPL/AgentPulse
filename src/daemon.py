@@ -20,6 +20,7 @@ from typing import Any, Callable, Protocol
 
 from src.ai_switch import PENDING_REASON
 from src import agent_trust
+from src.api.process_cleanup import remember_worker_panes, sweep_task_processes
 from src.claude_trust import DEFAULT_SESSIONS_RETENTION_DAYS, purge_agent_sessions
 from src.fence_parser import ACTIVE_STATUSES
 from src.git_ops import is_repo_clean
@@ -75,16 +76,30 @@ OrphanSweep = Callable[[list[Path], set[str], int], dict[str, Any]]
 
 
 def sweep_orphans(target_repos: list[Path], closed_tickets: set[str], retention_days: int) -> dict[str, Any]:
-    """Zamyka karty workerów zadań CLOSED / bez worktree, usuwa osierocone wpisy zaufania, pliki sesji agy i stare sesje."""
+    """Zamyka karty workerów zadań CLOSED / bez worktree, sprząta ocalałe procesy, wpisy zaufania i stare sesje."""
+    try:
+        remember_worker_panes()
+    except Exception as exc:
+        logger.error("Demon: błąd zapamiętywania paneli przed zamiataniem: %s", exc, exc_info=True)
     closed_upper = {t.upper() for t in closed_tickets}
     tabs = sweep_orphan_worker_tabs(lambda ticket: ticket.upper() in closed_upper)
+    try:
+        terminated = sweep_task_processes(target_repos, closed_upper)
+    except Exception as exc:
+        logger.error("Demon: błąd sprzątania procesów zadań: %s", exc, exc_info=True)
+        terminated = []
     swept = agent_trust.sweep_orphans()
     trust = swept["claude"] + swept["agy"]
     sessions: list[str] = []
     for root in sorted({r.parent / ".worktrees" for r in target_repos}):
         sessions.extend(purge_agent_sessions(root, retention_days))
     _sweep_empty_product_repo_spaces(target_repos)
-    return {"tabs_closed": tabs, "trust_removed": trust, "sessions_removed": sessions}
+    return {
+        "tabs_closed": tabs,
+        "processes_terminated": terminated,
+        "trust_removed": trust,
+        "sessions_removed": sessions,
+    }
 
 
 def _sweep_empty_product_repo_spaces(target_repos: Iterable[Path]) -> list[str]:
