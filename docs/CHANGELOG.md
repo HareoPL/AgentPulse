@@ -4,6 +4,16 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-20 (AGP-045, Planista w karcie Herdr `planner`: „Planuj” otwiera rozmowę z Planistą `claude` w Web Terminalu; Core bez zmiany wersji, kontrakt `pulse-api` 1.30.0)
+
+### Dodano
+- Uruchamianie Planisty Second Brain w karcie Herdr `planner` w przestrzeni `Supervisor` (`src/planner_launch.py`): `launch_planner_cli` (z wstrzykiwalnym portem `PlannerHerdrClient` / `_live_client()` ze strażnikiem `PYTEST_CURRENT_TEST`, zamkiem `_PLANNER_LOCK` i 30-sekundowym oknem startu `PLANNER_STARTING_S`) otwiera nową kartę `planner` w katalogu `/workspace/secound-brain` z nagłówkiem Planisty i zwykłym `claude` bez `--agent` lub ponownie używa istniejącej wolnej karty; zajęta karta (działający agent, pusta lista procesów, `panes[].agent`, brak `process_info`, drugi kafel z procesem, inny proces niż `bash`/`sh`/`zsh` lub okno 30 s) dostaje `tab.focus` i zgłasza `PlannerBusyError` (`planner_busy`, z `saved_to`) bez wpisywania do panelu, a brak gniazda Herdr lub przestrzeni `Supervisor` zgłasza `PlannerTerminalUnavailableError` (`terminal_unavailable`) (`AGP-045`).
+- Nowy zestaw testów `tests/test_planner_launch.py` (22 przypadki: tworzenie i ponowne użycie karty, wszystkie warunki zajętości i okno 30 s, równoległość pod `_PLANNER_LOCK`, brak `Supervisor` / błędy Herdr, strażnik `_live_client` przy `PYTEST_CURRENT_TEST`, `dry_run`, zachowanie `launchPlannerForTask` w `web/app_launch.js`) oraz testy serwera i kontraktu (`AGP-045`).
+
+### Zmieniono
+- Endpoint `POST /api/tasks/{repo_id}/launch-planner` (`src/server.py`, `contracts/pulse-api.json` `1.30.0`): zawsze uruchamia `claude` w trybie interaktywnym (`ai_tool`, `model`, `effort` i `interactive` z ciała oraz nakładka przełącznika AI pomijane; `agent_mode` z konfiguracji używane tylko gdy należy do listy trybów `claude`), zwraca `409 planner_busy` (z `saved_to`) przy zajętej karcie i `503 terminal_unavailable` przy braku Herdr / przestrzeni `Supervisor` przed dotychczasowym `400` (`AGP-045`).
+- Akcja „Planuj” w GUI (`web/app_launch.js` `launchPlannerForTask`): wysyła wyłącznie `{"ticket": …}` i wyświetla odpowiedź `409 planner_busy` bez prefiksu błędu (`AGP-045`).
+
 ## Niewydane — 2026-11-20 (AGP-141, Herdr startuje razem z serwerem AgentPulse, Zarządca wstaje na wybranym AI, zmiana AI nie utyka w „failed” bez gniazda; Core bez zmiany wersji, kontrakt `pulse-api` 1.29.1)
 
 ### Dodano

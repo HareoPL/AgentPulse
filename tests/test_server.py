@@ -407,8 +407,38 @@ def test_server_task_signoff_validation_failure(test_server):
     assert "Wszystkie 4 pola odbioru są wymagane" in err_body["message"]
 
 
-def test_server_launch_planner_endpoint(test_server):
+def _fake_planner_herdr_client():
+    """Minimalna atrapa klienta Herdr z przestrzenią Supervisor dla testów launch-planner (AGP-045)."""
+
+    class _FakeClient:
+        def __init__(self) -> None:
+            self.inputs: list[tuple[str, str]] = []
+
+        def get_snapshot(self) -> dict[str, Any]:
+            return {"workspaces": [{"workspace_id": "ws-sup", "label": "Supervisor"}], "tabs": [], "panes": []}
+
+        def send_socket_request(self, method: str, params: dict[str, Any] | None = None, req_id: str = "req-1") -> dict[str, Any]:
+            if method == "tab.create":
+                return {"result": {"tab": {"tab_id": "t-pl", "label": "planner"}, "root_pane": {"pane_id": "p-pl"}}}
+            return {"result": {}}
+
+        def send_terminal_input(self, name: str, text: str) -> bool:
+            self.inputs.append((name, text))
+            return True
+
+    return _FakeClient()
+
+
+def test_server_launch_planner_endpoint(test_server, monkeypatch):
     """Weryfikuje endpoint POST /api/tasks/{repo_id}/launch-planner."""
+    import shutil
+    import src.planner_launch as planner_launch
+
+    fake_client = _fake_planner_herdr_client()
+    monkeypatch.setattr(planner_launch, "_live_client", lambda: fake_client)
+    monkeypatch.setattr(planner_launch, "_RECENT_LAUNCHES", {})
+    monkeypatch.setattr(shutil, "which", lambda cmd: f"/usr/local/bin/{cmd}" if cmd in ("claude", "agy") else None)
+
     url = f"{test_server['url']}/api/tasks/AgentPulse/launch-planner"
     payload = {"ticket": "AGP-001"}
     data_bytes = json.dumps(payload).encode("utf-8")
@@ -423,13 +453,22 @@ def test_server_launch_planner_endpoint(test_server):
         assert resp.status == 200
         result = json.loads(resp.read().decode("utf-8"))
 
-    assert result["status"] in ("ok", "warning")
+    assert result["status"] == "ok"
+    assert result["tab"] == "planner"
     assert "command" in result
     assert "AGP-001" in result["message"]
 
 
-def test_server_launch_planner_with_feature_description(test_server):
-    """Weryfikuje AGP-010: endpoint launch-planner z opisem feature'a i wyborem narzędzia."""
+def test_server_launch_planner_with_feature_description(test_server, monkeypatch):
+    """Weryfikuje AGP-010/AGP-045: endpoint launch-planner z opisem feature'a (zawsze claude w karcie planner)."""
+    import shutil
+    import src.planner_launch as planner_launch
+
+    fake_client = _fake_planner_herdr_client()
+    monkeypatch.setattr(planner_launch, "_live_client", lambda: fake_client)
+    monkeypatch.setattr(planner_launch, "_RECENT_LAUNCHES", {})
+    monkeypatch.setattr(shutil, "which", lambda cmd: f"/usr/local/bin/{cmd}" if cmd in ("claude", "agy") else None)
+
     url = f"{test_server['url']}/api/tasks/AgentPulse/launch-planner"
     payload = {
         "feature_description": "Interaktywny formularz planowania w UI",
@@ -447,10 +486,11 @@ def test_server_launch_planner_with_feature_description(test_server):
         assert resp.status == 200
         result = json.loads(resp.read().decode("utf-8"))
 
-    assert result["status"] in ("ok", "warning")
+    assert result["status"] == "ok"
+    assert result["tab"] == "planner"
     assert "command" in result
     cmd_str = " ".join(result["command"])
-    assert "GEMINI.md" in cmd_str
+    assert "CLAUDE.md" in cmd_str
     assert "Interaktywny formularz planowania w UI" in cmd_str
     assert "WZORZEC HUB-AND-SPOKE" in cmd_str
     assert "(Zalecane)" in cmd_str
@@ -1287,9 +1327,11 @@ def test_server_launch_agent_and_planner_with_model_params(test_server, monkeypa
 
     assert mock_launch_planner.called
     _, kwargs_p = mock_launch_planner.call_args
-    assert kwargs_p["model"] == "claude-opus-5-5"
+    assert kwargs_p["ai_tool"] == "claude"
+    assert kwargs_p["model"] == ""
     assert kwargs_p["mode"] == "plan"
-    assert kwargs_p["effort"] == "max"
+    assert kwargs_p["effort"] == ""
+    assert kwargs_p["interactive"] is True
 
 
 def test_ui_tooltips_and_dom_ids_parity():
@@ -3055,3 +3097,64 @@ def test_agp141_run_server_starts_herdr_runtime_in_background_once(tmp_path: Pat
     srv.run_server(host="127.0.0.1", port=8765, db_path=tmp_path / "t.db", config_path=config_file, scan_interval=0)
 
     assert starts == ["started"]
+
+
+def test_agp045_launch_planner_forces_claude_interactive_and_filters_config_mode(
+    test_server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, planner = _launch_mocks(monkeypatch)
+    (test_server["repo_path"] / "agentpulse.json").write_text(
+        json.dumps(
+            {
+                "default_ai_tool": "agy",
+                "default_model": "gemini-4-argon",
+                "effort": "max",
+                "interactive": False,
+                "agent_mode": "agy-only-custom-mode",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    status, data = _post_json(
+        f"{test_server['url']}/api/tasks/AgentPulse/launch-planner",
+        {"ticket": "AGP-045", "ai_tool": "agy", "model": "opus", "effort": "low", "interactive": False},
+    )
+
+    assert status == 200 and data["status"] == "ok"
+    kw = planner.call_args.kwargs
+    assert kw["ai_tool"] == "claude"
+    assert kw["model"] == ""
+    assert kw["effort"] == ""
+    assert kw["interactive"] is True
+    assert kw["mode"] == ""
+
+
+def test_agp045_launch_planner_409_busy_and_503_unavailable_and_400_body_mode(
+    test_server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import src.server as srv
+    from src.planner_launch import PlannerBusyError, PlannerTerminalUnavailableError
+
+    url = f"{test_server['url']}/api/tasks/AgentPulse/launch-planner"
+    status_400, data_400 = _post_json(url, {"ticket": "AGP-045", "mode": "nieistniejacy"})
+    assert status_400 == 400 and data_400["reason"] == "invalid_mode"
+
+    def _raise_busy(**kwargs: Any) -> dict[str, Any]:
+        raise PlannerBusyError("Karta planner zajęta", saved_to="/workspace/secound-brain/docs/plans/.last_planner_prompt.md")
+
+    monkeypatch.setattr(srv, "launch_planner_cli", _raise_busy)
+    status_409, data_409 = _post_json(url, {"ticket": "AGP-045"})
+    assert status_409 == 409
+    assert data_409["status"] == "error" and data_409["reason"] == "planner_busy"
+    assert data_409["saved_to"] == "/workspace/secound-brain/docs/plans/.last_planner_prompt.md"
+    assert "Karta planner zajęta" in data_409["message"]
+
+    def _raise_unavail(**kwargs: Any) -> dict[str, Any]:
+        raise PlannerTerminalUnavailableError("Brak przestrzeni Supervisor")
+
+    monkeypatch.setattr(srv, "launch_planner_cli", _raise_unavail)
+    status_503, data_503 = _post_json(url, {"ticket": "AGP-045"})
+    assert status_503 == 503
+    assert data_503["status"] == "error" and data_503["reason"] == "terminal_unavailable"
+    assert "Supervisor" in data_503["message"]

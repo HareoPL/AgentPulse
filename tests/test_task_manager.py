@@ -1195,12 +1195,27 @@ def test_launch_planner_cli_disk_backup_and_preflight(tmp_path: Path, monkeypatc
         )
     assert "nie istnieje" in str(exc_dir.value)
 
-    # 3. Sukces: zapis kopii zapasowej na dysku i poprawne uruchomienie
-    class MockProcess:
-        def wait(self, timeout=None):
-            raise subprocess.TimeoutExpired(cmd="agy", timeout=timeout)
+    # 3. Sukces: zapis kopii zapasowej na dysku i uruchomienie w karcie Herdr planner (AGP-045)
+    import src.planner_launch as planner_launch
 
-    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: MockProcess())
+    class FakeHerdr:
+        def __init__(self) -> None:
+            self.sent: list[tuple[str, str]] = []
+
+        def get_snapshot(self) -> dict[str, Any]:
+            return {"workspaces": [{"workspace_id": "ws-sup", "label": "Supervisor"}], "tabs": [], "panes": []}
+
+        def send_socket_request(self, method: str, params: dict[str, Any] | None = None, req_id: str = "req-1") -> dict[str, Any]:
+            if method == "tab.create":
+                return {"result": {"tab": {"tab_id": "t-p", "label": "planner"}, "root_pane": {"pane_id": "p-p"}}}
+            return {"result": {}}
+
+        def send_terminal_input(self, name: str, text: str) -> bool:
+            self.sent.append((name, text))
+            return True
+
+    monkeypatch.setattr(planner_launch, "_RECENT_LAUNCHES", {})
+    fake_herdr = FakeHerdr()
 
     res = launch_planner_cli(
         feature_description="Opis ważnego feature z cudzysłowem \"test\"",
@@ -1210,10 +1225,13 @@ def test_launch_planner_cli_disk_backup_and_preflight(tmp_path: Path, monkeypatc
         second_brain_dir=sb_dir,
         target_repo_path=target_repo,
         dry_run=False,
+        client=fake_herdr,
     )
 
     assert res["status"] == "ok"
     assert res["verified"] is True
+    assert res["tab"] == "planner"
+    assert len(fake_herdr.sent) == 1
     assert "saved_to" in res
 
     # Weryfikacja fizycznego pliku na dysku w Second Brain

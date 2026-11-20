@@ -283,32 +283,22 @@ function cleanupWorktreeFromModal() {
 async function launchPlannerForTask(repoName, ticket) {
   try {
     const url = `/api/tasks/${encodeURIComponent(repoName)}/launch-planner`;
-    const model = getVal('planner-model-select') || globalConfig.default_model;
-    const mode = getVal('planner-mode-select') || globalConfig.agent_mode;
-    const effort = getVal('planner-effort-select') || globalConfig.effort;
-    const aiTool = globalConfig.default_ai_tool || 'agy';
-
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: jsonStringify({
-        ticket,
-        ai_tool: aiTool,
-        model,
-        mode,
-        effort,
-        interactive: globalConfig.interactive !== false,
-        sandbox: Boolean(globalConfig.sandbox),
-        skip_permissions: Boolean(globalConfig.skip_permissions),
-      }),
+      body: jsonStringify({ ticket }),
     });
 
     const data = await res.json();
+    if (res.status === 409 && data.reason === 'planner_busy') {
+      alert(data.message || 'Rozmowa z Planistą w karcie planner już trwa.');
+      return;
+    }
     if (!res.ok || data.status === 'error') {
       throw new Error(data.message || `HTTP ${res.status}`);
     }
 
-    alert(data.message || `Uruchomiono terminal planera dla ${ticket}`);
+    alert(data.message || `Uruchomiono Planistę w karcie planner dla ${ticket}`);
     fetchPulse();
   } catch (err) {
     console.error('Błąd uruchamiania planera dla zadania:', err);

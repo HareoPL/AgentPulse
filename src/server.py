@@ -62,7 +62,7 @@ from src.domain.request_guard import (
 from src.domain.sessions import SessionStore
 from src.agent_limits import agent_slots, effective_repo_config, execution_mode_from_config, load_control, slot_workers_snapshot
 from src.cross_repo_deps import apply_cross_repo_overlay, resolve_cross_repo
-from src.ai_switch import ACTIVE_OVERLAY_STATES, PENDING_REASON, AiSwitchService
+from src.ai_switch import PENDING_REASON, AiSwitchService
 from src.daemon import (
     TaskDaemon,
     get_daemon_status,
@@ -77,6 +77,7 @@ from src.conflict_api import handle_conflicts_api
 from src.product_api import handle_products_api
 from src.git_runner import GIT_IDENTITY_KEYS, apply_global_git_identity, read_global_git_identity, validate_git_identity
 from src.launcher import TerminalUnavailableError, discover_available_models
+from src.planner_launch import PlannerBusyError, PlannerTerminalUnavailableError
 from src.qa_supervisor import QASupervisor
 from src.scan_cache import invalidate as invalidate_scan_cache, peek_cached_tasks
 from src.scanner import (
@@ -1261,22 +1262,20 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         return None
 
     def _handle_launch_planner(self, repo_id: str) -> None:
-        """Obsługuje POST /api/tasks/{repo_id}/launch-planner (uruchomienie Planera CLI wg D-06, AGP-010)."""
+        """Obsługuje POST /api/tasks/{repo_id}/launch-planner (Planista claude w karcie Herdr planner, AGP-045)."""
         body = self._read_json_body()
         ticket = body.get("ticket", "")
         feature_description = body.get("feature_description", "")
         cfg = get_merged_config(resolve_apcfg_path(self.repo_root, "agentpulse.json"))
-        ai_tool = resolve_cli_tool(body.get("ai_tool", ""), cfg)
-        model = body.get("model") or cfg.get("default_model", "")
-        switch = self._ai_switch_service().status()
-        if switch["state"] in ACTIVE_OVERLAY_STATES:
-            # AGP-035: dopóki zmiana AI czeka na workerów, Planer pracuje na AI, które naprawdę działa.
-            ai_tool, model = switch["active"]["tool"], switch["active"]["model"]
+        ai_tool = "claude"
         mode = self._launch_mode(body, ai_tool, cfg)
         if mode is None:
             return
-        effort = body.get("effort") or cfg.get("effort", "")
-        interactive = bool(body.get("interactive", cfg.get("interactive", True)))
+        claude_modes = {
+            val for m in tool_capabilities(ai_tool)["modes"] for val in (m["value"], m["flag"])
+        }
+        if mode and mode not in claude_modes:
+            mode = ""
         sandbox = bool(body.get("sandbox", cfg.get("sandbox", False)))
         skip_permissions = bool(cfg.get("skip_permissions", False))
 
@@ -1297,10 +1296,10 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 ticket=ticket,
                 feature_description=feature_description,
                 ai_tool=ai_tool,
-                model=model,
+                model="",
                 mode=mode,
-                effort=effort,
-                interactive=interactive,
+                effort="",
+                interactive=True,
                 sandbox=sandbox,
                 skip_permissions=skip_permissions,
                 repo_name=repo_name,
@@ -1308,6 +1307,12 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                 target_repo_path=repo_path,
             )
             self._send_json(200, result)
+        except PlannerBusyError as e:
+            logger.warning("launch-planner dla %s -> 409 (%s): %s", repo_id, e.reason, e)
+            self._send_json(409, {"status": "error", "reason": e.reason, "message": str(e), "saved_to": e.saved_to})
+        except PlannerTerminalUnavailableError as e:
+            logger.warning("launch-planner dla %s -> 503 (%s): %s", repo_id, e.reason, e)
+            self._send_json(503, {"status": "error", "reason": e.reason, "message": str(e)})
         except RuntimeError as e:
             logger.warning("Błąd walidacji launch-planner dla %s: %s", repo_id, e)
             self._send_json(400, {"status": "error", "message": str(e)})

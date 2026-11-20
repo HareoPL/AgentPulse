@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.29.1",
+  "version": "1.30.0",
   "updated": "2026-11-20",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -667,7 +667,7 @@
     {
       "path": "/api/tasks/{repo_id}/launch-planner",
       "method": "POST",
-      "description": "Uruchomienie terminala Planera Second Brain (wt.exe / powershell)",
+      "description": "Uruchomienie Planisty (claude) w karcie Herdr `planner` w przestrzeni `Supervisor`; `ai_tool`, `model`, `effort` i `interactive` z ciała pomijane",
       "request": {
         "content_type": "application/json",
         "optional_fields": ["ticket", "feature_description", "ai_tool", "model", "agent_mode", "effort", "interactive", "sandbox", "skip_permissions"]
@@ -680,6 +680,25 @@
             "description": "AGP-104 (D-19): mode / agent_mode z ciała spoza listy trybów narzędzia tego startu (po nakładce przełącznika AI) albo bypassPermissions — Planista nie startuje; skip_permissions z ciała jest pomijane (wyłącznie z konfiguracji)",
             "reasons": ["invalid_mode"],
             "example": { "status": "error", "reason": "invalid_mode", "message": "Tryb spoza listy dozwolonych dla claude (dozwolone z GUI: accept-edits, auto, plan, manual, dontAsk)." }
+          },
+          "409": {
+            "description": "AGP-045: karta Herdr `planner` jest zajęta (działa agent, inny proces, brak jednoznacznej bezczynnej powłoki albo panel w 30-sekundowym oknie startu) — przełączono fokus na kartę bez wpisywania do panelu; kopia promptu zapisana w `saved_to`",
+            "reasons": ["planner_busy"],
+            "example": {
+              "status": "error",
+              "reason": "planner_busy",
+              "message": "Rozmowa z Planistą w karcie planner już trwa — przełączono fokus na kartę w Web Terminalu. Prompt zapisano w: /workspace/secound-brain/docs/plans/.last_planner_prompt.md",
+              "saved_to": "/workspace/secound-brain/docs/plans/.last_planner_prompt.md"
+            }
+          },
+          "503": {
+            "description": "AGP-045: gniazdo Herdr Socket API jest niedostępne, w migawce brak przestrzeni `Supervisor` (Zarządca nie wystartował) albo Herdr nie utworzył karty `planner` / nie przyjął polecenia startowego",
+            "reasons": ["terminal_unavailable"],
+            "example": {
+              "status": "error",
+              "reason": "terminal_unavailable",
+              "message": "Zarządca i przestrzeń Supervisor nie wystartowały w Herdr — poczekaj na start lub otwórz Web Terminal."
+            }
           }
         }
       }
