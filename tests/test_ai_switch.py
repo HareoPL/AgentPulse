@@ -154,7 +154,8 @@ def test_a_switch_with_no_workers_restarts_supervisor_on_new_cli(ws: Path, herdr
     assert client.requests[1][1] == {"pane_id": "w1:p1"}
     pane, command = client.inputs[-1]
     assert pane == "w1:p2"
-    assert command.rsplit("&& ", 1)[1] == "claude --model opus --permission-mode acceptEdits --effort high"
+    assert command.rsplit("&& ", 1)[1].startswith("claude --agent supervisor 'POZIOM: Z1\n")
+    assert "--model" not in command and "--permission-mode" not in command
     assert launch_block_message(ws) is None
 
 
@@ -246,7 +247,9 @@ def test_agp055_a_effort_change_with_no_workers_restarts_supervisor(ws: Path, he
 
     jsonschema.validate(status, STATUS_SCHEMA)
     assert status["state"] == "idle" and status["active"] == {**CLAUDE_SEL, "effort": "low"}
-    assert herdr["client"].inputs[-1][1].rsplit("&& ", 1)[1] == "claude --model opus --permission-mode acceptEdits --effort low"
+    last_cmd = herdr["client"].inputs[-1][1]
+    assert last_cmd.rsplit("&& ", 1)[1].startswith("claude --agent supervisor 'POZIOM: Z1\n")
+    assert "--effort" not in last_cmd and "--permission-mode" not in last_cmd
 
 
 # (b) zmiana trybu przy karcie workera ⇒ pending i 409 dla nowego startu, po zniknięciu workera restart
@@ -311,7 +314,7 @@ def test_e_resumed_agy_supervisor_is_replaced_when_active_is_claude(ws: Path, he
 
     assert "tab.create" in client.methods() and ("pane.close", {"pane_id": "w1:p1"}) in client.requests
     assert client.inputs[-1][0] == "w1:p2"
-    assert client.inputs[-1][1].rsplit("&& ", 1)[1].startswith("claude --model opus")
+    assert client.inputs[-1][1].rsplit("&& ", 1)[1].startswith("claude --agent supervisor 'POZIOM: Z1\n")
 
 
 def test_e_matching_supervisor_is_left_untouched(ws: Path, herdr: dict[str, Any]) -> None:
@@ -326,6 +329,8 @@ def test_e_matching_supervisor_is_left_untouched(ws: Path, herdr: dict[str, Any]
 
 
 def test_e_pending_switch_keeps_old_supervisor_until_workers_finish(ws: Path, herdr: dict[str, Any]) -> None:
+    # AGP-123: Zarządca Z1 zawsze działa na `claude` — przełączenie AI nie zastępuje go `agy`,
+    # a działające `agy` w karcie `supervisor` jest zastępowane przez `claude`.
     AiSwitchService(ws, port=FakePort(workers=["AGP-034"])).on_config_saved(AGY, CLAUDE)
     _write_config(ws, CLAUDE)
     client = FakeHerdr([{"name": "agy"}])
@@ -333,7 +338,8 @@ def test_e_pending_switch_keeps_old_supervisor_until_workers_finish(ws: Path, he
 
     bridge.ensure_herdr_supervisor(ws)
 
-    assert "tab.create" not in client.methods()
+    assert "tab.create" in client.methods()
+    assert client.inputs[-1][1].rsplit("&& ", 1)[1].startswith("claude --agent supervisor 'POZIOM: Z1\n")
 
 
 def test_e_detect_agent_tool_variants() -> None:

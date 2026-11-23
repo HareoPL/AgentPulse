@@ -14,7 +14,14 @@ from typing import Any
 
 import pytest
 
-from src.claude_trust import purge_agent_sessions, session_dir_slug, sweep_orphan_trust, trust_worktree, untrust_worktree
+from src.claude_trust import (
+    purge_agent_sessions,
+    session_dir_slug,
+    sweep_orphan_trust,
+    trust_supervisor_dir,
+    trust_worktree,
+    untrust_worktree,
+)
 
 TICKET = "AGP-777"
 
@@ -149,3 +156,49 @@ def test_purge_agent_sessions_respects_retention_and_live_worktrees(tmp_path: Pa
     assert purge_agent_sessions(root, retention_days=7, projects_dir=projects, now=now) == [old.name]
     assert purge_agent_sessions(root, retention_days=0, projects_dir=projects, now=now) == [fresh.name]
     assert live.is_dir() and repo_sessions.is_dir()
+
+
+# --- AGP-123: zaufanie katalogu Zarządcy `<ws>/.apcfg/supervisor` ---
+def test_agp123_trust_supervisor_dir_creates_projects_key_and_survives_sweep(tmp_path: Path) -> None:
+    sup_dir = (tmp_path / "ws" / ".apcfg" / "supervisor").resolve()
+    sup_dir.mkdir(parents=True)
+    cfg = tmp_path / ".claude.json"
+    cfg.write_text(json.dumps({"numStartups": 4, "theme": "dark"}, indent=2) + "\n", encoding="utf-8")
+
+    assert trust_supervisor_dir(sup_dir, config=cfg) is True
+
+    after = json.loads(cfg.read_text(encoding="utf-8"))
+    assert after["numStartups"] == 4 and after["theme"] == "dark"
+    assert after["projects"][sup_dir.as_posix()] == {"hasTrustDialogAccepted": True}
+    assert (tmp_path / ".claude.json.bak").is_file()
+
+    # Ponowne wywołanie (wpis już obecny) zwraca True bez nadpisywania istniejących kluczy
+    after["projects"][sup_dir.as_posix()]["history"] = ["ok"]
+    cfg.write_text(json.dumps(after, indent=2) + "\n", encoding="utf-8")
+    assert trust_supervisor_dir(sup_dir, config=cfg) is True
+    assert json.loads(cfg.read_text(encoding="utf-8"))["projects"][sup_dir.as_posix()]["history"] == ["ok"]
+
+    # Zamiatanie sierot .worktrees/ nie usuwa wpisu Zarządcy
+    assert sweep_orphan_trust(config=cfg) == []
+    assert json.loads(cfg.read_text(encoding="utf-8"))["projects"][sup_dir.as_posix()]["hasTrustDialogAccepted"] is True
+
+
+def test_agp123_trust_supervisor_dir_rejects_other_paths_and_missing_or_corrupt_config(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    cfg = tmp_path / ".claude.json"
+    _write_config(cfg, {})
+    other_dir = tmp_path / "ws" / "inny"
+    other_dir.mkdir(parents=True)
+    assert trust_supervisor_dir(other_dir, config=cfg) is False
+    assert json.loads(cfg.read_text(encoding="utf-8"))["projects"] == {}
+
+    sup_dir = tmp_path / "ws" / ".apcfg" / "supervisor"
+    sup_dir.mkdir(parents=True)
+    cfg.unlink()
+    assert trust_supervisor_dir(sup_dir, config=cfg) is False
+    assert not cfg.exists()
+
+    cfg.write_text("{broken json", encoding="utf-8")
+    assert trust_supervisor_dir(sup_dir, config=cfg) is False
+    assert "uszkodzony" in caplog.text

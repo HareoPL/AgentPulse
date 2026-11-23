@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shlex
 import shutil
@@ -15,7 +16,16 @@ from pathlib import Path
 from typing import Any
 
 from src import herdr_layout, herdr_ops, herdr_spaces
+from src.adapters.supervisor_workspace import prepare_supervisor_workspace
 from src.agent_command import AgentCommandBuilder
+from src.domain.supervisor_session import (
+    SUPERVISOR_AGENT_ROLE,
+    SUPERVISOR_TOOL,
+    build_supervisor_prompt,
+    build_supervisor_settings,
+    supervisor_dir,
+    supervisor_profile_source,
+)
 from src.workspace_repos import workspace_monitored_repos
 
 logger = logging.getLogger("agentpulse.terminal_bridge")  # nazwa sprzed AGP-040: te same logi
@@ -32,32 +42,59 @@ _HERDR_SERVER_FAILED_AT: list[float] = []
 _SUPERVISOR_LOCK = threading.RLock()
 
 
+def _shell_single_quote(text: str) -> str:
+    """Cytuje napis pojedynczymi apostrofami bezpiecznymi dla powłoki POSIX."""
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
+def _supervisor_banner(ws: Path) -> str:
+    """Nagłówek powitalny karty Zarządcy (bez średnika i bez nazwy `agy`; AGP-123)."""
+    safe_ws = ws.as_posix().replace("\\", "\\\\").replace("%", "%%")
+    return (
+        f"\\033[1m\\033[36m👑 AGENT ZARZĄDCA (SUPERVISOR) — Czat Orkiestracji ({SUPERVISOR_TOOL})\\033[0m\\n"
+        f"\\033[90mPrzestrzeń: {safe_ws} | Rola: {SUPERVISOR_AGENT_ROLE} (Z1)\\033[0m\\n\\n"
+    )
+
+
 def _resolve_supervisor_agent_cmd(ws: Path) -> str:
-    """Zwraca komendę startową Agenta Zarządcy (agy / claude) wg Ustawień Globalnych (AGP-032).
+    """Zwraca komendę startową Agenta Zarządcy w roli `supervisor` (Z1, tylko odczyt; AGP-123, D-26).
 
-    Narzędzie: AGENTPULSE_SUPERVISOR_AGENT > `default_ai_tool` z `.apcfg/agentpulse.json` > PATH.
-    Polecenie (model, effort, tryb) składa AgentCommandBuilder — bez promptu. Gdy wybranego CLI
-    nie ma w PATH, startuje Herder TUI (bez cichej podmiany na drugie narzędzie).
+    Narzędzie jest zawsze `claude` niezależnie od `default_ai_tool`, przełączenia AI i zmiennej
+    `AGENTPULSE_SUPERVISOR_AGENT`. Brak `claude` w PATH lub błąd przygotowania `<ws>/.apcfg/supervisor/`
+    powoduje start Herder TUI zamiast niechronionej sesji `claude`.
     """
-    from src.cli_tool import load_ai_config, resolve_cli_tool
-
-    cfg = load_ai_config(ws)
-    chosen = resolve_cli_tool(cfg=cfg, use_supervisor_env=True)
-    if not shutil.which(chosen):
-        logger.warning("Agent Zarządca: narzędzie '%s' niedostępne w PATH — start Herder TUI.", chosen)
-        return f'"{sys.executable}" -m src.terminal_bridge --herder'
+    ws_root = Path(ws).resolve()
+    herder_fallback = f'"{sys.executable}" -m src.terminal_bridge --herder'
+    env_tool = os.environ.get("AGENTPULSE_SUPERVISOR_AGENT", "").strip()
+    if env_tool and env_tool.lower() != SUPERVISOR_TOOL:
+        logger.warning(
+            "Agent Zarządca (Z1): AGENTPULSE_SUPERVISOR_AGENT=%r zignorowane — Zarządca zawsze używa '%s'.",
+            env_tool,
+            SUPERVISOR_TOOL,
+        )
+    if not shutil.which(SUPERVISOR_TOOL):
+        logger.warning("Agent Zarządca: narzędzie '%s' niedostępne w PATH — start Herder TUI.", SUPERVISOR_TOOL)
+        return herder_fallback
+    sup_dir = supervisor_dir(ws_root)
+    monitored = workspace_monitored_repos(ws_root)
+    settings = build_supervisor_settings(ws_root, monitored)
+    if not prepare_supervisor_workspace(sup_dir, supervisor_profile_source(ws_root), settings):
+        logger.warning(
+            "Agent Zarządca: nie udało się przygotować katalogu %s — start Herder TUI zamiast '%s'.",
+            sup_dir,
+            SUPERVISOR_TOOL,
+        )
+        return herder_fallback
+    prompt = build_supervisor_prompt(ws_root, monitored)
     agent_cmd = (
-        AgentCommandBuilder(chosen)
-        .with_model(str(cfg.get("default_model") or ""))
-        .with_effort(str(cfg.get("effort") or ""))
-        .with_mode(str(cfg.get("agent_mode") or ""))
+        AgentCommandBuilder(SUPERVISOR_TOOL)
+        .with_agent_profile(SUPERVISOR_AGENT_ROLE)
+        .with_prompt(prompt)
         .build_worker_cli_command()
     )
-    sb_dir = ws / "secound-brain"
-    cd_part = f'cd "{sb_dir}" 2>/dev/null || cd "{ws}"; ' if sb_dir.is_dir() else ""
     return (
-        f'{cd_part}clear && printf "\\033[1;36m👑 AGENT ZARZĄDCA (SUPERVISOR) — Czat Orkiestracji ({chosen})\\033[0m\\n'
-        f'\\033[90mPrzestrzeń: {ws} | Przełącz silnik: agy / claude / herder\\033[0m\\n\\n" && {agent_cmd}'
+        f"cd {_shell_single_quote(sup_dir.as_posix())} && clear && "
+        f"printf {_shell_single_quote(_supervisor_banner(ws_root))} && {agent_cmd}"
     )
 
 
@@ -83,14 +120,41 @@ def detect_agent_tool(foreground: list[dict[str, Any]] | None) -> str | None:
 
 
 def _expected_supervisor_tool(ws: Path) -> str | None:
-    """CLI, na którym powinien działać Zarządca (wg `active`); None, gdy nie wymuszamy (przełączanie, brak CLI)."""
-    from src.ai_switch import load_state
-    from src.cli_tool import load_ai_config, resolve_cli_tool
+    """CLI Zarządcy (AGP-123, etap Z1): zawsze `claude` albo None, gdy brak `claude` w PATH."""
+    del ws
+    return SUPERVISOR_TOOL if shutil.which(SUPERVISOR_TOOL) else None
 
-    if load_state(ws)["state"] == "switching":
+
+def _find_pane(snap: dict[str, Any] | None, pane_id: str) -> dict[str, Any] | None:
+    """Znajduje słownik panelu `pane_id` w snapshocie Herdr albo zwraca None."""
+    panes = snap.get("panes") if isinstance(snap, dict) else None
+    if not isinstance(panes, list):
         return None
-    chosen = resolve_cli_tool(cfg=load_ai_config(ws), use_supervisor_env=True)
-    return chosen if shutil.which(chosen) else None
+    for pane in panes:
+        if isinstance(pane, dict) and str(pane.get("pane_id") or "") == pane_id:
+            return pane
+    return None
+
+
+def _pane_cwd(snap: dict[str, Any] | None, pane_id: str) -> str:
+    """Katalog panelu ze snapshotu Herdr (`foreground_cwd`, a gdy pusty — `cwd`, bez „ (deleted)”)."""
+    pane = _find_pane(snap, pane_id)
+    if pane is None:
+        return ""
+    for key in ("foreground_cwd", "cwd"):
+        cleaned = herdr_layout.strip_deleted_suffix(str(pane.get(key) or ""))
+        if cleaned:
+            return cleaned
+    return ""
+
+
+def _supervisor_wrong_cwd(snap: dict[str, Any] | None, pane_id: str, ws: Path) -> str | None:
+    """Zwraca katalog panelu, gdy jest znany i inny niż `<ws>/.apcfg/supervisor`; None, gdy zgodny lub nieznany."""
+    actual = _pane_cwd(snap, pane_id)
+    if not actual:
+        return None
+    expected = herdr_layout.strip_deleted_suffix(supervisor_dir(ws).as_posix())
+    return None if actual == expected else actual
 
 
 def _pane_foreground(client: Any, pane_id: str) -> list[dict[str, Any]]:
@@ -185,8 +249,11 @@ def _replace_supervisor_pane(client: Any, ws: Path) -> tuple[bool, str]:
     zostaje pusta. Polecenie startowe składa `_resolve_supervisor_agent_cmd` (narzędzie, model, effort, tryb).
     """
     old_pane = client.resolve_pane_id("supervisor")
+    start_cmd = _resolve_supervisor_agent_cmd(ws)
+    sup_dir = supervisor_dir(ws)
+    tab_cwd = sup_dir if sup_dir.is_dir() else ws
     # AGP-061: nowa karta Zarządcy zawsze w przestrzeni `Supervisor`.
-    result = herdr_spaces.open_tab_in_space(client, herdr_spaces.SUPERVISOR_TAB, ws, herdr_spaces.SUPERVISOR_SPACE, focus=True)
+    result = herdr_spaces.open_tab_in_space(client, herdr_spaces.SUPERVISOR_TAB, tab_cwd, herdr_spaces.SUPERVISOR_SPACE, focus=True)
     if result is None:
         return False, "Herdr nie utworzył nowej karty Zarządcy (brak odpowiedzi gniazda lub błąd tab.create)."
     new_pane = herdr_spaces.root_pane_id(result)
@@ -196,7 +263,7 @@ def _replace_supervisor_pane(client: Any, ws: Path) -> tuple[bool, str]:
         client.send_socket_request("pane.close", {"pane_id": old_pane})
     herdr_layout._PANE_TAB_LABELS[new_pane] = "supervisor"
     _SUPERVISOR_BOOTSTRAPPED_PANES.add(new_pane)
-    if not client.send_terminal_input(new_pane, _resolve_supervisor_agent_cmd(ws)):
+    if not client.send_terminal_input(new_pane, start_cmd):
         return False, f"Nie udało się wysłać polecenia startowego do panelu Zarządcy {new_pane}."
     logger.info("Agent Zarządca uruchomiony ponownie w panelu %s (poprzedni: %s).", new_pane, old_pane or "brak")
     return True, ""
@@ -427,22 +494,28 @@ def ensure_herdr_supervisor(workspace: Path | str | None = None) -> bool:
                 if not sup_tab_id or not sup_pane_id:
                     logger.warning("Herdr: brak karty Zarządcy (supervisor) w przestrzeni %s — start Zarządcy pominięty.", herdr_spaces.SUPERVISOR_SPACE)
                 else:
+                    first_check = sup_pane_id not in _SUPERVISOR_BOOTSTRAPPED_PANES
                     fg = (
                         _settled_supervisor_foreground(client, sup_pane_id)
-                        if sup_pane_id not in _SUPERVISOR_BOOTSTRAPPED_PANES
+                        if first_check
                         else _pane_foreground(client, sup_pane_id)
                     )
                     running_tool = detect_agent_tool(fg)
                     expected_tool = _expected_supervisor_tool(ws) if running_tool else None
-                    if running_tool and expected_tool and running_tool != expected_tool:
-                        # AGP-035: ustawienie wygrywa ze wznowieniem sesji przez Herdr (np. `agy --conversation <id>`).
-                        logger.info("Zarządca działa na '%s', a ustawienie to '%s' — zastępuję kartę supervisor.", running_tool, expected_tool)
+                    cur_snap = (client.get_snapshot() or snap) if first_check and running_tool == expected_tool else snap
+                    wrong_cwd = _supervisor_wrong_cwd(cur_snap, sup_pane_id, ws) if running_tool and expected_tool and running_tool == expected_tool else None
+                    if running_tool and expected_tool and (running_tool != expected_tool or wrong_cwd):
+                        # AGP-035 / AGP-123: Zarządca Z1 działa wyłącznie jako `claude` w `<ws>/.apcfg/supervisor`.
+                        if running_tool != expected_tool:
+                            logger.info("Zarządca działa na '%s', a ustawienie to '%s' — zastępuję kartę supervisor.", running_tool, expected_tool)
+                        else:
+                            logger.info("Zarządca działa w katalogu '%s' zamiast '%s' — zastępuję kartę supervisor.", wrong_cwd, supervisor_dir(ws).as_posix())
                         ok, error = _replace_supervisor_pane(client, ws)
                         if ok:
                             sup_tab_id = client.resolve_tab_id("supervisor") or sup_tab_id
                         else:
                             logger.warning("Nie udało się zastąpić Zarządcy: %s", error)
-                    elif sup_pane_id not in _SUPERVISOR_BOOTSTRAPPED_PANES:
+                    elif first_check:
                         _bootstrap_supervisor_pane(client, sup_pane_id, fg, ws)
                 if created_ws or "__worktrees_synced__" not in _SUPERVISOR_BOOTSTRAPPED_PANES:
                     _SUPERVISOR_BOOTSTRAPPED_PANES.add("__worktrees_synced__")

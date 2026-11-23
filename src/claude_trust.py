@@ -31,6 +31,7 @@ except ImportError:  # Windows: wystarcza blokada wątków procesu serwera
 logger = logging.getLogger("agentpulse.claude_trust")
 
 WORKTREES_MARKER = "/.worktrees/"
+SUPERVISOR_DIR_SUFFIX = "/.apcfg/supervisor"
 TRUST_KEY = "hasTrustDialogAccepted"
 DEFAULT_SESSIONS_RETENTION_DAYS = 7
 SECONDS_PER_DAY = 86400
@@ -51,6 +52,11 @@ def _norm(path: Path | str) -> str:
 def is_task_worktree_path(path: Path | str) -> bool:
     """True dla ścieżek w katalogu `.worktrees/` (jedyne, dla których moduł zmienia wpisy)."""
     return WORKTREES_MARKER in _norm(path) + "/" and not _norm(path).endswith("/.worktrees")
+
+
+def is_supervisor_dir_path(path: Path | str) -> bool:
+    """True wyłącznie dla katalogu karty Zarządcy `.../.apcfg/supervisor` (AGP-123)."""
+    return _norm(path).endswith(SUPERVISOR_DIR_SUFFIX)
 
 
 @contextmanager
@@ -100,13 +106,21 @@ def _write_config(config: Path, data: dict[str, Any]) -> None:
     os.replace(tmp, config)
 
 
-def _mutate(config: Path, change: Callable[[dict[str, Any]], bool]) -> bool:
+def _mutate(
+    config: Path,
+    change: Callable[[dict[str, Any]], bool],
+    *,
+    create_projects: bool = False,
+) -> bool:
     """Wykonuje `change` na `projects` pod blokadą; zapis tylko, gdy `change` zgłosi zmianę."""
     with _locked(config):
         data = _read_config(config)
         if data is None:
             return False
         projects = data.get("projects")
+        if projects is None and create_projects:
+            projects = {}
+            data["projects"] = projects
         if not isinstance(projects, dict) or not change(projects):
             return False
         try:
@@ -176,6 +190,42 @@ def trust_worktree(worktree: Path | str, repo: Path | str, ticket: str, config: 
     if written:
         logger.info("Zaufanie folderu claude dopisane dla worktree %s.", wt)
     return written
+
+
+def trust_supervisor_dir(supervisor_dir: Path | str, config: Path | None = None) -> bool:
+    """Zapewnia wpis zaufania dla katalogu Zarządcy `<ws>/.apcfg/supervisor` (AGP-123, D-26).
+
+    Tworzy klucz `projects`, gdy go brak w pliku konfiguracyjnym. Zwraca True, gdy wpis został zapisany
+    albo był już obecny; False przy błędzie odczytu/zapisu, braku pliku albo ścieżce spoza `.apcfg/supervisor`.
+    """
+    cfg = config or claude_config_path()
+    sup = Path(supervisor_dir).resolve()
+    if not is_supervisor_dir_path(sup):
+        logger.warning("Odmowa zaufania katalogu Zarządcy %s: ścieżka nie kończy się na %s.", sup, SUPERVISOR_DIR_SUFFIX)
+        return False
+    key = _norm(sup)
+    already_trusted = False
+
+    def change(projects: dict[str, Any]) -> bool:
+        nonlocal already_trusted
+        if _is_trusted(projects, sup):
+            already_trusted = True
+            return False
+        entry = projects.get(key)
+        entry = dict(entry) if isinstance(entry, dict) else {}
+        entry[TRUST_KEY] = True
+        projects[key] = entry
+        return True
+
+    written = _mutate(cfg, change, create_projects=True)
+    if written:
+        logger.info("Zaufanie folderu claude dopisane dla katalogu Zarządcy %s.", sup)
+        return True
+    if already_trusted:
+        return True
+    if not cfg.is_file():
+        logger.warning("Brak pliku konfiguracji claude %s — nie można zapisać zaufania dla %s.", cfg, sup)
+    return False
 
 
 def untrust_worktree(worktree: Path | str, config: Path | None = None) -> bool:

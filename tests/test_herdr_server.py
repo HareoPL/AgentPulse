@@ -266,21 +266,25 @@ def _setup_supervisor_env(ws: Path, monkeypatch: pytest.MonkeyPatch, client: _Su
     monkeypatch.setattr(herdr_supervisor, "_SUPERVISOR_BOOTSTRAPPED_PANES", set())
 
 
-# (s12) ensure_herdr_supervisor z wznawianym agy przy active = claude ⇒ tab.create + pane.close, polecenie claude tylko do nowego
+# (s12) ensure_herdr_supervisor z wznawianym agy przy active = claude ⇒ tab.create + pane.close, polecenie claude Z1 tylko do nowego
 def test_s12_ensure_supervisor_replaces_resumed_agy_when_active_is_claude(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     client = _SupervisorFakeHerdr(fg_seq=[[], [], [{"name": "agy", "cmdline": "agy --conversation 1"}]], agent_seq=["agy"] * 5)
     _setup_supervisor_env(env["ws"], monkeypatch, client, "claude", "opus")
     assert herdr_supervisor.ensure_herdr_supervisor(env["ws"]) is True
     assert "tab.create" in client.methods() and ("pane.close", {"pane_id": "w1:p1"}) in client.requests
-    assert len(client.inputs) == 1 and client.inputs[0][0] == "w1:p2" and "claude --model opus" in client.inputs[0][1]
+    assert len(client.inputs) == 1 and client.inputs[0][0] == "w1:p2"
+    assert "claude --agent supervisor 'POZIOM: Z1" in client.inputs[0][1]
+    assert "--model" not in client.inputs[0][1]
 
 
-# (s13) to samo przy active = agy ⇒ bez tab.create i bez wpisywania
+# (s13) AGP-123: także przy active = agy wznawiany agy jest zastępowany przez claude (Zarządca Z1 zawsze na claude)
 def test_s13_ensure_supervisor_keeps_resumed_agy_when_active_is_agy(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     client = _SupervisorFakeHerdr(fg_seq=[[], [], [{"name": "agy", "cmdline": "agy --conversation 1"}]], agent_seq=["agy"] * 5)
     _setup_supervisor_env(env["ws"], monkeypatch, client, "agy", "gemini-4-neon-high")
     assert herdr_supervisor.ensure_herdr_supervisor(env["ws"]) is True
-    assert "tab.create" not in client.methods() and "pane.close" not in client.methods() and client.inputs == []
+    assert "tab.create" in client.methods() and ("pane.close", {"pane_id": "w1:p1"}) in client.requests
+    assert len(client.inputs) == 1 and client.inputs[0][0] == "w1:p2"
+    assert "claude --agent supervisor 'POZIOM: Z1" in client.inputs[0][1]
 
 
 # (s14) start_herdr_runtime_in_background ⇒ wątek HerdrStartup, daemon=True, jedno wywołanie ensure_herdr_supervisor()
@@ -322,7 +326,7 @@ def test_s16_concurrent_ensure_supervisor_replaces_only_once(env: dict[str, Any]
     t1.join(timeout=5.0)
     t2.join(timeout=5.0)
     assert results == [True, True] and client.methods().count("tab.create") == 1
-    assert len(client.inputs) == 1 and "claude --model opus" in client.inputs[0][1]
+    assert len(client.inputs) == 1 and "claude --agent supervisor 'POZIOM: Z1" in client.inputs[0][1]
 
 
 # (s17) panel już w _SUPERVISOR_BOOTSTRAPPED_PANES albo agent = "codex", pusty pierwszy plan ⇒ 0 × time.sleep

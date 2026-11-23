@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+REPO_ROOT=$(CDPATH='' cd -- "${SCRIPT_DIR}/.." && pwd)
+
+if [ -n "${PYTHONPATH:-}" ]; then
+  PYTHONPATH="${REPO_ROOT}:${PYTHONPATH}"
+else
+  PYTHONPATH="${REPO_ROOT}"
+fi
+export PYTHONPATH
+
+exec python3 -m src.api.ap_read "$@"

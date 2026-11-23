@@ -159,6 +159,14 @@ def _reset_herdr_server_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(src.herdr_supervisor, "_HERDR_SERVER_FAILED_AT", [])
 
 
+@pytest.fixture(autouse=True)
+def _no_real_supervisor_workspace_prepare(monkeypatch: pytest.MonkeyPatch) -> None:
+    """AGP-123: izoluje zapis `<ws>/.apcfg/supervisor` i `$HOME/.claude.json` w testach poza dedykowanymi."""
+    import src.herdr_supervisor
+
+    monkeypatch.setattr(src.herdr_supervisor, "prepare_supervisor_workspace", lambda *a, **k: True)
+
+
 # AGP-104 (D-19): stały sekret instancji serwerów testowych — fikcyjny, nigdy nie trafia do `.apcfg`.
 TEST_INSTANCE_TOKEN = "agentpulse-test-token-fikcyjny-AGP-104"
 LOCAL_TEST_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost"})

@@ -478,19 +478,91 @@ def test_agp055_e_failed_resume_shell_gets_start_command_once(srv: ProcessHerdr,
     assert srv.inputs(_sup_pane(srv)) == ["echo zarzadca"]
 
 
-# (f) kafel z działającym agy / claude nie dostaje polecenia
-@pytest.mark.parametrize("tool, foreground", [("claude", CLAUDE_FG), ("agy", [{"name": "agy", "cmdline": "agy --conversation 7f3a"}])])
+# (f) kafel z działającym claude w `<ws>/.apcfg/supervisor` nie dostaje polecenia ani zastąpienia (AGP-055, AGP-123)
 def test_agp055_f_running_agent_supervisor_gets_no_command(
-    srv: ProcessHerdr, ws80: Path, monkeypatch: pytest.MonkeyPatch, tool: str, foreground: list[dict[str, Any]]
+    srv: ProcessHerdr, ws80: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(herdr_supervisor_mod, "_expected_supervisor_tool", lambda ws: tool)
+    monkeypatch.setattr(herdr_supervisor_mod, "_expected_supervisor_tool", lambda ws: "claude")
     monkeypatch.setattr(srv, "read_terminal_output", lambda name, lines=25: NO_CONVERSATION_SCREEN)
     herdr_supervisor_mod._SUPERVISOR_BOOTSTRAPPED_PANES.add(SYNC_MARK)
-    srv.foreground[_sup_pane(srv)] = foreground
+    sup_dir = (ws80 / ".apcfg" / "supervisor").resolve().as_posix()
+    pane_id = _sup_pane(srv)
+    pane = next(p for p in srv.panes if p["pane_id"] == pane_id)
+    pane["foreground_cwd"] = sup_dir
+    srv.foreground[pane_id] = CLAUDE_FG
 
     assert herdr_supervisor_mod.ensure_herdr_supervisor(ws80) is True
 
-    assert srv.inputs(_sup_pane(srv)) == [] and srv.requested("tab.create") == []
+    assert srv.inputs(pane_id) == [] and srv.requested("tab.create") == []
+
+
+# AGP-123 (d): claude w innym katalogu ⇒ zastąpiony, drugie wywołanie po zastąpieniu nie tworzy kolejnej karty
+def test_agp123_d_running_claude_in_wrong_cwd_is_replaced_once(
+    srv: ProcessHerdr, ws80: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _closing_panes(srv)
+    monkeypatch.setattr(herdr_supervisor_mod, "_expected_supervisor_tool", lambda ws: "claude")
+    herdr_supervisor_mod._SUPERVISOR_BOOTSTRAPPED_PANES.add(SYNC_MARK)
+    sup_dir = (ws80 / ".apcfg" / "supervisor").resolve()
+    sup_dir.mkdir(parents=True, exist_ok=True)
+    old_pane = _sup_pane(srv)
+    pane = next(p for p in srv.panes if p["pane_id"] == old_pane)
+    pane["foreground_cwd"] = f"{(ws80 / 'secound-brain').resolve().as_posix()} (deleted)"
+    srv.foreground[old_pane] = CLAUDE_FG
+
+    assert herdr_supervisor_mod.ensure_herdr_supervisor(ws80) is True
+    assert len(srv.requested("tab.create")) == 1
+    assert srv.requested("pane.close") == [{"pane_id": old_pane}]
+    new_pane = _sup_pane(srv)
+    assert new_pane != old_pane
+    assert next(p for p in srv.panes if p["pane_id"] == new_pane)["foreground_cwd"] == sup_dir.as_posix()
+
+    srv.foreground[new_pane] = CLAUDE_FG
+    assert herdr_supervisor_mod.ensure_herdr_supervisor(ws80) is True
+    assert len(srv.requested("tab.create")) == 1
+
+
+# AGP-123 (d): claude bez foreground_cwd i cwd ⇒ bez zmian; działający agy ⇒ zastąpiony
+def test_agp123_d_running_claude_without_cwd_kept_and_agy_replaced(
+    srv: ProcessHerdr, ws80: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _closing_panes(srv)
+    monkeypatch.setattr(herdr_supervisor_mod, "_expected_supervisor_tool", lambda ws: "claude")
+    herdr_supervisor_mod._SUPERVISOR_BOOTSTRAPPED_PANES.add(SYNC_MARK)
+    pane_id = _sup_pane(srv)
+    pane = next(p for p in srv.panes if p["pane_id"] == pane_id)
+    pane.pop("foreground_cwd", None)
+    pane["cwd"] = ""
+    srv.foreground[pane_id] = CLAUDE_FG
+
+    assert herdr_supervisor_mod.ensure_herdr_supervisor(ws80) is True
+    assert srv.requested("tab.create") == [] and srv.inputs(pane_id) == []
+
+    srv.foreground[pane_id] = [{"name": "agy", "cmdline": "agy --conversation 7f3a"}]
+    assert herdr_supervisor_mod.ensure_herdr_supervisor(ws80) is True
+    assert len(srv.requested("tab.create")) == 1 and srv.requested("pane.close") == [{"pane_id": pane_id}]
+
+
+def test_agp123_d_empty_foreground_cwd_falls_back_to_pane_cwd(
+    srv: ProcessHerdr, ws80: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _closing_panes(srv)
+    monkeypatch.setattr(herdr_supervisor_mod, "_expected_supervisor_tool", lambda ws: "claude")
+    herdr_supervisor_mod._SUPERVISOR_BOOTSTRAPPED_PANES.add(SYNC_MARK)
+    sup_dir = (ws80 / ".apcfg" / "supervisor").resolve()
+    sup_dir.mkdir(parents=True, exist_ok=True)
+    pane_id = _sup_pane(srv)
+    pane = next(p for p in srv.panes if p["pane_id"] == pane_id)
+    pane["foreground_cwd"] = ""
+    pane["cwd"] = sup_dir.as_posix()
+    srv.foreground[pane_id] = CLAUDE_FG
+
+    assert herdr_supervisor_mod.ensure_herdr_supervisor(ws80) is True
+    assert srv.requested("tab.create") == []
+
+    pane["cwd"] = ws80.resolve().as_posix()
+    assert herdr_supervisor_mod.ensure_herdr_supervisor(ws80) is True
+    assert len(srv.requested("tab.create")) == 1 and srv.requested("pane.close") == [{"pane_id": pane_id}]
 
 
 # (g) sprzątanie chroni kafel Zarządcy po etykiecie, a nie kafel `idx == 0`

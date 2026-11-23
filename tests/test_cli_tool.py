@@ -121,29 +121,39 @@ def test_c_load_ai_config_reads_apcfg(tmp_path: Path) -> None:
     assert load_ai_config(tmp_path / "brak") == {}
 
 
-# (d) Agent Zarządca czyta default_ai_tool z .apcfg/agentpulse.json
+# (d) AGP-123: Agent Zarządca (Z1) zawsze startuje jako `claude --agent supervisor` w `.apcfg/supervisor`
 def test_d_supervisor_uses_default_ai_tool_from_apcfg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shutil, "which", _which_both)
     monkeypatch.delenv(cli_tool.SUPERVISOR_ENV, raising=False)
     (tmp_path / ".apcfg").mkdir()
     (tmp_path / ".apcfg" / "agentpulse.json").write_text(
-        json.dumps({"default_ai_tool": "claude", "default_model": "opus", "agent_mode": "accept-edits", "effort": "high"}),
+        json.dumps({"default_ai_tool": "agy", "default_model": "opus", "agent_mode": "auto", "effort": "high", "skip_permissions": True}),
         encoding="utf-8",
     )
 
     cmd = _resolve_supervisor_agent_cmd(tmp_path)
 
+    sup_dir = (tmp_path / ".apcfg" / "supervisor").resolve().as_posix()
+    assert cmd.startswith(f"cd '{sup_dir}' && ")
     assert "Czat Orkiestracji (claude)" in cmd
     agent_part = cmd.rsplit("&& ", 1)[1]
-    assert agent_part == "claude --model opus --permission-mode acceptEdits --effort high"
+    assert agent_part.startswith("claude --agent supervisor 'POZIOM: Z1\n")
+    assert agent_part.endswith("'")
+    for forbidden in (";", "--permission-mode", "--dangerously-skip-permissions", "--model", "--effort", "--allowedTools", "agy"):
+        assert forbidden not in cmd
 
 
-def test_d_supervisor_env_overrides_config_and_missing_tool_falls_back_to_herder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_d_supervisor_env_overrides_config_and_missing_tool_falls_back_to_herder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     (tmp_path / ".apcfg").mkdir()
-    (tmp_path / ".apcfg" / "agentpulse.json").write_text(json.dumps({"default_ai_tool": "claude"}), encoding="utf-8")
+    (tmp_path / ".apcfg" / "agentpulse.json").write_text(json.dumps({"default_ai_tool": "agy"}), encoding="utf-8")
     monkeypatch.setattr(shutil, "which", _which_both)
     monkeypatch.setenv(cli_tool.SUPERVISOR_ENV, "agy")
-    assert _resolve_supervisor_agent_cmd(tmp_path).rsplit("&& ", 1)[1] == "agy"
+    cmd = _resolve_supervisor_agent_cmd(tmp_path)
+    assert cmd.rsplit("&& ", 1)[1].startswith("claude --agent supervisor 'POZIOM: Z1\n")
+    assert "agy" not in cmd
+    assert "AGENTPULSE_SUPERVISOR_AGENT" in caplog.text
 
     monkeypatch.delenv(cli_tool.SUPERVISOR_ENV)
     monkeypatch.setattr(shutil, "which", lambda cmd: "/usr/bin/agy" if cmd == "agy" else None)
