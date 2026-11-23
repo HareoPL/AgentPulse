@@ -66,3 +66,9 @@ Zatrzymaj się bez zmian w plikach, opisz rozbieżność (punkt płotu, plik, li
 - (d) zadanie z `> **Wymaga:**` nie jest zamknięte.
 
 Płot zmienia tylko człowiek: nie poprawiasz go sam i nie obchodzisz rozbieżności w kodzie.
+
+## Poza zakresem — do skrzynki
+
+Ustaleń spoza płotu (błąd, dług, pomysł, ryzyko, brakujący test) nie naprawiasz i nie zapisujesz w żadnym pliku spoza `## Dozwolone ścieżki`.
+Wpisujesz je w treści commita z `Etap: implementacja-gotowa`, przed stopkami, pod linią `Poza zakresem — do skrzynki:` — po jednym punkcie: co, gdzie (`plik:linia`), dlaczego ważne.
+Brak ustaleń: `Poza zakresem — do skrzynki: brak`. Do skrzynki przenosi je Planista (triage wg `00_System/Project_Plan_Standard.md` w Second Brain).

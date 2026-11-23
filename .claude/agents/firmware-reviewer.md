@@ -23,5 +23,5 @@ Zasady:
 3. Checklista 1–12 systematycznie; każde ustalenie: priorytet, `plik:linia`, **dlaczego zawiedzie** (warunki),
    poprawka. Czego nie da się sprawdzić — „nie sprawdzono”, nie „OK”.
 4. Zero stylu, zero pochwał, zero wymyślonych ustaleń. Czysty przegląd jest poprawnym wynikiem.
-5. Wynik w formacie z `firmware-review`; ostatnia linia:
+5. Wynik w formacie z `firmware-review`. Ustalenia spoza zakresu przeglądu (błąd, dług, ryzyko poza płotem) podajesz w raporcie pod linią `Poza zakresem — do skrzynki:` przed linią `Werdykt:` (brak — `Poza zakresem — do skrzynki: brak`); nie wpływają na werdykt, do skrzynki przenosi je Planista (`00_System/Project_Plan_Standard.md`, triage). Ostatnia linia:
    `Werdykt: <PASS|PASS Z UWAGAMI|DO POPRAWY|ODRZUCONE>; P0=<n> P1=<n> P2=<n> P3=<n>`.
