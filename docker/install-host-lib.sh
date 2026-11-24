@@ -301,7 +301,10 @@ check_user_identity() {
 pkg_installed_version() {
   local pkg="$1" status="" ver=""
   status="$(dpkg-query -W -f '${Status}' "${pkg}" 2>/dev/null || true)"
-  [ "${status}" = "install ok installed" ] || return 1
+  case "${status}" in
+    "install ok installed"|"hold ok installed") ;;
+    *) return 1 ;;
+  esac
   ver="$(dpkg-query -W -f '${Version}' "${pkg}" 2>/dev/null || true)"
   [ -n "${ver}" ] || return 1
   printf '%s\n' "${ver}"

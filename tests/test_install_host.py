@@ -118,6 +118,7 @@ class HostSpec:
     groups: str = "jan sudo docker"
     arch: str = "amd64"
     packages: dict[str, str] = field(default_factory=dict)
+    pkg_statuses: dict[str, str] = field(default_factory=dict)
     claude_ver: str | None = None
     agy_ver: str | None = None
     docker_info: str = "[name=apparmor name=seccomp,profile=builtin name=cgroupns]"
@@ -148,9 +149,9 @@ def _install_system_query_stubs(bin_dir: Path) -> None:
         'while [ "$#" -gt 0 ]; do\n'
         '  case "$1" in -W) ;; -f) shift; fmt="$1" ;; *) pkg="$1" ;; esac; shift\n'
         'done\n'
-        'ver="$(awk -F= -v p="$pkg" \'$1==p {print $2; exit}\' "$FAKE_DPKG_MAP")"\n'
-        '[ -n "$ver" ] || exit 1\n'
-        'if [ "$fmt" = \'${Status}\' ]; then printf "install ok installed"; else printf "%s" "$ver"; fi\n',
+        'row="$(awk -F"|" -v p="$pkg" \'$1==p {print $2 "|" $3; exit}\' "$FAKE_DPKG_MAP")"\n'
+        '[ -n "$row" ] || exit 1\n'
+        'if [ "$fmt" = \'${Status}\' ]; then printf "%s" "${row%%|*}"; else printf "%s" "${row#*|}"; fi\n',
     )
     _write_exec(
         bin_dir / "docker",
@@ -202,7 +203,10 @@ def _prepare_run_env(work: Path, spec: HostSpec, extra_env: dict[str, str] | Non
     (work / "os-release").write_text(
         f'ID={spec.os_id}\nVERSION_ID="{spec.version_id}"\nVERSION_CODENAME=noble\n', encoding="utf-8"
     )
-    (work / "dpkg.map").write_text("".join(f"{k}={v}\n" for k, v in spec.packages.items()), encoding="utf-8")
+    (work / "dpkg.map").write_text(
+        "".join(f"{k}|{spec.pkg_statuses.get(k, 'install ok installed')}|{v}\n" for k, v in spec.packages.items()),
+        encoding="utf-8",
+    )
     (work / "gpg.out").write_text(spec.gpg_out, encoding="utf-8")
     (work / "curl.map").write_text("".join(f"{k}={v}\n" for k, v in spec.curl_routes.items()), encoding="utf-8")
 
@@ -680,3 +684,49 @@ def test_c_single_source_of_pins_from_appliance_dockerfile(tmp_path: Path) -> No
     assert res_real.returncode == 2
     assert f"claude-code-{df_pins['CLAUDE_CODE_VERSION']}.tgz" in real_curl.read_text(encoding="utf-8")
     assert not calls_real.exists()
+
+
+@needs_bash_dpkg
+def test_a_held_docker_and_sysbox_packages_are_ok_and_idempotent(tmp_path: Path) -> None:
+    """Po apt-mark hold dpkg zwraca 'hold ok installed' — --check=OK (kod 0), instalacja idempotentna (pomiar e)."""
+    env_pins = parse_kv_file(HOST_ENV_FILE)
+    df_pins = parse_dockerfile_args(APPLIANCE_DOCKERFILE)
+    pkgs = full_pinned_packages(env_pins)
+    held = ("docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin", "sysbox-ce")
+    spec = HostSpec(
+        packages=pkgs,
+        pkg_statuses={name: "hold ok installed" for name in held},
+        claude_ver=f"{df_pins['CLAUDE_CODE_VERSION']} (Claude Code)",
+        agy_ver=df_pins["AGY_VERSION"],
+    )
+    res_chk, calls_chk, _, _ = run_host_script(tmp_path, ["--check", "--with", "planner", "--with", "lab"], spec)
+    assert res_chk.returncode == 0, res_chk.stdout + res_chk.stderr
+    assert not calls_chk.exists()
+    for name in held:
+        assert _row_status(res_chk.stdout, name) == "OK"
+
+    for extra in (["--dry-run"], []):
+        res_inst, calls_inst, _, _ = run_host_script(tmp_path, [*extra, "--with", "planner", "--with", "lab"], spec)
+        assert res_inst.returncode == 0, res_inst.stdout + res_inst.stderr
+        assert not any(line.startswith("DRY-RUN:") for line in res_inst.stdout.splitlines())
+        assert not calls_inst.exists()
+
+
+@needs_bash_dpkg
+def test_a_deinstalled_config_files_package_is_brak(tmp_path: Path) -> None:
+    """Stan 'deinstall ok config-files' (pakiet usunięty bez purge) jest traktowany jako brak pakietu."""
+    env_pins = parse_kv_file(HOST_ENV_FILE)
+    df_pins = parse_dockerfile_args(APPLIANCE_DOCKERFILE)
+    pkgs = full_pinned_packages(env_pins)
+    pkgs["docker.io"] = "29.1.3-0ubuntu3~24.04.2"
+    spec = HostSpec(
+        packages=pkgs,
+        pkg_statuses={"docker-ce": "deinstall ok config-files", "docker.io": "deinstall ok config-files"},
+        claude_ver=f"{df_pins['CLAUDE_CODE_VERSION']} (Claude Code)",
+        agy_ver=df_pins["AGY_VERSION"],
+    )
+    res, calls, _, _ = run_host_script(tmp_path, ["--check", "--with", "planner", "--with", "lab"], spec)
+    assert res.returncode == 1, res.stdout + res.stderr
+    assert _row_status(res.stdout, "docker-ce") == "BRAK"
+    assert _row_status(res.stdout, "docker-conflicts") == "OK"
+    assert not calls.exists()
