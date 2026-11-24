@@ -43,7 +43,7 @@ export EDITOR="nano"
 export GIT_EDITOR="nano"
 export LESS="-FRX"
 
-# Naprawa kolorów ls (brak zielonego tła ow=34;42 / tw=30;42 na zamontowanych z Windows katalogach 0777)
+# Naprawa kolorów ls (brak zielonego tła ow=34;42 / tw=30;42 na katalogach z prawami 0777 z montowania hosta)
 eval "$(dircolors -b 2>/dev/null)" || true
 export LS_COLORS="${LS_COLORS}:di=01;36:ow=01;36:tw=01;36:st=01;36:ln=01;35:ex=01;32"
 export LS_OPTIONS='--color=auto'
@@ -84,24 +84,6 @@ export GIT_PS1_SHOWSTASHSTATE=1
 export GIT_PS1_SHOWUNTRACKEDFILES=1
 export GIT_PS1_SHOWUPSTREAM="auto"
 
-# Automatyczna naprawa ścieżek Windows (C:/...) w pliku .git dla worktrees otwieranych w kontenerze
-if [ -f ".git" ] && grep -qE "gitdir: [A-Za-z]:/" ".git" 2>/dev/null; then
-    python3 -c '
-import os
-from pathlib import Path
-wt = Path.cwd()
-gfile = wt / ".git"
-txt = gfile.read_text(encoding="utf-8", errors="replace").strip()
-if "/.git/worktrees/" in txt:
-    tail = txt.split("/.git/worktrees/", 1)[1].strip()
-    repo_name = "-".join(wt.name.split("-")[:-2]) if len(wt.name.split("-")) >= 3 else "AgentPulse"
-    cand = wt.parent.parent / repo_name / ".git" / "worktrees" / tail
-    if cand.is_dir():
-        gfile.write_text(f"gitdir: {os.path.relpath(cand, wt)}\\n", encoding="utf-8")
-        (cand / "gitdir").write_text(f"{os.path.relpath(gfile, cand)}\\n", encoding="utf-8")
-' 2>/dev/null || true
-fi
-
 __agentpulse_git_branch() {
     if type __git_ps1 >/dev/null 2>&1; then
         __git_ps1 " (%s)"
@@ -141,8 +123,6 @@ fi
 
 def _ensure_git_bash_environment() -> str:
     """Konfiguruje środowisko Terminala Gita (/usr/local/bin/git-bash oraz /etc/git-bash.bashrc) w kontenerze Linuksowym."""
-    if sys.platform == "win32":
-        return "/bin/bash"
     git_bash_bin = Path("/usr/local/bin/git-bash")
     git_bash_rc = Path("/etc/git-bash.bashrc")
     try:
@@ -232,19 +212,14 @@ def get_workspace_root() -> Path:
 def build_herdr_start_command(terminal_name: str = "supervisor") -> str:
     """Buduje polecenie powłoki podpinające Web Terminal pod sesję Herdr TUI (herdr) lub hc attach."""
     hc = get_herdr_bin()
-    if hc == "herdr" and sys.platform != "win32":
+    if hc == "herdr":
         if terminal_name == "supervisor":
             return f"bash -c 'exec herdr || \"{sys.executable}\" -m src.terminal_bridge --herder # supervisor'"
         return f"bash -c 'exec herdr # {terminal_name}'"
 
-    if terminal_name == "supervisor":
-        herder_cmd = f'"{sys.executable}" -m src.terminal_bridge --herder'
-    else:
-        herder_cmd = "bash" if sys.platform != "win32" else "cmd.exe"
-    if sys.platform != "win32":
-        return (
-            f"bash -c '{hc} get {terminal_name} >/dev/null 2>&1 || "
-            f"{hc} run --bg --name {terminal_name} --cwd \"${{AGENTPULSE_WORKSPACE_ROOT:-/workspace}}\" {herder_cmd}; "
-            f"exec {hc} attach {terminal_name}'"
-        )
-    return f"{hc} attach {terminal_name} || {herder_cmd}"
+    herder_cmd = f'"{sys.executable}" -m src.terminal_bridge --herder' if terminal_name == "supervisor" else "bash"
+    return (
+        f"bash -c '{hc} get {terminal_name} >/dev/null 2>&1 || "
+        f"{hc} run --bg --name {terminal_name} --cwd \"${{AGENTPULSE_WORKSPACE_ROOT:-/workspace}}\" {herder_cmd}; "
+        f"exec {hc} attach {terminal_name}'"
+    )

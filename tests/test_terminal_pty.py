@@ -860,7 +860,7 @@ def test_terminal_session_multi_tab_command_resolution():
     worker_cmd = build_herdr_start_command("worker-42")
     assert "worker-42" in worker_cmd
     assert "--herder" not in worker_cmd
-    assert ("bash" in worker_cmd or "cmd.exe" in worker_cmd)
+    assert "bash" in worker_cmd
 
     # 3. Sesja PTY z parametrem terminal_name
     sess_worker = TerminalSession(terminal_name="worker-42")
@@ -1054,7 +1054,7 @@ def test_terminal_clipboard_osc52_shortcuts_and_contextmenu():
 def test_herdr_pytest_guard_and_max_concurrent_agents_limit(tmp_path: Path):
     """Weryfikuje AGP-029: blokadę produkcyjnego gniazda Herdr podczas pytest (ochrona przed AGP-103/AGP-106) oraz egzekwowanie max_concurrent_agents."""
     import pytest
-    from src.herdr_client import HerdrClient
+    from src.herdr_client import HerdrClient, get_default_socket_path, home_socket_path
     from src.launcher import TaskBlockedError, launch_agent_cli
     from src.terminal_bridge import (
         cleanup_orphaned_herdr_panes,
@@ -1067,10 +1067,11 @@ def test_herdr_pytest_guard_and_max_concurrent_agents_limit(tmp_path: Path):
         assert is_herdr_available() is False
 
     # 2. HerdrClient blokuje dostęp do domyślnego produkcyjnego gniazda podczas pytest
-    prod_client = HerdrClient(socket_path="/root/.config/herdr/herdr.sock")
-    assert prod_client._is_blocked_by_pytest_guard() is True
-    assert prod_client.is_socket_available() is False
-    assert prod_client.send_socket_request("session.snapshot") is None
+    for prod_sock in (home_socket_path(), get_default_socket_path()):
+        prod_client = HerdrClient(socket_path=prod_sock)
+        assert prod_client._is_blocked_by_pytest_guard() is True
+        assert prod_client.is_socket_available() is False
+        assert prod_client.send_socket_request("session.snapshot") is None
 
     # 3. Egzekwowanie limitu max_concurrent_agents oraz czyszczenie osieroconych paneli pytest
     class GuardedFakeHerdrClient(HerdrClient):

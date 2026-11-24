@@ -107,7 +107,7 @@ def scan_worktrees(repo_path: Path) -> dict[str, str]:
                 # Główne drzewo robocze repozytorium — pomijamy
                 continue
             if not wt_path.is_dir():
-                # AGP-036: ścieżka zapisana w innym środowisku (Windows `C:/...` vs Docker `/workspace/...`) —
+                # AGP-036: ścieżka zapisana w innym środowisku (host `…` vs kontener `/workspace/...`) —
                 # skaner (tylko odczyt, bez `git worktree repair`) mapuje ją na katalog konwencji `.worktrees/<nazwa>`.
                 local = main_repo_resolved.parent / ".worktrees" / Path(wt_path_str).name
                 if (local / ".git").is_file():

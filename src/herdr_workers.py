@@ -7,7 +7,6 @@ import logging
 import os
 import shlex
 import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
@@ -156,7 +155,7 @@ def herdr_open_worker(ticket: str, work_dir: Path | str, command: str | None = N
                     return _herdr_open_worker_locked(client, ticket, work_dir, wpath, command, max_agents)
 
     cmd_args = [hc, "run", "--bg", "--name", ticket, "--cwd", wpath]
-    cmd_args.extend(shlex.split(command, posix=(sys.platform != "win32")) if command else ["bash" if sys.platform != "win32" else "cmd.exe"])
+    cmd_args.extend(shlex.split(command) if command else ["bash"])
     try:
         return subprocess.run(cmd_args, capture_output=True, check=False, timeout=5.0).returncode == 0
     except Exception as e:

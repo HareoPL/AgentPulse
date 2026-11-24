@@ -277,7 +277,7 @@ function updateDaemonBadge(state) {
 
 // AGP-036: przyczyny `signoff_error_response` (contracts/pulse-api.schema.json).
 const SIGNOFF_REASON_LABELS = {
-  worktree_path_mismatch: 'worktree z innego środowiska (Windows / Docker)',
+  worktree_path_mismatch: 'worktree z innego środowiska (host / kontener)',
   dirty_main_tree: 'niezatwierdzone zmiany w głównym repozytorium',
   already_closed: 'zadanie już zamknięte',
   branch_checkout_failed: 'nie udało się przełączyć gałęzi',

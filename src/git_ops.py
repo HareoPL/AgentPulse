@@ -206,7 +206,7 @@ def configure_worktree_hooks(worktree_path: Path) -> None:
 
 
 def cleanup_worktree(repo_path: Path | str, ticket: str) -> dict[str, Any]:
-    """Usuwa odizolowany katalog worktree oraz gałąź zadaniową po zwolnieniu blokad procesów w Windows."""
+    """Usuwa odizolowany katalog worktree oraz gałąź zadaniową po zwolnieniu blokad procesów."""
     repo = Path(repo_path).resolve()
     if (repo / ".git").is_file():
         try:
@@ -366,11 +366,11 @@ def _task_worktree_path(repo: Path, ticket: str) -> Path:
     return repo.parent / ".worktrees" / f"{repo.name}-{ticket}"
 
 
-# --- Przenośność worktree między Windows a Docker Appliance (AGP-036) -------------------------------
+# --- Przenośność worktree między hostem a kontenerem (AGP-036) --------------------------------------
 # Git zapisuje w metadanych worktree bezwzględne ścieżki środowiska, w którym worktree powstał
-# (`C:/...` na Windows, `/workspace/...` w kontenerze). W drugim środowisku wpis jest `prunable`,
-# a `git worktree prune` go wyrejestrowuje. `git worktree repair <katalog>` wykonany po bieżącej
-# stronie naprawia oba kierunki (zmierzone: git 2.39 w kontenerze, 2.45 na Windows).
+# (katalog workspace na hoście vs `/workspace/...` w kontenerze). W drugim środowisku wpis jest
+# `prunable`, a `git worktree prune` go wyrejestrowuje. `git worktree repair <katalog>` wykonany po
+# bieżącej stronie naprawia oba kierunki.
 
 
 def list_worktrees(repo: Path | str) -> list[dict[str, Any]]:

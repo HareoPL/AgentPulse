@@ -194,19 +194,6 @@ Do naprawy praw wybranej ścieżki w działającym kontenerze użyj `docker exec
 **Nigdy nie przekazuj** (zawierają tokeny, sesje, klucze CA i dane osobowe): `.apcfg/home/`, `.apcfg/secrets.env`, `.apcfg/agentpulse.db`, `.apcfg/proxy/`.
 Każda osoba loguje się własnym kontem i generuje własne CA.
 
-## Jednorazowa migracja z profilu hosta (dotychczasowa instalacja)
-
-Wcześniej kontener montował profil Windows. Zaufane foldery `claude` (bez tokenów, sesji i historii) przenosi
-skrypt uruchamiany **na hoście**; nic nie zmienia w profilu hosta:
-
-```sh
-python scripts/migrate_host_profile.py --workspace-root C:/.Code/0_AI_Workspace          # podgląd
-python scripts/migrate_host_profile.py --workspace-root C:/.Code/0_AI_Workspace --apply  # zapis
-```
-
-Do `.apcfg/home/.claude.json` trafiają tylko wpisy `projects` repozytoriów workspace (`C:/…` → `/workspace/…`)
-z polem `hasTrustDialogAccepted`. Logowanie `claude` / `agy` wykonaj potem raz w karcie Herdr (krok 7 powyżej).
-
 ## Przełączanie między wersjami obrazu
 
 Każda wersja (gałąź, commit, rebase) buduje obraz pod tą samą nazwą `agentpulse-appliance:latest`. Bez `--build`
@@ -263,6 +250,6 @@ Każda budowa obrazu instaluje te same, sprawdzone sumą wersje narzędzi (ryzyk
 
 - `python -m pytest tests/test_proxy_config.py -q` — konfiguracja reverse proxy Caddy, utwardzenie i limity `agentpulse`, `Caddyfile`, `proxy.env.example` i dokumentacja (bez Dockera).
 - `python -m pytest tests/test_tool_pins.py -q` — konwencja pinów w `docker/*.Dockerfile`, bez Dockera.
-- `python -m pytest tests/test_appliance_config.py tests/test_migrate_host_profile.py -q` — konfiguracja appliance
-  (parsowanie plików, `entrypoint.sh` przez `bash` na katalogu tymczasowym) i migracja, bez Dockera.
+- `python -m pytest tests/test_appliance_config.py -q` — konfiguracja appliance
+  (parsowanie plików, `entrypoint.sh` przez `bash` na katalogu tymczasowym), bez Dockera.
 - `sh docker/run-tests.sh` — komplet `pr-safe` w kontenerze `--network none`.

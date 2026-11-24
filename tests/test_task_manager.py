@@ -700,31 +700,26 @@ def test_launch_agent_cli_command_flags_for_agy_and_claude(tmp_path: Path, monke
     subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
     subprocess.run(["git", "commit", "-m", "docs(tasks): AGP-062\n\nRefs: AGP-062"], cwd=str(tmp_path), check=True)
 
-    # 1. agy pod Windows Terminal
-    monkeypatch.setattr(shutil, "which", lambda cmd: "wt.exe" if cmd in ("wt.exe", "wt") else ("agy.exe" if "agy" in cmd else None))
-    res_agy = launch_agent_cli(tmp_path, "AGP-062", dry_run=True)
+    monkeypatch.setenv("SHELL", "/bin/bash")
+
+    # 1. agy w powłoce POSIX (flaga -i dla promptu interaktywnego)
+    monkeypatch.setattr(shutil, "which", lambda cmd: "/usr/local/bin/agy" if cmd == "agy" else None)
+    res_agy = launch_agent_cli(tmp_path, "AGP-062", ai_tool="agy", dry_run=True)
     cmd_agy = res_agy["command"]
-    assert "wt.exe" in cmd_agy[0]
-    assert cmd_agy[3] == "agy"
-    assert cmd_agy[4] == "-i"
-    assert "AGP-062" in cmd_agy[5]
+    assert cmd_agy[0] == "/bin/bash"
+    assert cmd_agy[1] == "-c"
+    assert " && agy -i '" in cmd_agy[2]
+    assert "AGP-062" in cmd_agy[2]
 
-    # 2. claude pod Windows Terminal (brak agy)
-    monkeypatch.setattr(shutil, "which", lambda cmd: "wt.exe" if cmd in ("wt.exe", "wt") else ("claude.exe" if "claude" in cmd else None))
-    res_claude = launch_agent_cli(tmp_path, "AGP-062", dry_run=True)
+    # 2. claude w powłoce POSIX (prompt pozycyjny bez -i)
+    monkeypatch.setattr(shutil, "which", lambda cmd: "/usr/local/bin/claude" if cmd == "claude" else None)
+    res_claude = launch_agent_cli(tmp_path, "AGP-062", ai_tool="claude", dry_run=True)
     cmd_claude = res_claude["command"]
-    assert "wt.exe" in cmd_claude[0]
-    assert cmd_claude[3] == "claude"
-    assert cmd_claude[4] != "-i"
-    assert "AGP-062" in cmd_claude[4]
-
-    # 3. agy pod PowerShell (brak wt na Windows)
-    monkeypatch.setattr("sys.platform", "win32")
-    monkeypatch.setattr(shutil, "which", lambda cmd: "agy.exe" if "agy" in cmd else None)
-    res_ps_agy = launch_agent_cli(tmp_path, "AGP-062", dry_run=True)
-    cmd_ps = " ".join(res_ps_agy["command"])
-    assert "powershell" in cmd_ps.lower()
-    assert "agy -i '" in cmd_ps
+    assert cmd_claude[0] == "/bin/bash"
+    assert cmd_claude[1] == "-c"
+    assert " && claude '" in cmd_claude[2]
+    assert " -i " not in cmd_claude[2]
+    assert "AGP-062" in cmd_claude[2]
 
 
 def test_resolve_agent_file_local_and_alias(tmp_path: Path):
@@ -1184,7 +1179,7 @@ def test_launch_planner_cli_disk_backup_and_preflight(tmp_path: Path, monkeypatc
     assert "nie zostało odnalezione w zmiennej PATH" in str(exc_tool.value)
 
     # 2. Błąd pre-flight: brak katalogu Second Brain
-    monkeypatch.setattr(shutil, "which", lambda cmd: "C:\\bin\\agy.exe" if "agy" in cmd else None)
+    monkeypatch.setattr(shutil, "which", lambda cmd: "/usr/local/bin/agy" if "agy" in cmd else None)
     with pytest.raises(RuntimeError) as exc_dir:
         launch_planner_cli(
             feature_description="Nowy pomysł",
@@ -2111,11 +2106,14 @@ def test_launch_agent_cli_with_model_mode_effort_flags(tmp_path: Path, monkeypat
     subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
     subprocess.run(["git", "commit", "-m", "docs(tasks): AGP-099\n\nRefs: AGP-099"], cwd=str(tmp_path), check=True)
 
-    # 1. Pod Windows Terminal (wt.exe)
-    monkeypatch.setattr(shutil, "which", lambda cmd: "wt.exe" if "wt" in cmd else ("agy.exe" if "agy" in cmd else None))
-    res_wt = launch_agent_cli(
+    monkeypatch.setenv("SHELL", "/bin/bash")
+
+    # 1. Tryb interaktywny (-i) z kompletem flag w powłoce POSIX
+    monkeypatch.setattr(shutil, "which", lambda cmd: "/usr/local/bin/agy" if "agy" in cmd else None)
+    res_int = launch_agent_cli(
         tmp_path,
         "AGP-099",
+        ai_tool="agy",
         model="gemini-4-argon",
         mode="auto",
         effort="high",
@@ -2124,40 +2122,37 @@ def test_launch_agent_cli_with_model_mode_effort_flags(tmp_path: Path, monkeypat
         interactive=True,
         dry_run=True,
     )
-    cmd_wt = res_wt["command"]
-    assert "--model" in cmd_wt
-    idx_m = cmd_wt.index("--model")
-    assert cmd_wt[idx_m + 1] == "gemini-4-argon"
+    cmd_int = res_int["command"]
+    assert cmd_int[0] == "/bin/bash"
+    assert cmd_int[1] == "-c"
+    line_int = cmd_int[2]
+    assert "--model gemini-4-argon" in line_int
+    assert "--mode auto" in line_int
+    assert "--effort high" in line_int
+    assert "--sandbox" in line_int
+    assert "--dangerously-skip-permissions" in line_int
+    assert " -i " in line_int
 
-    assert "--mode" in cmd_wt
-    idx_mode = cmd_wt.index("--mode")
-    assert cmd_wt[idx_mode + 1] == "auto"
-
-    assert "--effort" in cmd_wt
-    idx_eff = cmd_wt.index("--effort")
-    assert cmd_wt[idx_eff + 1] == "high"
-
-    assert "--sandbox" in cmd_wt
-    assert "--dangerously-skip-permissions" in cmd_wt
-    assert "-i" in cmd_wt
-
-    # 2. Pod PowerShell (brak wt.exe)
-    monkeypatch.setattr(shutil, "which", lambda cmd: "agy.exe" if "agy" in cmd else None)
-    res_ps = launch_agent_cli(
+    # 2. Tryb nieinteraktywny (-p) i model z sufiksem poziomu
+    res_nonint = launch_agent_cli(
         tmp_path,
         "AGP-099",
+        ai_tool="agy",
         model="gemini-3.8-flash-low",
         mode="accept-edits",
         effort="medium",
         interactive=False,
         dry_run=True,
     )
-    ps_cmd = " ".join(res_ps["command"])
-    assert "--model gemini-3.8-flash-low" in ps_cmd
-    assert "--mode accept-edits" in ps_cmd
+    cmd_nonint = res_nonint["command"]
+    assert cmd_nonint[0] == "/bin/bash"
+    assert cmd_nonint[1] == "-c"
+    line_nonint = cmd_nonint[2]
+    assert "--model gemini-3.8-flash-low" in line_nonint
+    assert "--mode accept-edits" in line_nonint
     # AGP-037: model agy z sufiksem poziomu niesie effort — bez sprzecznego --effort medium
-    assert "--effort" not in ps_cmd
-    assert " -p " in ps_cmd
+    assert "--effort" not in line_nonint
+    assert " -p " in line_nonint
 
 
 def test_launch_planner_cli_with_model_mode_effort_flags(tmp_path: Path, monkeypatch):
@@ -2165,8 +2160,7 @@ def test_launch_planner_cli_with_model_mode_effort_flags(tmp_path: Path, monkeyp
     import shutil
     from src.task_manager import launch_planner_cli
 
-    # 1. Pod Windows Terminal
-    monkeypatch.setattr(shutil, "which", lambda cmd: "wt.exe" if "wt" in cmd else ("agy.exe" if "agy" in cmd else None))
+    monkeypatch.setattr(shutil, "which", lambda cmd: "/usr/local/bin/agy" if "agy" in cmd else None)
     res = launch_planner_cli(
         feature_description="Architektura nowego modułu",
         ai_tool="agy",
@@ -2686,22 +2680,20 @@ def test_signoff_recovery_mode_preserves_task_fence_and_backlog(tmp_path: Path):
             subprocess.run(["git", "worktree", "remove", "--force", str(wt_dir)], cwd=str(tmp_path), capture_output=True)
 
 
-def test_agent_command_builder_posix_uses_shell_instead_of_powershell(monkeypatch, tmp_path: Path):
-    """AGP-030: w kontenerze Linux (brak wt.exe) terminal startuje przez `$SHELL -c`, nie powershell.exe."""
+def test_agent_command_builder_always_uses_posix_shell(monkeypatch, tmp_path: Path):
+    """AGP-030 / AGP-075: terminal zawsze startuje przez `$SHELL -c`, nawet gdy `which` znajduje inne programy."""
     import shutil
-    import sys
 
     from src.task_manager import AgentCommandBuilder
 
-    monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr(shutil, "which", lambda cmd: None)
+    monkeypatch.setattr(shutil, "which", lambda cmd: f"/fake/bin/{cmd}")
     monkeypatch.setenv("SHELL", "/bin/bash")
     work_dir = tmp_path / "repo z spacja"
 
     cmd = AgentCommandBuilder("claude").with_model("sonnet").with_prompt("Zrób zadanie").with_work_dir(work_dir).build_terminal_command()
 
-    assert cmd[:2] == ["/bin/bash", "-c"]
-    assert not any("powershell" in part.lower() for part in cmd)
+    assert cmd[0] == "/bin/bash"
+    assert cmd[1] == "-c"
     assert cmd[2].startswith(f"cd '{work_dir.resolve().as_posix()}' && claude --model sonnet ")
 
 

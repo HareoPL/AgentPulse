@@ -34,10 +34,11 @@ def _init_repo_with_fence(repo: Path, ticket: str = "AGP-901") -> None:
     git("commit", "-m", f"docs(tasks): {ticket}\n\nRefs: {ticket}")
 
 
-# (a) launch_agent_cli(dry_run=False) bez mocka -> wt.exe/agy przechwycone
+# (a) launch_agent_cli(dry_run=False) bez mocka -> powłoka z agy przechwycona
 def test_a_launch_agent_cli_real_run_is_intercepted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _no_real_terminal_spawn: list[list[str]]) -> None:
     _init_repo_with_fence(tmp_path)
-    monkeypatch.setattr(shutil, "which", lambda cmd: "C:/Windows/wt.exe" if cmd in ("wt.exe", "wt") else ("C:/bin/agy.exe" if cmd == "agy" else None))
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setattr(shutil, "which", lambda cmd: "/usr/local/bin/agy" if cmd == "agy" else None)
     monkeypatch.setenv("AGENTPULSE_NO_HERDR", "1")
 
     result = launcher_mod.launch_agent_cli(tmp_path, "AGP-901", ai_tool="agy", dry_run=False, use_worktree=False, use_tmux=False)
@@ -45,8 +46,9 @@ def test_a_launch_agent_cli_real_run_is_intercepted(tmp_path: Path, monkeypatch:
     assert result["status"] == "ok"
     assert len(_no_real_terminal_spawn) == 1
     argv = _no_real_terminal_spawn[0]
-    assert argv[0].endswith("wt.exe")
-    assert "agy" in argv
+    assert argv[0] == "/bin/bash"
+    assert argv[1] == "-c"
+    assert "agy" in argv[2]
 
 
 # (b) git przechodzi do prawdziwego Popen
@@ -64,11 +66,11 @@ def test_c_test_own_popen_mock_receives_call(monkeypatch: pytest.MonkeyPatch, _n
     received: list[Any] = []
     monkeypatch.setattr(subprocess, "Popen", lambda cmd, *a, **k: received.append(cmd) or MagicMock(pid=42))
 
-    proc = launcher_mod.subprocess.Popen(["wt.exe", "-d", ".", "agy"])
+    proc = launcher_mod.subprocess.Popen(["agy", "-i", "prompt"])
     bridge_mod.subprocess.Popen(["claude"])
 
     assert proc.pid == 42
-    assert received == [["wt.exe", "-d", ".", "agy"], ["claude"]]
+    assert received == [["agy", "-i", "prompt"], ["claude"]]
     assert _no_real_terminal_spawn == []
 
 
@@ -85,9 +87,9 @@ def test_d_allow_env_disables_guard() -> None:
         assert launcher_mod.subprocess is subprocess
         assert bridge_mod.subprocess is subprocess
         mp.setattr(subprocess, "Popen", lambda cmd, *a, **k: received.append(cmd) or MagicMock())
-        launcher_mod.subprocess.Popen(["wt.exe", "agy"])
+        launcher_mod.subprocess.Popen(["herdr", "server"])
 
-    assert received == [["wt.exe", "agy"]]
+    assert received == [["herdr", "server"]]
     assert spawned == []
 
 
@@ -109,14 +111,11 @@ def test_e_herdr_server_from_terminal_bridge_is_intercepted(tmp_path: Path, _no_
 @pytest.mark.parametrize(
     ("cmd", "blocked"),
     [
-        (["C:\\Program Files\\WindowsApps\\wt.exe", "-d", "x", "agy"], True),
         (["agy.exe", "-i", "prompt"], True),
         (["/usr/local/bin/claude", "-p", "x"], True),
         (["hc", "run", "--bg"], True),
-        (["powershell.exe", "-NoExit", "-Command", "cd 'x'; claude --model opus 'P'"], True),
         (["/bin/bash", "-c", "cd '/w' && agy -i 'P'"], True),
         (["/bin/bash", "-l"], False),
-        (["powershell.exe", "-Command", "Get-ChildItem"], False),
         (["git", "status"], False),
         ([sys.executable, "-m", "src.terminal_bridge", "--herder"], False),
     ],

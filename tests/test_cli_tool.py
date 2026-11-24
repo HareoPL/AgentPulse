@@ -22,7 +22,7 @@ from src.terminal_bridge import _resolve_supervisor_agent_cmd
 
 
 def _which_both(cmd: str) -> str | None:
-    """Atrapa `shutil.which`: oba CLI w PATH, brak wt.exe (polecenia bez prawdziwego terminala)."""
+    """Atrapa `shutil.which`: oba CLI w PATH (polecenia bez prawdziwego terminala)."""
     return f"/usr/bin/{cmd}" if cmd in ("agy", "claude") else None
 
 

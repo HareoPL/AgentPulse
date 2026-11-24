@@ -1,7 +1,7 @@
-"""Testy AGP-036: worktree zadania przenośny między Windows a Docker Appliance.
+"""Testy AGP-036: worktree zadania przenośny między hostem a kontenerem Docker Appliance.
 
-Wyrocznia: zachowanie prawdziwego gita (2.39 w kontenerze, 2.45 na Windows) dla metadanych worktree zapisanych
-w „obcym” środowisku — oba pliki (`<repo>/.git/worktrees/<n>/gitdir` i `<worktree>/.git`) wskazują ścieżki,
+Wyrocznia: zachowanie prawdziwego gita dla metadanych worktree zapisanych w „obcym” środowisku —
+oba pliki (`<repo>/.git/worktrees/<n>/gitdir` i `<worktree>/.git`) wskazują ścieżki,
 których tu nie ma, a katalog konwencji `.worktrees/<repo>-<TICKET>` istnieje. Kontrakt odpowiedzi odbioru:
 `$defs/signoff_error_response` i `$defs/signoff_conflict_response` w `contracts/pulse-api.schema.json`.
 """
@@ -40,7 +40,7 @@ def _git(repo: Path, *args: str) -> str:
 
 
 def _overwrite(path: Path, text: str) -> None:
-    """Nadpisuje plik w miejscu (`r+`): Git for Windows oznacza `.git` worktree jako ukryty, a tryb `w` go odrzuca."""
+    """Nadpisuje plik w miejscu (`r+`) z końcami linii LF, bez zmiany uprawnień pliku."""
     with open(path, "r+", encoding="utf-8", newline="\n") as f:
         f.seek(0)
         f.write(text)

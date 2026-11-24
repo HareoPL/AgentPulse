@@ -1,6 +1,6 @@
 """Wspólne fixture testów AgentPulse.
 
-Strażnik terminala (AGP-033): żaden test nie może otworzyć prawdziwego okna Windows Terminal ani
+Strażnik terminala (AGP-033): żaden test nie może otworzyć prawdziwego terminala ani
 procesu `agy` / `claude` / `herdr`. Podmieniany jest wyłącznie `subprocess` widziany przez
 moduły `GUARDED_MODULES` (dynamiczny shim modułu) — git, `subprocess.run` i sesje PTY zwykłej
 powłoki działają naprawdę. Wyłącznik: `AGENTPULSE_ALLOW_REAL_TERMINAL=1`.
@@ -45,7 +45,7 @@ GUARDED_MODULES: tuple[str, ...] = (
     "src.tmux_ops",
 )
 BLOCKED_PROGRAMS: frozenset[str] = frozenset({"wt", "agy", "claude", "herdr", "hc"})
-SHELL_PROGRAMS: frozenset[str] = frozenset({"powershell", "pwsh", "cmd", "bash", "sh", "zsh", "dash"})
+SHELL_PROGRAMS: frozenset[str] = frozenset({"bash", "sh", "zsh", "dash"})
 _AGENT_IN_COMMAND = re.compile(r"(?<![\w.-])(agy|claude)(?![\w-])", re.IGNORECASE)
 _EXECUTABLE_SUFFIXES = (".exe", ".cmd", ".bat", ".ps1")
 

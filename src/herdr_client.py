@@ -86,7 +86,7 @@ class HerdrClient:
         if "PYTEST_CURRENT_TEST" in os.environ and os.environ.get("AGENTPULSE_FORCE_HERDR") != "1":
             try:
                 resolved = Path(self.config.socket_path).resolve()
-                if str(self.config.socket_path).replace("\\", "/") == "/root/.config/herdr/herdr.sock" or resolved in (Path(home_socket_path()).resolve(), Path(get_default_socket_path()).resolve()):
+                if resolved in (Path(home_socket_path()).resolve(), Path(get_default_socket_path()).resolve()):
                     return True
             except Exception:
                 return True

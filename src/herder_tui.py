@@ -114,7 +114,7 @@ def run_herder_tui() -> None:
             cur_p = bool(_herder_api_call("/api/daemon/status").get("global_pause", False))
             _herder_api_call("/api/daemon/control", {"global_pause": not cur_p})
         elif cmd in ("4", "bash", "shell", "sh"):
-            sub = shutil.which("bash") or shutil.which("sh") or (shutil.which("powershell.exe") if sys.platform == "win32" else "/bin/sh")
+            sub = shutil.which("bash") or shutil.which("sh") or "/bin/sh"
             sys.stdout.write(f"\r\n\x1b[36mPowłoka {sub} (wpisz 'exit', aby wrócić)...\x1b[0m\r\n")
             sys.stdout.flush()
             try: subprocess.run([sub], cwd=str(herdr_ops.get_workspace_root()))

@@ -146,7 +146,7 @@ class TerminalSession:
             "COLORTERM": "truecolor",
             "LANG": "C.UTF-8",
             "LC_ALL": "C.UTF-8",
-            "SHELL": os.environ.get("SHELL", "/bin/bash" if sys.platform != "win32" else "cmd.exe"),
+            "SHELL": os.environ.get("SHELL", "/bin/bash"),
         }
         if is_pty_available() and pty:
             master_fd, slave_fd = pty.openpty()
@@ -170,7 +170,7 @@ class TerminalSession:
             )
             os.close(slave_fd)
         else:
-            cmd_args = shlex.split(cmd_str, posix=(sys.platform != "win32"))
+            cmd_args = shlex.split(cmd_str)
             self.proc = subprocess.Popen(
                 cmd_args,
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

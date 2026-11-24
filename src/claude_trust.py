@@ -9,6 +9,7 @@ kopia `.claude.json.bak` przed pierwszą zmianą w danym starcie procesu serwera
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import logging
 import os
@@ -22,11 +23,6 @@ from pathlib import Path
 from typing import Any
 
 from src.git_ops import resolve_task_worktree
-
-try:
-    import fcntl
-except ImportError:  # Windows: wystarcza blokada wątków procesu serwera
-    fcntl = None  # type: ignore[assignment]
 
 logger = logging.getLogger("agentpulse.claude_trust")
 
@@ -61,11 +57,8 @@ def is_supervisor_dir_path(path: Path | str) -> bool:
 
 @contextmanager
 def _locked(config: Path) -> Iterator[None]:
-    """Blokada wątków procesu i (POSIX) blokada pliku `<config>.lock` na czas odczyt → zapis."""
+    """Blokada wątków procesu i blokada pliku `<config>.lock` na czas odczyt → zapis."""
     with _PROCESS_LOCK:
-        if fcntl is None:
-            yield
-            return
         lock_path = config.with_name(config.name + ".lock")
         with open(lock_path, "a", encoding="utf-8") as fh:
             fcntl.flock(fh.fileno(), fcntl.LOCK_EX)

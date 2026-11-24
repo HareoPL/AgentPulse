@@ -1,20 +1,19 @@
-"""Testy modułu src/second_brain_sync.py — centralny resolver ścieżki Second Brain (AGP-030).
+"""Testy modułu src/second_brain_sync.py — centralny resolver ścieżki Second Brain (AGP-030, AGP-075).
 
-Wyrocznia: specyfikacja z płotu docs/tasks/AGP-030.md (kolejność priorytetów, neutralizacja ścieżek
-DOS na POSIX) oraz semantyka ścieżek POSIX (nazwa katalogu nie może zawierać dwukropka z prefiksu dysku).
+Wyrocznia: specyfikacja z płotu docs/tasks/AGP-030.md i docs/tasks/AGP-075.md (kolejność priorytetów,
+odrzucanie ścieżek DOS na POSIX) oraz semantyka ścieżek POSIX (nazwa katalogu nie może zawierać
+dwukropka z prefiksu dysku).
 """
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import pytest
 
 from src.second_brain_sync import (
     CONTAINER_SECOND_BRAIN_DIR,
-    WINDOWS_SECOND_BRAIN_DIR,
     default_second_brain_dir,
-    is_foreign_windows_path,
+    is_dos_path,
     resolve_second_brain_dir,
 )
 
@@ -22,24 +21,23 @@ DOS_PATH = r"C:\.Code\0_AI_Workspace\secound-brain"
 
 
 @pytest.mark.parametrize(
-    ("raw", "platform", "expected"),
+    ("raw", "expected"),
     [
-        (r"C:\.Code\x", "linux", True),
-        ("C:/.Code/x", "linux", True),
-        ("C:", "linux", True),
-        (r"workspace\secound-brain", "linux", True),
-        ("/workspace/secound-brain", "linux", False),
-        ("relative/dir", "linux", False),
-        (r"C:\.Code\x", "win32", False),
+        (r"C:\.Code\x", True),
+        ("C:/.Code/x", True),
+        ("C:", True),
+        (r"workspace\secound-brain", True),
+        ("/workspace/secound-brain", False),
+        ("relative/dir", False),
     ],
 )
-def test_is_foreign_windows_path(raw: str, platform: str, expected: bool) -> None:
-    assert is_foreign_windows_path(raw, platform) is expected
+def test_is_dos_path(raw: str, expected: bool) -> None:
+    assert is_dos_path(raw) is expected
 
 
-def test_default_dir_is_platform_specific() -> None:
-    assert default_second_brain_dir("linux") == Path(CONTAINER_SECOND_BRAIN_DIR)
-    assert default_second_brain_dir("win32") == Path(WINDOWS_SECOND_BRAIN_DIR)
+def test_default_dir_is_container_mount() -> None:
+    assert default_second_brain_dir() == Path(CONTAINER_SECOND_BRAIN_DIR)
+    assert default_second_brain_dir() == Path("/workspace/secound-brain")
 
 
 def test_explicit_path_wins_even_if_missing(tmp_path: Path) -> None:
@@ -67,12 +65,18 @@ def test_workspace_root_used_when_env_dir_missing(tmp_path: Path) -> None:
 def test_posix_rejects_dos_paths_on_every_level(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ws = tmp_path / "ws"
     (ws / "secound-brain").mkdir(parents=True)
+    # Katalog-pułapka `C:/x` w cwd: gdyby kandydat SECOND_BRAIN_DIR ominął `_sanitize`, `is_dir()` byłoby True.
+    (tmp_path / "C:" / "x").mkdir(parents=True)
     monkeypatch.chdir(tmp_path)
-    # Ścieżka względna: na hoście Windows tmp_path sam ma prefiks dysku i zostałby odrzucony.
-    env = {"SECOND_BRAIN_DIR": DOS_PATH, "AGENTPULSE_WORKSPACE_ROOT": "ws"}
-    resolved = resolve_second_brain_dir(DOS_PATH, platform="linux", env=env)
-    assert resolved == (ws / "secound-brain").resolve()
-    assert ":" not in resolved.relative_to(tmp_path.resolve()).as_posix()
+
+    env = {"SECOND_BRAIN_DIR": "C:/x", "AGENTPULSE_WORKSPACE_ROOT": str(ws)}
+    resolved_custom = resolve_second_brain_dir(custom_path=r"C:\.Code\x", env=env)
+    assert resolved_custom == (ws / "secound-brain").resolve()
+    assert "C:" not in resolved_custom.as_posix()
+
+    resolved_env = resolve_second_brain_dir(env=env)
+    assert resolved_env == (ws / "secound-brain").resolve()
+    assert "C:" not in resolved_env.as_posix()
 
 
 def test_posix_fallback_is_container_mount(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -80,10 +84,8 @@ def test_posix_fallback_is_container_mount(tmp_path: Path, monkeypatch: pytest.M
     import src.second_brain_sync as sbs
 
     monkeypatch.setattr(sbs, "__file__", str(tmp_path / "a" / "b" / "second_brain_sync.py"))
-    resolved = resolve_second_brain_dir(platform="linux", env={"SECOND_BRAIN_DIR": DOS_PATH})
-    # Szczebel `/workspace/secound-brain` lub fallback — oba to punkt montowania kontenera
-    # (na hoście Windows `Path("/workspace/...")` może dostać literę dysku przy resolve()).
-    assert resolved.as_posix().endswith(CONTAINER_SECOND_BRAIN_DIR)
+    resolved = resolve_second_brain_dir(env={"SECOND_BRAIN_DIR": DOS_PATH})
+    assert resolved == Path(CONTAINER_SECOND_BRAIN_DIR)
 
 
 def test_save_idea_on_posix_writes_to_resolved_dir_without_colon_dirs(
@@ -96,9 +98,7 @@ def test_save_idea_on_posix_writes_to_resolved_dir_without_colon_dirs(
     sb_dir = cwd / "ws" / "secound-brain"
     sb_dir.mkdir(parents=True)
     monkeypatch.chdir(cwd)
-    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setenv("SECOND_BRAIN_DIR", DOS_PATH)
-    # Ścieżka względna: na hoście Windows tmp_path sam ma prefiks dysku i zostałby odrzucony.
     monkeypatch.setenv("AGENTPULSE_WORKSPACE_ROOT", "ws")
 
     saved = save_idea("DemoRepo", title="Pomysł", content="Treść pomysłu")

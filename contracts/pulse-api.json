@@ -2,8 +2,8 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.30.0",
-  "updated": "2026-11-20",
+  "version": "1.30.1",
+  "updated": "2026-11-24",
   "endpoint": "/api/pulse",
   "method": "GET",
   "producer": "src/server.py",
@@ -29,7 +29,7 @@
       "repositories": [
         {
           "name": "AgentPulse",
-          "path": "C:/.Code/0_AI_Workspace/AgentPulse",
+          "path": "/workspace/AgentPulse",
           "branch": "main",
           "clean": true,
           "execution_mode": "worktree",
@@ -139,7 +139,7 @@
               "blocked_by": [],
               "blocked_by_repo": {},
               "path_conflicts_with": [],
-              "worktree_path": "C:/.Code/0_AI_Workspace/.worktrees/AgentPulse-AGP-026"
+              "worktree_path": "/workspace/.worktrees/AgentPulse-AGP-026"
             },
             {
               "ticket": "AGP-028",
@@ -165,7 +165,7 @@
               "blocked_by": [],
               "blocked_by_repo": {},
               "path_conflicts_with": [],
-              "worktree_path": "C:/.Code/0_AI_Workspace/.worktrees/AgentPulse-AGP-028"
+              "worktree_path": "/workspace/.worktrees/AgentPulse-AGP-028"
             }
           ],
           "contracts": [
@@ -586,7 +586,7 @@
               "is_conflict": false,
               "reason": "worktree_path_mismatch",
               "ticket": "AGP-035",
-              "message": "Gałąź 'feat/AGP-035-globalne-przelaczenie-ai' jest wybrana w worktree 'C:/.Code/0_AI_Workspace/.worktrees/AgentPulse-AGP-035', którego nie ma w tym środowisku."
+              "message": "Gałąź 'feat/AGP-035-globalne-przelaczenie-ai' jest wybrana w worktree '/workspace/.worktrees/AgentPulse-AGP-035', którego nie ma w tym środowisku."
             }
           }
         }
@@ -760,7 +760,7 @@
     {
       "path": "/api/tasks/{repo_id}/{ticket}/cleanup-worktree",
       "method": "POST",
-      "description": "Sprzątnięcie zablokowanego wcześniej przez procesy Windows katalogu roboczego worktree po zakończeniu zadania; karta zadania zamykana tylko dla gałęzi scalonej, wpis zaufania claude usuwany (AGP-039)",
+      "description": "Sprzątnięcie katalogu roboczego worktree, którego nie udało się usunąć przy odbiorze, po zakończeniu zadania; karta zadania zamykana tylko dla gałęzi scalonej, wpis zaufania claude usuwany (AGP-039)",
       "response": {
         "status_code": 200,
         "content_type": "application/json",

@@ -150,7 +150,7 @@ def _remove_merged_worktree(main_repo: Path, worktree_path: Path, task_branch: s
     if worktree_path.exists():
         msg = (
             f"Zadanie zostało pomyślnie scalone do '{base_branch}', lecz katalog worktree "
-            f"'{worktree_path.name}' jest zablokowany przez otwarty terminal lub proces w systemie Windows. "
+            f"'{worktree_path.name}' jest zablokowany przez otwarty terminal lub proces. "
             "Zamknij okno terminala agenta i dokończ sprzątanie w AgentPulse."
         )
         logger.warning(msg)
@@ -209,7 +209,7 @@ def signoff_task(
 
     try:
         # AGP-036: jedno źródło lokalizacji worktree (wpis gita lub katalog konwencji) z naprawą metadanych
-        # zapisanych w innym środowisku (Windows `C:/...` vs Docker `/workspace/...`).
+        # zapisanych w innym środowisku (host vs kontener `/workspace/...`).
         task_worktree_path = resolve_task_worktree(main_repo, ticket)
         if task_worktree_path is None and (repo / ".git").is_file() and repo != main_repo:
             if not ensure_worktree_usable(main_repo, repo):
@@ -534,7 +534,7 @@ def signoff_task(
                     # `git checkout` w głównym drzewie zawsze by się nie udał („already checked out”).
                     raise WorktreePathMismatchError(
                         f"Gałąź '{task_branch}' jest wybrana w worktree '{elsewhere}', którego nie ma w tym środowisku "
-                        f"(np. worktree założony na Windows, odbiór w kontenerze). Przenieś worktree do "
+                        f"(np. worktree założony na hoście, odbiór w kontenerze). Przenieś worktree do "
                         f"'{repo.parent.as_posix()}/.worktrees/{repo.name}-{ticket}' albo uruchom: git -C {repo.as_posix()} worktree repair <katalog worktree>."
                     )
                 if not is_tree_clean(repo):

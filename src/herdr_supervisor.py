@@ -529,7 +529,7 @@ def ensure_herdr_supervisor(workspace: Path | str | None = None) -> bool:
     herder_cmd = f'"{sys.executable}" -m src.terminal_bridge --herder'
     try:
         cmd_args = [hc, "run", "--bg", "--name", "supervisor", "--cwd", str(ws)]
-        cmd_args.extend(shlex.split(herder_cmd, posix=(sys.platform != "win32")))
+        cmd_args.extend(shlex.split(herder_cmd))
         res = subprocess.run(cmd_args, capture_output=True, check=False, timeout=5.0)
         return res.returncode == 0
     except Exception as e:

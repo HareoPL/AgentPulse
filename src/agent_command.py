@@ -6,7 +6,6 @@ import os
 import re
 import shlex
 import shutil
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -107,21 +106,12 @@ class AgentCommandBuilder:
         return " ".join([self.tool] + self.build_flags() + p_args)
 
     def build_terminal_command(self) -> list[str]:
+        """Zwraca polecenie terminala POSIX (`$SHELL -c`) w katalogu zadania."""
         target_dir = self.work_dir or Path.cwd()
-        wt_path = shutil.which("wt.exe") or shutil.which("wt")
-
-        if wt_path:
-            return [wt_path, "-d", str(target_dir), self.tool] + self.build_flags() + prompt_args(self.tool, self.interactive, self.prompt)
-
-        if sys.platform != "win32":
-            return self.build_posix_shell_command(target_dir)
-
-        ps_path = shutil.which("powershell.exe") or "powershell"
-        line = self._shell_line(lambda text: "'" + text.replace("'", "''") + "'")
-        return [ps_path, "-NoExit", "-Command", f"cd '{target_dir}'; {line}"]
+        return self.build_posix_shell_command(target_dir)
 
     def build_posix_shell_command(self, target_dir: Path) -> list[str]:
-        """Polecenie terminala na Linux/POSIX (kontener Docker Appliance): `$SHELL -c` zamiast powershell.exe."""
+        """Polecenie terminala POSIX w kontenerze Docker Appliance (`$SHELL -c`)."""
         shell = os.environ.get("SHELL") or shutil.which("bash") or "/bin/sh"
         return [shell, "-c", f"cd {shlex.quote(target_dir.as_posix())} && {self.build_worker_cli_command()}"]
 

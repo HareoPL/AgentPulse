@@ -4,6 +4,20 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-24 (AGP-075, Usunięcie trybu Windows z kodu AgentPulse (D-13): bez gałęzi `win32`, `wt.exe`, `powershell` i `cmd.exe`; Core bez zmiany wersji, kontrakt `pulse-api` 1.30.1)
+
+### Usunięto
+- Martwe gałęzie uruchamiania serwera bezpośrednio na Windows (`src/agent_command.py`, `src/herdr_ops.py`, `src/herder_tui.py`, `src/claude_trust.py`, `src/pty_ws.py`, `src/herdr_supervisor.py`, `src/herdr_workers.py`, `src/second_brain_sync.py`): usunięto wykrywanie `wt.exe`/`wt`, `powershell.exe`, `cmd.exe`, gałęzie `sys.platform == "win32"`, blok naprawy `gitdir: [A-Za-z]:/` w `_GIT_BASH_RC_CONTENT`, obejście braku `fcntl` w `src/claude_trust.py`, stałą `WINDOWS_SECOND_BRAIN_DIR` oraz parametr `platform` w `src/second_brain_sync.py` (z zachowaniem odrzucania ścieżek DOS w `is_dos_path` / `_sanitize`) (`AGP-075`, D-13).
+- Jednorazowy skrypt migracji profilu hosta `scripts/migrate_host_profile.py`, jego zestaw testów `tests/test_migrate_host_profile.py` oraz odpowiadający rozdział i wywołanie testu w `docker/README.md` (`AGP-075`, D-13).
+
+### Zmieniono
+- Komunikaty, etykiety i komentarze mechanizmu przenośności worktree (`src/git_ops.py`, `src/task_manager.py`, `src/scanner.py`, `web/app.js`): zastąpiono odwołania do systemu Windows ogólnym opisem relacji host / kontener bez zmiany zachowania `ensure_worktree_usable`, `WorktreePathMismatchError`, powodu `worktree_path_mismatch` ani endpointu `cleanup-worktree` (`AGP-075`, D-13).
+- Kontrakt `contracts/pulse-api.json` (`1.30.0` → `1.30.1`, `updated: 2026-11-24`): zastąpiono przykładowe ścieżki `C:/.Code/0_AI_Workspace/...` ścieżkami `/workspace/...` oraz uogólniono opis `POST /api/tasks/{repo_id}/{ticket}/cleanup-worktree` bez zmian w schemacie, polach, powodach i kodach odpowiedzi; zaktualizowano asercję wersji w `tests/contract/test_pulse_contract.py` (`>= (1, 30, 0)`) (`AGP-075`).
+- Testy i strażnik terminala (`tests/conftest.py`, `tests/README.md`, `tests/test_task_manager.py`, `tests/test_terminal_guard.py`, `tests/test_terminal_pty.py`, `tests/test_second_brain_sync.py`, `tests/test_cli_tool.py`, `tests/test_worktree_portability.py`): usunięto `powershell`/`pwsh`/`cmd` z `SHELL_PROGRAMS`, przepisano testy uruchomień CLI i strażnika na wariant POSIX (`$SHELL -c`) oraz usunięto przypadki `win32`/`wt.exe`/`powershell`/`cmd.exe` (`AGP-075`).
+
+### Naprawiono
+- Strażnik testów gniazda Herdr (`src/herdr_client.py`): usunięto zakodowany na stałe literał `/root/.config/herdr/herdr.sock` na rzecz porównania wyłącznie z `home_socket_path()` i `get_default_socket_path()`, naprawiając test `tests/test_herdr_tab_lifecycle.py::test_no_hardcoded_root_paths_outside_home_branch` i aktualizując test strażnika w `tests/test_terminal_pty.py` (`AGP-075`).
+
 ## Niewydane — 2026-11-23 (AGP-123, Zarządca z rolą `supervisor`, tylko do odczytu (etap Z1): karta Zarządcy na `claude` w `.apcfg/supervisor/` z ustawieniami uprawnień trwającymi przez wznowienie i nakładką `ap-read`; Core bez zmiany wersji)
 
 ### Dodano
