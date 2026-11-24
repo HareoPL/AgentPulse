@@ -219,6 +219,30 @@ Każdy profil to skrypt `docker/profiles/<nazwa>.sh` wykonywany w osobnym kroku 
 - **Rozmiar:** profil `gui-test` zwiększa obraz o ok. 860 MB (wg pomiaru Planisty: `/usr` + `/var` 575 MB oraz
   przeglądarki 287 MB); obraz podstawowy bez profilu nie rośnie.
 
+## Przygotowanie hosta Linux (`install-host.sh`)
+
+Skrypt `docker/install-host.sh` (biblioteka pomocnicza `docker/install-host-lib.sh`, piny wyłącznie hostowe w
+`docker/host-versions.env`, piny `claude` i `agy` czytane z jednego źródła `docker/appliance.Dockerfile`) sprawdza
+i instaluje przypięte wersje narzędzi na **Ubuntu 24.04 LTS (`noble`)** dla użytkownika z `uid=1000` i `gid=1000`
+(`AGP-154`).
+
+- **Kolejność z listy migracji (SB-030):**
+  1. instalacja czystego Ubuntu 24.04 LTS z pierwszym użytkownikiem `uid/gid 1000`,
+  2. rozpakowanie lub sklonowanie repozytorium workspace,
+  3. sprawdzenie stanu bez zmian w systemie: `docker/install-host.sh --check --with planner --with lab`,
+  4. instalacja (opcjonalnie najpierw podgląd `--dry-run`): `docker/install-host.sh --with planner --with lab`,
+  5. ponowne zalogowanie użytkownika (aby grupa `docker` była aktywna w bieżącej sesji),
+  6. powtórne `docker/install-host.sh --check --with planner --with lab` (oczekiwany kod `0`),
+  7. kroki ręczne spoza skryptu: logowanie `claude` / `agy`, tożsamość i poświadczenia gita, `docker compose up`, zapora i stały adres IP.
+- **Profile (`--with <profil>`):**
+  - **podstawowy** (zawsze): pakiety Ubuntu (`git`, `curl`, `ca-certificates`, `gnupg` — wersja co najmniej minimalna), pięć pakietów Docker Engine z repozytorium `download.docker.com` (`docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`, `docker-compose-plugin` — dokładne piny), wykrywanie pakietów kolidujących (`docker.io`, `docker-doc`, `docker-compose`, `docker-compose-v2`, `podman-docker`, `containerd`, `runc`, `docker-desktop`), grupa `docker` i weryfikacja trybu rootful;
+  - **`planner`** (tylko `amd64`): `python3`, `python3-pytest`, `python3-jsonschema`, `nodejs`, `npm` (wersje minimalne z archiwum Ubuntu) oraz CLI `claude` i `agy` (dokładne wersje i sumy z `docker/appliance.Dockerfile`);
+  - **`lab`**: `sysbox-ce` (`0.7.2`, wersja pakietu `dpkg` `0.7.2.linux`) z weryfikacją SHA-256 i odmową instalacji przy działających kontenerach (`sudo docker ps -q`; instalator pakietu restartuje Dockera, a oficjalna dokumentacja `nestybox/sysbox` zaleca wcześniejsze usunięcie istniejących kontenerów).
+- **Kody wyjścia:** `0` = host gotowy (lub pomyślny `--dry-run`), `1` = brakujące/starsze składniki, kolizja pakietów, brak grupy `docker`, wykryty tryb `rootless`, odmowa użytkownika, konflikt źródeł APT (`docker.list` / inne `Signed-By`) lub błąd kroku, `2` = błąd opcji, niespełnione sprawdzenia wstępne (inny system/wersja/architektura, `root`, `uid/gid ≠ 1000`, nieudane `sudo -v`), niepoprawny format pinu lub niezgodna suma kontrolna / `integrity` / odcisk GPG.
+- **Statusy tabeli `--check`:** `OK` (zgodna albo co najmniej minimalna dla pakietów Ubuntu), `NOWSZA` (wyższa od dokładnego pinu — zgłaszana, nie cofana, daje kod `0`), `NIESPRAWDZONO` (tryb demona przy braku `docker-ce`, braku grupy `docker` lub zatrzymanym demonie — daje kod `0`, nie liczy się jako błąd), `BRAK`, `STARSZA`, `GRUPA`, `KOLIZJA`, `ROOTLESS` (każdy daje kod `1`).
+- **Wstrzymanie wersji (`apt-mark hold`) i podniesienie wersji:** po instalacji wszystkie pięć pakietów Dockera oraz `sysbox-ce` otrzymują `apt-mark hold`, aby `unattended-upgrades` nie zmieniało ich po cichu. Podniesienie wersji polega na zmianie pinu w repozytorium i ponownym uruchomieniu skryptu (`unhold` → instalacja → `hold`). Jeśli przebieg zostanie przerwany błędem między `unhold` a `hold`, ponowne uruchomienie skryptu dokończy instalację i ponownie nałoży `hold` na cały zestaw.
+- **Pominięte rekomendacje `docker-ce`:** pakiety Dockera instalowane są z `--no-install-recommends`, aby wykluczyć `docker-ce-rootless-extras` oraz nieprzypięte dodatki. W efekcie pomijane są opcjonalne rekomendacje `pigz` i `xz-utils` (można je doinstalować osobno w razie potrzeby); `apparmor` jest obecny w Ubuntu 24.04 domyślnie.
+
 ## Wersje narzędzi (AGP-106)
 
 Każda budowa obrazu instaluje te same, sprawdzone sumą wersje narzędzi (ryzyko R3). Konwencja pinów w
