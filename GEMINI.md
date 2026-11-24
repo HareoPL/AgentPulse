@@ -1,6 +1,6 @@
 # GEMINI.md — Kanon pracy w repozytorium AgentPulse (AGP)
 
-Produkt nadrzędny: [ekosystem](../secound-brain/01_Projects/ekosystem/README.md) (manifest: [../secound-brain/01_Projects/ekosystem/product.json](../secound-brain/01_Projects/ekosystem/product.json)).
+Produkt nadrzędny: ekosystem (notatka `../secound-brain/01_Projects/ekosystem/README.md`, manifest `../secound-brain/01_Projects/ekosystem/product.json`).
 
 Charakterystyka projektu: [docs/PROJECT_PROFILE.md](docs/PROJECT_PROFILE.md).
 Przewodnik standardu dla ludzi: [docs/standard-prowadzenia-projektu.md](docs/standard-prowadzenia-projektu.md).
