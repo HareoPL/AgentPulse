@@ -4,6 +4,16 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-24 (AGP-158, zwięzłe widoki odczytu Zarządcy w `ap-read` z limitem wyjścia 8000 znaków; Core bez zmiany wersji)
+
+### Dodano
+- Czysty moduł widoków domenowych `src/domain/supervisor_views.py` (bez I/O, importy wyłącznie z `src/domain/`): renderowanie zwięzłych widoków tekstowych bez JSON i ANSI (`render_overview`, `render_tasks`, `render_task`, `render_questions`, `render_sprint`), skracanie pól z normalizacją białych znaków (identyfikatory 20, `timestamp` 24, tytuł 50, cel Sprintu 80, pytanie 300), formatowanie `blocked_by` i `created_at` (UTC do pełnej minuty), limity wierszy z wierszem `… +<reszta>`, zamknięta stała statusów `TASK_STATUSES` zgodna z `STATUS_TO_COLUMN`, błąd braku elementu `ViewLookupError` z listą do 20 dostępnych wartości oraz wspólny limit wyjścia `truncate_output` (`MAX_OUTPUT_CHARS = 8000`) obcinający za ostatnim mieszczącym się `\n` albo na znaku (`AGP-158`).
+- Nowy zestaw testów `tests/test_supervisor_views.py` (wyrocznie a–c: wzorce wszystkich widoków, pomijanie `allowed_paths`/`worktree_path`/`raw_output`, limity wierszy `… +1`, błędy braku elementu, syntetyczny test rozmiaru ≤ 8000 znaków bez obcięcia, obcięcie wieloliniowe i jednoliniowe, czystość warstw i parzystość `TASK_STATUSES` z `STATUS_TO_COLUMN`) (`AGP-158`).
+
+### Zmieniono
+- Zamknięta tabela odczytów i prompt Zarządcy (`src/domain/supervisor_session.py`, `tests/test_supervisor_session.py`): zastąpiono surowe `pulse` i `product <id>` dziewięcioma odczytami (`overview`, `tasks <repo> [STATUS]`, `task <repo> <TICKET>`, `questions`, `sprint <id> [SPRINT]`, `daemon`, `agents`, `ai-switch`, `signoff <repo> <TICKET>`) z walidacją `SPRINT_RE` (`^S-[0-9]{1,3}$`), `STATUS_RE` i opcjonalnym ostatnim argumentem; `overview` pobiera kolejno `/api/pulse`, `/api/terminal/agents`, `/api/daemon/status` bez wywoływania `/api/herdr/questions` (brak skutku ubocznego konsultacji Planisty); dodano przed ostatnią linią promptu dwa zdania kierujące na `<ap_read> overview` i zabraniające potoków/przekierowań bez zmiany uprawnień karty ani asercji AGP-123 (`AGP-158`).
+- Nakładka CLI `src/api/ap_read.py` i testy `tests/test_ap_read.py`: sekwencyjne żądania GET jednym `_fetch_get` z przerwaniem bez częściowego wyniku przy błędzie któregokolwiek żądania, renderowanie widoków z `supervisor_views`, obsługa `ViewLookupError` (kod 1 z listą dostępnych wartości i pustym `stdout`) oraz stosowanie `truncate_output` (`MAX_OUTPUT_CHARS = 8000`) dla każdego odczytu w tym surowych (`AGP-158`).
+
 ## Niewydane — 2026-11-24 (AGP-154, skrypt przygotowania hosta Linux `docker/install-host.sh` z przypiętymi wersjami narzędzi; Core bez zmiany wersji)
 
 ### Dodano

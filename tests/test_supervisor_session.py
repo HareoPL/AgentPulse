@@ -1,8 +1,8 @@
-"""Testy AGP-123 (Wyrocznia a i b — warstwa domenowa i polecenie Zarządcy):
+"""Testy AGP-123 i AGP-158 (Wyrocznia e — warstwa domenowa, prompt i polecenie Zarządcy):
 `src/domain/supervisor_session.py` oraz `_resolve_supervisor_agent_cmd`.
 
-Wyrocznia: pomiar Planisty 2026-11-23 (Claude Code 2.1.319, pkt 8–11 „Stanu obecnego” płotu AGP-123)
-oraz zasady pkt 1, 4, 5, 6 i 7 płotu `docs/tasks/AGP-123.md`.
+Wyrocznia: pomiar Planisty 2026-11-23 (AGP-123), specyfikacja odczytów i promptu z pkt 7–8
+płotu `docs/tasks/AGP-158.md` oraz parzystość zbioru statusów z `STATUS_TO_COLUMN`.
 """
 from __future__ import annotations
 
@@ -17,10 +17,22 @@ from src import herdr_supervisor
 from src.domain.supervisor_session import (
     InvalidReadCommandError,
     READ_ENDPOINTS,
+    ReadArg,
+    ReadEndpoint,
+    SAFE_ID_RE,
     build_supervisor_prompt,
     build_supervisor_settings,
-    resolve_read_path,
+    resolve_read_command,
 )
+from src.domain.supervisor_views import (
+    TASK_STATUSES,
+    render_overview,
+    render_questions,
+    render_sprint,
+    render_task,
+    render_tasks,
+)
+from src.product_api import STATUS_TO_COLUMN
 
 
 def test_b_build_supervisor_settings_matches_exact_specification() -> None:
@@ -71,6 +83,11 @@ def test_prompt_has_z1_level_reads_and_no_url_or_secret_references() -> None:
     assert "/workspace/AgentPulse/scripts/ap-read <odczyt>" in prompt
     for ep in READ_ENDPOINTS:
         assert ep.usage in prompt
+    assert "/workspace/AgentPulse/scripts/ap-read overview" in prompt
+    assert "a po szczegóły sięgaj odczytami task, tasks, questions, sprint." in prompt
+    assert "Wywołuj /workspace/AgentPulse/scripts/ap-read samodzielnie, bez potoków, przekierowań i innych poleceń, bo są odrzucane." in prompt
+    assert "ap-read pulse" not in prompt
+    assert "product <id>" not in prompt
     assert "docs/tasks/" in prompt
     assert "ROADMAP.md" in prompt
     assert "Read" in prompt
@@ -81,19 +98,31 @@ def test_prompt_has_z1_level_reads_and_no_url_or_secret_references() -> None:
 
 
 @pytest.mark.parametrize(
-    ("argv", "expected"),
+    ("argv", "expected_paths", "expected_view", "expected_kwargs"),
     [
-        (["pulse"], "/api/pulse"),
-        (["questions"], "/api/herdr/questions"),
-        (["daemon"], "/api/daemon/status"),
-        (["agents"], "/api/terminal/agents"),
-        (["ai-switch"], "/api/ai-switch"),
-        (["product", "ekosystem"], "/api/products/ekosystem"),
-        (["signoff", "AgentPulse", "AGP-123"], "/api/tasks/AgentPulse/AGP-123/signoff-progress"),
+        (["overview"], ("/api/pulse", "/api/terminal/agents", "/api/daemon/status"), render_overview, {}),
+        (["tasks", "AgentPulse"], ("/api/pulse", "/api/daemon/status"), render_tasks, {"repo": "AgentPulse"}),
+        (["tasks", "AgentPulse", "CLOSED"], ("/api/pulse", "/api/daemon/status"), render_tasks, {"repo": "AgentPulse", "status": "CLOSED"}),
+        (["task", "AgentPulse", "AGP-1"], ("/api/pulse",), render_task, {"repo": "AgentPulse", "ticket": "AGP-1"}),
+        (["questions"], ("/api/herdr/questions",), render_questions, {}),
+        (["sprint", "ekosystem"], ("/api/products/ekosystem",), render_sprint, {}),
+        (["sprint", "ekosystem", "S-07"], ("/api/products/ekosystem",), render_sprint, {"sprint_id": "S-07"}),
+        (["daemon"], ("/api/daemon/status",), None, {}),
+        (["agents"], ("/api/terminal/agents",), None, {}),
+        (["ai-switch"], ("/api/ai-switch",), None, {}),
+        (["signoff", "AgentPulse", "AGP-123"], ("/api/tasks/AgentPulse/AGP-123/signoff-progress",), None, {}),
     ],
 )
-def test_domain_resolve_read_path_valid_commands(argv: list[str], expected: str) -> None:
-    assert resolve_read_path(argv) == expected
+def test_domain_resolve_read_command_valid_commands(
+    argv: list[str],
+    expected_paths: tuple[str, ...],
+    expected_view: object,
+    expected_kwargs: dict[str, str],
+) -> None:
+    resolved = resolve_read_command(argv)
+    assert resolved.paths == expected_paths
+    assert resolved.view is expected_view
+    assert resolved.view_kwargs == expected_kwargs
 
 
 @pytest.mark.parametrize(
@@ -101,16 +130,48 @@ def test_domain_resolve_read_path_valid_commands(argv: list[str], expected: str)
     [
         [],
         ["config"],
-        ["product", "../x"],
+        ["pulse"],
+        ["product", "ekosystem"],
+        ["tasks", "AgentPulse", "DONE"],
+        ["tasks", "../x"],
+        ["tasks"],
+        ["tasks", "AgentPulse", "CLOSED", "extra"],
+        ["task", "AgentPulse"],
+        ["task", "AgentPulse", "agp-1"],
+        ["sprint", "ekosystem", "S-1;ls"],
+        ["sprint", "ekosystem", "S-1234"],
         ["signoff", "AgentPulse", "AGP-1;ls"],
-        ["task", "AgentPulse", "AGP-1"],
-        ["pulse", "extra"],
+        ["overview", "extra"],
     ],
 )
-def test_domain_resolve_read_path_rejects_invalid_commands(argv: list[str]) -> None:
+def test_domain_resolve_read_command_rejects_invalid_commands(argv: list[str]) -> None:
     with pytest.raises(InvalidReadCommandError) as exc_info:
-        resolve_read_path(argv)
-    assert "pulse" in str(exc_info.value) and "signoff <repo> <TICKET>" in str(exc_info.value)
+        resolve_read_command(argv)
+    msg = str(exc_info.value)
+    assert "overview" in msg and "signoff <repo> <TICKET>" in msg
+    assert "product <id>" not in msg
+
+
+def test_read_endpoint_invariants_and_status_parity() -> None:
+    assert set(TASK_STATUSES) == set(STATUS_TO_COLUMN.keys())
+    assert [ep.usage for ep in READ_ENDPOINTS] == [
+        "overview",
+        "tasks <repo> [STATUS]",
+        "task <repo> <TICKET>",
+        "questions",
+        "sprint <id> [SPRINT]",
+        "daemon",
+        "agents",
+        "ai-switch",
+        "signoff <repo> <TICKET>",
+    ]
+    with pytest.raises(ValueError):
+        ReadEndpoint(
+            "bad",
+            (ReadArg("a", "a", SAFE_ID_RE, optional=True), ReadArg("b", "b", SAFE_ID_RE, optional=False)),
+            ("/api/pulse",),
+            render_overview,
+        )
 
 
 def test_a_resolve_supervisor_cmd_ignores_agy_auto_skip_and_env(

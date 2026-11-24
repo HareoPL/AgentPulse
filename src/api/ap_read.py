@@ -1,21 +1,25 @@
-"""Nakładka CLI tylko do odczytu API AgentPulse dla Agenta Zarządcy (`scripts/ap-read`; AGP-123, D-26).
+"""Nakładka CLI tylko do odczytu API AgentPulse dla Agenta Zarządcy (`scripts/ap-read`; AGP-123, AGP-158, D-26).
 
 Wykonuje wyłącznie żądania `GET` z zamkniętej tabeli `src.domain.supervisor_session.READ_ENDPOINTS`
-na lokalny serwer AgentPulse z nagłówkiem `Authorization: Bearer` czytanym z `<ws>/.apcfg/instance_token`.
+na lokalny serwer AgentPulse z nagłówkiem `Authorization: Bearer` czytanym z `<ws>/.apcfg/instance_token`,
+renderuje zwięzłe widoki domenowe z `src.domain.supervisor_views` i ogranicza wyjście do `MAX_OUTPUT_CHARS`.
 Używa własnego `http.client.HTTPConnection` (nigdy globalnego openera `urllib`); sekret nigdy nie trafia
 na `stdout`, `stderr` ani do logu.
 """
 from __future__ import annotations
 
 import http.client
+import json
 import logging
 import sys
 import urllib.parse
 from collections.abc import Sequence
+from typing import Any
 
 from src import herdr_ops
 from src.adapters.instance_token import read_token
-from src.domain.supervisor_session import InvalidReadCommandError, resolve_read_path
+from src.domain.supervisor_session import InvalidReadCommandError, ResolvedRead, resolve_read_command
+from src.domain.supervisor_views import ViewLookupError, truncate_output
 
 logger = logging.getLogger("agentpulse.ap_read")
 
@@ -50,11 +54,46 @@ def _fetch_get(host: str, port: int, path: str, token: str) -> tuple[int, str, b
         conn.close()
 
 
+def _fetch_all(host: str, port: int, paths: Sequence[str], token: str) -> tuple[list[bytes] | None, str | None]:
+    """Wykonuje kolejno wszystkie żądania GET odczytu; przy błędzie zwraca komunikat bez częściowego wyniku."""
+    bodies: list[bytes] = []
+    for path in paths:
+        try:
+            status, reason, body = _fetch_get(host, port, path, token)
+        except (OSError, http.client.HTTPException) as exc:
+            return None, f"Błąd połączenia z serwerem AgentPulse: {type(exc).__name__}"
+        if status != 200:
+            return None, f"Błąd HTTP {status} {reason} dla GET {path}"
+        bodies.append(body)
+    return bodies, None
+
+
+def _render_bodies(resolved: ResolvedRead, bodies: Sequence[bytes]) -> tuple[str | None, str | None]:
+    """Renderuje widok domenowy albo dekoduje surową odpowiedź bez ujawniania treści przy błędzie JSON."""
+    if resolved.view is None:
+        return bodies[0].decode("utf-8", errors="replace"), None
+
+    payloads: list[dict[str, Any]] = []
+    for path, raw in zip(resolved.paths, bodies):
+        try:
+            parsed = json.loads(raw.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError:
+            return None, f"Niepoprawna odpowiedź JSON dla GET {path}"
+        if not isinstance(parsed, dict):
+            return None, f"Niepoprawna struktura odpowiedzi JSON dla GET {path}"
+        payloads.append(parsed)
+
+    try:
+        return resolved.view(*payloads, **resolved.view_kwargs), None
+    except ViewLookupError as exc:
+        return None, str(exc)
+
+
 def main(argv: Sequence[str] | None = None, *, base_url: str | None = None) -> int:
-    """Punkt wejścia CLI `ap-read`: 0 = sukces (odpowiedź na stdout), 1 = błąd API/tokenu, 2 = złe użycie."""
+    """Punkt wejścia CLI `ap-read`: 0 = sukces (widok lub surowy JSON z limitem), 1 = błąd API/danych, 2 = użycie."""
     args = list(sys.argv[1:] if argv is None else argv)
     try:
-        path = resolve_read_path(args)
+        resolved = resolve_read_command(args)
     except InvalidReadCommandError as exc:
         sys.stderr.write(f"{exc}\n")
         return 2
@@ -71,17 +110,17 @@ def main(argv: Sequence[str] | None = None, *, base_url: str | None = None) -> i
         sys.stderr.write("Brak sekretu instancji AgentPulse — nie można wykonać odczytu API.\n")
         return 1
 
-    try:
-        status, reason, body = _fetch_get(host, port, path, token)
-    except (OSError, http.client.HTTPException) as exc:
-        sys.stderr.write(f"Błąd połączenia z serwerem AgentPulse: {type(exc).__name__}\n")
+    bodies, fetch_err = _fetch_all(host, port, resolved.paths, token)
+    if fetch_err is not None or bodies is None:
+        sys.stderr.write(f"{fetch_err}\n")
         return 1
 
-    if status != 200:
-        sys.stderr.write(f"Błąd HTTP {status} {reason} dla GET {path}\n")
+    output, render_err = _render_bodies(resolved, bodies)
+    if render_err is not None or output is None:
+        sys.stderr.write(f"{render_err}\n")
         return 1
 
-    sys.stdout.write(body.decode("utf-8", errors="replace"))
+    sys.stdout.write(truncate_output(output))
     return 0
 
 

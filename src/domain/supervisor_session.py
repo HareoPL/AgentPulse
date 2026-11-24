@@ -1,15 +1,25 @@
-"""Czysta logika domenowa sesji Agenta Zarządcy w roli `supervisor` (etap Z1, tylko odczyt; AGP-123, D-26).
+"""Czysta logika domenowa sesji Agenta Zarządcy w roli `supervisor` (etap Z1, tylko odczyt; AGP-123, AGP-158, D-26).
 
-Moduł bez I/O: jedno źródło tabeli odczytów `ap-read`, walidacji jej argumentów, słownika uprawnień
-`<ws>/.apcfg/supervisor/.claude/settings.json` oraz promptu sesji Zarządcy.
+Moduł bez I/O: jedno źródło tabeli odczytów `ap-read` (ścieżki GET + funkcje widoków),
+walidacji jej argumentów, słownika uprawnień `<ws>/.apcfg/supervisor/.claude/settings.json`
+oraz promptu sesji Zarządcy.
 """
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from src.domain.supervisor_views import (
+    TASK_STATUSES,
+    render_overview,
+    render_questions,
+    render_sprint,
+    render_task,
+    render_tasks,
+)
 
 SUPERVISOR_TOOL = "claude"
 SUPERVISOR_AGENT_ROLE = "supervisor"
@@ -20,12 +30,17 @@ AP_READ_REL_PATH = "AgentPulse/scripts/ap-read"
 
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 TICKET_RE = re.compile(r"^[A-Z][A-Z0-9]+-[0-9]{1,5}$")
+SPRINT_RE = re.compile(r"^S-[0-9]{1,3}$")
+STATUS_RE = re.compile(r"^(?:" + "|".join(re.escape(status) for status in TASK_STATUSES) + r")$")
 
 SUPERVISOR_PROMPT_TEMPLATE = (
     "POZIOM: Z1\n"
     "Stan AgentPulse czytasz wyłącznie poleceniem {ap_read} <odczyt> "
     "(dozwolone odczyty: {reads}), "
     "a płoty (docs/tasks/), backlogi i ROADMAP.md narzędziem Read z monitorowanych katalogów{repos_note}.\n"
+    "Na pytania o stan, odbiory, pytania workerów i karty zacznij od {ap_read} overview, "
+    "a po szczegóły sięgaj odczytami task, tasks, questions, sprint.\n"
+    "Wywołuj {ap_read} samodzielnie, bez potoków, przekierowań i innych poleceń, bo są odrzucane.\n"
     "Przedstaw się jednym zdaniem i czekaj na pytanie Właściciela."
 )
 
@@ -35,36 +50,100 @@ class InvalidReadCommandError(ValueError):
 
 
 @dataclass(frozen=True)
+class ReadArg:
+    """Pojedynczy argument pozycji odczytu `ap-read` z wzorcem walidacji."""
+
+    name: str
+    key: str
+    pattern: re.Pattern[str]
+    optional: bool = False
+    for_view: bool = False
+
+    @property
+    def placeholder(self) -> str:
+        return f"[{self.name}]" if self.optional else f"<{self.name}>"
+
+
+@dataclass(frozen=True)
 class ReadEndpoint:
     """Pojedynczy dozwolony odczyt GET w zamkniętej tabeli nakładki `ap-read`."""
 
     name: str
-    arg_names: tuple[str, ...]
-    template_keys: tuple[str, ...]
-    arg_patterns: tuple[re.Pattern[str], ...]
-    path_template: str
+    args: tuple[ReadArg, ...]
+    path_templates: tuple[str, ...]
+    view: Callable[..., str] | None = None
+
+    def __post_init__(self) -> None:
+        if not self.path_templates:
+            raise ValueError(f"Odczyt '{self.name}' musi definiować co najmniej jedną ścieżkę GET.")
+        if self.view is None and len(self.path_templates) != 1:
+            raise ValueError(f"Surowy odczyt '{self.name}' musi mieć dokładnie jedną ścieżkę GET.")
+        if any(arg.optional for arg in self.args[:-1]):
+            raise ValueError(f"Odczyt '{self.name}' może mieć argument opcjonalny wyłącznie na końcu.")
 
     @property
     def usage(self) -> str:
-        if not self.arg_names:
+        if not self.args:
             return self.name
-        args = " ".join(f"<{arg}>" for arg in self.arg_names)
-        return f"{self.name} {args}"
+        rendered = " ".join(arg.placeholder for arg in self.args)
+        return f"{self.name} {rendered}"
+
+
+@dataclass(frozen=True)
+class ResolvedRead:
+    """Zwalidowane wywołanie `ap-read`: uporządkowane ścieżki GET, funkcja widoku i parametry."""
+
+    name: str
+    paths: tuple[str, ...]
+    view: Callable[..., str] | None
+    view_kwargs: dict[str, str]
 
 
 READ_ENDPOINTS: tuple[ReadEndpoint, ...] = (
-    ReadEndpoint("pulse", (), (), (), "/api/pulse"),
-    ReadEndpoint("questions", (), (), (), "/api/herdr/questions"),
-    ReadEndpoint("daemon", (), (), (), "/api/daemon/status"),
-    ReadEndpoint("agents", (), (), (), "/api/terminal/agents"),
-    ReadEndpoint("ai-switch", (), (), (), "/api/ai-switch"),
-    ReadEndpoint("product", ("id",), ("id",), (SAFE_ID_RE,), "/api/products/{id}"),
+    ReadEndpoint(
+        "overview",
+        (),
+        ("/api/pulse", "/api/terminal/agents", "/api/daemon/status"),
+        render_overview,
+    ),
+    ReadEndpoint(
+        "tasks",
+        (
+            ReadArg("repo", "repo", SAFE_ID_RE, optional=False, for_view=True),
+            ReadArg("STATUS", "status", STATUS_RE, optional=True, for_view=True),
+        ),
+        ("/api/pulse", "/api/daemon/status"),
+        render_tasks,
+    ),
+    ReadEndpoint(
+        "task",
+        (
+            ReadArg("repo", "repo", SAFE_ID_RE, optional=False, for_view=True),
+            ReadArg("TICKET", "ticket", TICKET_RE, optional=False, for_view=True),
+        ),
+        ("/api/pulse",),
+        render_task,
+    ),
+    ReadEndpoint("questions", (), ("/api/herdr/questions",), render_questions),
+    ReadEndpoint(
+        "sprint",
+        (
+            ReadArg("id", "id", SAFE_ID_RE, optional=False, for_view=False),
+            ReadArg("SPRINT", "sprint_id", SPRINT_RE, optional=True, for_view=True),
+        ),
+        ("/api/products/{id}",),
+        render_sprint,
+    ),
+    ReadEndpoint("daemon", (), ("/api/daemon/status",)),
+    ReadEndpoint("agents", (), ("/api/terminal/agents",)),
+    ReadEndpoint("ai-switch", (), ("/api/ai-switch",)),
     ReadEndpoint(
         "signoff",
-        ("repo", "TICKET"),
-        ("repo_id", "ticket"),
-        (SAFE_ID_RE, TICKET_RE),
-        "/api/tasks/{repo_id}/{ticket}/signoff-progress",
+        (
+            ReadArg("repo", "repo_id", SAFE_ID_RE, optional=False, for_view=False),
+            ReadArg("TICKET", "ticket", TICKET_RE, optional=False, for_view=False),
+        ),
+        ("/api/tasks/{repo_id}/{ticket}/signoff-progress",),
     ),
 )
 
@@ -95,26 +174,34 @@ def format_read_usage() -> str:
     return ", ".join(ep.usage for ep in READ_ENDPOINTS)
 
 
-def resolve_read_path(argv: Sequence[str]) -> str:
-    """Waliduje argumenty `ap-read` wobec zamkniętej tabeli i zwraca ścieżkę GET API."""
+def resolve_read_command(argv: Sequence[str]) -> ResolvedRead:
+    """Waliduje argumenty `ap-read` wobec zamkniętej tabeli i zwraca ścieżki GET oraz widok."""
     if not argv:
         raise InvalidReadCommandError(f"Brak nazwy odczytu. Dozwolone odczyty: {format_read_usage()}")
     endpoint = _ENDPOINTS_BY_NAME.get(argv[0])
     if endpoint is None:
         raise InvalidReadCommandError(f"Nieznany odczyt '{argv[0]}'. Dozwolone odczyty: {format_read_usage()}")
-    args = argv[1:]
-    if len(args) != len(endpoint.arg_patterns):
+
+    raw_args = argv[1:]
+    min_args = sum(1 for arg in endpoint.args if not arg.optional)
+    if not (min_args <= len(raw_args) <= len(endpoint.args)):
         raise InvalidReadCommandError(
             f"Niepoprawna liczba argumentów dla '{endpoint.usage}'. Dozwolone odczyty: {format_read_usage()}"
         )
-    params: dict[str, str] = {}
-    for arg_name, key, pattern, value in zip(endpoint.arg_names, endpoint.template_keys, endpoint.arg_patterns, args):
-        if not pattern.fullmatch(value):
+
+    path_params: dict[str, str] = {}
+    view_kwargs: dict[str, str] = {}
+    for arg_spec, value in zip(endpoint.args, raw_args):
+        if not arg_spec.pattern.fullmatch(value):
             raise InvalidReadCommandError(
-                f"Niepoprawny argument <{arg_name}> dla '{endpoint.usage}'. Dozwolone odczyty: {format_read_usage()}"
+                f"Niepoprawny argument {arg_spec.placeholder} dla '{endpoint.usage}'. Dozwolone odczyty: {format_read_usage()}"
             )
-        params[key] = value
-    return endpoint.path_template.format(**params)
+        path_params[arg_spec.key] = value
+        if arg_spec.for_view:
+            view_kwargs[arg_spec.key] = value
+
+    paths = tuple(tpl.format(**path_params) for tpl in endpoint.path_templates)
+    return ResolvedRead(name=endpoint.name, paths=paths, view=endpoint.view, view_kwargs=view_kwargs)
 
 
 def build_supervisor_settings(ws: Path | str, monitored_repos: Sequence[Path | str]) -> dict[str, Any]:
