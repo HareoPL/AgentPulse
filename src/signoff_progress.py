@@ -74,6 +74,10 @@ class SignoffProgressTrackerPort(Protocol):
         """Czyści zakończone wpisy starsze niż TTL."""
         ...
 
+    def running(self) -> list[tuple[str, str]]:
+        """Zwraca listę par `(repo, ticket)` odbiorów będących w stanie `running`."""
+        ...
+
 
 class SignoffProgressTracker:
     """Wątkowo bezpieczny rejestr etapów procedury signoff z automatycznym TTL."""
@@ -211,6 +215,16 @@ class SignoffProgressTracker:
             if not entry:
                 return None
             return self._build_snapshot_locked(entry)
+
+    def running(self) -> list[tuple[str, str]]:
+        """Zwraca listę par `(repo, ticket)` dla trwających odbiorów w stanie `running`."""
+        with self._lock:
+            self._cleanup_expired_locked()
+            return [
+                (str(entry["repo"]), str(entry["ticket"]))
+                for entry in self._entries.values()
+                if entry.get("status") == "running"
+            ]
 
     def _build_snapshot_locked(self, entry: dict[str, Any]) -> dict[str, Any]:
         now_perf = time.perf_counter()

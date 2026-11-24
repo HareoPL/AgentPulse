@@ -48,8 +48,16 @@ from src import herdr_supervisor
 from src.__version__ import __version__
 from src.adapters.instance_token import load_or_create_token
 from src.api.process_cleanup import ProcessCleaningTerminalPort
+from src.api.server_control import (
+    drain_before_reload,
+    handle_server_reload,
+    handle_server_restarts,
+    init_server_control_state,
+    reject_if_reload_pending,
+)
 from src.api.session_api import bearer_matches, handle_login, handle_logout, log_refusal, session_id_from_cookie
 from src.domain.backlog_row import is_closed_row
+from src.domain.server_reload import RELOAD_EXIT_CODE, SERVER_RELOAD_PATH, SERVER_RESTARTS_PATH
 from src.domain.request_guard import (
     SESSION_PATH,
     STATUS_PREFLIGHT,
@@ -313,6 +321,7 @@ class BackgroundScanner(threading.Thread):
         self.interval_seconds = interval_seconds
         self.repos_provider = repos_provider
         self.stop_event = threading.Event()
+        self.is_scanning = False
 
     def stop(self) -> None:
         """Sygnalizuje zatrzymanie wątku."""
@@ -339,6 +348,7 @@ class BackgroundScanner(threading.Thread):
 
     def scan_once(self) -> None:
         """Jeden cykl: odświeżenie listy repozytoriów, zapis ich stanu w SQLite WAL i czyszczenie wierszy niemonitorowanych (D-14)."""
+        self.is_scanning = True
         try:
             repos = self.refresh_repos()
             conn = open_db(self.db_path)
@@ -350,6 +360,8 @@ class BackgroundScanner(threading.Thread):
             logger.debug("Zaktualizowano stan %d repozytoriów w tle", len(repos))
         except Exception as e:
             logger.warning("Błąd podczas cyklicznego skanowania repozytoriów: %s", e)
+        finally:
+            self.is_scanning = False
 
 
 def _deliver_human_answer(ticket: str, answer: str, buf: Any, q_id: str) -> dict[str, Any]:
@@ -403,6 +415,9 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         if parsed_path in ("/api/pulse", "/api/pulse/"):
             self._handle_pulse()
             return
+        if parsed_path.rstrip("/") == SERVER_RESTARTS_PATH:
+            handle_server_restarts(self, self.server)
+            return
         if self._handle_terminal("GET", parsed_path):
             return
         if self._handle_daemon("GET", parsed_path):
@@ -426,8 +441,13 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         if self._refuse_request():
             return
         parsed_path = self.path.split("?")[0]
+        if reject_if_reload_pending(self, self.server, "POST", parsed_path):
+            return
         if parsed_path.rstrip("/") == SESSION_PATH:
             handle_login(self, self.server.session_store, self.server.instance_token)
+            return
+        if parsed_path.rstrip("/") == SERVER_RELOAD_PATH:
+            handle_server_reload(self, self.server)
             return
         if self._handle_terminal("POST", parsed_path):
             return
@@ -457,6 +477,8 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         if self._refuse_request():
             return
         parsed_path = self.path.split("?")[0]
+        if reject_if_reload_pending(self, self.server, "DELETE", parsed_path):
+            return
         if parsed_path.rstrip("/") == SESSION_PATH:
             handle_logout(self, self.server.session_store)
             return
@@ -1883,6 +1905,7 @@ def create_server(
     if db_path:
         server.qa_supervisor.set_verdict_listener(lambda p: rescan_repo_into_db(p, db_path))
     install_request_guard(server, repo_root, agentpulse_cfg)
+    init_server_control_state(server)
     return server
 
 
@@ -1930,7 +1953,7 @@ def run_server(
     discover: list[str] | None = None,
     config_path: Path | None = None,
     scan_interval: float | None = None,
-) -> None:
+) -> int:
     """Uruchamia serwer HTTP z obsługą wielu repozytoriów i cyklicznego skanera."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
     repo_root = Path.cwd()
@@ -1964,12 +1987,14 @@ def run_server(
     )
     daemon_control_path = resolve_apcfg_path(repo_root, "daemon_control.json")
     ai_switch = AiSwitchService(repo_root)
+    server_holder: list[Any] = [None]
     daemon_thread = TaskDaemon(
         target_repos=target_repos,
         repos_provider=repos_provider,
         control_file=daemon_control_path,
         config_file=config_path or resolve_apcfg_path(repo_root, "agentpulse.json"),
         ai_switch=ai_switch,
+        reload_pending=lambda: bool(getattr(server_holder[0], "reload_pending", False)),
     )
 
     actual_host, actual_port_cfg, address_source = resolve_listen_address(host, port, config)
@@ -1982,6 +2007,10 @@ def run_server(
         daemon=daemon_thread,
         ai_switch=ai_switch,
     )
+    server_holder[0] = server
+    if not hasattr(server, "started_at"):
+        init_server_control_state(server)
+    server.scanner_thread = scanner_thread
     bound_port = server.server_address[1]
     logger.info(
         "Uruchomiono serwer AgentPulse na http://%s:%d (źródło adresu: %s; REST API: /api/pulse, Repozytoriów: %d)",
@@ -2005,17 +2034,22 @@ def run_server(
                 scan_conn.close()
 
     initial_scan_thread = threading.Thread(target=_run_initial_scan, daemon=True, name="InitialRepoScan")
+    server.initial_scan_thread = initial_scan_thread
     initial_scan_thread.start()
     if scanner_thread:
         scanner_thread.start()
     daemon_thread.start()
     herdr_supervisor.start_herdr_runtime_in_background()
 
+    reload_requested = False
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         logger.info("Zamykanie serwera AgentPulse...")
     finally:
+        reload_requested = bool(getattr(server, "reload_pending", False))
+        if reload_requested:
+            drain_before_reload(server)
         if scanner_thread:
             scanner_thread.stop()
             if scanner_thread.is_alive():
@@ -2027,6 +2061,7 @@ def run_server(
         if initial_scan_thread.is_alive():
             initial_scan_thread.join(timeout=0.5)
         server.server_close()
+    return RELOAD_EXIT_CODE if reload_requested else 0
 
 
 if __name__ == "__main__":
@@ -2041,13 +2076,15 @@ if __name__ == "__main__":
     parser.add_argument("--interval", type=float, default=None, help="Interwał cyklicznego skanowania w sekundach")
     args = parser.parse_args()
 
-    run_server(
-        host=args.host,
-        port=args.port,
-        db_path=args.db,
-        web_dir=args.web,
-        repos=args.repos,
-        discover=args.discover,
-        config_path=args.config,
-        scan_interval=args.interval,
+    sys.exit(
+        run_server(
+            host=args.host,
+            port=args.port,
+            db_path=args.db,
+            web_dir=args.web,
+            repos=args.repos,
+            discover=args.discover,
+            config_path=args.config,
+            scan_interval=args.interval,
+        )
     )

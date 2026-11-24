@@ -636,3 +636,22 @@ def test_agp080_c_idle_shell_tab_relaunches_agent(tmp_path: Path, herdr: dict[st
     assert task_tab.requested("tab.focus") == []
     assert second["worktree_path"] == first["worktree_path"]
     assert marker.read_text(encoding="utf-8") == "niezacommitowana praca", "worktree bez zmian (AGP-036)"
+
+
+def test_agp135_launch_guard_active_tracks_acquire_and_release() -> None:
+    """AGP-135: `LaunchGuard.active()` zwraca kopię aktywnych kluczy po `try_acquire` i usuwa po `release`."""
+    guard = launcher_mod.LaunchGuard()
+    assert guard.active() == []
+
+    k1 = guard.try_acquire(Path("/workspace/AgentPulse"), "agp-135")
+    k2 = guard.try_acquire(Path("/workspace/Other"), "OTH-007")
+    assert k1 is not None and k2 is not None
+    snapshot = guard.active()
+    assert set(snapshot) == {k1, k2}
+    snapshot.clear()
+    assert len(guard.active()) == 2, "active() musi zwracać kopię, nie referencję do wewnętrznego zbioru"
+
+    guard.release(k1)
+    assert guard.active() == [k2]
+    guard.release(k2)
+    assert guard.active() == []

@@ -1,0 +1,429 @@
+"""Testy przeładowania serwera i odczytu restartów (AGP-135, Wyrocznia c i d).
+
+Wyrocznia: `docs/tasks/AGP-135.md` (punkty 4–6, Wyrocznia c i d) oraz kontrakt
+`contracts/pulse-api.json` 1.31.0.
+"""
+from __future__ import annotations
+
+import ast
+import http.client
+import itertools
+import json
+import logging
+import os
+import subprocess
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+import src.api.server_control as server_control_mod
+import src.domain.server_reload as server_reload_mod
+import src.server as srv
+from src.adapters.server_restarts import read_recent_restarts, read_src_tree_hash
+from src.domain.server_reload import (
+    REASON_RELOAD_PENDING,
+    REASON_SERVER_BUSY,
+    RELOAD_EXIT_CODE,
+    build_busy_list,
+    compute_src_changed,
+    is_blocked_during_reload,
+)
+from src.launcher import LAUNCH_GUARD
+from src.signoff_progress import get_signoff_progress_tracker, reset_signoff_progress_tracker
+from tests.conftest import TEST_INSTANCE_TOKEN
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _http_request(
+    port: int,
+    method: str,
+    path: str,
+    *,
+    body: dict[str, Any] | None = None,
+    auth: bool = True,
+) -> tuple[int, dict[str, Any]]:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+    headers: dict[str, str] = {"Host": f"127.0.0.1:{port}"}
+    if auth:
+        headers["Authorization"] = f"Bearer {TEST_INSTANCE_TOKEN}"
+    payload = None
+    if body is not None:
+        payload = json.dumps(body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    conn.request(method, path, body=payload, headers=headers)
+    resp = conn.getresponse()
+    raw = resp.read().decode("utf-8")
+    status = resp.status
+    conn.close()
+    return status, json.loads(raw)
+
+
+@pytest.fixture
+def control_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Serwer HTTP z izolowaną przestrzenią roboczą i zliczaniem wywołań `shutdown()`."""
+    reset_signoff_progress_tracker()
+    monkeypatch.setenv("AGENTPULSE_WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setattr(server_control_mod, "read_src_tree_hash", lambda repo_dir: "tree-start-111")
+
+    web_dir = tmp_path / "web"
+    web_dir.mkdir(parents=True, exist_ok=True)
+    (web_dir / "index.html").write_text("<h1>Test</h1>\n", encoding="utf-8")
+
+    server = srv.create_server(
+        host="127.0.0.1",
+        port=0,
+        db_path=tmp_path / "control.db",
+        web_dir=web_dir,
+        repo_root=tmp_path,
+    )
+    server.workspace_root = tmp_path
+    shutdown_called = threading.Event()
+    shutdown_count = {"n": 0}
+    real_shutdown = server.shutdown
+
+    def counted_shutdown() -> None:
+        shutdown_count["n"] += 1
+        shutdown_called.set()
+
+    server.shutdown = counted_shutdown  # type: ignore[method-assign]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield {
+            "server": server,
+            "port": server.server_address[1],
+            "workspace": tmp_path,
+            "shutdown_called": shutdown_called,
+            "shutdown_count": shutdown_count,
+        }
+    finally:
+        real_shutdown()
+        thread.join(timeout=3.0)
+        server.server_close()
+        reset_signoff_progress_tracker()
+
+
+# --- Domena i czystość warstw ---
+
+def test_a_domain_build_busy_list_all_16_combinations_and_order() -> None:
+    """Wszystkie kombinacje wejść budują listę `busy` w kolejności: signoff, launch, qa, scan."""
+    for has_signoff, has_launch, qa_busy, scan_busy in itertools.product((False, True), repeat=4):
+        signoffs = [("AgentPulse", "AGP-135")] if has_signoff else []
+        launches = [("/workspace/agentpulse", "AGP-161")] if has_launch else []
+        busy = build_busy_list(signoffs, launches, qa_busy=qa_busy, scan_busy=scan_busy)
+
+        expected: list[dict[str, str]] = []
+        if has_signoff:
+            expected.append({"kind": "signoff", "repo": "AgentPulse", "ticket": "AGP-135"})
+        if has_launch:
+            expected.append({"kind": "launch", "repo": "agentpulse", "ticket": "AGP-161"})
+        if qa_busy:
+            expected.append({"kind": "qa"})
+        if scan_busy:
+            expected.append({"kind": "scan"})
+        assert busy == expected
+
+
+def test_b_domain_reload_blocking_and_src_changed_rules() -> None:
+    """Blokada `reload_pending` oraz reguła `compute_src_changed`."""
+    assert not is_blocked_during_reload("POST", "/api/server/reload")
+    assert not is_blocked_during_reload("POST", "/api/server/reload/")
+    assert not is_blocked_during_reload("POST", "/api/session")
+    assert is_blocked_during_reload("POST", "/api/config")
+    assert is_blocked_during_reload("DELETE", "/api/session")
+    assert is_blocked_during_reload("DELETE", "/api/ideas/AgentPulse/1")
+    assert not is_blocked_during_reload("GET", "/api/pulse")
+    assert not is_blocked_during_reload("GET", "/api/server/restarts")
+
+    assert compute_src_changed("aaa", "bbb") is True
+    assert compute_src_changed("aaa", "aaa") is False
+    assert compute_src_changed(None, "bbb") is None
+    assert compute_src_changed("aaa", None) is None
+    assert compute_src_changed("", "bbb") is None
+
+
+def test_c_layer_import_boundaries() -> None:
+    """Czystość warstw: `domain` bez I/O i bez `src.*`, `adapters` bez płaskiego `src.*`."""
+    domain_tree = ast.parse((REPO_ROOT / "src" / "domain" / "server_reload.py").read_text(encoding="utf-8"))
+    for node in ast.walk(domain_tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                assert not alias.name.startswith("src")
+                assert alias.name not in ("os", "subprocess", "socket", "sqlite3")
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            assert not node.module.startswith("src")
+            assert node.module not in ("os", "subprocess", "socket", "sqlite3")
+
+    adapter_tree = ast.parse((REPO_ROOT / "src" / "adapters" / "server_restarts.py").read_text(encoding="utf-8"))
+    for node in ast.walk(adapter_tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                assert not alias.name.startswith("src")
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            assert not node.module.startswith("src")
+
+
+# --- API POST /api/server/reload ---
+
+def test_d_reload_returns_409_when_signoff_running(control_server: dict[str, Any]) -> None:
+    """Odbiór w stanie `running` blokuje przeładowanie kodem 409 `server_busy`."""
+    tracker = get_signoff_progress_tracker()
+    tracker.start_signoff("AgentPulse", "AGP-135")
+    try:
+        status, data = _http_request(control_server["port"], "POST", "/api/server/reload")
+        assert status == 409
+        assert data["status"] == "error"
+        assert data["reason"] == REASON_SERVER_BUSY
+        assert data["busy"] == [{"kind": "signoff", "repo": "AgentPulse", "ticket": "AGP-135"}]
+        assert control_server["shutdown_count"]["n"] == 0
+    finally:
+        tracker.finish_signoff("AgentPulse", "AGP-135", status="done")
+
+
+def test_e_reload_returns_409_when_launch_guard_active(control_server: dict[str, Any]) -> None:
+    """Klucz w `LAUNCH_GUARD` blokuje przeładowanie kodem 409 z `{"kind": "launch", "repo", "ticket"}`."""
+    key = LAUNCH_GUARD.try_acquire(Path("/workspace/AgentPulse"), "AGP-161")
+    assert key is not None
+    try:
+        status, data = _http_request(control_server["port"], "POST", "/api/server/reload")
+        assert status == 409
+        assert data["reason"] == REASON_SERVER_BUSY
+        assert data["busy"] == [{"kind": "launch", "repo": "agentpulse", "ticket": "AGP-161"}]
+        assert control_server["shutdown_count"]["n"] == 0
+    finally:
+        LAUNCH_GUARD.release(key)
+
+
+def test_f_reload_returns_409_when_qa_or_scan_active(control_server: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """QA w toku (`wait_idle(0) == False`) albo skan w toku (cykliczny lub wstępny) ⇒ 409."""
+    server = control_server["server"]
+    monkeypatch.setattr(server.qa_supervisor, "wait_idle", lambda timeout_s=0: False)
+    status, data = _http_request(control_server["port"], "POST", "/api/server/reload")
+    assert status == 409 and data["busy"] == [{"kind": "qa"}]
+
+    monkeypatch.setattr(server.qa_supervisor, "wait_idle", lambda timeout_s=0: True)
+
+    class _BusyScanner:
+        is_scanning = True
+
+    server.scanner_thread = _BusyScanner()
+    status2, data2 = _http_request(control_server["port"], "POST", "/api/server/reload")
+    assert status2 == 409 and data2["busy"] == [{"kind": "scan"}]
+
+    server.scanner_thread = None
+    gate = threading.Event()
+    initial = threading.Thread(target=gate.wait, args=(5.0,), daemon=True)
+    initial.start()
+    server.initial_scan_thread = initial
+    try:
+        status3, data3 = _http_request(control_server["port"], "POST", "/api/server/reload")
+        assert status3 == 409 and data3["busy"] == [{"kind": "scan"}]
+    finally:
+        gate.set()
+        initial.join(timeout=2.0)
+        server.initial_scan_thread = None
+
+
+def test_g_reload_idle_schedules_single_shutdown_and_blocks_other_mutations(control_server: dict[str, Any]) -> None:
+    """Bez aktywnych operacji ⇒ 202, pojedynczy `shutdown()`, drugie żądanie ⇒ 202 bez ponownego `shutdown()`, inne POST/DELETE ⇒ 409 `reload_pending`, `POST /api/session` działa."""
+    port = control_server["port"]
+
+    st1, d1 = _http_request(port, "POST", "/api/server/reload")
+    assert st1 == 202 and d1 == {"status": "ok", "reload": "scheduled"}
+    assert control_server["shutdown_called"].wait(timeout=2.0)
+    assert control_server["shutdown_count"]["n"] == 1
+
+    st2, d2 = _http_request(port, "POST", "/api/server/reload")
+    assert st2 == 202 and d2 == {"status": "ok", "reload": "scheduled"}
+    time.sleep(0.05)
+    assert control_server["shutdown_count"]["n"] == 1
+
+    st_cfg, d_cfg = _http_request(port, "POST", "/api/config", body={"scan_interval_seconds": 30})
+    assert st_cfg == 409 and d_cfg["reason"] == REASON_RELOAD_PENDING
+
+    st_del, d_del = _http_request(port, "DELETE", "/api/session")
+    assert st_del == 409 and d_del["reason"] == REASON_RELOAD_PENDING
+
+    st_login, d_login = _http_request(port, "POST", "/api/session", body={"token": TEST_INSTANCE_TOKEN}, auth=False)
+    assert st_login == 200 and d_login == {"status": "ok"}
+
+
+def test_h_reload_and_restarts_require_d19_auth(control_server: dict[str, Any]) -> None:
+    """Bez `Bearer` i sesji ⇒ odmowa 401 `unauthenticated` ze straży D-19."""
+    port = control_server["port"]
+    st_post, d_post = _http_request(port, "POST", "/api/server/reload", auth=False)
+    assert st_post == 401 and d_post["reason"] == "unauthenticated"
+
+    st_get, d_get = _http_request(port, "GET", "/api/server/restarts", auth=False)
+    assert st_get == 401 and d_get["reason"] == "unauthenticated"
+
+
+# --- API GET /api/server/restarts (Wyrocznia d) ---
+
+def test_i_restarts_reads_20_newest_valid_skips_corrupt_and_handles_missing(
+    control_server: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plik 25 wierszy (w tym 2 niepoprawne) ⇒ 20 najnowszych poprawnych; brak pliku ⇒ `[]`; git inny ⇒ `true`, błąd ⇒ `null`."""
+    port = control_server["port"]
+    ws: Path = control_server["workspace"]
+
+    monkeypatch.setattr(server_control_mod, "read_src_tree_hash", lambda repo_dir: "tree-start-111")
+    st0, d0 = _http_request(port, "GET", "/api/server/restarts")
+    assert st0 == 200
+    assert d0["status"] == "ok"
+    assert d0["pid"] == os.getpid()
+    assert d0["started_at"].endswith("Z")
+    assert d0["restarts"] == []
+    assert d0["src_tree_at_start"] == "tree-start-111"
+    assert d0["src_tree_now"] == "tree-start-111"
+    assert d0["src_changed"] is False
+
+    jsonl = ws / ".apcfg" / "server_restarts.jsonl"
+    jsonl.parent.mkdir(parents=True, exist_ok=True)
+    lines: list[str] = []
+    for i in range(1, 24):
+        lines.append(
+            json.dumps({
+                "ts": f"2026-11-24T12:00:{i:02d}Z",
+                "kind": "reload" if i % 2 == 0 else "exit",
+                "rc": 3 if i % 2 == 0 else 1,
+                "ran_s": float(i),
+                "attempts": i,
+                "error": None if i % 2 == 0 else f"kod wyjścia {i}",
+            })
+        )
+        if i == 5:
+            lines.append("{uszkodzony json")
+        if i == 15:
+            lines.append(json.dumps({"ts": "2026-11-24T12:00:15Z", "kind": "unknown_kind", "rc": 1}))
+    assert len(lines) == 25
+    jsonl.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    monkeypatch.setattr(server_control_mod, "read_src_tree_hash", lambda repo_dir: "tree-now-222")
+    st1, d1 = _http_request(port, "GET", "/api/server/restarts")
+    assert st1 == 200
+    assert len(d1["restarts"]) == 20
+    assert d1["restarts"][0]["attempts"] == 23
+    assert d1["restarts"][-1]["attempts"] == 4
+    assert d1["src_changed"] is True
+    assert d1["src_tree_at_start"] == "tree-start-111"
+    assert d1["src_tree_now"] == "tree-now-222"
+
+    monkeypatch.setattr(server_control_mod, "read_src_tree_hash", lambda repo_dir: None)
+    st2, d2 = _http_request(port, "GET", "/api/server/restarts")
+    assert st2 == 200
+    assert d2["src_tree_now"] is None
+    assert d2["src_changed"] is None
+
+
+def test_j_adapter_read_src_tree_hash_git_error_and_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Adapter `read_src_tree_hash`: wynik gita albo `None` przy błędzie / timeout."""
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **k: subprocess.CompletedProcess(a[0], 0, stdout="abc123def\n", stderr=""),
+    )
+    assert read_src_tree_hash(tmp_path) == "abc123def"
+
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **k: subprocess.CompletedProcess(a[0], 128, stdout="", stderr="fatal"),
+    )
+    assert read_src_tree_hash(tmp_path) is None
+
+    def raise_timeout(*a: Any, **k: Any) -> Any:
+        raise subprocess.TimeoutExpired(cmd=["git"], timeout=5.0)
+
+    monkeypatch.setattr(subprocess, "run", raise_timeout)
+    assert read_src_tree_hash(tmp_path) is None
+    assert read_recent_restarts(tmp_path / "missing.jsonl") == []
+
+
+# --- run_server: kod wyjścia 3/0 oraz drenaż RELOAD_DRAIN_S ---
+
+def _run_server_with_fake(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    set_reload: bool,
+    tracker: Any = None,
+) -> int:
+    repo = tmp_path / "AgentPulse"
+    (repo / ".git").mkdir(parents=True)
+    cfg = tmp_path / "agentpulse.json"
+    cfg.write_text(json.dumps({"repositories": [str(repo)], "discover_directories": []}), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(srv.herdr_supervisor, "start_herdr_runtime_in_background", lambda: None)
+    monkeypatch.setattr(srv, "scan_multiple_repositories", lambda *a, **k: [])
+    monkeypatch.setattr(srv.TaskDaemon, "start", lambda self: None)
+
+    class _FakeServer:
+        server_address = ("127.0.0.1", 8765)
+
+        def __init__(self) -> None:
+            self.reload_pending = False
+            self.qa_supervisor = None
+            if tracker is not None:
+                self.signoff_tracker = tracker
+
+        def serve_forever(self) -> None:
+            if set_reload:
+                self.reload_pending = True
+
+        def server_close(self) -> None:
+            return None
+
+    monkeypatch.setattr(srv, "create_server", lambda *a, **k: _FakeServer())
+    return srv.run_server(host="127.0.0.1", port=8765, db_path=tmp_path / "r.db", config_path=cfg, scan_interval=0)
+
+
+def test_k_run_server_returns_3_on_reload_and_0_without_reload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`run_server` zwraca 3 po przeładowaniu, a 0 bez przeładowania."""
+    assert _run_server_with_fake(tmp_path / "r1", monkeypatch, set_reload=True) == RELOAD_EXIT_CODE
+    assert _run_server_with_fake(tmp_path / "r2", monkeypatch, set_reload=False) == 0
+
+
+def test_l_run_server_drains_running_signoff_and_warns_on_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Drenaż czeka na koniec trwającego odbioru, a po upływie skróconego `RELOAD_DRAIN_S` loguje WARNING i zwraca 3."""
+    finished = threading.Event()
+
+    class _FinishingTracker:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def running(self) -> list[tuple[str, str]]:
+            self.calls += 1
+            if self.calls >= 3:
+                finished.set()
+                return []
+            return [("AgentPulse", "AGP-135")]
+
+    finishing = _FinishingTracker()
+    monkeypatch.setattr(server_reload_mod, "RELOAD_DRAIN_S", 5)
+    with caplog.at_level(logging.WARNING, logger="agentpulse.server_control"):
+        rc_ok = _run_server_with_fake(tmp_path / "drain_ok", monkeypatch, set_reload=True, tracker=finishing)
+    assert rc_ok == RELOAD_EXIT_CODE
+    assert finished.is_set()
+    assert finishing.calls >= 3
+    assert "Upłynął limit" not in caplog.text
+
+    class _StuckTracker:
+        def running(self) -> list[tuple[str, str]]:
+            return [("AgentPulse", "AGP-999")]
+
+    caplog.clear()
+    monkeypatch.setattr(server_reload_mod, "RELOAD_DRAIN_S", 0.15)
+    with caplog.at_level(logging.WARNING, logger="agentpulse.server_control"):
+        rc_timeout = _run_server_with_fake(tmp_path / "drain_timeout", monkeypatch, set_reload=True, tracker=_StuckTracker())
+    assert rc_timeout == RELOAD_EXIT_CODE
+    assert any(
+        rec.levelno == logging.WARNING and "AGP-999" in rec.getMessage() and "signoff" in rec.getMessage()
+        for rec in caplog.records
+    )

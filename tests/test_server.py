@@ -1641,8 +1641,9 @@ def test_g_cli_listen_address_wins_over_config(tmp_path: Path, monkeypatch: pyte
         return FakeServer()
 
     monkeypatch.setattr(srv, "create_server", fake_create_server)
-    srv.run_server(host="0.0.0.0", port=8765, db_path=tmp_path / "t.db", config_path=config_file, scan_interval=0)
+    rc = srv.run_server(host="0.0.0.0", port=8765, db_path=tmp_path / "t.db", config_path=config_file, scan_interval=0)
 
+    assert rc == 0
     assert bound == {"host": "0.0.0.0", "port": 8765, "closed": True}
 
 
@@ -3094,9 +3095,38 @@ def test_agp141_run_server_starts_herdr_runtime_in_background_once(tmp_path: Pat
     monkeypatch.setattr(srv, "create_server", lambda host, port, **kwargs: FakeServer())
     monkeypatch.setattr(herdr_supervisor_mod, "start_herdr_runtime_in_background", lambda: starts.append("started"))
 
-    srv.run_server(host="127.0.0.1", port=8765, db_path=tmp_path / "t.db", config_path=config_file, scan_interval=0)
+    rc = srv.run_server(host="127.0.0.1", port=8765, db_path=tmp_path / "t.db", config_path=config_file, scan_interval=0)
 
+    assert rc == 0
     assert starts == ["started"]
+
+
+def test_agp135_background_scanner_sets_and_clears_is_scanning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """AGP-135: `BackgroundScanner.is_scanning` jest True w trakcie `scan_once` i czyszczone także po wyjątku."""
+    import src.server as srv
+
+    db_file = tmp_path / "scan.db"
+    conn = open_db(db_file)
+    init_schema(conn)
+    conn.close()
+
+    scanner = BackgroundScanner(db_path=db_file, target_repos=[], interval_seconds=60.0)
+    assert scanner.is_scanning is False
+
+    observed: list[bool] = []
+    monkeypatch.setattr(srv, "scan_multiple_repositories", lambda repos, c: observed.append(scanner.is_scanning) or [])
+    scanner.scan_once()
+    assert observed == [True]
+    assert scanner.is_scanning is False
+
+    def boom(_repos: Any, _c: Any) -> list[dict[str, Any]]:
+        observed.append(scanner.is_scanning)
+        raise RuntimeError("symulowany błąd skanu")
+
+    monkeypatch.setattr(srv, "scan_multiple_repositories", boom)
+    scanner.scan_once()
+    assert observed == [True, True]
+    assert scanner.is_scanning is False
 
 
 def test_agp045_launch_planner_forces_claude_interactive_and_filters_config_mode(

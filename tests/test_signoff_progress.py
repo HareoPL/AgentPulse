@@ -162,3 +162,19 @@ def test_global_singleton_reset() -> None:
     tracker3 = get_signoff_progress_tracker()
     assert tracker3 is not tracker1
     assert tracker3.get_progress("R", "AGP-999") is None
+
+
+def test_running_returns_only_active_signoffs() -> None:
+    """AGP-135: `running()` zwraca wyłącznie pary `(repo, ticket)` ze statusem `running`."""
+    tracker = SignoffProgressTracker(ttl_seconds=60.0)
+    assert tracker.running() == []
+
+    tracker.start_signoff("AgentPulse", "AGP-135")
+    tracker.start_signoff("OtherRepo", "OTH-001")
+    assert set(tracker.running()) == {("AgentPulse", "AGP-135"), ("OtherRepo", "OTH-001")}
+
+    tracker.finish_signoff("OtherRepo", "OTH-001", status="done")
+    assert tracker.running() == [("AgentPulse", "AGP-135")]
+
+    tracker.finish_signoff("AgentPulse", "AGP-135", status="failed", error="błąd")
+    assert tracker.running() == []

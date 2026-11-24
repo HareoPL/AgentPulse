@@ -355,3 +355,38 @@ def test_compose_unquoted_values_have_no_colon_space() -> None:
     """Regresja a40fd3a: `${WORKSPACE_ROOT:?… (wzór: …)}` bez cudzysłowu — go-yaml „mapping values are not allowed”."""
     offending = _unquoted_values_with_colon_space(COMPOSE_FILE.read_text(encoding="utf-8"))
     assert not offending, f"„: ” w wartości YAML bez cudzysłowu: {offending}"
+
+
+def test_agp135_dockerfile_uses_serve_sh_cmd_and_copies_support_files() -> None:
+    """AGP-135 (Wyrocznia e): `CMD` przez `serve.sh`, `COPY` obu plików, `ENTRYPOINT` bez zmian."""
+    text = DOCKERFILE.read_text(encoding="utf-8")
+    assert re.search(r'^ENTRYPOINT \["/app/docker/entrypoint\.sh"\]$', text, re.MULTILINE)
+    assert (
+        'CMD ["/app/docker/serve.sh", "python", "/app/src/server.py", "--host", "0.0.0.0", "--port", "8765", "--web", "/app/web", "--discover", "/workspace"]'
+        in text
+    )
+    assert "COPY docker/serve.sh /app/docker/serve.sh" in text
+    assert "COPY docker/serve_support.py /app/docker/serve_support.py" in text
+    assert re.search(r"chmod 0755[^\n]*/app/docker/serve\.sh[^\n]*/app/docker/serve_support\.py", text)
+
+
+def test_agp135_serve_sh_is_executable_in_git_index() -> None:
+    """AGP-135 (Wyrocznia e): `docker/serve.sh` ma tryb `100755` w indeksie gita."""
+    serve_sh = REPO_ROOT / "docker" / "serve.sh"
+    assert serve_sh.is_file()
+    assert bool(serve_sh.stat().st_mode & 0o111), "docker/serve.sh musi mieć bit wykonywalności na dysku"
+
+    git = shutil.which("git")
+    if git is None or not (REPO_ROOT / ".git").exists():
+        pytest.skip("brak gita lub repozytorium (eksport indeksu) — tryb serve.sh w indeksie nieweryfikowalny (AGP-135)")
+    result = subprocess.run(
+        [git, "-C", str(REPO_ROOT), "ls-files", "-s", "docker/serve.sh"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        raise AssertionError("docker/serve.sh musi być w indeksie gita z trybem 100755")
+    mode = result.stdout.splitlines()[0].split()[0]
+    assert mode == "100755", f"docker/serve.sh musi mieć tryb 100755 w indeksie gita, jest: {mode}"

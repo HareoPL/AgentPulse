@@ -6,6 +6,7 @@
 | `Caddyfile` | konfiguracja reverse proxy Caddy z wewnętrznym CA (`tls internal`, H1/H2, `default_sni`) |
 | `proxy.env.example` | wzór `<WORKSPACE_ROOT>/.apcfg/proxy/proxy.env` (`AGENTPULSE_PUBLIC_HOST`) |
 | `entrypoint.sh` | bootstrap `.apcfg/` przy starcie — tylko brakujące pliki z `defaults/apcfg/` |
+| `serve.sh`, `serve_support.py` | pętla nadzorująca serwer w kontenerze (przeładowanie bez restartu kontenera, zapis `.apcfg/server_restarts.jsonl`, strona awaryjna 503) |
 | `defaults/apcfg/` | wartości domyślne stanu w obrazie (konfiguracja Herdr, szablon sekretów, `mcp/`) |
 | `selftest.Dockerfile`, `test.Dockerfile`, `run-tests.sh`, `run-tests.ps1` | testy `pr-safe` bez sieci |
 | `.tmux.conf` | konfiguracja tmux (w kontenerze `/etc/tmux.conf`) |
@@ -19,7 +20,7 @@ Cały stan aplikacji i agentów leży w `<WORKSPACE_ROOT>/.apcfg/`:
 
 | Ścieżka | Zawartość |
 |---|---|
-| `.apcfg/agentpulse.json`, `ai_runtime.json`, `daemon_control.json`, `quick_actions.json`, `agentpulse.db` | stan AgentPulse |
+| `.apcfg/agentpulse.json`, `ai_runtime.json`, `daemon_control.json`, `quick_actions.json`, `agentpulse.db`, `server_restarts.jsonl` | stan AgentPulse i dziennik restartów serwera (ostatnie 200 wierszy) |
 | `.apcfg/home/` | `HOME` użytkownika `agent` (uid/gid 1000): `.claude.json`, `.claude/`, `.gemini/`, `.config/herdr/`, `.gitconfig` |
 | `.apcfg/secrets.env` | klucze API (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`) — opcjonalny `env_file` |
 | `.apcfg/instance_token` | sekret instancji do logowania w GUI i API (D-19, AGP-104) — patrz „Logowanie sekretem instancji” |
@@ -203,6 +204,40 @@ profilu hosta). Dlatego przy przełączaniu wersji zawsze:
 ```sh
 docker compose -f docker/docker-compose.yml up -d --build
 ```
+
+## Restart serwera bez restartu kontenera (`serve.sh`)
+
+Polecenie kontenera (`CMD` w `docker/appliance.Dockerfile`) uruchamia serwer przez pętlę `/app/docker/serve.sh`
+(przy niezmienionym `ENTRYPOINT ["/app/docker/entrypoint.sh"]`), więc przeładowanie albo awaria procesu Pythona
+**nie kończy kontenera** — `herdr server`, karty workerów, Planista i Zarządca pracują dalej.
+
+- **Po odbiorze zmian w `src/`:** ponieważ `src/`, `web/` i `contracts/` są zamontowane bezpośrednio z repozytorium,
+  wystarcza przeładowanie samego serwera zamiast restartu kontenera.
+- **Zmiana w `docker/`** (np. `serve.sh`, `serve_support.py`, `entrypoint.sh`, `appliance.Dockerfile`) nadal wymaga
+  przebudowy obrazu: `docker compose -f docker/docker-compose.yml up -d --build`.
+- **Przeładowanie na żądanie przez REST (`POST /api/server/reload`, do AGP-161 bez przycisku w GUI):**
+  ```sh
+  docker compose -f docker/docker-compose.yml exec agentpulse \
+    bash -c 'curl -sS -i -X POST -H "Authorization: Bearer $(cat /workspace/.apcfg/instance_token)" http://localhost:8765/api/server/reload'
+  ```
+  - brak trwającego odbioru, startu workera, próby QA ani skanu ⇒ `202 {"status": "ok", "reload": "scheduled"}`,
+    serwer blokuje kolejne mutacje (`409 reload_pending`), wstrzymuje nowe zlecenia Demona/QA, domyka aktywne operacje
+    (do `RELOAD_DRAIN_S = 30` s) i kończy się kodem `3`; `serve.sh` uruchamia nowy proces od razu.
+  - trwa odbiór, start workera, próba QA albo skan ⇒ `409 server_busy` z listą `busy` (bez przerwania prac).
+  - odczyt historii restartów i porównanie zatwierdzonego drzewa `HEAD:src`: `GET /api/server/restarts`.
+- **Pętla, dziennik restartów i strona awaryjna 503:**
+  - `serve.sh` mierzy czas przebiegu z dokładnością do milisekund (`EPOCHREALTIME`), przechwytuje `stderr` przez `tee`
+    (czekając na jego zakończenie przed zapisem) i przekazuje `SIGTERM`/`SIGINT` do bieżącego potomka (serwera, przerwy
+    albo strony awaryjnej), kończąc się kodem `0` (`docker stop` bez zabijania po 10 s).
+  - każde zdarzenie (`reload`, `exit`, `failed_start`, `fallback`) jest dopisywane atomowo przez `docker/serve_support.py`
+    (wyłącznie stdlib, bez importu `src/`) do `<WORKSPACE_ROOT>/.apcfg/server_restarts.jsonl` (retencja ostatnich 200
+    wierszy). Pole `error` zawiera wyłącznie typ wyjątku i ścieżkę z numerem linii (np. `SyntaxError w src/server.py:123`),
+    bez treści komunikatu wyjątku.
+  - wyjście po przebiegu ≥ 10 s ⇒ restart po 1 s i zerowanie licznika; szybsze porażki zwiększają licznik i przerwę
+    (`2 × licznik + 1` s); po 5 szybkich porażkach z rzędu pętla nie zamyka kontenera, lecz na porcie `8765` uruchamia
+    stronę awaryjną **503** (`Retry-After: 60`, `Cache-Control: no-store`; HTML dla przeglądarki, JSON `server_down` dla
+    `/api/*`; celowo bez straży D-19) na 60 s, po czym ją zatrzymuje i ponawia start serwera — po cofnięciu błędu na
+    `main` serwer wraca sam.
 
 ## Profile obrazu (D-25)
 

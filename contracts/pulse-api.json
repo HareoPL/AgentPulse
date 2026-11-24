@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.30.1",
+  "version": "1.31.0",
   "updated": "2026-11-24",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -488,7 +488,7 @@
   ],
   "deviations": [],
   "common_error_responses": {
-    "description": "AGP-104 (D-19): odpowiedzi straży żądań wspólne dla wszystkich ścieżek, zanim żądanie trafi do obsługi endpointu; kolejność: Host, OPTIONS (204 bez nagłówków Access-Control-Allow-*), ścieżki publiczne (wszystko poza /api/ i /ws/ oraz POST /api/session — tylko kontrola typu treści), uwierzytelnienie (Authorization: Bearer <sekret instancji> albo cookie ap_session), typ treści, Origin dla POST / DELETE / uścisku /ws/terminal uwierzytelnionych samym cookie",
+    "description": "AGP-104 (D-19) i AGP-135: odpowiedzi wspólne dla wszystkich ścieżek API — straż żądań D-19 (401/403/415, kolejność: Host, OPTIONS 204 bez nagłówków Access-Control-Allow-*, ścieżki publiczne, uwierzytelnienie Bearer lub cookie ap_session, typ treści, Origin dla POST/DELETE/WS z samym cookie) oraz odpowiedzi spoza straży: 409 reload_pending w czasie zaplanowanego przeładowania serwera i 503 server_down ze strony awaryjnej docker/serve_support.py",
     "error_schema_ref": "#/$defs/common_error_response",
     "401": {
       "description": "Brak ważnego tokenu Bearer i ważnej sesji cookie dla /api/ albo /ws/",
@@ -501,6 +501,29 @@
     "415": {
       "description": "POST albo DELETE z niepustym ciałem i Content-Type innym niż application/json",
       "reasons": ["unsupported_media_type"]
+    },
+    "409": {
+      "description": "AGP-135: serwer zaplanował przeładowanie (po 202 POST /api/server/reload) — każde żądanie POST i DELETE poza POST /api/server/reload oraz POST /api/session otrzymuje 409 reload_pending do czasu restartu procesu",
+      "reasons": ["reload_pending"],
+      "example": {
+        "status": "error",
+        "reason": "reload_pending",
+        "message": "Trwa przeładowanie serwera — ponów żądanie za kilka sekund."
+      }
+    },
+    "503": {
+      "description": "AGP-135: odpowiedź strony awaryjnej dla /api/* po wyczerpaniu prób startu serwera; producentem jest docker/serve_support.py (nie src/server.py), nie używa error_schema_ref (własna postać server_down) i celowo nie przechodzi przez straż D-19 (brak kontroli Host, uwierzytelnienia i Origin); ujawnia wyłącznie since, attempts i typ błędu z miejscem bez treści komunikatu wyjątku",
+      "producer": "docker/serve_support.py",
+      "headers": {
+        "Retry-After": "60",
+        "Cache-Control": "no-store"
+      },
+      "example": {
+        "status": "server_down",
+        "since": "2026-11-24T15:00:00Z",
+        "attempts": 5,
+        "error": "SyntaxError w src/server.py:123"
+      }
     },
     "example": {
       "status": "error",
@@ -1401,6 +1424,60 @@
               "invalid_terminal_config"
             ]
           }
+        }
+      }
+    },
+    {
+      "path": "/api/server/reload",
+      "method": "POST",
+      "description": "AGP-135: zaplanowanie przeładowania samego serwera AgentPulse bez restartu kontenera (pętla docker/serve.sh uruchamia nowy proces po wyjściu z kodem 3); bez treści żądania, chronione strażą D-19; gdy trwa odbiór, start workera, próba QA albo skan ⇒ 409 server_busy; drugie wywołanie przy zaplanowanym przeładowaniu ⇒ 202 bez drugiego shutdown",
+      "response": {
+        "status_code": 202,
+        "content_type": "application/json",
+        "example": {
+          "status": "ok",
+          "reload": "scheduled"
+        },
+        "error_responses": {
+          "409": {
+            "description": "AGP-135: przeładowanie zablokowane przez aktywną operację (kolejność w liście busy: signoff, launch, qa, scan; repo przy launch małymi literami z klucza LaunchGuard — AGP-155)",
+            "reasons": ["server_busy"],
+            "example": {
+              "status": "error",
+              "reason": "server_busy",
+              "message": "Nie można przeładować serwera — w toku: odbiór AgentPulse/AGP-135.",
+              "busy": [
+                { "kind": "signoff", "repo": "AgentPulse", "ticket": "AGP-135" }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/server/restarts",
+      "method": "GET",
+      "description": "AGP-135: czas startu i PID procesu serwera, do 20 najnowszych poprawnych wpisów z .apcfg/server_restarts.jsonl oraz porównanie drzewa git HEAD:src przy starcie i przy żądaniu (błąd gita ⇒ null)",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "example": {
+          "status": "ok",
+          "started_at": "2026-11-24T15:00:00Z",
+          "pid": 42,
+          "restarts": [
+            {
+              "ts": "2026-11-24T14:59:58Z",
+              "kind": "reload",
+              "rc": 3,
+              "ran_s": 120.5,
+              "attempts": 0,
+              "error": null
+            }
+          ],
+          "src_changed": false,
+          "src_tree_at_start": "0123456789abcdef0123456789abcdef01234567",
+          "src_tree_now": "0123456789abcdef0123456789abcdef01234567"
         }
       }
     }

@@ -246,9 +246,11 @@ class TaskDaemon(threading.Thread):
         repos_provider: Callable[[], list[Path]] | None = None,
         qa_reviewer_func: Callable[..., Any] | None = None,
         qa_supervisor: QASupervisor | None = None,
+        reload_pending: Callable[[], bool] | None = None,
     ) -> None:
         super().__init__(daemon=True, name="TaskDaemon")
         self.repos_provider = repos_provider
+        self.reload_pending = reload_pending
         self.target_repos = [Path(r).resolve() for r in target_repos] if target_repos else [Path.cwd().resolve()]
         self.control_file = Path(control_file).resolve() if control_file else (Path.cwd() / "daemon_control.json")
         self.config_file = Path(config_file).resolve() if config_file else (Path.cwd() / "agentpulse.json")
@@ -363,8 +365,15 @@ class TaskDaemon(threading.Thread):
             self.dispatched_history.append(entry)
         return entry
 
+    def _is_reload_pending(self) -> bool:
+        """Czy serwer zaplanował przeładowanie (AGP-135): blokuje nowe starty i próby QA."""
+        return bool(self.reload_pending()) if self.reload_pending is not None else False
+
     def _try_dispatch(self, repo_path: Path, task: dict[str, Any], use_worktree: bool) -> dict[str, Any] | None:
-        """Dysponuje zadanie; None, gdy start jest zablokowany (np. `ai_switch_pending`, limit agentów)."""
+        """Dysponuje zadanie; None, gdy start jest zablokowany (np. `reload_pending`, `ai_switch_pending`, limit agentów)."""
+        if self._is_reload_pending():
+            logger.info("Demon [%s]: start %s wstrzymany (reload_pending).", repo_path.name, task.get("ticket"))
+            return None
         try:
             return self._dispatch_task(repo_path, task, use_worktree=use_worktree)
         except TaskBlockedError as e:
@@ -462,7 +471,12 @@ class TaskDaemon(threading.Thread):
                 "outside_sprint_skipped": outside_sprint_skipped,
             }
 
-            allow_qa = not global_pause and is_enabled and bool(cfg.get("auto_qa_handoff", True))
+            allow_qa = (
+                not global_pause
+                and is_enabled
+                and bool(cfg.get("auto_qa_handoff", True))
+                and not self._is_reload_pending()
+            )
             qa_entries = self.qa_supervisor.poll(repo_path, tasks, allow_auto=allow_qa)
             with self.lock:
                 self.dispatched_history.extend(qa_entries)

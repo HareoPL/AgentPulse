@@ -75,11 +75,58 @@
         },
         "common_error_responses": {
           "type": "object",
-          "required": ["error_schema_ref", "401", "403", "415"],
+          "required": ["error_schema_ref", "401", "403", "415", "409", "503"],
           "properties": {
             "description": { "type": "string" },
             "error_schema_ref": { "type": "string", "const": "#/$defs/common_error_response" },
-            "example": { "$ref": "#/$defs/common_error_response" }
+            "example": { "$ref": "#/$defs/common_error_response" },
+            "409": {
+              "type": "object",
+              "required": ["description", "reasons", "example"],
+              "properties": {
+                "description": { "type": "string" },
+                "reasons": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": { "type": "string", "enum": ["reload_pending"] }
+                },
+                "example": {
+                  "type": "object",
+                  "required": ["status", "reason", "message"],
+                  "properties": {
+                    "status": { "type": "string", "const": "error" },
+                    "reason": { "type": "string", "const": "reload_pending" },
+                    "message": { "type": "string" }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            },
+            "503": {
+              "type": "object",
+              "required": ["description", "producer", "headers", "example"],
+              "properties": {
+                "description": { "type": "string" },
+                "producer": { "type": "string" },
+                "headers": {
+                  "type": "object",
+                  "additionalProperties": { "type": "string" }
+                },
+                "example": {
+                  "type": "object",
+                  "required": ["status", "since", "attempts", "error"],
+                  "properties": {
+                    "status": { "type": "string", "const": "server_down" },
+                    "since": { "type": "string" },
+                    "attempts": { "type": "integer", "minimum": 1 },
+                    "error": { "type": "string" }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            }
           },
           "patternProperties": {
             "^(401|403|415)$": {

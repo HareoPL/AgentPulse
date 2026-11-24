@@ -113,6 +113,10 @@ class LaunchGuard:
         with self._guard:
             self._active.discard(key)
 
+    def active(self) -> list[tuple[str, str]]:
+        with self._guard:
+            return sorted(self._active)
+
 
 LAUNCH_GUARD = LaunchGuard()
 

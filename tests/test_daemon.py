@@ -1030,3 +1030,40 @@ def test_agp092_b_pause_or_flag_blocks_auto_attempt_but_request_works(dummy_repo
 def test_agp092_auto_qa_handoff_default_and_status() -> None:
     assert DEFAULT_DAEMON_CONFIG["auto_qa_handoff"] is True
     assert get_daemon_status([], control_file=None)["auto_qa_handoff"] is True
+
+
+def test_agp135_reload_pending_blocks_dispatch_and_forces_qa_allow_auto_false(
+    dummy_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AGP-135: przy `reload_pending() == True` demon nie woła `_dispatch_task` i wywołuje `qa_supervisor.poll` z `allow_auto=False`."""
+    control = tmp_path / "daemon_control.json"
+    save_daemon_control({"mode": "auto", "global_pause": False, "auto_qa_handoff": True}, control)
+    (dummy_repo / "docs" / "tasks" / "AGP-410.md").write_text(
+        "# AGP-410 — Zadanie podczas przeładowania\n\n> **Rola:** python-backend-developer\n> **Wymaga:** brak\n\n## Cel\nTest\n\n## Dozwolone ścieżki\n- `src/`\n",
+        encoding="utf-8",
+    )
+    _commit_fences(dummy_repo)
+
+    poll_allow_auto: list[bool] = []
+    dispatch_calls: list[str] = []
+
+    daemon = TaskDaemon(
+        target_repos=[dummy_repo],
+        control_file=control,
+        launcher_func=lambda **kw: dispatch_calls.append(str(kw.get("ticket"))) or {"status": "ok"},
+        git_clean_checker=lambda _: True,
+        dry_run=True,
+        reload_pending=lambda: True,
+    )
+    orig_poll = daemon.qa_supervisor.poll
+
+    def spy_poll(repo_path: Path, tasks: list[dict[str, Any]], *, allow_auto: bool) -> list[dict[str, Any]]:
+        poll_allow_auto.append(allow_auto)
+        return orig_poll(repo_path, tasks, allow_auto=allow_auto)
+
+    monkeypatch.setattr(daemon.qa_supervisor, "poll", spy_poll)
+    monkeypatch.setattr(daemon, "_dispatch_task", lambda *a, **k: dispatch_calls.append("called") or {})
+
+    daemon.tick()
+    assert dispatch_calls == [], "_dispatch_task nie może być wywołane przy reload_pending"
+    assert poll_allow_auto == [False], "qa_supervisor.poll musi dostać allow_auto=False przy reload_pending"

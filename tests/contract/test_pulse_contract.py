@@ -1071,3 +1071,56 @@ def test_agp104_session_and_guard_contract_parity(contract, schema):
     for reason in ("invalid_mode", "invalid_config_key", "invalid_repo_id"):
         assert f'"{reason}"' in server_source, reason
     assert "send_header(\"Access-Control-" not in server_source
+
+
+def test_agp135_server_reload_restarts_and_common_errors_contract_parity(contract, schema):
+    """AGP-135 (Wyrocznia e): wersja 1.31.0, `/api/server/reload`, `/api/server/restarts`, `common_error_responses` 409 i 503."""
+    from src.domain.server_reload import (
+        REASON_RELOAD_PENDING,
+        REASON_SERVER_BUSY,
+        build_busy_payload,
+        build_reload_pending_payload,
+    )
+
+    assert tuple(int(x) for x in contract["version"].split(".")) >= (1, 31, 0)
+
+    endpoints = {(e["path"], e["method"]): e for e in contract["additional_endpoints"]}
+    reload_ep = endpoints.get(("/api/server/reload", "POST"))
+    restarts_ep = endpoints.get(("/api/server/restarts", "GET"))
+    assert reload_ep is not None, "Brak POST /api/server/reload w additional_endpoints"
+    assert restarts_ep is not None, "Brak GET /api/server/restarts w additional_endpoints"
+
+    assert reload_ep["response"]["status_code"] == 202
+    assert reload_ep["response"]["example"] == {"status": "ok", "reload": "scheduled"}
+    err_409 = reload_ep["response"]["error_responses"]["409"]
+    assert err_409["reasons"] == [REASON_SERVER_BUSY]
+    busy_example = err_409["example"]
+    produced_busy = build_busy_payload(busy_example["busy"])
+    assert set(busy_example) == set(produced_busy)
+    assert busy_example["status"] == "error" and busy_example["reason"] == REASON_SERVER_BUSY
+
+    restarts_example = restarts_ep["response"]["example"]
+    assert set(restarts_example) == {
+        "status", "started_at", "pid", "restarts", "src_changed", "src_tree_at_start", "src_tree_now",
+    }
+    assert restarts_example["status"] == "ok" and isinstance(restarts_example["restarts"], list)
+
+    common = contract["common_error_responses"]
+    assert "reload_pending" in common["description"] and "503" in common["description"]
+    assert common["409"]["reasons"] == [REASON_RELOAD_PENDING]
+    assert set(common["409"]["example"]) == set(build_reload_pending_payload())
+    assert common["409"]["example"]["reason"] == REASON_RELOAD_PENDING
+
+    err_503 = common["503"]
+    assert err_503["producer"] == "docker/serve_support.py"
+    assert "D-19" in err_503["description"] and "docker/serve_support.py" in err_503["description"]
+    assert err_503["headers"]["Retry-After"] == "60"
+    assert set(err_503["example"]) == {"status", "since", "attempts", "error"}
+    assert err_503["example"]["status"] == "server_down"
+
+    common_schema = schema["$defs"]["contract"]["properties"]["common_error_responses"]["properties"]
+    assert "409" in common_schema and "503" in common_schema
+
+    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    assert "SERVER_RELOAD_PATH" in server_source and "SERVER_RESTARTS_PATH" in server_source
+    assert "reject_if_reload_pending" in server_source

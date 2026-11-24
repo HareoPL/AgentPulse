@@ -161,7 +161,9 @@ RUN python -c "import sys; sys.path.insert(0, '/app'); from src.terminal_bridge 
 # Wartości domyślne `.apcfg` i bootstrap przy starcie (kopiowane wyłącznie brakujące pliki, AGP-038).
 COPY docker/defaults/apcfg/ /app/defaults/apcfg/
 COPY docker/entrypoint.sh /app/docker/entrypoint.sh
-RUN chmod 0755 /app/docker/entrypoint.sh
+COPY docker/serve.sh /app/docker/serve.sh
+COPY docker/serve_support.py /app/docker/serve_support.py
+RUN chmod 0755 /app/docker/entrypoint.sh /app/docker/serve.sh /app/docker/serve_support.py
 
 # Użytkownik non-root `agent` (uid/gid 1000): `claude` odmawia --dangerously-skip-permissions pod root.
 # HOME w `.apcfg/home` na zamontowanym workspace — cały stan agentów przeżywa usunięcie kontenera (D-10).
@@ -212,4 +214,4 @@ WORKDIR /workspace
 EXPOSE 8765
 
 ENTRYPOINT ["/app/docker/entrypoint.sh"]
-CMD ["python", "/app/src/server.py", "--host", "0.0.0.0", "--port", "8765", "--web", "/app/web", "--discover", "/workspace"]
+CMD ["/app/docker/serve.sh", "python", "/app/src/server.py", "--host", "0.0.0.0", "--port", "8765", "--web", "/app/web", "--discover", "/workspace"]
