@@ -4,6 +4,15 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-25 (AGP-164, odsyłacze do listy migracji na Linux z pełną ścieżką `secound-brain/info/MIGRACJA_LINUX.md` w `docker/install-host.sh` i `docker/README.md`; Core bez zmiany wersji)
+
+### Dodano
+- Test `test_d_manual_steps_and_readme_include_migration_checklist_path` oraz asercja wyjścia pełnej instalacji w `test_b_install_mode_routes_all_mutations_through_sudo` (`tests/test_install_host.py`), weryfikujące obecność pełnej ścieżki `secound-brain/info/MIGRACJA_LINUX.md` w wyjściu kroków ręcznych `docker/install-host.sh` i w `docker/README.md` (`AGP-164`).
+
+### Zmieniono
+- Komunikat kroków poza zakresem skryptu w `docker/install-host.sh` (`print_manual_steps`): wskazuje pełną ścieżkę `secound-brain/info/MIGRACJA_LINUX.md` dla listy migracji `SB-030` (`AGP-164`).
+- Rozdział „Przygotowanie hosta Linux (`install-host.sh`)” w `docker/README.md`: punkt „Kolejność z listy migracji” zawiera literał ścieżki `` `secound-brain/info/MIGRACJA_LINUX.md` `` obok identyfikatora `SB-030` (`AGP-164`).
+
 ## Niewydane — 2026-11-25 (AGP-166, bezczynny AgentPulse nie obciąża CPU: tryb pracy i bezczynności, `git status` tylko przy próbie startu, pomijanie niezmienionych repozytoriów w skanie w tle; Core `0.24.2` → `0.25.0`, kontrakt `pulse-api` `1.31.0` → `1.32.0`)
 
 ### Dodano

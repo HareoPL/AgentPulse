@@ -261,7 +261,7 @@ Skrypt `docker/install-host.sh` (biblioteka pomocnicza `docker/install-host-lib.
 i instaluje przypięte wersje narzędzi na **Ubuntu 24.04 LTS (`noble`)** dla użytkownika z `uid=1000` i `gid=1000`
 (`AGP-154`).
 
-- **Kolejność z listy migracji (SB-030):**
+- **Kolejność z listy migracji (`secound-brain/info/MIGRACJA_LINUX.md`, SB-030):**
   1. instalacja czystego Ubuntu 24.04 LTS z pierwszym użytkownikiem `uid/gid 1000`,
   2. rozpakowanie lub sklonowanie repozytorium workspace,
   3. sprawdzenie stanu bez zmian w systemie: `docker/install-host.sh --check --with planner --with lab`,

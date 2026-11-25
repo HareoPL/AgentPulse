@@ -653,6 +653,7 @@ def test_b_install_mode_routes_all_mutations_through_sudo(tmp_path: Path) -> Non
     assert any("usermod -aG docker jan" in line for line in lines)
     assert any(line == "sudo docker ps -q" for line in lines)
     assert "wyloguj się i zaloguj ponownie, potem --check" in res.stdout
+    assert "wg listy migracji SB-030 w secound-brain/info/MIGRACJA_LINUX.md" in res.stdout
 
 
 @needs_bash_dpkg
@@ -730,3 +731,17 @@ def test_a_deinstalled_config_files_package_is_brak(tmp_path: Path) -> None:
     assert _row_status(res.stdout, "docker-ce") == "BRAK"
     assert _row_status(res.stdout, "docker-conflicts") == "OK"
     assert not calls.exists()
+
+
+@needs_bash_dpkg
+def test_d_manual_steps_and_readme_include_migration_checklist_path(tmp_path: Path) -> None:
+    """Kroki ręczne install-host.sh i docker/README.md podają pełną ścieżkę listy migracji SB-030 (AGP-164)."""
+    env_pins = parse_kv_file(HOST_ENV_FILE)
+    spec = HostSpec(packages=full_pinned_packages(env_pins))
+    res, calls, _, _ = run_host_script(tmp_path, [], spec)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert not calls.exists()
+    assert "wg listy migracji SB-030 w secound-brain/info/MIGRACJA_LINUX.md" in res.stdout
+
+    readme_lines = (DOCKER_DIR / "README.md").read_text(encoding="utf-8").splitlines()
+    assert "- **Kolejność z listy migracji (`secound-brain/info/MIGRACJA_LINUX.md`, SB-030):**" in readme_lines

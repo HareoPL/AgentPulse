@@ -512,7 +512,7 @@ step_install_lab() {
 print_manual_steps() {
   cat <<'EOF'
 
-Kroki poza zakresem skryptu (wykonaj ręcznie wg listy migracji SB-030):
+Kroki poza zakresem skryptu (wykonaj ręcznie wg listy migracji SB-030 w secound-brain/info/MIGRACJA_LINUX.md):
 - logowanie narzędzi CLI: `claude` (/login) oraz `agy`
 - tożsamość i poświadczenia gita (`git config --global user.name` / `user.email`, klucze SSH / poświadczenia)
 - uruchomienie stosu AgentPulse (`docker/.env`, `.apcfg/proxy/proxy.env`, `docker compose -f docker/docker-compose.yml up -d`)
