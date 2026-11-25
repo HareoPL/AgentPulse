@@ -1,8 +1,8 @@
 ---
 description: Reguły Git, gałęzi, commitów i stopek decyzji w projekcie AgentPulse
 metadata:
-  version: "1.1.0"
-  last-reviewed: 2026-11-15
+  version: "1.1.1"
+  last-reviewed: 2026-11-25
 ---
 # Reguły Git i GitHub (AgentPulse)
 
@@ -11,7 +11,7 @@ metadata:
 2. **Historia liniowa:** Zakaz merge commitów; aktualizacja gałęzi przez `git rebase main` i `git push --force-with-lease`.
 3. **Stopki decyzji wymuszane przez bramki (`commit-msg`):**
    - `Bez-testu`: zmiana kodu produkcyjnego bez dodanego/zmienionego testu (wymaga przyczyny ≥ 10 znaków),
-   - `Bez-wersji`: zmiana bez podbicia wersji komponentu,
+   - `Bez-wersji`: zmiana w ścieżce `VERSION@@` lub regule bez podbicia wersji komponentu (ścieżki wyłącznie w `PROD_PATHS` nie wymagają podbicia wersji ani wpisu w CHANGELOG),
    - `Mutacja`: nowy plik testowy lub test z ubytkiem asercji (opis kontroli mutacyjnej),
    - `Test-usunięty`: usunięcie pliku testowego (wskazanie, co pokrywa logikę teraz),
    - `Wyrocznia`: sprawdzalne źródło prawdy (`pomiar`, `tag`, `kontrakt`, `norma`, `dokument`, `specyfikacja`, `test-krzyżowy`),

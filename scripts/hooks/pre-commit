@@ -215,10 +215,11 @@ if [ "${BUMPED}" = 1 ] && ! in_staged "^${CHANGELOG}$"; then
 fi
 
 # ---- 6a. Pokrycie VERSION (1.8.5) ------------------------------------------------------------
-# „Kod produkcyjny" = ścieżki z dyrektyw VERSION@@ i nic więcej. Nowy katalog komponentu (plik projektu wg
-# PLUGIN_PROJECT_GLOB, np. CAN_Modules/*/*.uvprojx) bez dyrektywy jest niewidzialny dla bramek wersji/Bez-testu/
-# Baza — luka 20.10 w projekcie pilotażowym (dwa wydania pluginu bez kontroli). Sprawdzane, gdy commit dotyka
-# takiego katalogu; pełne pokrycie repo sprawdza samotest (check_plugin_version_coverage).
+# „Kod produkcyjny" = ścieżki z PROD_PATHS oraz dyrektyw VERSION@@; podbicie wersji i CHANGELOG dotyczą wyłącznie
+# ścieżek VERSION@@. Nowy katalog komponentu (plik projektu wg PLUGIN_PROJECT_GLOB, np. CAN_Modules/*/*.uvprojx)
+# bez dyrektywy VERSION@@ jest niewidzialny dla bramek wersji — luka 20.10 w projekcie pilotażowym (dwa wydania
+# pluginu bez kontroli). Sprawdzane, gdy commit dotyka takiego katalogu; pełne pokrycie repo sprawdza samotest
+# (check_plugin_version_coverage).
 PLUGIN_GLOBS="$(setting PLUGIN_PROJECT_GLOB)"
 if [ -n "${PLUGIN_GLOBS}" ]; then
   VREGS="$(directives VERSION | awk -F"$(printf '\037')" '{print $3}')"

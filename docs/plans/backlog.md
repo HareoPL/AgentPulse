@@ -2,6 +2,8 @@
 
 Każde odstępstwo zarejestrowane w `contracts/*.json` (sekcja `deviations`), każde pominięcie testu i każdy znacznik `TODO(AGP-NNN)` wskazuje ticket z tej listy.
 
+Ticket zamknięty zostaje w tabeli ze znacznikiem **ZAMKNIĘTY RRRR-MM-DD** (lub **ZAMKNIĘTE RRRR-MM-DD**) na początku czwartej kolumny „Kryterium zamknięcia” (znacznik w innej kolumnie nie zamyka ticketu).
+
 | Ticket | Temat | Zakres zmiany | Kryterium zamknięcia |
 |---|---|---|---|
 | `AGP-001` | Inicjalizacja repozytorium i przykładowego kontraktu | Struktura Standardu 1.8.5, hooki Git, zamknięcie przykładowego odstępstwa w `contracts/example-fields.json` | **ZAMKNIĘTY** — zielony `scripts/hooks/selftest.sh` oraz `pytest tests/contract -q` |

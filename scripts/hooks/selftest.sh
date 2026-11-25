@@ -135,7 +135,9 @@ SET@@SHELL_PORTABILITY@@1
 SET@@REQUIRE_ORACLE@@0
 SET@@REQUIRE_BASE@@0
 SET@@BENCH_PATHS@@
+SET@@PROD_PATHS@@
 SET@@FENCE_REQUIRED@@0
+SET@@FENCE_LOCK@@0
 SET@@QUALITY_GATE@@off
 SET@@QUALITY_BASELINE@@scripts/hooks/quality-baseline.txt
 SET@@QUALITY_EXCLUDE@@(^|/)(vendor|third_party|generated)/
@@ -394,6 +396,80 @@ expect_pass  "QUALITY_GATE=block: pre-push przepuszcza zakres bez naruszeń" git
 git switch -q main >/dev/null 2>&1; git branch -q -D feat/PRJ-21-ok >/dev/null 2>&1
 conf_set QUALITY_GATE off; reset_wt
 
+sec "== kod produkcyjny i płot (1.9.1): PROD_PATHS, FENCE_LOCK"
+# Fixture dla PROD_PATHS: ścieżka src/ poza VERSION@@app@@^app/src/ i TEST@@app@@^app/.
+mkdir -p src tests docs/tasks
+echo "m=0" > src/m.py; echo "def test_m(): assert 1" > tests/test_m.py
+printf '# PRJ-81 — PROD_PATHS\n## Dozwolone ścieżki\n- `src/`\n- `tests/`\n## Odbiór (po zmianie, pisze człowiek)\n- zmieniono:\n' > docs/tasks/PRJ-81.md
+printf '# PRJ-001 — planowanie\n## Dozwolone ścieżki\n- `docs/tasks/PRJ-[0-9]+\\.md`\n## Odbiór (po zmianie, pisze człowiek)\n- zmieniono:\n' > docs/tasks/PRJ-001.md
+printf '# PRJ-82 — blokada płotu\n## Dozwolone ścieżki\n- `app/src/a\\.py`\n- `app/tests/`\n- `app/version\\.txt`\n## Odbiór (po zmianie, pisze człowiek)\n- zmieniono:\n' > docs/tasks/PRJ-82.md
+git add src tests docs/tasks && git -c core.hooksPath=/dev/null commit -q -m "chore(repo): fixture PROD_PATHS i FENCE_LOCK" >/dev/null 2>&1
+conf_set REQUIRE_ORACLE 1; conf_set REQUIRE_BASE 1; conf_set FENCE_REQUIRED 1
+expect_pass  "PROD_PATHS puste: feat poza VERSION bez Wyrocznia i bez testu przechodzi jak w 1.9.0" bash -c 'echo "m=$(nxt)" > src/m.py; git add src/m.py; git commit -q -m "feat(src): bez prod_paths"'
+conf_set PROD_PATHS '^src/'
+expect_block "PROD_PATHS: feat w src/ bez Wyrocznia" bash -c 'echo "m=$(nxt)" > src/m.py; echo "def test_m(): assert $(nxt)" > tests/test_m.py; git add src/m.py tests/test_m.py; git commit -q -m "feat(src): brak wyroczni" -m "Refs: PRJ-81"'
+expect_block "PROD_PATHS: FENCE_REQUIRED bez płotu" bash -c 'echo "m=$(nxt)" > src/m.py; echo "def test_m(): assert $(nxt)" > tests/test_m.py; git add src/m.py tests/test_m.py; git commit -q -m "feat(src): bez plotu" -m "Wyrocznia: pomiar st-1 2026-11-20 log.txt"'
+expect_block "PROD_PATHS: kod bez testu i bez Bez-testu" bash -c 'echo "m=$(nxt)" > src/m.py; git add src/m.py; git commit -q -m "feat(src): bez testu" -m "Refs: PRJ-81" -m "Wyrocznia: pomiar st-1 2026-11-20 log.txt"'
+expect_block "PROD_PATHS: fix bez Baza" bash -c 'echo "m=$(nxt)" > src/m.py; echo "def test_m(): assert $(nxt)" > tests/test_m.py; git add src/m.py tests/test_m.py; git commit -q -m "fix(src): bez bazy" -m "Refs: PRJ-81" -m "Wyrocznia: pomiar st-1 2026-11-20 log.txt"'
+expect_pass  "PROD_PATHS: feat z Wyrocznia, testem i płotem bez podbicia wersji" bash -c 'echo "m=$(nxt)" > src/m.py; echo "def test_m(): assert $(nxt)" > tests/test_m.py; git add src/m.py tests/test_m.py; git commit -q -m "feat(src): komplet" -m "Refs: PRJ-81" -m "Wyrocznia: pomiar st-1 2026-11-20 log.txt"'
+conf_set PROD_PATHS ''; conf_set REQUIRE_ORACLE 0; conf_set REQUIRE_BASE 0; conf_set FENCE_REQUIRED 0
+# FENCE_LOCK=0: zachowanie 1.9.0 (zmiana własnego płotu na gałęzi przechodzi).
+git switch -qc feat/PRJ-82-legacy >/dev/null 2>&1
+expect_pass  "FENCE_LOCK=0: jak 1.9.0" bash -c 'awk "/^## Dozwolone/{print; print \"- \`app/src/b\\\\.py\`\"; next} {print}" docs/tasks/PRJ-82.md > docs/tasks/PRJ-82.tmp && mv docs/tasks/PRJ-82.tmp docs/tasks/PRJ-82.md; echo "y=$(nxt)" > app/src/b.py; bump; testf; git add -A; git commit -q -m "feat(app): b" -m "Refs: PRJ-82"'
+git switch -q main >/dev/null 2>&1; git branch -q -D feat/PRJ-82-legacy >/dev/null 2>&1
+conf_set FENCE_LOCK 1
+expect_block "FENCE_LOCK: niezacommitowana edycja płotu na MAIN nie poszerza ścieżek" bash -c 'awk "/^## Dozwolone/{print; print \"- \`app/src/b\\\\.py\`\"; next} {print}" docs/tasks/PRJ-82.md > docs/tasks/PRJ-82.tmp && mv docs/tasks/PRJ-82.tmp docs/tasks/PRJ-82.md; echo "y=$(nxt)" > app/src/b.py; bump; testf; git add app/src/b.py app/tests/test_a.py app/version.txt docs/CHANGELOG.md; git commit -q -m "feat(app): b" -m "Refs: PRJ-82"'
+expect_pass  "FENCE_LOCK: zmiana płotu na MAIN" bash -c 'awk "/^## Dozwolone/{print; print \"- \`docs/x\\\\.md\`\"; next} {print}" docs/tasks/PRJ-82.md > docs/tasks/PRJ-82.tmp && mv docs/tasks/PRJ-82.tmp docs/tasks/PRJ-82.md; git add docs/tasks/PRJ-82.md; git commit -q -m "docs(tasks): poszerz PRJ-82" -m "Refs: PRJ-82"'
+git reset -q --hard HEAD~1 >/dev/null 2>&1
+git switch -qc feat/PRJ-82-lock >/dev/null 2>&1
+expect_block "FENCE_LOCK: zmiana Dozwolonych ścieżek własnego płotu na gałęzi" bash -c 'awk "/^## Dozwolone/{print; print \"- \`app/src/b\\\\.py\`\"; next} {print}" docs/tasks/PRJ-82.md > docs/tasks/PRJ-82.tmp && mv docs/tasks/PRJ-82.tmp docs/tasks/PRJ-82.md; git add docs/tasks/PRJ-82.md; git commit -q -m "docs(tasks): proba" -m "Refs: PRJ-82"'
+expect_block "FENCE_LOCK: niezacommitowana edycja płotu nie poszerza ścieżek" bash -c 'awk "/^## Dozwolone/{print; print \"- \`app/src/b\\\\.py\`\"; next} {print}" docs/tasks/PRJ-82.md > docs/tasks/PRJ-82.tmp && mv docs/tasks/PRJ-82.tmp docs/tasks/PRJ-82.md; echo "y=$(nxt)" > app/src/b.py; bump; testf; git add app/src/b.py app/tests/test_a.py app/version.txt docs/CHANGELOG.md; git commit -q -m "feat(app): b" -m "Refs: PRJ-82"'
+expect_block "FENCE_LOCK: płot nieobecny w MAIN" bash -c 'printf "# PRJ-83\n## Dozwolone ścieżki\n- \`docs/x\\\\.md\`\n" > docs/tasks/PRJ-83.md; doc; git add docs/tasks/PRJ-83.md docs/x.md; git commit -q -m "docs(tasks): nowy" -m "Refs: PRJ-83"'
+expect_block "FENCE_LOCK: brak ref MAIN i origin/MAIN" bash -c 'sed "s|^SET@@MAIN@@.*|SET@@MAIN@@nieistnieje|" scripts/hooks/gates.conf > g.tmp && mv g.tmp scripts/hooks/gates.conf; code; bump; testf; git add app/src/a.py app/tests/test_a.py app/version.txt docs/CHANGELOG.md; git commit -q -m "feat(app): bez main" -m "Refs: PRJ-82"'
+expect_block "FENCE_LOCK: usunięcie własnego płotu na gałęzi" bash -c 'git rm -q docs/tasks/PRJ-82.md; git commit -q -m "docs(tasks): usun" -m "Refs: PRJ-82"'
+expect_block "FENCE_LOCK: włączony w MAIN, wyłączony lokalnie w gates.conf" bash -c 'sed "s|^SET@@FENCE_LOCK@@.*|SET@@FENCE_LOCK@@0|" scripts/hooks/gates.conf > g.tmp && mv g.tmp scripts/hooks/gates.conf; awk "/^## Dozwolone/{print; print \"- \`app/src/b\\\\.py\`\"; next} {print}" docs/tasks/PRJ-82.md > docs/tasks/PRJ-82.tmp && mv docs/tasks/PRJ-82.tmp docs/tasks/PRJ-82.md; git add docs/tasks/PRJ-82.md; git commit -q -m "docs(tasks): obejscie" -m "Refs: PRJ-82"'
+expect_pass  "FENCE_LOCK: zmiana tylko w sekcji Odbiór na gałęzi" bash -c 'sed "s|^- zmieniono:.*|- zmieniono: a.py|" docs/tasks/PRJ-82.md > docs/tasks/PRJ-82.tmp && mv docs/tasks/PRJ-82.tmp docs/tasks/PRJ-82.md; git add docs/tasks/PRJ-82.md; git commit -q -m "docs(tasks): odbior" -m "Refs: PRJ-82"'
+git reset -q --hard HEAD~1 >/dev/null 2>&1
+awk '/^## Dozwolone/{print; print "- `app/src/b\\.py`"; next} {print}' docs/tasks/PRJ-82.md > docs/tasks/PRJ-82.tmp && mv docs/tasks/PRJ-82.tmp docs/tasks/PRJ-82.md
+git add docs/tasks/PRJ-82.md && git -c core.hooksPath=/dev/null commit -q -m "docs(tasks): no-verify" -m "Refs: PRJ-82" >/dev/null 2>&1
+expect_block "FENCE_LOCK: zmiana płotu w trybie GATE_COMMIT" bash scripts/hooks/check-range.sh main HEAD
+git reset -q --hard HEAD~1 >/dev/null 2>&1
+# Poszerzenie płotu na MAIN po rozgałęzieniu feat/PRJ-82-lock (gałąź nadal ma starszą wersję PRJ-82.md).
+git switch -q main >/dev/null 2>&1
+awk '/^## Dozwolone/{print; print "- `app/src/b\\.py`"; next} {print}' docs/tasks/PRJ-82.md > docs/tasks/PRJ-82.tmp && mv docs/tasks/PRJ-82.tmp docs/tasks/PRJ-82.md
+git add docs/tasks/PRJ-82.md && git commit -q -m "docs(tasks): poszerz PRJ-82 o b.py" -m "Refs: PRJ-001" >/dev/null 2>&1
+git switch -q feat/PRJ-82-lock >/dev/null 2>&1
+expect_pass  "FENCE_LOCK: płot poszerzony na MAIN po rozgałęzieniu — commit w nowej ścieżce na gałęzi przechodzi" bash -c 'echo "y=$(nxt)" > app/src/b.py; bump; testf; git add app/src/b.py app/tests/test_a.py app/version.txt docs/CHANGELOG.md; git commit -q -m "feat(app): b" -m "Refs: PRJ-82"'
+git reset -q --hard HEAD~1 >/dev/null 2>&1
+expect_pass  "FENCE_LOCK: zmiana tylko w sekcji Odbiór na gałęzi po poszerzeniu płotu na MAIN" bash -c 'sed "s|^- zmieniono:.*|- zmieniono: po poszerzeniu|" docs/tasks/PRJ-82.md > docs/tasks/PRJ-82.tmp && mv docs/tasks/PRJ-82.tmp docs/tasks/PRJ-82.md; git add docs/tasks/PRJ-82.md; git commit -q -m "docs(tasks): odbior" -m "Refs: PRJ-82"'
+git reset -q --hard HEAD~1 >/dev/null 2>&1
+git switch -q main >/dev/null 2>&1; git branch -q -D feat/PRJ-82-lock >/dev/null 2>&1
+git switch -qc docs/PRJ-001-plot >/dev/null 2>&1
+expect_pass  "FENCE_LOCK: płot T zmieniony na gałęzi commitem z Refs PRJ-001 (PR płotu)" bash -c 'awk "/^## Dozwolone/{print; print \"- \`docs/x\\\\.md\`\"; next} {print}" docs/tasks/PRJ-82.md > docs/tasks/PRJ-82.tmp && mv docs/tasks/PRJ-82.tmp docs/tasks/PRJ-82.md; git add docs/tasks/PRJ-82.md; git commit -q -m "docs(tasks): pr plotu" -m "Refs: PRJ-001"'
+expect_pass  "FENCE_LOCK: płot T zmieniony na gałęzi commitem z Refs PRJ-001 (PR płotu, tryb GATE_COMMIT)" bash scripts/hooks/check-range.sh main HEAD
+git switch -q main >/dev/null 2>&1; git branch -q -D docs/PRJ-001-plot >/dev/null 2>&1
+conf_set FENCE_LOCK 0; reset_wt
+# Łańcuch git lfs w pre-push: atrapa git-lfs w PATH (po bramce / bez filter=lfs nie wołany / brak git-lfs ⇒ exit 2).
+seed_push main
+LFSBIN="${T}.lfsbin"; LFSLOG="${T}.lfslog"; NOLFS="${T}.nolfs"; mkdir -p "${LFSBIN}" "${NOLFS}"
+printf '#!/usr/bin/env bash\nprintf "ARGS: %%s\\n" "$*" >> "%s"\ncat >> "%s"\n' "${LFSLOG}" "${LFSLOG}" > "${LFSBIN}/git-lfs"; chmod +x "${LFSBIN}/git-lfs"
+for cmd in env bash sh git grep awk sed mktemp rm cat tr head tail cut wc sort paste cmp; do
+  p="$(command -v "${cmd}" 2>/dev/null)" || continue
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "${p}" > "${NOLFS}/${cmd}"; chmod +x "${NOLFS}/${cmd}"
+done
+: > "${LFSLOG}"
+git switch -qc feat/PRJ-85-nolfs >/dev/null 2>&1; doc; git add docs/x.md; git commit -q -m "docs(x): nolfs" >/dev/null 2>&1
+PATH="${LFSBIN}:${PATH}" git push origin HEAD:refs/heads/feat/PRJ-85-nolfs > "${LOG}" 2>&1 && [ ! -s "${LFSLOG}" ] && ok "pre-push git lfs: bez filter=lfs nie woła git-lfs" || bad "pre-push git lfs: bez filter=lfs wywołano git-lfs lub push padł"
+git switch -q main >/dev/null 2>&1; git branch -q -D feat/PRJ-85-nolfs >/dev/null 2>&1
+git switch -qc feat/PRJ-85-lfs >/dev/null 2>&1; printf '*.bin filter=lfs diff=lfs merge=lfs -text\n' > .gitattributes; git add .gitattributes; git commit -q -m "chore(lfs): attr" >/dev/null 2>&1
+: > "${LFSLOG}"
+PATH="${LFSBIN}:${PATH}" git push origin HEAD:refs/heads/feat/PRJ-85-lfs > "${LOG}" 2>&1 && grep -q '^ARGS: pre-push origin ' "${LFSLOG}" && grep -q 'refs/heads/feat/PRJ-85-lfs' "${LFSLOG}" && ok "pre-push git lfs: z filter=lfs woła git lfs pre-push po bramce z tym samym stdin" || bad "pre-push git lfs: nie wywołał git lfs pre-push z oczekiwanym stdin"
+: > "${LFSLOG}"
+PATH="${LFSBIN}:${PATH}" git push origin HEAD:refs/heads/main > "${LOG}" 2>&1 && bad "pre-push git lfs: push na main przeszedł" || { grep -q '✗' "${LOG}" && [ ! -s "${LFSLOG}" ] && ok "pre-push git lfs: czerwona bramka nie woła git lfs pre-push" || bad "pre-push git lfs: git lfs pre-push wywołany przed bramką"; }
+PATH="${NOLFS}" bash scripts/hooks/pre-push origin "${T}.git" </dev/null > "${LOG}" 2>&1; lfs_rc=$?
+[ "${lfs_rc}" = 2 ] && grep -q '✗' "${LOG}" && ok "pre-push git lfs: brak git-lfs w PATH przy filter=lfs ⇒ exit 2" || bad "pre-push git lfs: oczekiwano exit 2 z ✗, otrzymano ${lfs_rc}"
+git switch -q main >/dev/null 2>&1; git branch -q -D feat/PRJ-85-lfs >/dev/null 2>&1; reset_wt
+
 sec "== update-standard.sh na lokalnym repo-fixturze (dwa tagi)"
 if [ -f "${HOOKS_SRC}/update-standard.sh" ]; then
   US="${T}.std"; mkdir -p "${US}" && ( cd "${US}" && git init -q -b main
@@ -514,6 +590,60 @@ printf '# bramka: QUALITY_GATE\nSET@@QUALITY_GATE@@off\n# bramka: QUALITY_EXCLUD
 printf 'expect_pass  "QUALITY_GATE=off przechodzi" true\nexpect_block "inna bramka" false\nexpect_pass "QUALITY_EXCLUDE: a" true\nexpect_block "QUALITY_EXCLUDE: b" false\n' > "${GCF}/selftest.sh"
 check_gate_case_coverage "${GCF}/gates.conf" "${GCF}/selftest.sh" > "${LOG}" 2>&1 && bad "pokrycie bramek: fixture bez expect_block dla QUALITY_GATE przeszedł" || { [ "$(cat "${LOG}")" = "bramka QUALITY_GATE bez przypadku expect_block" ] && ok "pokrycie bramek: wykrywa QUALITY_GATE bez expect_block, QUALITY_EXCLUDE pokryta" || bad "pokrycie bramek: zły zestaw ustaleń"; }
 check_gate_case_coverage "${HOOKS_SRC}/gates.conf" "${SELF}" > "${LOG}" 2>&1 && ok "każda bramka z '# bramka:' w gates.conf ma expect_pass i expect_block" || bad "bramka z gates.conf bez przypadku pozytywnego albo negatywnego w selftest.sh"
+
+# Tryb 100755 w indeksie dla plików z #! (1.9.1): w standardzie (MANIFEST.generic) wg manifestu, w projekcie wg install.sh.
+exec_mode_candidates() {
+  local f
+  if [ -f "$1/MANIFEST.generic" ]; then grep -vE '^[[:space:]]*(#|$)' "$1/MANIFEST.generic"; return 0; fi
+  for f in "$1"/scripts/hooks/* "$1"/scripts/git/*.sh; do
+    case "${f}" in *.conf|*.txt|*/STANDARD_VERSION|*\*) continue ;; esac
+    [ -f "${f}" ] && printf '%s\n' "${f#$1/}"
+  done
+}
+check_executable_modes() {  # $1 = katalog (starter-kit standardu albo korzeń projektu)
+  local rc=0 f first mode
+  git -C "$1" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+  while IFS= read -r f; do
+    [ -n "${f}" ] && [ -f "$1/${f}" ] || continue
+    IFS= read -r first < "$1/${f}" || true
+    case "${first}" in '#!'*) ;; *) continue ;; esac
+    mode="$(git -C "$1" ls-files --stage -- "${f}" 2>/dev/null | awk 'NR==1 {print $1}')"
+    [ -n "${mode}" ] || continue
+    [ "${mode}" = 100755 ] || { echo "${f}: tryb ${mode} w indeksie zamiast 100755"; rc=1; }
+  done <<< "$(exec_mode_candidates "$1")"
+  return "${rc}"
+}
+MSF="${T}.modes_std"; mkdir -p "${MSF}/scripts/hooks" "${MSF}/scripts/git"
+( cd "${MSF}" && git init -q -b main && printf 'scripts/hooks/a.sh\nscripts/hooks/d.txt\nscripts/git/b.sh\n' > MANIFEST.generic
+  printf '#!/usr/bin/env bash\necho a\n' > scripts/hooks/a.sh; printf 'dane\n' > scripts/hooks/d.txt; printf '#!/usr/bin/env bash\necho b\n' > scripts/git/b.sh
+  git add -A && git update-index --chmod=+x scripts/hooks/a.sh scripts/git/b.sh ) >/dev/null 2>&1
+check_executable_modes "${MSF}" > "${LOG}" 2>&1 && ok "tryb 100755 (fixture standardu): pliki z #! wykonywalne" || bad "tryb 100755 (fixture standardu): poprawny odrzucony"
+git -C "${MSF}" update-index --chmod=-x scripts/git/b.sh >/dev/null 2>&1
+check_executable_modes "${MSF}" > "${LOG}" 2>&1 && bad "tryb 100755 (fixture standardu): 100644 przeszedł" || { grep -q 'scripts/git/b.sh' "${LOG}" && ok "tryb 100755 (fixture standardu): wykrywa 100644" || bad "tryb 100755 (fixture standardu): zły komunikat"; }
+MPF="${T}.modes_proj"; mkdir -p "${MPF}/scripts/hooks" "${MPF}/scripts/git"
+( cd "${MPF}" && git init -q -b main
+  printf '#!/usr/bin/env bash\necho h\n' > scripts/hooks/commit-msg; printf 'SET@@KEY@@P\n' > scripts/hooks/gates.conf; printf 'v1.9.1\n' > scripts/hooks/STANDARD_VERSION; printf '#!/usr/bin/env bash\necho g\n' > scripts/git/inventory.sh
+  git add -A && git update-index --chmod=+x scripts/hooks/commit-msg scripts/git/inventory.sh ) >/dev/null 2>&1
+check_executable_modes "${MPF}" > "${LOG}" 2>&1 && ok "tryb 100755 (fixture projektu): hooki i scripts/git/*.sh wykonywalne" || bad "tryb 100755 (fixture projektu): poprawny odrzucony"
+git -C "${MPF}" update-index --chmod=-x scripts/hooks/commit-msg >/dev/null 2>&1
+check_executable_modes "${MPF}" > "${LOG}" 2>&1 && bad "tryb 100755 (fixture projektu): 100644 przeszedł" || { grep -q 'scripts/hooks/commit-msg' "${LOG}" && ok "tryb 100755 (fixture projektu): wykrywa 100644" || bad "tryb 100755 (fixture projektu): zły komunikat"; }
+check_executable_modes "${REPO_SRC}" > "${LOG}" 2>&1 && ok "tryb 100755 w indeksie repozytorium dla wszystkich plików z #!" || bad "plik z #! bez trybu 100755 w indeksie repozytorium"
+
+# Konwencja obrazu samotestu (1.9.1): ARG PYTHON_BASE_IMAGE=<obraz>@sha256:<64 hex> i FROM ${PYTHON_BASE_IMAGE}.
+check_selftest_dockerfile() {
+  [ -f "$1" ] || { echo "brak $1"; return 1; }
+  grep -qE '^ARG PYTHON_BASE_IMAGE=[^ ]+@sha256:[0-9a-f]{64}$' "$1" || { echo "brak przypiętego ARG PYTHON_BASE_IMAGE w $1"; return 1; }
+  grep -qE '^FROM \$\{PYTHON_BASE_IMAGE\}' "$1" || { echo "brak FROM \${PYTHON_BASE_IMAGE} w $1"; return 1; }
+  return 0
+}
+DFF="${T}.df"; mkdir -p "${DFF}"
+printf 'ARG PYTHON_BASE_IMAGE=python:3.12-slim-bookworm@sha256:%064d\nFROM ${PYTHON_BASE_IMAGE}\n' 0 > "${DFF}/ok.Dockerfile"
+printf 'FROM python:3.12-slim-bookworm\n' > "${DFF}/bad.Dockerfile"
+check_selftest_dockerfile "${DFF}/ok.Dockerfile" > "${LOG}" 2>&1 && ok "selftest.Dockerfile (fixture): ARG PYTHON_BASE_IMAGE + sha256 + FROM" || bad "selftest.Dockerfile (fixture): poprawny odrzucony"
+check_selftest_dockerfile "${DFF}/bad.Dockerfile" > "${LOG}" 2>&1 && bad "selftest.Dockerfile (fixture): bez ARG/sha256 przeszedł" || ok "selftest.Dockerfile (fixture): bez ARG/sha256 = ✗"
+if [ -f "${REPO_SRC}/docker/selftest.Dockerfile" ]; then
+  check_selftest_dockerfile "${REPO_SRC}/docker/selftest.Dockerfile" > "${LOG}" 2>&1 && ok "docker/selftest.Dockerfile: ARG PYTHON_BASE_IMAGE z sha256 i FROM" || bad "docker/selftest.Dockerfile: brak ARG PYTHON_BASE_IMAGE lub FROM"
+fi
 
 # Inwentarz skilli: każdy .claude/skills/*/SKILL.md ma nazwę w _INVENTORY.md i odwrotnie; frontmatter z version.
 check_skills_inventory() {  # $1 = katalog .claude/skills

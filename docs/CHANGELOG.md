@@ -4,6 +4,17 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-25 (AGP-110, aktualizacja AgentPulse do standardu `v1.9.1`, `PROD_PATHS=^(src/|web/)`, `FENCE_LOCK=1` i tryb `100755` w indeksie; Core bez zmiany wersji)
+
+### Dodano
+- Dyrektywy `SET@@PROD_PATHS@@^(src/|web/)` (zamyka ryzyko R5: bramki `Wyrocznia:`, `Bez-testu:`, `Baza:` i `FENCE_REQUIRED` aktywne dla zmian w `src/` i `web/` bez wymogu podbicia wersji ani wpisu w `CHANGELOG`) oraz `SET@@FENCE_LOCK@@1` (zamyka lokalną część ryzyka R6: na gałęzi zadania „Dozwolone ścieżki” czytane z `main`, a zmiana własnego płotu dozwolona wyłącznie w sekcji `## Odbiór`) pod nagłówkami `# bramka:` w `scripts/hooks/gates.conf` (`AGP-110`).
+- Test `test_standard_1_9_1_hooks_and_selftest_dockerfile` w `tests/test_tool_pins.py`, weryfikujący `STANDARD_VERSION == v1.9.1`, pojedyncze dyrektywy `PROD_PATHS` i `FENCE_LOCK` pod `# bramka:`, zgodność `docker/selftest.Dockerfile` z konwencją `dockerfile_findings` oraz doprecyzowanie kolumny znacznika zamknięcia w nagłówku `docs/plans/backlog.md` (`AGP-110`).
+- Doprecyzowanie w nagłówku `docs/plans/backlog.md` (DZ-15) o znaczniku `**ZAMKNIĘTY RRRR-MM-DD**` / `**ZAMKNIĘTE RRRR-MM-DD**` na początku czwartej kolumny „Kryterium zamknięcia” (`AGP-110`).
+
+### Zmieniono
+- Zaktualizowano pliki generyczne standardu do tagu `v1.9.1` przez `scripts/hooks/update-standard.sh v1.9.1 --apply` (`scripts/hooks/pre-commit`, `scripts/hooks/commit-msg`, `scripts/hooks/pre-push`, `scripts/hooks/selftest.sh`, `docker/selftest.Dockerfile`, `scripts/hooks/STANDARD_VERSION`) oraz nadano w indeksie gita tryb `100755` dla `scripts/hooks/check_quality.py`, `scripts/git/archive-branches.sh` i `scripts/git/inventory.sh` (wszystkie 12 plików z `#!` z `MANIFEST.generic` ma `100755`) (`AGP-110`).
+- Zaktualizowano dokumenty i reguły standardu do `v1.9.1`: `docs/Guide_Senior_Standard/DLA_AI.md`, `docs/Guide_Senior_Standard/STANDARD_README.md`, wiersz tabeli w `docs/standard-prowadzenia-projektu.md`, `.claude/rules/cross-cutting.md` (`1.1.0` → `1.2.0`) oraz `.claude/rules/git-github.md` (`1.1.0` → `1.1.1`) (`AGP-110`).
+
 ## Niewydane — 2026-11-25 (AGP-164, odsyłacze do listy migracji na Linux z pełną ścieżką `secound-brain/info/MIGRACJA_LINUX.md` w `docker/install-host.sh` i `docker/README.md`; Core bez zmiany wersji)
 
 ### Dodano

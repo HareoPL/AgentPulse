@@ -220,3 +220,19 @@ def test_appliance_env_disables_agent_self_update():
     env = parse_env(parse_instructions(APPLIANCE_DOCKERFILE.read_text(encoding="utf-8")))
     assert env.get("AGY_CLI_DISABLE_AUTO_UPDATE") == "true"
     assert env.get("DISABLE_AUTOUPDATER") == "1"
+
+
+def test_standard_1_9_1_hooks_and_selftest_dockerfile():
+    assert (REPO_ROOT / "scripts" / "hooks" / "STANDARD_VERSION").read_text(encoding="utf-8") == "v1.9.1\n"
+    gates_lines = (REPO_ROOT / "scripts" / "hooks" / "gates.conf").read_text(encoding="utf-8").splitlines()
+    for name, directive in (
+        ("PROD_PATHS", "SET@@PROD_PATHS@@^(src/|web/)"),
+        ("FENCE_LOCK", "SET@@FENCE_LOCK@@1"),
+    ):
+        indices = [i for i, line in enumerate(gates_lines) if line.startswith(f"SET@@{name}@@")]
+        assert len(indices) == 1 and gates_lines[indices[0]] == directive
+        assert indices[0] > 0 and gates_lines[indices[0] - 1] == f"# bramka: {name}"
+    assert dockerfile_findings((DOCKER_DIR / "selftest.Dockerfile").read_text(encoding="utf-8")) == []
+    backlog_text = (REPO_ROOT / "docs" / "plans" / "backlog.md").read_text(encoding="utf-8")
+    backlog_header = backlog_text.split("\n|", 1)[0]
+    assert "na początku czwartej kolumny „Kryterium zamknięcia”" in backlog_header

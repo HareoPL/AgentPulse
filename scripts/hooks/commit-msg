@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Komunikat commita: format tematu, długość, stopki wymagane przez zmieniony zakres, brak stopek narzędzi (gates.conf).
 # Hook widzi i komunikat, i zakres zmian — dlatego tu są bramki, które zostawiają ŚLAD w historii:
-#   kod produkcyjny bez pliku testowego (dodanego/zmienionego) → "Bez-testu: <przyczyna>"
-#   kod produkcyjny albo reguła bez podbicia wersji           → "Bez-wersji: <przyczyna>"  (jedyna droga; brak zmiennej środowiskowej)
+#   kod produkcyjny (PROD_PATHS lub VERSION@@) bez pliku testowego → "Bez-testu: <przyczyna>"
+#   ścieżka VERSION@@ albo reguła bez podbicia wersji              → "Bez-wersji: <przyczyna>"  (jedyna droga; brak zmiennej środowiskowej)
 #   usunięty plik testowy                                      → "Test-usunięty: <przyczyna>"
 #   nowy plik testowy albo test z ubytkiem asercji            → "Mutacja: <co zepsuto, które testy padły>"
 # Przyczyna ≥ 10 znaków. Recenzent weryfikuje treść stopek — hook sprawdza tylko ich obecność.
@@ -81,7 +81,8 @@ quality_run() {  # $@ = źródło zmian dla check_quality.py (--staged … | --r
   val="$(setting EXCLUDE_PATHS)"; [ -n "${val}" ] && set -- "$@" --exclude "${val}"
   val="$(conf_or QUALITY_EXCLUDE '(^|/)(vendor|third_party|generated)/')"; [ -n "${val}" ] && set -- "$@" --exclude "${val}"
   val="$(conf_or QUALITY_BASELINE scripts/hooks/quality-baseline.txt)"; [ -n "${val}" ] && set -- "$@" --baseline "${val}"
-  out="$(cd "${REPO_ROOT}" && PYTHONIOENCODING=utf-8 "${py}" scripts/hooks/check_quality.py "$@" --mode "${QUALITY_GATE}" 2>&1)"; rc=$?
+  # Git Bash (Windows): MSYS2 zamienia wartość --exclude "(^|/)..." na "(^|C:/Program Files/Git/)..." — wyłączone tylko dla tego procesu.
+  out="$(cd "${REPO_ROOT}" && MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' PYTHONIOENCODING=utf-8 "${py}" scripts/hooks/check_quality.py "$@" --mode "${QUALITY_GATE}" 2>&1)"; rc=$?
   case "${rc}" in
     0) quality_report '⚠' "${out}"; return 0 ;;
     1) quality_report '✗' "${out}"
@@ -172,6 +173,7 @@ fi
 
 # ---- Stopki wynikające ze zmienionego zakresu ----------------------------------------------------
 # Jedno --name-status zamiast pięciu --name-only.
+NAMESTATUS="$(DIFF --name-status --diff-filter=ACMRD)"
 STAGED=""; STAGED_CONTENT=""; STAGED_DELETED=""; STAGED_ADDED=""; STAGED_MODIFIED=""
 while IFS=$'\t' read -r st p1 p2; do
   [ -z "${st}" ] && continue
@@ -183,7 +185,7 @@ while IFS=$'\t' read -r st p1 p2; do
     M*) STAGED_MODIFIED="${STAGED_MODIFIED}${p}"$'\n'; STAGED_CONTENT="${STAGED_CONTENT}${p}"$'\n' ;;
     *)  STAGED_CONTENT="${STAGED_CONTENT}${p}"$'\n' ;;
   esac
-done <<< "$(DIFF --name-status --diff-filter=ACMRD)"
+done <<< "${NAMESTATUS}"
 
 PROD_STAGED=0; VERSION_MISSING=""
 while IFS=$'\037' read -r _ name paths vfile vre; do
@@ -195,6 +197,10 @@ while IFS=$'\037' read -r _ name paths vfile vre; do
 done <<EOF
 $(directives VERSION)
 EOF
+PROD_PATHS="$(setting PROD_PATHS)"
+if [ -n "${PROD_PATHS}" ] && in_list "${STAGED}" "${PROD_PATHS}"; then
+  PROD_STAGED=1
+fi
 
 # Test „jest” tylko, gdy plik testowy został dodany albo zmieniony — usunięcie się nie liczy.
 if [ "${PROD_STAGED}" = 1 ] && { [ -z "${TEST_PATHS}" ] || ! in_list "${STAGED_CONTENT}" "${TEST_PATHS}"; }; then
@@ -282,28 +288,96 @@ fi
 
 # 4. Płot zadania: docs/tasks/<KLUCZ-NNN>.md z sekcją „## Dozwolone ścieżki” (wiersze `- \`<ERE>\``).
 #    Gdy płot istnieje — diff poza ścieżkami = ✗. FENCE_REQUIRED=1 → brak płotu dla commita z kodem produkcyjnym = ✗.
+#    FENCE_LOCK=1 (w gates.conf drzewa albo MAIN): na gałęzi innej niż MAIN ścieżki z MAIN, własny płot tylko w ## Odbiór.
+fence_main_ref() {
+  if git rev-parse -q --verify "refs/heads/${MAIN}^{commit}" >/dev/null 2>&1; then printf '%s' "${MAIN}"
+  elif git rev-parse -q --verify "refs/remotes/origin/${MAIN}^{commit}" >/dev/null 2>&1; then printf '%s' "origin/${MAIN}"; fi
+}
+fence_allowed_re() { awk '/^## Dozwolone ścieżki/{f=1; next} /^## /{f=0} f && /^- `/{sub(/^- `/,""); sub(/`.*$/,""); print}' | paste -sd'|' -; }
+fence_prefix() { awk '{ print } /^## Odbiór/{ exit }'; printf '.\n'; }
+fence_status() {
+  local st p1 p2
+  while IFS=$'\t' read -r st p1 p2; do
+    [ -n "${st}" ] && { [ "${p1}" = "$1" ] || [ "${p2}" = "$1" ]; } && { printf '%s' "${st}"; return 0; }
+  done <<< "${NAMESTATUS}"
+}
+fence_check_outside() {  # $1 = źródło płotu w komunikacie, $2 = ALLOWED_RE, $3 = wskazówka
+  local outside
+  [ -n "$2" ] || return 0
+  outside="$(printf '%s\n' "${STAGED}" | grep -vE "^($2)" | grep -vE "^docs/tasks/${TICKET}\.md$|^${CHANGELOG:-docs/CHANGELOG.md}$" || true)"
+  [ -n "${outside}" ] || return 0
+  say "✗ Diff poza płotem zadania ${TICKET} ($1, sekcja „Dozwolone ścieżki”):"
+  printf '%s\n' "${outside}" | head -10 | sed 's/^/    /' >&2; say "  $3"; FAIL=1
+}
+fence_missing_required() {
+  if [ "$(setting FENCE_REQUIRED)" = 1 ] && [ "${PROD_STAGED}" = 1 ]; then
+    say "✗ FENCE_REQUIRED=1: commit z kodem produkcyjnym wymaga 'Refs: ${KEY}-NNN' i płotu docs/tasks/${KEY}-NNN.md (szablon: docs/tasks/TEMPLATE.md)."
+    FAIL=1
+  fi
+}
+fence_check_own_edit() {  # $1 = status płotu, $2 = wskazówka drogi człowieka
+  local parent new_obj old_pre new_pre
+  case "$1" in
+    D*|R*) say "✗ FENCE_LOCK=1: usunięcie lub przeniesienie własnego płotu ${FENCE} ($1) na gałęzi zadania jest zabronione."; say "  $2"; FAIL=1; return 0 ;;
+  esac
+  if [ -n "${GATE_COMMIT:-}" ]; then parent="${GATE_COMMIT}^"; new_obj="${GATE_COMMIT}:${FENCE}"; else parent="HEAD"; new_obj=":${FENCE}"; fi
+  if ! git cat-file -e "${parent}:${FENCE}" 2>/dev/null; then
+    say "✗ FENCE_LOCK=1: zmiana własnego płotu ${FENCE} poza sekcją '## Odbiór' na gałęzi zadania jest zabroniona."; say "  $2"; FAIL=1; return 0
+  fi
+  old_pre="$(git show "${parent}:${FENCE}" 2>/dev/null | fence_prefix)"
+  new_pre="$(git show "${new_obj}" 2>/dev/null | fence_prefix)"
+  if [ "${old_pre}" != "${new_pre}" ]; then
+    say "✗ FENCE_LOCK=1: zmiana własnego płotu ${FENCE} poza sekcją '## Odbiór' na gałęzi zadania jest zabroniona."; say "  $2"; FAIL=1
+  fi
+}
+fence_check_on_main() {
+  if git cat-file -e ":${FENCE}" 2>/dev/null; then
+    fence_check_outside "${FENCE} (indeks)" "$(git show ":${FENCE}" 2>/dev/null | fence_allowed_re)" "Rozszerzenie płotu to decyzja człowieka w pliku płotu (dodana do indeksu), nie „poprawa przy okazji”."
+  else fence_missing_required; fi
+}
+fence_check_locked() {
+  local mref f_st allowed_re human_way
+  human_way="Zmianę płotu zapisuje człowiek commitem z 'Refs: ${KEY}-001' (na ${MAIN} albo w PR płotu scalonym przed startem zadania)."
+  if [ -z "${GATE_COMMIT:-}" ] && [ "$(git symbolic-ref --short HEAD 2>/dev/null || true)" = "${MAIN}" ]; then
+    fence_check_on_main; return 0
+  fi
+  mref="$(fence_main_ref)"
+  if [ -z "${mref}" ]; then
+    say "✗ FENCE_LOCK=1: brak ref '${MAIN}' ani 'origin/${MAIN}' — nie można zweryfikować płotu ${FENCE}. Wykonaj: git fetch origin ${MAIN}."
+    say "  ${human_way}"; FAIL=1; return 0
+  fi
+  f_st="$(fence_status "${FENCE}")"
+  if ! git cat-file -e "${mref}:${FENCE}" 2>/dev/null; then
+    if [ -n "${f_st}" ] || [ -f "${REPO_ROOT}/${FENCE}" ] || { [ -n "${GATE_COMMIT:-}" ] && git cat-file -e "${GATE_COMMIT}:${FENCE}" 2>/dev/null; }; then
+      say "✗ FENCE_LOCK=1: płot ${FENCE} nie jest obecny w '${mref}' — płot musi być zacommitowany w ${MAIN} przed pracą."; say "  ${human_way}"; FAIL=1
+    else fence_missing_required; fi
+    return 0
+  fi
+  allowed_re="$(git show "${mref}:${FENCE}" 2>/dev/null | fence_allowed_re)"
+  fence_check_outside "${mref}:${FENCE}" "${allowed_re}" "${human_way}"
+  [ -n "${f_st}" ] && fence_check_own_edit "${f_st}" "${human_way}"
+}
 TICKET=""; while IFS= read -r l; do if [[ "${l}" =~ ^Refs:\ (${KEY}-[0-9]+) ]]; then TICKET="${BASH_REMATCH[1]}"; break; fi; done <<< "${BODY}"
 FENCE="docs/tasks/${TICKET}.md"
-if [ -n "${TICKET}" ] && [ -f "${FENCE}" ]; then
-  ALLOWED_RE="$(awk '/^## Dozwolone ścieżki/{f=1; next} /^## /{f=0} f && /^- `/{sub(/^- `/,""); sub(/`.*$/,""); print}' "${FENCE}" | paste -sd'|' -)"
-  if [ -n "${ALLOWED_RE}" ]; then
-    OUTSIDE="$(printf '%s\n' "${STAGED}" | grep -vE "^(${ALLOWED_RE})" | grep -vE "^docs/tasks/${TICKET}\.md$|^${CHANGELOG:-docs/CHANGELOG.md}$" || true)"
-    if [ -n "${OUTSIDE}" ]; then
-      say "✗ Diff poza płotem zadania ${TICKET} (${FENCE}, sekcja „Dozwolone ścieżki”):"
-      printf '%s\n' "${OUTSIDE}" | head -10 | sed 's/^/    /' >&2
-      say "  Rozszerzenie płotu to decyzja człowieka w pliku płotu, nie „poprawa przy okazji”."
-      FAIL=1
-    fi
-  fi
-elif [ "$(setting FENCE_REQUIRED)" = 1 ] && [ "${PROD_STAGED}" = 1 ]; then
-  say "✗ FENCE_REQUIRED=1: commit z kodem produkcyjnym wymaga 'Refs: ${KEY}-NNN' i płotu docs/tasks/${KEY}-NNN.md (szablon: docs/tasks/TEMPLATE.md)."
-  FAIL=1
+FENCE_LOCK="$(setting FENCE_LOCK)"
+if [ "${FENCE_LOCK}" != 1 ]; then
+  MAIN_REF="$(fence_main_ref)"
+  [ -n "${MAIN_REF}" ] && git show "${MAIN_REF}:scripts/hooks/gates.conf" 2>/dev/null | grep -qE '^SET@@FENCE_LOCK@@1[[:space:]]*$' && FENCE_LOCK=1
+fi
+if [ "${FENCE_LOCK}" = 1 ]; then
+  if [ -n "${TICKET}" ]; then fence_check_locked; else fence_missing_required; fi
+elif [ -n "${TICKET}" ] && [ -f "${REPO_ROOT}/${FENCE}" ]; then
+  ALLOWED_RE="$(fence_allowed_re < "${REPO_ROOT}/${FENCE}")"
+  fence_check_outside "${FENCE}" "${ALLOWED_RE}" "Rozszerzenie płotu to decyzja człowieka w pliku płotu, nie „poprawa przy okazji”."
+else
+  fence_missing_required
 fi
 
 # 5. Bramka jakości kodu na zmianie z indeksu (zwykły commit). Przy GATE_COMMIT zakres ocenia jedno wywołanie --range
 #    w check-range.sh. Komunikat (stopki Wyjątek-jakości:) bez części pod linią nożyczek `git commit -v` (tam jest diff).
 if [ -z "${GATE_COMMIT:-}" ] && [ "${QUALITY_GATE}" != off ]; then
   QMSG="${MSG_FILE}.quality"; case "${QMSG}" in /*|[A-Za-z]:*) ;; *) QMSG="$(pwd)/${QMSG}" ;; esac
+  command -v cygpath >/dev/null 2>&1 && QMSG="$(cygpath -m "${QMSG}")"
   awk '/^# -+ >8 -+$/ { exit } { print }' "${MSG_FILE}" > "${QMSG}"
   quality_gate --staged --message-file "${QMSG}" || FAIL=1
   rm -f "${QMSG}"

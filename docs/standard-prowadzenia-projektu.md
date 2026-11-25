@@ -160,7 +160,7 @@ gałąź niescalona dostaje tag `archive/...` **zanim** zniknie — nic nie prze
 | Komunikat bramki | Przyczyna | Co zrobić |
 |---|---|---|
 | Wzorzec sekretu w dodawanych liniach | hasło, token, klucz w kodzie | usunąć; wartość do zmiennej środowiskowej / magazynu sekretów; jeśli wyciekł — zgłosić do rotacji |
-| Zmiana kodu bez podbicia wersji / bez wpisu w CHANGELOG | zmiana produkcyjna (także usunięcie pliku) niewidoczna w wersji | podbić wersję komponentu, dopisać wpis; zmiana bez wpływu na zachowanie → stopka `Bez-wersji: <przyczyna>` |
+| Zmiana kodu w `VERSION@@` bez podbicia wersji / bez wpisu w CHANGELOG | zmiana w ścieżce objętej `VERSION@@` (także usunięcie pliku) niewidoczna w wersji | podbić wersję komponentu, dopisać wpis; zmiana bez wpływu na zachowanie → stopka `Bez-wersji: <przyczyna>` (ścieżki wyłącznie w `PROD_PATHS` nie wymagają podbicia wersji ani wpisu w CHANGELOG) |
 | Kod produkcyjny bez pliku testowego | zmiana logiki bez zmiany testu | dopisać/zmienić test; jeśli naprawdę nie dotyka logiki → stopka `Bez-testu: <przyczyna>` |
 | Nowy plik testowy albo test z ubytkiem asercji bez stopki `Mutacja:` | brak śladu kontroli mutacyjnej / osłabienie testu | celowo zepsuć badaną własność, zapisać, które testy padły |
 | Usunięty plik testowy bez stopki `Test-usunięty:` | usunięcie testu nie liczy się jako „test jest” | zapisać, co pokrywa tę logikę teraz |

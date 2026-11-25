@@ -115,11 +115,13 @@ Kolejność jest celowa: najpierw zabezpieczenia (bramki), potem porządek, na k
   bramka bez przypadku negatywnego jest bramką pozorną. Dyrektywa oznaczona komentarzem `# bramka: <NAZWA>`
   (od 1.9.0: dyrektywy bramki jakości) bez `expect_pass` i `expect_block` z `<NAZWA>` w opisie = samotest czerwony. Nie pisz własnego harnessu w rozmowie: treść identyczna
   z HEAD daje „nothing to commit”, co wygląda jak blokada, a nią nie jest.
-- **Nowy komponent = nowa dyrektywa `VERSION@@` w tym samym commicie.** „Kod produkcyjny” istnieje dla bramek
-  tylko tam, gdzie wskazuje go dyrektywa; katalog bez niej przechodzi bez kontroli wersji, `Bez-testu:` i `Baza:`
-  (projekt pilotażowy, 20.10: dwa wydania nowego pluginu „z nawyku”). Ustaw `PLUGIN_PROJECT_GLOB` na glob plików
-  projektu komponentów (`CAN_Modules/*/*.uvprojx`, `services/*/pyproject.toml`), a lista ścieżek produkcyjnych
-  będzie weryfikowana przeciw strukturze repo zamiast utrzymywana ręcznie.
+- **Granica kodu produkcyjnego (`PROD_PATHS` ∪ `VERSION@@`) i nowy komponent = nowa dyrektywa w tym samym commicie.**
+  „Kod produkcyjny” dla bramek `Bez-testu:`, `Wyrocznia:`, `Baza:` i `FENCE_REQUIRED` to ścieżki z `PROD_PATHS` (dla
+  projektów bez podbicia wersji przy każdej zmianie) oraz z dyrektyw `VERSION@@`; podbicie wersji, wpis w CHANGELOG
+  i `Bez-wersji:` obowiązują wyłącznie dla ścieżek `VERSION@@` i reguł (projekt pilotażowy, 20.10: dwa wydania nowego
+  pluginu „z nawyku” bez dyrektywy). Ustaw `PLUGIN_PROJECT_GLOB` na glob plików projektu komponentów
+  (`CAN_Modules/*/*.uvprojx`, `services/*/pyproject.toml`), a lista ścieżek `VERSION@@` będzie weryfikowana przeciw
+  strukturze repo zamiast utrzymywana ręcznie.
 - **Długi przebieg (samotest, `update-standard.sh --apply`, `check-range.sh`, build) relacjonuj, nie tylko
   kończ.** Komunikaty postępu hooków (stempel, `sekcja n/11`, liczniki) są dla człowieka — jeśli uruchamiasz
   przebieg w tle i jego wyjście idzie do pliku, użytkownik nie widzi nic. Zasada: przy starcie podaj, co biegnie

@@ -16,6 +16,14 @@
 # remote, brak refs/remotes/<remote>/<main>), usunięcie gałęzi jest blokowane.
 # Wejście (stdin, git): <local_ref> <local_sha> <remote_ref> <remote_sha>
 set -uo pipefail
+# Łańcuch Git LFS: core.hooksPath = scripts/hooks wyłącza .git/hooks/pre-push z `git lfs install`,
+# więc ten hook woła `git lfs pre-push` sam, po bramce — tylko gdy .gitattributes repozytorium ma filter=lfs.
+# Stdin (lista refów) czytają obie strony — buforujemy go w pliku.
+LFS_REFS=""
+if grep -qsE '^[^#]*filter=lfs' "$(git rev-parse --show-toplevel)/.gitattributes"; then
+  command -v git-lfs >/dev/null 2>&1 || { echo >&2 "[pre-push] ✗ Repozytorium używa Git LFS (.gitattributes), a 'git-lfs' nie ma w PATH."; exit 2; }
+  LFS_REFS="$(mktemp)" || exit 2; trap 'rm -f "${LFS_REFS}"' EXIT; cat > "${LFS_REFS}"; exec < "${LFS_REFS}"
+fi
 REMOTE="$1"
 CONF="$(git rev-parse --show-toplevel)/scripts/hooks/gates.conf"
 setting() {
@@ -125,4 +133,6 @@ while read -r local_ref local_sha remote_ref remote_sha; do
 done
 
 [ "${FAIL}" != 0 ] && { say "Push zatrzymany."; exit 1; }
-exit 0
+[ -n "${LFS_REFS}" ] || exit 0
+# Git LFS po zielonej bramce (obiekty LFS wysyłane tylko dla pushu, który bramka przepuściła).
+git lfs pre-push "$@" < "${LFS_REFS}"
