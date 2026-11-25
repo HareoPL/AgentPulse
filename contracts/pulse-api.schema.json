@@ -684,17 +684,29 @@
     },
     "daemon_status_response": {
       "type": "object",
-      "required": ["status", "mode", "global_pause", "poll_interval_sec", "running"],
+      "required": ["status", "mode", "global_pause", "poll_interval_sec", "idle_poll_interval_sec", "idle_after_sec", "activity_mode", "last_activity_at", "running"],
       "properties": {
         "status": { "type": "string" },
         "mode": { "type": "string", "enum": ["manual", "auto"] },
         "global_pause": { "type": "boolean" },
         "auto_qa_handoff": { "type": "boolean" },
-        "poll_interval_sec": { "type": "integer" },
+        "poll_interval_sec": { "type": "integer", "minimum": 1, "maximum": 300 },
+        "idle_poll_interval_sec": { "type": "integer", "minimum": 5, "maximum": 600 },
+        "idle_after_sec": { "type": "integer", "minimum": 0, "maximum": 3600 },
+        "activity_mode": { "type": "string", "enum": ["active", "idle"] },
+        "last_activity_at": { "type": ["string", "null"] },
         "running": { "type": "boolean" },
         "active_agents_count": { "type": "integer" },
         "max_concurrent_agents": { "type": "integer" },
-        "repositories": { "type": "object" },
+        "repositories": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "is_clean": { "type": ["boolean", "null"] }
+            }
+          }
+        },
         "products": { "type": "object" },
         "last_tick": { "type": ["string", "null"] },
         "last_cycle_started_at": { "type": ["string", "null"] },
@@ -709,6 +721,8 @@
         "global_pause": { "type": "boolean" },
         "auto_qa_handoff": { "type": "boolean" },
         "poll_interval_sec": { "type": "integer" },
+        "idle_poll_interval_sec": { "type": "integer" },
+        "idle_after_sec": { "type": "integer" },
         "repositories": { "type": "object" },
         "products": { "type": "object" }
       }

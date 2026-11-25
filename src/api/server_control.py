@@ -14,6 +14,11 @@ from typing import Any, Protocol
 
 from src.adapters.server_restarts import RESTARTS_FILENAME, read_recent_restarts, read_src_tree_hash
 from src.domain import server_reload
+from src.domain.activity_mode import (
+    has_active_herdr_agent,
+    has_activity_busy_item,
+    is_ai_switch_active,
+)
 from src.domain.server_reload import (
     build_busy_list,
     build_busy_payload,
@@ -21,6 +26,7 @@ from src.domain.server_reload import (
     compute_src_changed,
     is_blocked_during_reload,
 )
+from src.herdr_client import HerdrClient
 from src.herdr_ops import get_workspace_root
 from src.launcher import LAUNCH_GUARD
 from src.signoff_progress import get_signoff_progress_tracker
@@ -32,6 +38,12 @@ class JsonResponder(Protocol):
     """Minimalny interfejs handlera HTTP używany przez warstwę sterowania serwerem."""
 
     def _send_json(self, status_code: int, data: dict[str, Any]) -> None: ...
+
+
+class HerdrSnapshotClient(Protocol):
+    """Minimalny port klienta Herdr odczytujący wyłącznie surowy snapshot sesji."""
+
+    def get_snapshot(self) -> dict[str, Any] | None: ...
 
 
 def utc_now_iso() -> str:
@@ -185,3 +197,38 @@ def drain_before_reload(
             busy,
         )
     return busy
+
+
+def _ai_switch_busy(server: Any) -> bool:
+    """True, gdy przełącznik AI serwera jest w stanie innym niż `idle` (odczyt `status()`, bez `try_switch`)."""
+    ai_switch = getattr(server, "ai_switch", None)
+    if ai_switch is None:
+        return False
+    try:
+        return is_ai_switch_active(ai_switch.status())
+    except Exception as exc:
+        logger.debug("Błąd odczytu stanu przełącznika AI dla aktywności: %s", exc)
+        return False
+
+
+def _herdr_agent_active(herdr_client: HerdrSnapshotClient | None = None) -> bool:
+    """True, gdy w snapshotcie Herdr (`agents[]`) istnieje wpis `working` albo `blocked`."""
+    client = herdr_client if herdr_client is not None else HerdrClient()
+    try:
+        snapshot = client.get_snapshot()
+    except Exception as exc:
+        logger.debug("Błąd odczytu snapshotu Herdr dla aktywności: %s", exc)
+        return False
+    return has_active_herdr_agent(snapshot)
+
+
+def is_server_active(server: Any, *, herdr_client: HerdrSnapshotClient | None = None) -> bool:
+    """Źródła aktywności (AGP-166): `reload_pending`, `signoff`/`launch`/`qa`, przełącznik AI != `idle`, Herdr `working`/`blocked`."""
+    if server is not None:
+        if getattr(server, "reload_pending", False):
+            return True
+        if has_activity_busy_item(collect_busy_items(server)):
+            return True
+        if _ai_switch_busy(server):
+            return True
+    return _herdr_agent_active(herdr_client)

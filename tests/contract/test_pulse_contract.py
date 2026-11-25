@@ -727,8 +727,9 @@ def test_task_terminal_lifecycle_contract_parity(contract, schema):
     assert "data.already_running" in app_source and "launch_in_progress" in app_source
 
 
-def test_daemon_cycle_timing_contract_parity(contract, schema, tmp_path):
+def test_daemon_cycle_timing_contract_parity(contract, schema, tmp_path, monkeypatch):
     """AGP-057: parzystość `last_cycle_started_at` i `last_cycle_duration_ms` w `daemon_status_response`."""
+    import src.daemon as daemon_mod
     from src.daemon import TaskDaemon, save_daemon_control
 
     assert tuple(int(x) for x in contract["version"].split(".")) >= (1, 8, 0)
@@ -751,14 +752,15 @@ def test_daemon_cycle_timing_contract_parity(contract, schema, tmp_path):
     save_daemon_control({"mode": "manual", "global_pause": False, "poll_interval_sec": 5}, ctrl)
     now = [50.0]
 
-    def fake_clean(_p):
+    def fake_scan(_p):
         now[0] += 1.25
-        return True
+        return []
+
+    monkeypatch.setattr(daemon_mod, "scan_tasks", fake_scan)
 
     daemon = TaskDaemon(
         target_repos=[repo],
         control_file=ctrl,
-        git_clean_checker=fake_clean,
         dry_run=True,
         clock=lambda: now[0],
     )
@@ -1124,3 +1126,50 @@ def test_agp135_server_reload_restarts_and_common_errors_contract_parity(contrac
     server_source = PRODUCER_PATH.read_text(encoding="utf-8")
     assert "SERVER_RELOAD_PATH" in server_source and "SERVER_RESTARTS_PATH" in server_source
     assert "reject_if_reload_pending" in server_source
+
+
+def test_agp166_daemon_activity_mode_contract_parity(contract, schema, tmp_path):
+    """AGP-166 (Wyrocznia g): wersja minor ≥ 1.32.0, nowe pola `/api/daemon/status` i `/api/daemon/control`, `is_clean: boolean | null`."""
+    from src.daemon import TaskDaemon, save_daemon_control
+
+    assert tuple(int(x) for x in contract["version"].split(".")) >= (1, 32, 0)
+    endpoints = {(e["path"], e["method"]): e for e in contract["additional_endpoints"]}
+
+    status_ep = endpoints[("/api/daemon/status", "GET")]
+    status_fields = status_ep["response"]["fields"]
+    for name in ("idle_poll_interval_sec", "idle_after_sec", "activity_mode", "last_activity_at", "repositories.<repo>.is_clean"):
+        assert name in status_fields, f"Brak opisu pola '{name}' w GET /api/daemon/status"
+
+    control_ep = endpoints[("/api/daemon/control", "POST")]
+    opt_fields = set(control_ep["request"]["optional_fields"])
+    assert {"idle_poll_interval_sec", "idle_after_sec"}.issubset(opt_fields)
+
+    defs = schema["$defs"]
+    status_props = defs["daemon_status_response"]["properties"]
+    assert status_props["idle_poll_interval_sec"]["type"] == "integer"
+    assert status_props["idle_after_sec"]["type"] == "integer"
+    assert status_props["activity_mode"] == {"type": "string", "enum": ["active", "idle"]}
+    assert status_props["last_activity_at"] == {"type": ["string", "null"]}
+    assert status_props["repositories"]["additionalProperties"]["properties"]["is_clean"] == {"type": ["boolean", "null"]}
+
+    ctrl_props = defs["daemon_control_request"]["properties"]
+    assert ctrl_props["idle_poll_interval_sec"] == {"type": "integer"}
+    assert ctrl_props["idle_after_sec"] == {"type": "integer"}
+
+    repo = tmp_path / "IdleContractRepo"
+    (repo / ".git").mkdir(parents=True)
+    ctrl = tmp_path / "daemon_control.json"
+    save_daemon_control({"mode": "manual", "poll_interval_sec": 5, "idle_poll_interval_sec": 30, "idle_after_sec": 120}, ctrl)
+    now = [0.0]
+    daemon = TaskDaemon(target_repos=[repo], control_file=ctrl, dry_run=True, clock=lambda: now[0])
+    validator = _defs_validator(schema, "daemon_status_response")
+
+    active_status = daemon.get_status()
+    jsonschema.validate(instance=active_status, schema=validator)
+    assert active_status["activity_mode"] == "active"
+    assert active_status["repositories"][repo.name]["is_clean"] is None
+
+    now[0] = 150.0
+    idle_status = daemon.get_status()
+    jsonschema.validate(instance=idle_status, schema=validator)
+    assert idle_status["activity_mode"] == "idle"

@@ -276,6 +276,7 @@ def test_daemon_sequential_mode_dirty_repo_blocks_dispatch(dummy_repo: Path, tmp
         "# AGP-101 — Zadanie 1\n\n> **Rola:** fw-core-developer\n> **Wymaga:** brak\n\n## Cel\nCel 101\n\n## Dozwolone ścieżki\n- `src/a.py`\n",
         encoding="utf-8",
     )
+    _commit_fences(dummy_repo)
 
     dispatched = []
 
@@ -517,6 +518,7 @@ def test_f_daemon_start_to_start_interval_and_overrun_warning(
 ) -> None:
     """AGP-057 (f): cykl 2 s przy interwale 5 s ⇒ wait(3 s); cykl 7 s ⇒ wait(0 s) i WARNING; last_cycle_duration_ms."""
     import logging
+    import src.daemon as daemon_mod
 
     control_file = tmp_path / "daemon_control.json"
     save_daemon_control({"mode": "manual", "global_pause": False, "poll_interval_sec": 5}, control_file)
@@ -527,17 +529,18 @@ def test_f_daemon_start_to_start_interval_and_overrun_warning(
     waits: list[float] = []
     observed_durations_ms: list[int | None] = []
 
-    def fake_clean_checker(_repo: Path) -> bool:
+    def fake_scan_tasks(_repo: Path) -> list[dict[str, Any]]:
         idx = cycle_idx[0]
         cycle_idx[0] += 1
         now[0] += cycle_durations[idx]
-        return True
+        return []
+
+    monkeypatch.setattr(daemon_mod, "scan_tasks", fake_scan_tasks)
 
     daemon = TaskDaemon(
         target_repos=[dummy_repo],
         control_file=control_file,
         launcher_func=lambda **kw: {"status": "ok"},
-        git_clean_checker=fake_clean_checker,
         dry_run=True,
         clock=lambda: now[0],
     )
@@ -549,7 +552,7 @@ def test_f_daemon_start_to_start_interval_and_overrun_warning(
             daemon.stop()
         return daemon.stop_event.is_set()
 
-    monkeypatch.setattr(daemon.stop_event, "wait", spy_wait)
+    monkeypatch.setattr(daemon._wake_event, "wait", spy_wait)
 
     with caplog.at_level(logging.WARNING, logger="agentpulse.daemon"):
         daemon.run()
@@ -1067,3 +1070,222 @@ def test_agp135_reload_pending_blocks_dispatch_and_forces_qa_allow_auto_false(
     daemon.tick()
     assert dispatch_calls == [], "_dispatch_task nie może być wywołane przy reload_pending"
     assert poll_allow_auto == [False], "qa_supervisor.poll musi dostać allow_auto=False przy reload_pending"
+
+
+# --- AGP-166: git status tylko przy próbie startu (Wyrocznia c) i pętla active/idle (Wyrocznia d) ---
+
+
+def _write_fenced_task(repo: Path, ticket: str = "AGP-501") -> None:
+    (repo / "docs" / "tasks" / f"{ticket}.md").write_text(
+        f"# {ticket} — Kandydat\n\n> **Rola:** python-backend-developer\n> **Wymaga:** brak\n\n"
+        "## Cel\nCel\n\n## Dozwolone ścieżki\n- `src/a.py`\n",
+        encoding="utf-8",
+    )
+    _commit_fences(repo)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("manual", False, "sequential", 1, True),
+        ("auto", True, "sequential", 1, True),
+        ("auto", False, "sequential", 1, False),
+        ("auto", False, "worktree", 2, True),
+    ],
+)
+def test_agp166_c_git_clean_not_called_outside_sequential_launch(
+    dummy_repo: Path, tmp_path: Path, case: tuple[str, bool, str, int, bool]
+) -> None:
+    """Wyrocznia (c): 0 wywołań `git_clean_checker` i `is_clean is None` dla manual, pauzy, braku kandydata i worktree > 1."""
+    mode, global_pause, exec_mode, max_concurrent, with_candidate = case
+    if with_candidate:
+        _write_fenced_task(dummy_repo)
+    ctrl = tmp_path / "daemon_control.json"
+    save_daemon_control(
+        {
+            "mode": mode,
+            "global_pause": global_pause,
+            "repositories": {
+                dummy_repo.name: {"enabled": True, "execution_mode": exec_mode, "max_concurrent_agents": max_concurrent}
+            },
+        },
+        ctrl,
+    )
+    clean_calls: list[Path] = []
+    daemon = TaskDaemon(
+        target_repos=[dummy_repo],
+        control_file=ctrl,
+        launcher_func=lambda **kw: {"status": "ok", "ticket": kw.get("ticket")},
+        git_clean_checker=lambda p: clean_calls.append(p) or True,
+        dry_run=True,
+    )
+    assert daemon.get_status()["repositories"][dummy_repo.name]["is_clean"] is None
+    status = daemon.tick()
+    assert clean_calls == []
+    assert status["repositories"][dummy_repo.name]["is_clean"] is None
+
+
+@pytest.mark.parametrize(("exec_mode", "clean", "expect_dispatched"), [("worktree", True, 1), ("sequential", True, 1), ("sequential", False, 0)])
+def test_agp166_c_git_clean_called_once_on_sequential_candidate(
+    dummy_repo: Path, tmp_path: Path, exec_mode: str, clean: bool, expect_dispatched: int
+) -> None:
+    """Wyrocznia (c): `auto` sekwencyjny (`sequential` lub `worktree` z limitem 1) + kandydat ⇒ 1 wywołanie `git_clean_checker`."""
+    _write_fenced_task(dummy_repo)
+    ctrl = tmp_path / "daemon_control.json"
+    save_daemon_control(
+        {
+            "mode": "auto",
+            "global_pause": False,
+            "repositories": {dummy_repo.name: {"enabled": True, "execution_mode": exec_mode, "max_concurrent_agents": 1}},
+        },
+        ctrl,
+    )
+    clean_calls: list[Path] = []
+    dispatched: list[str] = []
+    daemon = TaskDaemon(
+        target_repos=[dummy_repo],
+        control_file=ctrl,
+        launcher_func=lambda **kw: dispatched.append(str(kw.get("ticket"))) or {"status": "ok"},
+        git_clean_checker=lambda p: clean_calls.append(p) or clean,
+        dry_run=True,
+    )
+    status = daemon.tick()
+    assert len(clean_calls) == 1
+    assert len(dispatched) == expect_dispatched
+    assert status["repositories"][dummy_repo.name]["is_clean"] is clean
+
+
+def test_agp166_d_idle_loop_full_ticks_and_light_activity_probes(
+    dummy_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Wyrocznia (d): w `idle` pełny cykl co `idle_poll_interval_sec` (od startu z 4 s trwania ⇒ 30 s), między nimi tylko sondy co `poll_interval_sec`."""
+    import src.daemon as daemon_mod
+
+    ctrl = tmp_path / "daemon_control.json"
+    save_daemon_control(
+        {"mode": "manual", "poll_interval_sec": 5, "idle_poll_interval_sec": 30, "idle_after_sec": 10},
+        ctrl,
+    )
+    now = [0.0]
+    tick_starts: list[float] = []
+    probe_times: list[float] = []
+
+    def fake_scan(_repo: Path) -> list[dict[str, Any]]:
+        tick_starts.append(now[0])
+        now[0] += 4.0
+        return []
+
+    monkeypatch.setattr(daemon_mod, "scan_tasks", fake_scan)
+    daemon = TaskDaemon(
+        target_repos=[dummy_repo],
+        control_file=ctrl,
+        dry_run=True,
+        clock=lambda: now[0],
+        activity_source=lambda: probe_times.append(now[0]) or False,
+    )
+    # Przejście poza okno idle_after_sec przed pierwszym cyklem: start był w t=0.
+    now[0] = 100.0
+
+    def spy_wait(timeout: float | None = None) -> bool:
+        now[0] += 0.0 if timeout is None else float(timeout)
+        if len(tick_starts) >= 2:
+            daemon.stop()
+            return True
+        return False
+
+    monkeypatch.setattr(daemon._wake_event, "wait", spy_wait)
+    daemon.run()
+
+    assert tick_starts == [pytest.approx(100.0), pytest.approx(130.0)]
+    between_probes = [t for t in probe_times if 104.0 < t < 130.0]
+    assert between_probes == [pytest.approx(109.0), pytest.approx(114.0), pytest.approx(119.0), pytest.approx(124.0), pytest.approx(129.0)]
+
+
+def test_agp166_d_activity_source_breaks_idle_and_returns_to_active_cadence(
+    dummy_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Wyrocznia (d): źródło aktywności w `idle` wywołuje natychmiastowy pełny cykl i powrót do `poll_interval_sec`."""
+    import src.daemon as daemon_mod
+
+    ctrl = tmp_path / "daemon_control.json"
+    save_daemon_control(
+        {"mode": "manual", "poll_interval_sec": 5, "idle_poll_interval_sec": 30, "idle_after_sec": 120},
+        ctrl,
+    )
+    now = [0.0]
+    tick_starts: list[float] = []
+    active_flag = [False]
+
+    def fake_scan(_repo: Path) -> list[dict[str, Any]]:
+        tick_starts.append(now[0])
+        if len(tick_starts) >= 3:
+            daemon.stop()
+        return []
+
+    def fake_activity() -> bool:
+        if now[0] >= 210.0:
+            active_flag[0] = True
+        return active_flag[0]
+
+    monkeypatch.setattr(daemon_mod, "scan_tasks", fake_scan)
+    daemon = TaskDaemon(
+        target_repos=[dummy_repo],
+        control_file=ctrl,
+        dry_run=True,
+        clock=lambda: now[0],
+        activity_source=fake_activity,
+    )
+    now[0] = 200.0
+
+    def spy_wait(timeout: float | None = None) -> bool:
+        now[0] += 0.0 if timeout is None else float(timeout)
+        return daemon.stop_event.is_set()
+
+    monkeypatch.setattr(daemon._wake_event, "wait", spy_wait)
+    daemon.run()
+
+    assert tick_starts == [pytest.approx(200.0), pytest.approx(210.0), pytest.approx(215.0)]
+
+
+def test_agp166_d_wake_during_wait_and_wake_during_tick_not_lost(
+    dummy_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Wyrocznia (d): `wake()` podczas czekania i `wake()` w trakcie `tick()` uruchamiają kolejny cykl < 1 s."""
+    import threading
+    import time
+    import src.daemon as daemon_mod
+
+    ctrl = tmp_path / "daemon_control.json"
+    save_daemon_control({"mode": "manual", "poll_interval_sec": 30, "idle_poll_interval_sec": 60, "idle_after_sec": 120}, ctrl)
+    tick_times: list[float] = []
+    ev1, in_t2, rel_t2, ev3 = threading.Event(), threading.Event(), threading.Event(), threading.Event()
+
+    def fake_scan(_repo: Path) -> list[dict[str, Any]]:
+        tick_times.append(time.monotonic())
+        if len(tick_times) == 1:
+            ev1.set()
+        elif len(tick_times) == 2:
+            in_t2.set()
+            rel_t2.wait(timeout=3.0)
+        elif len(tick_times) >= 3:
+            ev3.set()
+        return []
+
+    monkeypatch.setattr(daemon_mod, "scan_tasks", fake_scan)
+    daemon = TaskDaemon(target_repos=[dummy_repo], control_file=ctrl, dry_run=True)
+    daemon.start()
+    try:
+        assert ev1.wait(timeout=2.0)
+        time.sleep(0.05)
+        t_wake1 = time.monotonic()
+        daemon.wake()
+        assert str(daemon.get_status()["last_activity_at"]).endswith("Z")
+        assert in_t2.wait(timeout=1.0) and (tick_times[1] - t_wake1 < 1.0)
+        daemon.wake()
+        t_rel = time.monotonic()
+        rel_t2.set()
+        assert ev3.wait(timeout=1.0) and (tick_times[2] - t_rel < 1.0)
+    finally:
+        daemon.stop()
+        daemon.join(timeout=2.0)
+    assert not daemon.is_alive()

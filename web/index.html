@@ -549,12 +549,34 @@
 
                 <div class="form-group">
                   <label for="daemon-poll-interval">
-                    Interwał próbkowania stanu zadań (sekundy)
-                    <span class="tooltip-icon" data-tooltip="Czas pomiędzy kolejnymi cyklami ewaluacji grafu DAG i sprawdzania gotowości zadań do uruchomienia (domyślnie 5 s)">ℹ️</span>
+                    Odświeżanie podczas pracy (sekundy)
+                    <span class="tooltip-icon" data-tooltip="Odstęp cykli, gdy agent pracuje albo czeka w karcie, trwa start, odbiór lub QA (1–300 s, domyślnie 5 s)">ℹ️</span>
                   </label>
                   <div class="slider-with-number">
                     <input type="range" id="daemon-poll-interval-slider" min="1" max="60" value="5" class="range-slider" oninput="syncDaemonIntervalFromSlider(this.value)">
-                    <input type="number" id="daemon-poll-interval" class="form-control form-control-sm number-input" min="1" max="300" value="5" oninput="syncDaemonIntervalFromNumber(this.value)" data-tooltip="Wartość w sekundach (1-300 s, domyślnie 5s)">
+                    <input type="number" id="daemon-poll-interval" class="form-control form-control-sm number-input" min="1" max="300" value="5" oninput="syncDaemonIntervalFromNumber(this.value)" data-tooltip="Wartość w sekundach (1–300 s, domyślnie 5 s)">
+                  </div>
+                </div>
+
+                <div class="form-group">
+                  <label for="daemon-idle-poll-interval">
+                    Odświeżanie przy bezczynności (sekundy)
+                    <span class="tooltip-icon" data-tooltip="Odstęp pełnych cykli, gdy nic się nie dzieje; demon i tak co «podczas pracy» sprawdza, czy agent zaczął pracę">ℹ️</span>
+                  </label>
+                  <div class="slider-with-number">
+                    <input type="range" id="daemon-idle-poll-interval-slider" min="5" max="600" value="30" class="range-slider" oninput="syncDaemonIdleIntervalFromSlider(this.value)">
+                    <input type="number" id="daemon-idle-poll-interval" class="form-control form-control-sm number-input" min="5" max="600" value="30" oninput="syncDaemonIdleIntervalFromNumber(this.value)" data-tooltip="Wartość w sekundach (5–600 s, domyślnie 30 s)">
+                  </div>
+                </div>
+
+                <div class="form-group">
+                  <label for="daemon-idle-after">
+                    Przejście w bezczynność po (sekundy)
+                    <span class="tooltip-icon" data-tooltip="Ile sekund po ostatniej aktywności AgentPulse jeszcze odświeża jak podczas pracy">ℹ️</span>
+                  </label>
+                  <div class="slider-with-number">
+                    <input type="range" id="daemon-idle-after-slider" min="0" max="3600" value="120" class="range-slider" oninput="syncDaemonIdleAfterFromSlider(this.value)">
+                    <input type="number" id="daemon-idle-after" class="form-control form-control-sm number-input" min="0" max="3600" value="120" oninput="syncDaemonIdleAfterFromNumber(this.value)" data-tooltip="Wartość w sekundach (0–3600 s, domyślnie 120 s)">
                   </div>
                 </div>
               </div>
@@ -679,7 +701,7 @@
               <div class="form-group" style="margin-top: 1rem;">
                 <label for="global-scan-interval">
                   Interwał skanowania w tle (sekundy)
-                  <span class="tooltip-icon" data-tooltip="Czas w sekundach pomiędzy cyklicznymi sprawdzeniami stanu monitorowanych repozytoriów przez BackgroundScanner.">ℹ️</span>
+                  <span class="tooltip-icon" data-tooltip="Czas w sekundach pomiędzy cyklicznymi sprawdzeniami stanu monitorowanych repozytoriów przez BackgroundScanner. Przy bezczynności repozytorium bez zmian skanowane jest najwyżej co 10 minut.">ℹ️</span>
                 </label>
                 <input type="number" id="global-scan-interval" class="form-control" min="5" max="3600" value="60" data-tooltip="Wartość w sekundach (domyślnie 60s)">
               </div>

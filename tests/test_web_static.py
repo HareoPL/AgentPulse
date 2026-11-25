@@ -1360,3 +1360,36 @@ def test_agp104_login_page_without_inline_code_and_posts_json_session() -> None:
     assert "'/api/session'" in login and "'Content-Type': 'application/json'" in login
     assert "JSON.stringify({ token })" in login and "res.status === 401" in login
     assert "window.location.assign(safeNextTarget(params.get('next')))" in login
+
+
+# --- AGP-166 (Wyrocznia g): pola trybu aktywności i bezczynności w Ustawieniach Demona ---
+
+
+def test_agp166_g_daemon_idle_settings_html_and_js() -> None:
+    """Wyrocznia (g): nowe pola i etykiety w `web/index.html`, wypełnianie i zapis z zachowaniem `0` w `app_settings_daemon.js`."""
+    html = _read("index.html")
+    assert "Odświeżanie podczas pracy (sekundy)" in html
+    assert "Odstęp cykli, gdy agent pracuje albo czeka w karcie, trwa start, odbiór lub QA (1–300 s, domyślnie 5 s)" in html
+    assert "Odświeżanie przy bezczynności (sekundy)" in html
+    assert "Odstęp pełnych cykli, gdy nic się nie dzieje; demon i tak co «podczas pracy» sprawdza, czy agent zaczął pracę" in html
+    assert "Przejście w bezczynność po (sekundy)" in html
+    assert "Ile sekund po ostatniej aktywności AgentPulse jeszcze odświeża jak podczas pracy" in html
+    assert "Przy bezczynności repozytorium bez zmian skanowane jest najwyżej co 10 minut" in html
+
+    assert re.search(r'id="daemon-idle-poll-interval-slider"[^>]*min="5"[^>]*max="600"[^>]*value="30"', html)
+    assert re.search(r'id="daemon-idle-poll-interval"[^>]*min="5"[^>]*max="600"[^>]*value="30"', html)
+    assert re.search(r'id="daemon-idle-after-slider"[^>]*min="0"[^>]*max="3600"[^>]*value="120"', html)
+    assert re.search(r'id="daemon-idle-after"[^>]*min="0"[^>]*max="3600"[^>]*value="120"', html)
+
+    js = _read("app_settings_daemon.js")
+    pop_body = _function_body(js, "populateDaemonSettingsForm")
+    save_body = _function_body(js, "saveDaemonSettings")
+    for field in ("daemon-idle-poll-interval", "daemon-idle-after"):
+        assert field in pop_body and field in save_body
+    for key in ("idle_poll_interval_sec", "idle_after_sec"):
+        assert key in pop_body and key in save_body
+
+    # Wartość 0 dla idle_after_sec nie może być nadpisywana wzorcem `|| <domyślna>`.
+    assert not re.search(r"idle_after_sec\s*\|\|", pop_body)
+    assert not re.search(r"daemon-idle-after[^\n]*\|\|", save_body)
+    assert "Number.isFinite" in js and "??" in js

@@ -53,9 +53,11 @@ from src.api.server_control import (
     handle_server_reload,
     handle_server_restarts,
     init_server_control_state,
+    is_server_active,
     reject_if_reload_pending,
 )
 from src.api.session_api import bearer_matches, handle_login, handle_logout, log_refusal, session_id_from_cookie
+from src.domain.activity_mode import IDLE_FULL_SCAN_S, MODE_IDLE
 from src.domain.backlog_row import is_closed_row
 from src.domain.server_reload import RELOAD_EXIT_CODE, SERVER_RELOAD_PATH, SERVER_RESTARTS_PATH
 from src.domain.request_guard import (
@@ -87,7 +89,7 @@ from src.git_runner import GIT_IDENTITY_KEYS, apply_global_git_identity, read_gl
 from src.launcher import TerminalUnavailableError, discover_available_models
 from src.planner_launch import PlannerBusyError, PlannerTerminalUnavailableError
 from src.qa_supervisor import QASupervisor
-from src.scan_cache import invalidate as invalidate_scan_cache, peek_cached_tasks
+from src.scan_cache import compute_repo_fingerprint, invalidate as invalidate_scan_cache, peek_cached_tasks
 from src.scanner import (
     extract_task_role,
     peek_scan_warnings,
@@ -314,14 +316,18 @@ class BackgroundScanner(threading.Thread):
         target_repos: list[Path],
         interval_seconds: float = DEFAULT_INTERVAL_SECONDS,
         repos_provider: Callable[[], list[Path]] | None = None,
+        activity_mode_provider: Callable[[], str] | None = None,
     ) -> None:
         super().__init__(daemon=True, name="BackgroundScanner")
         self.db_path = db_path
         self.target_repos = target_repos
         self.interval_seconds = interval_seconds
         self.repos_provider = repos_provider
+        self.activity_mode_provider = activity_mode_provider
         self.stop_event = threading.Event()
         self.is_scanning = False
+        self._clock: Callable[[], float] | None = None
+        self._last_scan_state: dict[str, tuple[Any, float]] = {}
 
     def stop(self) -> None:
         """Sygnalizuje zatrzymanie wątku."""
@@ -346,18 +352,84 @@ class BackgroundScanner(threading.Thread):
                 logger.warning("Nie odświeżono listy repozytoriów (zostaje %d): %s", len(self.target_repos), e)
         return self.target_repos
 
+    def _now(self) -> float:
+        return self._clock() if self._clock is not None else time.monotonic()
+
+    def _is_idle(self) -> bool:
+        if self.activity_mode_provider is None:
+            return False
+        try:
+            return self.activity_mode_provider() == MODE_IDLE
+        except Exception as exc:
+            logger.debug("Skaner: błąd odczytu trybu aktywności: %s", exc)
+            return False
+
+    @staticmethod
+    def _safe_fingerprint(repo: Path) -> Any:
+        try:
+            return compute_repo_fingerprint(repo)
+        except Exception as exc:
+            logger.debug("Skaner: błąd odcisku %s: %s", repo, exc)
+            return None
+
+    @staticmethod
+    def _should_skip_idle_repo(prev: tuple[Any, float] | None, fp: Any, now: float) -> bool:
+        if fp is None or prev is None:
+            return False
+        prev_fp, prev_at = prev
+        return prev_fp == fp and (now - prev_at) < IDLE_FULL_SCAN_S
+
+    def _select_repos_to_scan(
+        self,
+        repos: list[Path],
+        now: float,
+        idle: bool,
+    ) -> tuple[list[Path], dict[str, Any]]:
+        """Wybiera repozytoria do pełnego skanu; w `idle` pomija niezmienione młodsze niż `IDLE_FULL_SCAN_S`."""
+        current_keys = {Path(r).resolve().as_posix() for r in repos}
+        self._last_scan_state = {k: v for k, v in self._last_scan_state.items() if k in current_keys}
+        if self.activity_mode_provider is None:
+            return list(repos), {}
+        to_scan: list[Path] = []
+        fingerprints: dict[str, Any] = {}
+        for repo in repos:
+            key = Path(repo).resolve().as_posix()
+            fp = self._safe_fingerprint(repo)
+            if idle and self._should_skip_idle_repo(self._last_scan_state.get(key), fp, now):
+                continue
+            to_scan.append(repo)
+            if fp is not None:
+                fingerprints[key] = fp
+        return to_scan, fingerprints
+
+    def _run_scan_db(
+        self,
+        repos: list[Path],
+        to_scan: list[Path],
+        fingerprints: dict[str, Any],
+        now: float,
+        idle: bool,
+    ) -> None:
+        conn = open_db(self.db_path)
+        try:
+            if to_scan or not idle:
+                scan_multiple_repositories(to_scan, conn)
+                for key, fp in fingerprints.items():
+                    self._last_scan_state[key] = (fp, now)
+            prune_unmonitored_repositories(conn, repos)
+        finally:
+            conn.close()
+
     def scan_once(self) -> None:
         """Jeden cykl: odświeżenie listy repozytoriów, zapis ich stanu w SQLite WAL i czyszczenie wierszy niemonitorowanych (D-14)."""
         self.is_scanning = True
         try:
             repos = self.refresh_repos()
-            conn = open_db(self.db_path)
-            try:
-                scan_multiple_repositories(repos, conn)
-                prune_unmonitored_repositories(conn, repos)
-            finally:
-                conn.close()
-            logger.debug("Zaktualizowano stan %d repozytoriów w tle", len(repos))
+            idle = self._is_idle()
+            now = self._now()
+            to_scan, fingerprints = self._select_repos_to_scan(repos, now, idle)
+            self._run_scan_db(repos, to_scan, fingerprints, now, idle)
+            logger.debug("Zaktualizowano stan %d/%d repozytoriów w tle (idle=%s)", len(to_scan), len(repos), idle)
         except Exception as e:
             logger.warning("Błąd podczas cyklicznego skanowania repozytoriów: %s", e)
         finally:
@@ -436,6 +508,13 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             return
         super().do_GET()
 
+    def _wake_daemon(self) -> None:
+        """Budzi demona po przyjętym żądaniu `POST` (AGP-166); brak demona ⇒ brak wywołania."""
+        daemon_instance = getattr(self.server, "daemon", None)
+        wake = getattr(daemon_instance, "wake", None)
+        if callable(wake):
+            wake()
+
     def do_POST(self) -> None:
         """Obsługuje zapytania POST do REST API (signoff, launcher, ideas, config, models, daemon, terminal)."""
         if self._refuse_request():
@@ -443,6 +522,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         parsed_path = self.path.split("?")[0]
         if reject_if_reload_pending(self, self.server, "POST", parsed_path):
             return
+        self._wake_daemon()
         if parsed_path.rstrip("/") == SESSION_PATH:
             handle_login(self, self.server.session_store, self.server.instance_token)
             return
@@ -1978,13 +2058,6 @@ def run_server(
 
     # 2. Konfiguracja wątków tła i natychmiastowe otwarcie gniazda nasłuchu HTTP przed wstępnym skanem
     interval = scan_interval if scan_interval is not None else float(config.get("scan_interval_seconds", DEFAULT_INTERVAL_SECONDS))
-    scanner_thread = (
-        BackgroundScanner(
-            db_path=actual_db_path, target_repos=target_repos, interval_seconds=interval, repos_provider=repos_provider
-        )
-        if interval > 0
-        else None
-    )
     daemon_control_path = resolve_apcfg_path(repo_root, "daemon_control.json")
     ai_switch = AiSwitchService(repo_root)
     server_holder: list[Any] = [None]
@@ -1995,6 +2068,18 @@ def run_server(
         config_file=config_path or resolve_apcfg_path(repo_root, "agentpulse.json"),
         ai_switch=ai_switch,
         reload_pending=lambda: bool(getattr(server_holder[0], "reload_pending", False)),
+        activity_source=lambda: is_server_active(server_holder[0]),
+    )
+    scanner_thread = (
+        BackgroundScanner(
+            db_path=actual_db_path,
+            target_repos=target_repos,
+            interval_seconds=interval,
+            repos_provider=repos_provider,
+            activity_mode_provider=daemon_thread.current_activity_mode,
+        )
+        if interval > 0
+        else None
     )
 
     actual_host, actual_port_cfg, address_source = resolve_listen_address(host, port, config)

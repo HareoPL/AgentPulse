@@ -2,8 +2,8 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.31.0",
-  "updated": "2026-11-24",
+  "version": "1.32.0",
+  "updated": "2026-11-25",
   "endpoint": "/api/pulse",
   "method": "GET",
   "producer": "src/server.py",
@@ -1021,12 +1021,18 @@
     {
       "path": "/api/daemon/status",
       "method": "GET",
-      "description": "Odczyt bieżącego stanu demona nadzorującego DAG (TaskDaemon), trybu pracy, limitów współbieżności oraz czasu ostatniego cyklu (last_cycle_started_at, last_cycle_duration_ms; null przed pierwszym cyklem — AGP-057)",
+      "description": "Odczyt bieżącego stanu demona nadzorującego DAG (TaskDaemon), trybu pracy, limitów współbieżności, trybu aktywności (activity_mode, last_activity_at, idle_poll_interval_sec, idle_after_sec — AGP-166) oraz czasu ostatniego cyklu (last_cycle_started_at, last_cycle_duration_ms; null przed pierwszym cyklem — AGP-057)",
       "response": {
         "status_code": 200,
         "content_type": "application/json",
         "schema_ref": "#/$defs/daemon_status_response",
         "fields": {
+          "poll_interval_sec": "integer — odstęp cykli w trybie active w sekundach (1–300, domyślnie 5; wartość po ograniczeniu zakresu — AGP-166)",
+          "idle_poll_interval_sec": "integer — odstęp pełnych cykli w trybie idle w sekundach (5–600, domyślnie 30, nie mniej niż poll_interval_sec; wartość po ograniczeniu zakresu — AGP-166)",
+          "idle_after_sec": "integer — czas bezczynności po ostatniej aktywności w sekundach (0–3600, domyślnie 120; wartość po ograniczeniu zakresu — AGP-166)",
+          "activity_mode": "string (active | idle) — bieżący tryb aktywności demona liczony na żywo przy każdym odczycie (AGP-166)",
+          "last_activity_at": "string | null — znacznik czasu ISO 8601 UTC ostatniej aktywności liczony na żywo (AGP-166)",
+          "repositories.<repo>.is_clean": "boolean | null — wynik ostatniego sprawdzenia czystości drzewa przy próbie sekwencyjnego startu w tym procesie albo null, gdy nie sprawdzano (AGP-166)",
           "last_cycle_started_at": "string | null — znacznik czasu ISO 8601 UTC startu ostatniego cyklu (null przed pierwszym cyklem)",
           "last_cycle_duration_ms": "integer | null — czas trwania ostatniego cyklu w milisekundach (null przed pierwszym cyklem)",
           "outside_sprint_skipped": "array of string — tickety zadań FENCED w repozytorium produktu pominięte przy dyspozycji z powodu braku przypisania do jedynego aktywnego Sprintu (AGP-068)",
@@ -1038,7 +1044,7 @@
     {
       "path": "/api/daemon/control",
       "method": "POST",
-      "description": "Aktualizacja parametrów sterujących demona nadzorującego w daemon_control.json (tryb manual/auto, global_pause, auto_qa_handoff — automatyczne przekazanie zadania recenzentowi QA, domyślnie true, poll_interval_sec, limity repozytoriów)",
+      "description": "Aktualizacja parametrów sterujących demona nadzorującego w daemon_control.json (tryb manual/auto, global_pause, auto_qa_handoff — automatyczne przekazanie zadania recenzentowi QA, domyślnie true, poll_interval_sec, idle_poll_interval_sec, idle_after_sec — ograniczane do zakresu przy odczycie: 1–300, 5–600 nie mniej niż poll_interval_sec oraz 0–3600, wartość niecałkowita przyjmuje domyślną — AGP-166, limity repozytoriów)",
       "request": {
         "content_type": "application/json",
         "optional_fields": [
@@ -1046,6 +1052,8 @@
           "global_pause",
           "auto_qa_handoff",
           "poll_interval_sec",
+          "idle_poll_interval_sec",
+          "idle_after_sec",
           "repositories",
           "products"
         ]

@@ -21,6 +21,32 @@ function syncDaemonIntervalFromNumber(val) {
   if (slider) slider.value = val;
 }
 
+function syncDaemonIdleIntervalFromSlider(val) {
+  const numInput = document.getElementById('daemon-idle-poll-interval');
+  if (numInput) numInput.value = val;
+}
+
+function syncDaemonIdleIntervalFromNumber(val) {
+  const slider = document.getElementById('daemon-idle-poll-interval-slider');
+  if (slider) slider.value = val;
+}
+
+function syncDaemonIdleAfterFromSlider(val) {
+  const numInput = document.getElementById('daemon-idle-after');
+  if (numInput) numInput.value = val;
+}
+
+function syncDaemonIdleAfterFromNumber(val) {
+  const slider = document.getElementById('daemon-idle-after-slider');
+  if (slider) slider.value = val;
+}
+
+function daemonNumberOrDefault(raw, fallback) {
+  const candidate = raw ?? fallback;
+  const parsed = typeof candidate === 'number' ? candidate : parseInt(candidate, 10);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
 function onDaemonModeChanged() {}
 function onDaemonGlobalPauseChanged() {}
 
@@ -35,9 +61,17 @@ function populateDaemonSettingsForm() {
   }
 
   setChecked('daemon-global-pause', Boolean(daemonState.global_pause));
-  const interval = daemonState.poll_interval_sec || 5;
+  const interval = daemonNumberOrDefault(daemonState.poll_interval_sec, 5);
   setVal('daemon-poll-interval', interval);
-  setVal('daemon-poll-interval-slider', Math.min(interval, 60));
+  setVal('daemon-poll-interval-slider', Math.min(Math.max(interval, 1), 60));
+
+  const idleInterval = daemonNumberOrDefault(daemonState.idle_poll_interval_sec, 30);
+  setVal('daemon-idle-poll-interval', idleInterval);
+  setVal('daemon-idle-poll-interval-slider', Math.min(Math.max(idleInterval, 5), 600));
+
+  const idleAfter = daemonNumberOrDefault(daemonState.idle_after_sec, 120);
+  setVal('daemon-idle-after', idleAfter);
+  setVal('daemon-idle-after-slider', Math.min(Math.max(idleAfter, 0), 3600));
 
   renderDaemonReposConfigList();
 }
@@ -180,7 +214,9 @@ async function saveDaemonSettings(event) {
   const modeAuto = document.getElementById('daemon-mode-auto')?.checked;
   const mode = modeAuto ? 'auto' : 'manual';
   const globalPause = isChecked('daemon-global-pause');
-  const pollInterval = parseInt(getVal('daemon-poll-interval'), 10) || 5;
+  const pollInterval = daemonNumberOrDefault(getVal('daemon-poll-interval'), 5);
+  const idlePollInterval = daemonNumberOrDefault(getVal('daemon-idle-poll-interval'), 30);
+  const idleAfter = daemonNumberOrDefault(getVal('daemon-idle-after'), 120);
 
   const productGroups = document.querySelectorAll('.daemon-product-group');
   const productsConfig = {};
@@ -222,6 +258,8 @@ async function saveDaemonSettings(event) {
     mode: mode,
     global_pause: globalPause,
     poll_interval_sec: pollInterval,
+    idle_poll_interval_sec: idlePollInterval,
+    idle_after_sec: idleAfter,
     products: productsConfig,
     repositories: reposConfig,
   };

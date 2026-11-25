@@ -3188,3 +3188,170 @@ def test_agp045_launch_planner_409_busy_and_503_unavailable_and_400_body_mode(
     assert status_503 == 503
     assert data_503["status"] == "error" and data_503["reason"] == "terminal_unavailable"
     assert "Supervisor" in data_503["message"]
+
+
+# --- AGP-166: POST budzi demona (Wyrocznia e), BackgroundScanner w idle (Wyrocznia f) ---
+
+
+def _raw_http_post(
+    port: int,
+    path: str,
+    body: dict[str, Any],
+    *,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, dict[str, Any]]:
+    import http.client
+
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+    req_headers = {"Host": f"127.0.0.1:{port}", "Content-Type": "application/json"}
+    if headers:
+        req_headers.update(headers)
+    conn.request("POST", path, body=json.dumps(body).encode("utf-8"), headers=req_headers)
+    resp = conn.getresponse()
+    raw = resp.read().decode("utf-8")
+    code = resp.status
+    conn.close()
+    return code, json.loads(raw)
+
+
+def _start_daemon_http_server(tmp_path: Path, daemon: Any) -> tuple[Any, int, threading.Thread]:
+    web_dir = tmp_path / "web"
+    web_dir.mkdir(exist_ok=True)
+    (web_dir / "index.html").write_text("<h1>Test</h1>\n", encoding="utf-8")
+    db_file = tmp_path / "agp166.db"
+    conn = open_db(db_file)
+    init_schema(conn)
+    conn.close()
+    server = create_server(host="127.0.0.1", port=0, db_path=db_file, web_dir=web_dir, repo_root=tmp_path, daemon=daemon)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, server.server_address[1], thread
+
+
+def test_agp166_e_post_wakes_daemon_and_guards_block_wake(tmp_path: Path) -> None:
+    """Wyrocznia (e): przyjęty POST budzi demona raz; 401/403/415 i 409 `reload_pending` nie budzą; brak demona bez błędu."""
+    from tests.conftest import TEST_INSTANCE_TOKEN
+
+    class _SpyDaemon:
+        def __init__(self) -> None:
+            self.wake_calls = 0
+
+        def wake(self) -> None:
+            self.wake_calls += 1
+
+        def reload_config(self) -> dict[str, Any]:
+            return {}
+
+    spy = _SpyDaemon()
+    server, port, thread = _start_daemon_http_server(tmp_path, spy)
+    auth_h = {"Authorization": f"Bearer {TEST_INSTANCE_TOKEN}"}
+    try:
+        st1, _ = _raw_http_post(port, "/api/daemon/control", {"poll_interval_sec": 6}, headers=auth_h)
+        st2, _ = _raw_http_post(port, "/api/config", {"scan_interval_seconds": 60}, headers=auth_h)
+        assert st1 == 200 and st2 == 200 and spy.wake_calls == 2
+
+        st_401, _ = _raw_http_post(port, "/api/daemon/control", {"poll_interval_sec": 6})
+        st_403, _ = _raw_http_post(port, "/api/daemon/control", {"poll_interval_sec": 6}, headers={**auth_h, "Host": "evil.example"})
+        st_415, _ = _raw_http_post(port, "/api/daemon/control", {"poll_interval_sec": 6}, headers={**auth_h, "Content-Type": "text/plain"})
+        assert (st_401, st_403, st_415) == (401, 403, 415)
+        assert spy.wake_calls == 2
+
+        server.reload_pending = True
+        st_409, d_409 = _raw_http_post(port, "/api/daemon/control", {"poll_interval_sec": 6}, headers=auth_h)
+        assert st_409 == 409 and d_409["reason"] == "reload_pending"
+        assert spy.wake_calls == 2
+
+        server.reload_pending = False
+        server.daemon = None
+        st_no_daemon, _ = _raw_http_post(port, "/api/daemon/control", {"poll_interval_sec": 6}, headers=auth_h)
+        assert st_no_daemon == 200
+    finally:
+        server.shutdown()
+        thread.join(timeout=3.0)
+        server.server_close()
+
+
+def test_agp166_e_live_status_after_wake_and_control_persists_idle_fields(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Wyrocznia (e): `wake()` od razu zmienia `activity_mode` na żywo; POST zapisuje i ogranicza pola."""
+    from datetime import datetime, timezone
+    from src.daemon import TaskDaemon, load_daemon_control, save_daemon_control
+    from tests.conftest import TEST_INSTANCE_TOKEN
+
+    now = [0.0]
+    ctrl = tmp_path / ".apcfg" / "daemon_control.json"
+    ctrl.parent.mkdir(parents=True, exist_ok=True)
+    save_daemon_control({"mode": "manual", "poll_interval_sec": 5, "idle_poll_interval_sec": 30, "idle_after_sec": 120}, ctrl)
+    daemon = TaskDaemon(target_repos=[tmp_path], control_file=ctrl, dry_run=True, clock=lambda: now[0])
+
+    now[0] = 200.0
+    monkeypatch.setattr("src.daemon.scan_tasks", lambda _p: [])
+    assert daemon.tick()["activity_mode"] == "idle"
+
+    server, port, thread = _start_daemon_http_server(tmp_path, daemon)
+    auth_h = {"Authorization": f"Bearer {TEST_INSTANCE_TOKEN}"}
+    try:
+        before_wake = datetime.now(timezone.utc).replace(microsecond=0)
+        daemon.wake()
+        after_wake = datetime.now(timezone.utc)
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/daemon/status") as resp:
+            live = json.loads(resp.read().decode("utf-8"))
+        assert live["activity_mode"] == "active"
+        wake_ts = datetime.fromisoformat(live["last_activity_at"].replace("Z", "+00:00"))
+        assert before_wake <= wake_ts <= after_wake
+
+        st, _ = _raw_http_post(port, "/api/daemon/control", {"idle_poll_interval_sec": 45, "idle_after_sec": 300}, headers=auth_h)
+        assert st == 200
+        saved = load_daemon_control(ctrl)
+        assert saved["idle_poll_interval_sec"] == 45 and saved["idle_after_sec"] == 300
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/daemon/status") as resp:
+            after = json.loads(resp.read().decode("utf-8"))
+        assert after["idle_poll_interval_sec"] == 45 and after["idle_after_sec"] == 300
+        assert after["activity_mode"] == "active" and str(after["last_activity_at"]).endswith("Z")
+    finally:
+        server.shutdown()
+        thread.join(timeout=3.0)
+        server.server_close()
+
+
+def test_agp166_f_background_scanner_skips_unchanged_repos_in_idle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Wyrocznia (f): w `idle` bez zmian i < 600 s skaner pomija repo, `prune` dostaje pełną listę; zmiana / >= 600 s / `active` ⇒ pełny skan."""
+    import src.server as srv
+
+    db_file = tmp_path / "bg_idle.db"
+    conn = open_db(db_file)
+    init_schema(conn)
+    conn.close()
+    repo_a, repo_b = tmp_path / "RepoA", tmp_path / "RepoB"
+    (repo_a / ".git").mkdir(parents=True)
+    (repo_b / ".git").mkdir(parents=True)
+
+    now, mode = [1000.0], ["idle"]
+    fps = {repo_a.resolve(): "fp-a-1", repo_b.resolve(): "fp-b-1"}
+    scanned, pruned = [], []
+    monkeypatch.setattr(srv, "compute_repo_fingerprint", lambda p: fps[Path(p).resolve()])
+    monkeypatch.setattr(srv, "scan_multiple_repositories", lambda repos, _c: scanned.append(list(repos)) or [])
+    monkeypatch.setattr(srv, "prune_unmonitored_repositories", lambda _c, repos: pruned.append(list(repos)) or [])
+
+    scanner = BackgroundScanner(db_path=db_file, target_repos=[repo_a, repo_b], interval_seconds=60.0, activity_mode_provider=lambda: mode[0])
+    scanner._clock = lambda: now[0]
+
+    scanner.scan_once()
+    assert scanned == [[repo_a, repo_b]] and pruned[-1] == [repo_a, repo_b]
+    now[0] = 1100.0
+    scanner.scan_once()
+    assert len(scanned) == 1 and pruned[-1] == [repo_a, repo_b]
+    now[0] = 1150.0
+    fps[repo_b.resolve()] = "fp-b-2"
+    scanner.scan_once()
+    assert scanned[-1] == [repo_b] and pruned[-1] == [repo_a, repo_b]
+    now[0] = 1600.0
+    scanner.scan_once()
+    assert scanned[-1] == [repo_a] and pruned[-1] == [repo_a, repo_b]
+    mode[0] = "active"
+    now[0] = 1610.0
+    scanner.scan_once()
+    assert scanned[-1] == [repo_a, repo_b]
