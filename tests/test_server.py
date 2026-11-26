@@ -1726,6 +1726,7 @@ def test_h_run_server_serves_pulse_while_initial_scan_blocked(tmp_path: Path, mo
 
     def spy_create_server(host: str, port: int, **kwargs: Any) -> Any:
         inst = orig_create_server(host, port, **kwargs)
+        inst.runtime_guard._tmp_dir = tmp_path / "tmp-iso"
         captured["server"] = inst
         server_created.set()
         return inst

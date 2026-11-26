@@ -1003,12 +1003,16 @@ def test_agp092_a_manual_mode_dispatches_reviewer_without_blocking_tick(dummy_re
     daemon = _gated_daemon(dummy_repo, control, started, release, calls)
     daemon.launcher_func = lambda *a, **k: launched.append(k.get("ticket") or a[1]) or {"status": "ok"}
     t0 = time.monotonic()
-    status = daemon.tick()
-    assert time.monotonic() - t0 < 1.0
-    assert started.wait(5.0) and len(calls) == 1
-    assert launched == [], "manual blokuje start nowych ticketów z FENCED"
-    assert any(d.get("action") == "qa_review" for d in status["dispatched_tasks"]) or daemon.dispatched_history
-    release.set()
+    try:
+        status = daemon.tick()
+        assert time.monotonic() - t0 < 5.0
+        assert started.wait(5.0) and len(calls) == 1
+        assert not release.is_set()
+        assert not daemon.qa_supervisor.wait_idle(0), "recenzent musi nadal pracować w tle po powrocie tick()"
+        assert launched == [], "manual blokuje start nowych ticketów z FENCED"
+        assert any(d.get("action") == "qa_review" for d in status["dispatched_tasks"]) or daemon.dispatched_history
+    finally:
+        release.set()
     assert daemon.qa_supervisor.wait_idle(10.0)
 
 

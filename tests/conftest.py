@@ -206,6 +206,35 @@ def _isolate_second_brain(tmp_path_factory: pytest.TempPathFactory, monkeypatch:
     return sb_guard.isolate_second_brain(monkeypatch, tmp_path_factory.mktemp("sb-iso"))
 
 
+@pytest.fixture(autouse=True)
+def _isolate_runtime_env(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> dict[str, Path]:
+    """AGP-120: bezwarunkowa izolacja HOME, przestrzeni roboczej i gniazda Herdr.
+
+    Katalogi powstają poza `tmp_path` testu, żeby izolacja nie zmieniała jego zawartości.
+    """
+    home = tmp_path_factory.mktemp("home-iso")
+    workspace = tmp_path_factory.mktemp("ws-iso")
+    herdr_socket = home / ".config" / "herdr" / "herdr.sock"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("AGENTPULSE_WORKSPACE_ROOT", str(workspace))
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(herdr_socket))
+    return {"home": home, "workspace": workspace, "herdr_socket": herdr_socket}
+
+
+@pytest.fixture(autouse=True)
+def _clear_workspace_repos_cache() -> Generator[None, None, None]:
+    """AGP-120: czyści 5-sekundową pamięć `workspace_repos._cache` przed i po każdym teście."""
+    import src.workspace_repos as workspace_repos
+
+    workspace_repos.clear_cache()
+    try:
+        yield
+    finally:
+        workspace_repos.clear_cache()
+
+
 _SB_GUARD_KEY = pytest.StashKey[tuple[Path, frozenset[str]] | None]()
 
 

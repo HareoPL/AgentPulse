@@ -286,7 +286,15 @@ def test_m_second_launch_after_success_reports_already_running(tmp_path: Path, h
 
 
 # (n) równoległy start dwóch różnych ticketów nie jest blokowany
-def test_n_parallel_launch_of_different_tickets_is_not_blocked(tmp_path: Path, herdr: dict[str, Any], launch_spy: dict[str, Any]) -> None:
+def test_n_parallel_launch_of_different_tickets_is_not_blocked(
+    tmp_path: Path, herdr: dict[str, Any], launch_spy: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / ".apcfg").mkdir()
+    (tmp_path / ".apcfg" / "daemon_control.json").write_text(
+        json.dumps({"repositories": {"AgentPulse": {"execution_mode": "worktree", "max_concurrent_agents": 3}}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGENTPULSE_WORKSPACE_ROOT", str(tmp_path))
     repo = _make_repo(tmp_path)
     (repo / "docs" / "tasks" / "AGP-902.md").write_text(
         "# AGP-902 — Drugi\n\n> **Rola:** python-backend-developer\n\n## Cel\nTest\n\n## Dozwolone ścieżki\n- `src/y\\.py`\n",

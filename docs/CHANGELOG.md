@@ -4,6 +4,18 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-26 (AGP-120, izolacja testów od żywego `HOME`, `.apcfg` i gniazda Herdr, czyszczenie `workspace_repos._cache` oraz stabilny pełny `pytest`; Core bez zmiany wersji)
+
+### Dodano
+- Automatyczne fixture `autouse` w `tests/conftest.py`: `_isolate_runtime_env` (izoluje `HOME`, `AGENTPULSE_WORKSPACE_ROOT` i `HERDR_SOCKET_PATH` na osobne, puste katalogi `home-iso` i `ws-iso` poza `tmp_path` testu) oraz `_clear_workspace_repos_cache` (czyści pamięć `src.workspace_repos._cache` przed i po każdym teście) (`AGP-120`).
+- Zestaw testów `tests/test_env_isolation.py` weryfikujący izolację ścieżek (`Path.home()`, `agy_trust`, `claude_trust`, `herdr_ops.get_workspace_root()`, `resolve_apcfg_path`, `herdr_client.get_default_socket_path()`), odporność `launch_agent_cli` na zanieczyszczone `HOME`/`.apcfg`/cykl zależności w podprocesie bez modyfikacji pierwotnych katalogów oraz czyszczenie `workspace_repos._cache` między testami (`AGP-120`).
+- Sekcja „Izolacja środowiska testów (`tests/conftest.py`, AGP-120)” w `tests/README.md` (`AGP-120`).
+
+### Naprawiono
+- `tests/test_server.py` (`test_h_run_server_serves_pulse_while_initial_scan_blocked`): odizolowano `RuntimeGuardService._tmp_dir` na katalog testu (`tmp_path / "tmp-iso"`), dzięki czemu skanowanie i retencja `/tmp` w trakcie pełnego przebiegu `pytest` nie powodują `TimeoutError` na `GET /api/pulse` (`AGP-120`).
+- `tests/test_daemon.py` (`test_agp092_a_manual_mode_dispatches_reviewer_without_blocking_tick`): zastąpiono kruchy próg `< 1.0 s` weryfikacją semantyki asynchroniczności (powrót `tick()` przed bramką `release.wait(10.0)` oraz aktywne zadanie recenzenta przed `release.set()`) (`AGP-120`).
+- `tests/test_launch_outcome.py` (`test_n_parallel_launch_of_different_tickets_is_not_blocked`): dodano lokalny `.apcfg/daemon_control.json` (`worktree`, `max_concurrent_agents: 3`) z `AGENTPULSE_WORKSPACE_ROOT` w katalogu testu, usuwając ukrytą zależność od żywego `/workspace/.apcfg/daemon_control.json` (`AGP-120`).
+
 ## Niewydane — 2026-11-26 (AGP-161, przycisk „Przeładuj serwer”, podpowiedź zmian w `src/` i trwały baner restartów w GUI; Core `0.26.0` → `0.27.0`, kontrakt `pulse-api` `1.33.0` → `1.34.0`)
 
 ### Dodano

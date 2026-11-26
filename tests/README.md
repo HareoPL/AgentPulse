@@ -30,3 +30,20 @@ ticketu, kontrola mutacyjna, determinizm, dowód testu zewnętrznego).
 - **Jak wyłączyć:** `AGENTPULSE_ALLOW_REAL_TERMINAL=1 pytest ...`, tylko do świadomych testów ręcznych na stanowisku.
 - **Dlaczego:** launcher przy `dry_run=False` naprawdę uruchamia proces powłoki z agentem. Bez strażnika pełny
   `pytest tests/` uruchamiałby procesy agentów w katalogach tymczasowych testów.
+
+## Izolacja środowiska testów (`tests/conftest.py`, AGP-120)
+
+- **Izolacja zmiennych i ścieżek (`_isolate_runtime_env`, `autouse=True`):** przed każdym testem tworzy dwa osobne,
+  puste katalogi poza `tmp_path` testu (`home-iso` i `ws-iso` przez `tmp_path_factory.mktemp`) i ustawia przez
+  `monkeypatch.setenv`:
+  - `HOME` → `home-iso` (odcina `Path.home()`, `agy_trust`, `claude_trust` i konfigurację Herdr od żywego profilu),
+  - `AGENTPULSE_WORKSPACE_ROOT` → `ws-iso` (odcina `.apcfg/ai_runtime.json`, `.apcfg/daemon_control.json` oraz
+    nakładkę cross-repo przed skanowaniem żywego `/workspace`),
+  - `HERDR_SOCKET_PATH` → `home-iso/.config/herdr/herdr.sock` (nieistniejąca ścieżka gniazda także przy
+    `AGENTPULSE_FORCE_HERDR=1`).
+- **Czyszczenie pamięci list repozytoriów (`_clear_workspace_repos_cache`, `autouse=True`):** wywołuje
+  `src.workspace_repos.clear_cache()` przed i po każdym teście, usuwając wycieki 5-sekundowej pamięci
+  `workspace_repos._cache` między testami współdzielącymi katalog bazowy `pytest-N`.
+- **Nadpisywanie w teście:** pojedynczy test lub fixture (np. `control_ws`, `_browser_server_handle`) może nadpisać te
+  zmienne własnym `monkeypatch.setenv` / `patch.dict(os.environ, …)` — `autouse` z `tests/conftest.py` uruchamia się
+  przed nimi. Haki sesyjne `sb_guard` (`AGP-091`) działają przed fixture na pierwotnym środowisku procesu.
