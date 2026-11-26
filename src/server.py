@@ -51,7 +51,7 @@ from src.api.process_cleanup import ProcessCleaningTerminalPort
 from src.api.runtime_guard import GUARD_CLEANUP_ORPHANS_PATH, RuntimeGuardService, handle_cleanup_orphans
 from src.api.server_control import (
     drain_before_reload,
-    handle_server_reload,
+    handle_server_control_post,
     handle_server_restarts,
     init_server_control_state,
     is_server_active,
@@ -61,7 +61,12 @@ from src.api.session_api import bearer_matches, handle_login, handle_logout, log
 from src.domain.activity_mode import IDLE_FULL_SCAN_S, MODE_IDLE
 from src.domain.backlog_row import is_closed_row
 from src.domain.runtime_guard import GUARD_CONFIG_DEFAULTS, GUARD_CONFIG_KEYS, validate_guard_config
-from src.domain.server_reload import RELOAD_EXIT_CODE, SERVER_RELOAD_PATH, SERVER_RESTARTS_PATH
+from src.domain.server_reload import (
+    RELOAD_EXIT_CODE,
+    SERVER_RELOAD_PATH,
+    SERVER_RESTARTS_ACK_PATH,
+    SERVER_RESTARTS_PATH,
+)
 from src.domain.request_guard import (
     SESSION_PATH,
     STATUS_PREFLIGHT,
@@ -529,8 +534,8 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
         if parsed_path.rstrip("/") == SESSION_PATH:
             handle_login(self, self.server.session_store, self.server.instance_token)
             return
-        if parsed_path.rstrip("/") == SERVER_RELOAD_PATH:
-            handle_server_reload(self, self.server)
+        if parsed_path.rstrip("/") in (SERVER_RELOAD_PATH, SERVER_RESTARTS_ACK_PATH):
+            handle_server_control_post(self, self.server, parsed_path)
             return
         if parsed_path.rstrip("/") == GUARD_CLEANUP_ORPHANS_PATH:
             handle_cleanup_orphans(self, self.server)

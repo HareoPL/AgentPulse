@@ -2,8 +2,8 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.33.0",
-  "updated": "2026-11-25",
+  "version": "1.34.0",
+  "updated": "2026-11-26",
   "endpoint": "/api/pulse",
   "method": "GET",
   "producer": "src/server.py",
@@ -1548,7 +1548,7 @@
     {
       "path": "/api/server/restarts",
       "method": "GET",
-      "description": "AGP-135: czas startu i PID procesu serwera, do 20 najnowszych poprawnych wpisów z .apcfg/server_restarts.jsonl oraz porównanie drzewa git HEAD:src przy starcie i przy żądaniu (błąd gita ⇒ null)",
+      "description": "AGP-135 / AGP-161: czas startu i PID procesu serwera, do 20 najnowszych poprawnych wpisów z .apcfg/server_restarts.jsonl, porównanie drzewa git HEAD:src przy starcie i przy żądaniu (błąd gita ⇒ null) oraz znacznik potwierdzenia banera acknowledged_ts z .apcfg/server_restarts_ack.json (null gdy brak potwierdzenia)",
       "response": {
         "status_code": 200,
         "content_type": "application/json",
@@ -1568,7 +1568,40 @@
           ],
           "src_changed": false,
           "src_tree_at_start": "0123456789abcdef0123456789abcdef01234567",
-          "src_tree_now": "0123456789abcdef0123456789abcdef01234567"
+          "src_tree_now": "0123456789abcdef0123456789abcdef01234567",
+          "acknowledged_ts": null
+        }
+      }
+    },
+    {
+      "path": "/api/server/restarts/ack",
+      "method": "POST",
+      "description": "AGP-161: trwałe potwierdzenie banera restartów serwera (zapis atomowy w .apcfg/server_restarts_ack.json); chronione pełną strażą D-19 (401/403/415) oraz blokadą przeładowania (409 reload_pending); brak pola lub null zapisuje ts najnowszego poprawnego wpisu z server_restarts.jsonl albo started_at serwera",
+      "request": {
+        "content_type": "application/json",
+        "optional_fields": [
+          "acknowledged_ts"
+        ]
+      },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "example": {
+          "status": "ok",
+          "acknowledged_ts": "2026-11-24T14:59:58Z"
+        },
+        "error_responses": {
+          "400": {
+            "description": "AGP-161: uszkodzony JSON, ciało większe niż 4096 B, nie-obiektowy JSON albo puste / niepoprawne pole acknowledged_ts",
+            "reasons": [
+              "invalid_ack_ts"
+            ],
+            "example": {
+              "status": "error",
+              "reason": "invalid_ack_ts",
+              "message": "Pole acknowledged_ts musi być niepustym napisem."
+            }
+          }
         }
       }
     },

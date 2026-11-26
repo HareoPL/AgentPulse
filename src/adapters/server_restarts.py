@@ -8,12 +8,14 @@ import json
 import logging
 import os
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger("agentpulse.server_restarts")
 
 RESTARTS_FILENAME = "server_restarts.jsonl"
+RESTARTS_ACK_FILENAME = "server_restarts_ack.json"
 DEFAULT_RESTARTS_LIMIT = 20
 GIT_TREE_TIMEOUT_S = 5.0
 VALID_RESTART_KINDS = frozenset({"reload", "exit", "failed_start", "fallback"})
@@ -84,3 +86,45 @@ def read_src_tree_hash(repo_dir: Path, timeout_s: float = GIT_TREE_TIMEOUT_S) ->
         return None
     value = (res.stdout or "").strip()
     return value or None
+
+
+def read_restarts_ack(ack_path: Path) -> str | None:
+    """Odczytuje `acknowledged_ts` z `.apcfg/server_restarts_ack.json`; błąd lub zły format ⇒ `None`."""
+    if not ack_path.is_file():
+        return None
+    try:
+        data = json.loads(ack_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        logger.warning("Nie odczytano potwierdzenia banera restartów %s: %s", ack_path, exc)
+        return None
+    if not isinstance(data, dict):
+        return None
+    value = data.get("acknowledged_ts")
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
+def write_restarts_ack(ack_path: Path, acknowledged_ts: str) -> str:
+    """Atomowo zapisuje `{"acknowledged_ts": ...}` przez `.tmp` + `os.replace` z końcowym `\\n`."""
+    cleaned = acknowledged_ts.strip()
+    if not cleaned:
+        raise ValueError("acknowledged_ts musi być niepustym napisem")
+    ack_path.parent.mkdir(parents=True, exist_ok=True)
+    content = json.dumps({"acknowledged_ts": cleaned}, ensure_ascii=False, indent=2) + "\n"
+    tmp_path = ack_path.with_name(f"{ack_path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, ack_path)
+    except OSError:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                logger.debug("Nie usunięto pliku tymczasowego %s po błędzie zapisu", tmp_path)
+        raise
+    return cleaned

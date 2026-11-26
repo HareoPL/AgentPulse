@@ -35,6 +35,7 @@
         <button type="button" class="badge runtime-health-pill hidden" id="runtime-health-pill" onclick="RuntimeGuard.toggleBanner()" title="Strażnik długiej pracy — kliknij, aby pokazać lub zwinąć szczegóły zasobów" aria-expanded="false">RAM —</button>
         <span class="badge status-badge" id="system-status">Pobieranie...</span>
         <span class="sync-time" id="last-sync-time">Ostatni puls: —</span>
+        <button type="button" id="btn-header-reload" class="btn btn-reload-header" onclick="ServerReload.requestReload()" title="Przeładuj sam serwer AgentPulse bez restartu kontenera">🔄 Przeładuj serwer</button>
         <button id="refresh-btn" class="btn" onclick="fetchPulse()">Odśwież</button>
       </div>
     </div>
@@ -48,6 +49,11 @@
   </nav>
 
   <main class="main-container">
+    <!-- AGP-161: Baner restartów serwera, podpowiedź zmian w src/ i komunikaty przeładowania -->
+    <section id="server-restarts-banner" class="server-restarts-banner hidden" role="status" aria-live="polite"></section>
+    <section id="server-src-changed-banner" class="server-src-changed-banner hidden" role="status" aria-live="polite"></section>
+    <section id="server-reload-feedback" class="server-reload-feedback hidden" role="alert" aria-live="assertive"></section>
+
     <!-- AGP-134: Baner strażnika długiej pracy (widoczny na obu głównych zakładkach) -->
     <section id="runtime-health-banner" class="runtime-health-banner hidden" role="status" aria-live="polite"></section>
 
@@ -826,6 +832,7 @@
   <script src="conflict_resolver.js"></script>
   <script src="task_modal_view.js"></script>
   <script src="runtime_guard.js"></script>
+  <script src="server_reload.js"></script>
   <script src="qa_pipeline.js"></script>
   <script src="app.js"></script>
   <script src="app_pulse.js"></script>

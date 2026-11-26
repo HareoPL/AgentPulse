@@ -15,9 +15,11 @@ RELOAD_DRAIN_S = 30
 
 REASON_SERVER_BUSY = "server_busy"
 REASON_RELOAD_PENDING = "reload_pending"
+REASON_INVALID_ACK_TS = "invalid_ack_ts"
 
 SERVER_RELOAD_PATH = "/api/server/reload"
 SERVER_RESTARTS_PATH = "/api/server/restarts"
+SERVER_RESTARTS_ACK_PATH = "/api/server/restarts/ack"
 RELOAD_PENDING_EXEMPT_POST = frozenset({SERVER_RELOAD_PATH, "/api/session"})
 
 
@@ -99,3 +101,20 @@ def compute_src_changed(src_tree_at_start: str | None, src_tree_now: str | None)
     if not start or not now:
         return None
     return start != now
+
+
+def normalize_ack_ts(value: Any) -> str | None:
+    """Zwraca niepusty znacznik czasu po `.strip()`, a dla pustego lub złego typu `None`."""
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
+def build_invalid_ack_payload(message: str = "Niepoprawne pole acknowledged_ts.") -> dict[str, str]:
+    """Buduje ciało odpowiedzi 400 `invalid_ack_ts` dla `POST /api/server/restarts/ack`."""
+    return {
+        "status": "error",
+        "reason": REASON_INVALID_ACK_TS,
+        "message": message,
+    }

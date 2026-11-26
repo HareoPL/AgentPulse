@@ -351,3 +351,42 @@
   border-radius: var(--radius-sm);
   font-size: 0.78rem;
 }
+
+/* AGP-161: przycisk przeładowania, podpowiedź src_changed i baner restartów */
+.btn-reload-header { display: inline-flex; align-items: center; gap: 0.3rem; }
+.btn-reload-needed { background-color: rgba(245, 158, 11, 0.22); border-color: #f59e0b; color: #fcd34d; font-weight: 600; }
+.btn-reload-needed:hover { background-color: rgba(245, 158, 11, 0.34); border-color: #fbbf24; }
+.server-restarts-banner, .server-src-changed-banner, .server-reload-feedback {
+  margin-bottom: 0.75rem;
+  padding: 0.7rem 1rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  border-left-width: 4px;
+  background-color: var(--bg-card);
+  color: var(--text-main);
+  font-size: 0.85rem;
+}
+.server-restarts-info { border-left-color: #3b82f6; background-color: rgba(59, 130, 246, 0.12); }
+.server-restarts-warning, .server-src-changed-banner, .server-reload-feedback-warning {
+  border-left-color: #f59e0b;
+  background-color: rgba(245, 158, 11, 0.14);
+}
+.server-restarts-critical, .server-reload-feedback-error {
+  border-left-color: #ef4444;
+  background-color: rgba(239, 68, 68, 0.16);
+}
+.server-src-changed-banner, .server-reload-feedback, .server-banner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.server-banner-text, .server-reload-feedback-text { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
+.server-banner-actions { display: flex; align-items: center; gap: 0.5rem; flex-shrink: 0; }
+.server-banner-hint { margin-top: 0.35rem; color: var(--text-muted); font-size: 0.8rem; }
+.server-reload-close { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.1rem; line-height: 1; padding: 0 4px; }
+.server-reload-close:hover { color: var(--text-main); }
+.server-restarts-details { margin-top: 0.45rem; font-size: 0.8rem; color: var(--text-muted); }
+.server-restarts-details summary { cursor: pointer; user-select: none; color: var(--text-main); }
+.server-restarts-details ul { margin: 0.35rem 0 0 1.2rem; padding: 0; display: flex; flex-direction: column; gap: 0.2rem; }

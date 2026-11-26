@@ -1103,7 +1103,7 @@ def test_agp135_server_reload_restarts_and_common_errors_contract_parity(contrac
 
     restarts_example = restarts_ep["response"]["example"]
     assert set(restarts_example) == {
-        "status", "started_at", "pid", "restarts", "src_changed", "src_tree_at_start", "src_tree_now",
+        "status", "started_at", "pid", "restarts", "src_changed", "src_tree_at_start", "src_tree_now", "acknowledged_ts",
     }
     assert restarts_example["status"] == "ok" and isinstance(restarts_example["restarts"], list)
 
@@ -1206,3 +1206,43 @@ def test_agp134_runtime_guard_contract_parity(contract, schema):
     assert "GUARD_CLEANUP_ORPHANS_PATH" in server_source and '"runtime_health"' in server_source
     app_source = script_group_source("index.html", "app")
     assert "runtime_health" in app_source and "RuntimeGuard" in app_source
+
+
+def test_agp161_server_restarts_ack_and_gui_contract_parity(contract, schema):
+    """AGP-161 (Wyrocznia b): wersja ≥ 1.34.0, `acknowledged_ts` w `/api/server/restarts`, `POST /api/server/restarts/ack` i konsument GUI."""
+    from src.domain.server_reload import (
+        REASON_INVALID_ACK_TS,
+        SERVER_RELOAD_PATH,
+        SERVER_RESTARTS_ACK_PATH,
+        SERVER_RESTARTS_PATH,
+        build_invalid_ack_payload,
+    )
+
+    assert tuple(int(x) for x in contract["version"].split(".")) >= (1, 34, 0)
+    jsonschema.validate(instance=contract, schema=schema)
+
+    endpoints = {(e["path"], e["method"]): e for e in contract["additional_endpoints"]}
+    restarts_ep = endpoints[(SERVER_RESTARTS_PATH, "GET")]
+    assert "acknowledged_ts" in restarts_ep["description"]
+    assert restarts_ep["response"]["example"]["acknowledged_ts"] is None
+
+    ack_ep = endpoints.get((SERVER_RESTARTS_ACK_PATH, "POST"))
+    assert ack_ep is not None, "Brak POST /api/server/restarts/ack w additional_endpoints"
+    assert ack_ep["request"]["content_type"] == "application/json"
+    assert "acknowledged_ts" in ack_ep["request"]["optional_fields"]
+    assert ack_ep["response"]["status_code"] == 200
+    assert set(ack_ep["response"]["example"]) == {"status", "acknowledged_ts"}
+    assert ack_ep["response"]["example"]["status"] == "ok"
+
+    err_400 = ack_ep["response"]["error_responses"]["400"]
+    assert err_400["reasons"] == [REASON_INVALID_ACK_TS]
+    assert set(err_400["example"]) == set(build_invalid_ack_payload())
+    assert err_400["example"]["reason"] == REASON_INVALID_ACK_TS
+
+    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    assert "SERVER_RESTARTS_ACK_PATH" in server_source
+    assert "handle_server_control_post" in server_source
+
+    reload_js = (ROOT / "web" / "server_reload.js").read_text(encoding="utf-8")
+    for path in (SERVER_RELOAD_PATH, SERVER_RESTARTS_PATH, SERVER_RESTARTS_ACK_PATH):
+        assert path in reload_js, f"Brak ścieżki {path} w web/server_reload.js"

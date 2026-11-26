@@ -4,6 +4,19 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-26 (AGP-161, przycisk „Przeładuj serwer”, podpowiedź zmian w `src/` i trwały baner restartów w GUI; Core `0.26.0` → `0.27.0`, kontrakt `pulse-api` `1.33.0` → `1.34.0`)
+
+### Dodano
+- Trwałe potwierdzenie banera restartów w backendzie: stałe `SERVER_RESTARTS_ACK_PATH` i `REASON_INVALID_ACK_TS` oraz funkcje `normalize_ack_ts` i `build_invalid_ack_payload` w `src/domain/server_reload.py`; atomowy zapis/odczyt `.apcfg/server_restarts_ack.json` (`RESTARTS_ACK_FILENAME`, `read_restarts_ack`, `write_restarts_ack`) w `src/adapters/server_restarts.py`; obsługa `POST /api/server/restarts/ack` (`handle_server_restarts_ack`, `MAX_ACK_BODY_BYTES = 4096`) oraz wspólny dyspozytor `handle_server_control_post` w `src/api/server_control.py` (z ochroną D-19 `401`/`403`/`415` i blokadą `409 reload_pending`) (`AGP-161`).
+- Moduł GUI `web/server_reload.js` (`window.ServerReload`, IIFE ładowane przed `qa_pipeline.js`, bez `innerHTML` i bez `setInterval`): czyste funkcje `filterUnacknowledgedRestarts`, `summarizeRestartsBanner` (agregacja serii z `docker/serve.sh` bez dublowania wiersza `fallback`), `formatBusyError` (`signoff`/`launch`/`qa`/`scan` i `reload_pending`), `formatServerDownBanner` oraz akcje `refreshRestarts` (z ochroną in-flight i cichą obsługą `401`), `requestReload` (potwierdzenie, obsługa `409`/`202`/polling powrotu przez `setTimeout` do 30 s), `acknowledgeRestarts` i `showServerDown` (`AGP-161`).
+- Elementy paska i banerów w `web/index.html` (`#btn-header-reload`, `#server-restarts-banner`, `#server-src-changed-banner`, `#server-reload-feedback`) oraz style w `web/styles_shell.css` (`.btn-reload-needed`, `.server-restarts-banner` z wariantami `info`/`warning`/`critical`, `.server-src-changed-banner`, `.server-reload-feedback`, `.server-restarts-details`) (`AGP-161`).
+- Testy jednostkowe backendu (`tests/test_server_control.py`), czystej logiki JS w `node` (`tests/test_server_reload_js.py`), niezmienników statycznych GUI (`tests/test_web_static.py`), parzystości kontraktu (`tests/contract/test_pulse_contract.py`) oraz testy przeglądarkowe Playwright (`tests/browser/test_browser_server_reload.py`, w tym ochrona XSS i obsługa `503 server_down`) (`AGP-161`).
+
+### Zmieniono
+- `src/api/server_control.py`, `src/server.py`, `src/__version__.py` (`0.26.0` → `0.27.0`): `GET /api/server/restarts` zwraca pole `acknowledged_ts` z `.apcfg/server_restarts_ack.json` (`null` przy braku lub uszkodzeniu pliku), a `PulseRequestHandler.do_POST` kieruje `SERVER_RELOAD_PATH` i `SERVER_RESTARTS_ACK_PATH` do `handle_server_control_post` bez wzrostu złożoności (`AGP-161`).
+- `web/app_init.js`, `web/app_pulse.js`, `web/app_signoff.js`: cykliczne odpytywanie `GET /api/server/restarts` co 15 s przez `startVisiblePoll`, odświeżenie stanu restartów po ręcznym pulsie i po odbiorze zadania oraz bezbłędna obsługa `503 server_down` w `/api/pulse` bez nadpisywania `#system-status` komunikatem „Błąd połączenia” (`AGP-161`).
+- Kontrakt `contracts/pulse-api.json` (`1.33.0` → `1.34.0`, `updated: 2026-11-26`): dopisano pole `acknowledged_ts` w `GET /api/server/restarts` oraz nowy endpoint `POST /api/server/restarts/ack` z błędem `400 invalid_ack_ts` (`AGP-161`).
+
 ## Niewydane — 2026-11-26 (AGP-134, strażnik długiej pracy: pomiar cgroup/dysku/procesów, szacunek współbieżności, limit logów Dockera i bezpieczna retencja logów narzędzi; Core `0.25.0` → `0.26.0`, kontrakt `pulse-api` `1.32.0` → `1.33.0`)
 
 ### Dodano

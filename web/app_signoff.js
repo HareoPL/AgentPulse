@@ -222,6 +222,9 @@ async function submitSignoff(event) {
       feedback.classList.remove('hidden');
     }
 
+    if (window.ServerReload && typeof window.ServerReload.refreshRestarts === 'function') {
+      window.ServerReload.refreshRestarts();
+    }
     setTimeout(() => {
       closeTaskModal();
       fetchPulse();

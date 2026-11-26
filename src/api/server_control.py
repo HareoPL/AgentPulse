@@ -4,6 +4,7 @@ Moduł warstwy `api/` nie importuje `src.server`: dostaje handler HTTP i instanc
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
@@ -12,7 +13,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 
-from src.adapters.server_restarts import RESTARTS_FILENAME, read_recent_restarts, read_src_tree_hash
+from src.adapters.server_restarts import (
+    RESTARTS_ACK_FILENAME,
+    RESTARTS_FILENAME,
+    read_recent_restarts,
+    read_restarts_ack,
+    read_src_tree_hash,
+    write_restarts_ack,
+)
 from src.domain import server_reload
 from src.domain.activity_mode import (
     has_active_herdr_agent,
@@ -20,11 +28,14 @@ from src.domain.activity_mode import (
     is_ai_switch_active,
 )
 from src.domain.server_reload import (
+    SERVER_RESTARTS_ACK_PATH,
     build_busy_list,
     build_busy_payload,
+    build_invalid_ack_payload,
     build_reload_pending_payload,
     compute_src_changed,
     is_blocked_during_reload,
+    normalize_ack_ts,
 )
 from src.herdr_client import HerdrClient
 from src.herdr_ops import get_workspace_root
@@ -32,6 +43,7 @@ from src.launcher import LAUNCH_GUARD
 from src.signoff_progress import get_signoff_progress_tracker
 
 logger = logging.getLogger("agentpulse.server_control")
+MAX_ACK_BODY_BYTES = 4096
 
 
 class JsonResponder(Protocol):
@@ -156,9 +168,10 @@ def handle_server_reload(handler: JsonResponder, server: Any) -> None:
 
 
 def handle_server_restarts(handler: JsonResponder, server: Any) -> None:
-    """Obsługuje `GET /api/server/restarts`: czas startu, PID, 20 ostatnich restartów i `src_changed`."""
+    """Obsługuje `GET /api/server/restarts`: czas startu, PID, 20 ostatnich restartów, `src_changed` i `acknowledged_ts`."""
     ws = resolve_workspace_root(server)
     restarts = read_recent_restarts(ws / ".apcfg" / RESTARTS_FILENAME)
+    acknowledged_ts = read_restarts_ack(ws / ".apcfg" / RESTARTS_ACK_FILENAME)
     src_tree_at_start = getattr(server, "src_tree_at_start", None)
     src_tree_now = read_src_tree_hash(ws / "AgentPulse")
     started_at = getattr(server, "started_at", None) or utc_now_iso()
@@ -172,8 +185,63 @@ def handle_server_restarts(handler: JsonResponder, server: Any) -> None:
             "src_changed": compute_src_changed(src_tree_at_start, src_tree_now),
             "src_tree_at_start": src_tree_at_start,
             "src_tree_now": src_tree_now,
+            "acknowledged_ts": acknowledged_ts,
         },
     )
+
+
+def _read_ack_json_body(handler: Any) -> tuple[dict[str, Any] | None, str | None]:
+    """Odczytuje i waliduje surowe ciało JSON `POST /api/server/restarts/ack` bez połykania błędów składni."""
+    headers = getattr(handler, "headers", None)
+    raw_len = headers.get("Content-Length") if headers is not None else None
+    if raw_len is None or not str(raw_len).strip():
+        return {}, None
+    try:
+        length = int(str(raw_len).strip())
+    except ValueError:
+        return None, "Niepoprawny nagłówek Content-Length."
+    if length == 0:
+        return {}, None
+    if length < 0 or length > MAX_ACK_BODY_BYTES:
+        return None, f"Rozmiar ciała żądania poza zakresem 0..{MAX_ACK_BODY_BYTES} B."
+    try:
+        raw_bytes = handler.rfile.read(length)
+        body = json.loads(raw_bytes.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None, "Uszkodzony JSON w ciele żądania."
+    if not isinstance(body, dict):
+        return None, "Ciało żądania musi być obiektem JSON."
+    return body, None
+
+
+def handle_server_restarts_ack(handler: Any, server: Any) -> None:
+    """Obsługuje `POST /api/server/restarts/ack`: trwałe potwierdzenie banera w `.apcfg/server_restarts_ack.json`."""
+    body, err = _read_ack_json_body(handler)
+    if err is not None or body is None:
+        handler._send_json(400, build_invalid_ack_payload(err or "Niepoprawne ciało żądania."))
+        return
+
+    ws = resolve_workspace_root(server)
+    raw_ack = body.get("acknowledged_ts")
+    if raw_ack is not None:
+        ack_ts = normalize_ack_ts(raw_ack)
+        if ack_ts is None:
+            handler._send_json(400, build_invalid_ack_payload("Pole acknowledged_ts musi być niepustym napisem."))
+            return
+    else:
+        restarts = read_recent_restarts(ws / ".apcfg" / RESTARTS_FILENAME, limit=1)
+        ack_ts = restarts[0]["ts"] if restarts else (getattr(server, "started_at", None) or utc_now_iso())
+
+    saved = write_restarts_ack(ws / ".apcfg" / RESTARTS_ACK_FILENAME, ack_ts)
+    handler._send_json(200, {"status": "ok", "acknowledged_ts": saved})
+
+
+def handle_server_control_post(handler: Any, server: Any, parsed_path: str) -> None:
+    """Wspólny dyspozytor `POST` dla `/api/server/reload` i `/api/server/restarts/ack`."""
+    if parsed_path.rstrip("/") == SERVER_RESTARTS_ACK_PATH:
+        handle_server_restarts_ack(handler, server)
+        return
+    handle_server_reload(handler, server)
 
 
 def drain_before_reload(

@@ -1422,3 +1422,44 @@ def test_agp166_g_daemon_idle_settings_html_and_js() -> None:
     assert not re.search(r"idle_after_sec\s*\|\|", pop_body)
     assert not re.search(r"daemon-idle-after[^\n]*\|\|", save_body)
     assert "Number.isFinite" in js and "??" in js
+
+
+# --- AGP-161 (Wyrocznia d): niezmienniki statyczne `web/server_reload.js`, `index.html` i spięcia GUI ---
+
+
+def test_agp161_server_reload_gui_assets_limits_and_security(app_js: str, index_html: str) -> None:
+    """AGP-161 (Wyrocznia d): IIFE przed `qa_pipeline.js`, zero `innerHTML`/`setInterval`, ID w HTML i limity linii."""
+    assets = local_assets("index.html")
+    assert "server_reload.js" in assets
+    assert assets.index("runtime_guard.js") < assets.index("server_reload.js") < assets.index("qa_pipeline.js")
+
+    sr_js = _read("server_reload.js")
+    assert TOP_LEVEL_NAME.findall(sr_js) == [], "web/server_reload.js deklaruje nazwy poza IIFE"
+    iife_names = set(re.findall(r"^  (?:async\s+)?(?:function|var|const|let|class)\s+([A-Za-z_$][\w$]*)", sr_js, re.M))
+    shared = set(TOP_LEVEL_NAME.findall(app_js)) & iife_names
+    assert not shared, f"wspólne nazwy web/server_reload.js i grupy app: {sorted(shared)}"
+    assert "innerHTML" not in sr_js, "web/server_reload.js nie może używać innerHTML"
+    assert "setInterval" not in sr_js, "web/server_reload.js nie może używać setInterval"
+    assert sr_js.count("\n") <= 360, f"web/server_reload.js: {sr_js.count(chr(10))} linii > 360"
+
+    for name in ("server_reload.js", "app_init.js", "app_pulse.js", "app_signoff.js", "styles_shell.css"):
+        count = _read(name).count("\n")
+        assert count <= MODULE_LINE_LIMIT, f"{name}: {count} linii > {MODULE_LINE_LIMIT}"
+
+    for el_id in ("btn-header-reload", "server-restarts-banner", "server-src-changed-banner", "server-reload-feedback"):
+        assert f'id="{el_id}"' in index_html, f"brak #{el_id} w web/index.html"
+    assert index_html.index('id="btn-header-reload"') < index_html.index('id="refresh-btn"')
+    main_pos = index_html.index('<main class="main-container">')
+    guard_pos = index_html.index('id="runtime-health-banner"')
+    for banner_id in ("server-restarts-banner", "server-src-changed-banner", "server-reload-feedback"):
+        assert main_pos < index_html.index(f'id="{banner_id}"') < guard_pos
+
+    assert re.search(r"startVisiblePoll\(\s*fetchServerRestarts\s*,\s*SERVER_RESTARTS_POLL_MS\s*\)", _read("app_init.js"))
+    pulse_js = _read("app_pulse.js")
+    assert "ServerReload.showServerDown" in pulse_js and "ServerReload.refreshRestarts" in pulse_js
+    assert "ServerReload.refreshRestarts" in _read("app_signoff.js")
+
+    shell_css = _read("styles_shell.css")
+    for selector in (".btn-reload-needed", ".server-restarts-banner", ".server-src-changed-banner",
+                     ".server-reload-feedback", ".server-restarts-details"):
+        assert selector in shell_css, f"brak stylu {selector} w web/styles_shell.css"

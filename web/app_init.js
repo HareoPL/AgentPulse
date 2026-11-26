@@ -57,12 +57,22 @@ async function fetchTerminalStatus() {
   return null;
 }
 
+const SERVER_RESTARTS_POLL_MS = 15000;
+
+function fetchServerRestarts() {
+  if (window.ServerReload && typeof window.ServerReload.refreshRestarts === 'function') {
+    return window.ServerReload.refreshRestarts();
+  }
+  return null;
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   // Pierwszy puls wysyła od razu cykliczne odpytywanie listy (niżej) — bez drugiego żądania przy starcie.
   loadGlobalConfig();
   startVisiblePoll(fetchDaemonStatus, DAEMON_STATUS_POLL_MS);
   startVisiblePoll(fetchAiSwitchStatus, AI_SWITCH_POLL_MS);
   startVisiblePoll(refreshPulseQuietly, PULSE_POLL_MS);
+  startVisiblePoll(fetchServerRestarts, SERVER_RESTARTS_POLL_MS);
 
   if (window.ScrumBoard && typeof window.ScrumBoard.init === 'function') {
     window.ScrumBoard.init();

@@ -20,6 +20,22 @@ function showPulseConnectionError() {
   }
 }
 
+async function handlePulseServerDown(response) {
+  if (response.status !== 503) return false;
+  try {
+    const errData = await response.json();
+    if (errData && errData.status === 'server_down') {
+      if (window.ServerReload && typeof window.ServerReload.showServerDown === 'function') {
+        window.ServerReload.showServerDown(errData);
+      }
+      return true;
+    }
+  } catch (err) {
+    console.warn('Nie udało się sparsować odpowiedzi 503 z /api/pulse:', err);
+  }
+  return false;
+}
+
 async function fetchPulse() {
   const statusBadge = document.getElementById('system-status');
   const refreshBtn = document.getElementById('refresh-btn');
@@ -33,12 +49,16 @@ async function fetchPulse() {
   try {
     const response = await fetch(API_ENDPOINT);
     if (!response.ok) {
+      if (await handlePulseServerDown(response)) return;
       throw new Error(`HTTP ${response.status}: ${response.statusText}`);
     }
 
     pulseEtag = response.headers.get('ETag');
     applyPulseData(await response.json());
     fetchDaemonStatus();
+    if (window.ServerReload && typeof window.ServerReload.refreshRestarts === 'function') {
+      window.ServerReload.refreshRestarts();
+    }
   } catch (err) {
     console.error('Błąd pobierania pulsu:', err);
     showPulseConnectionError();
@@ -58,6 +78,7 @@ async function refreshPulseQuietly() {
       return;
     }
     if (!response.ok) {
+      if (await handlePulseServerDown(response)) return;
       throw new Error(`HTTP ${response.status}: ${response.statusText}`);
     }
     pulseEtag = response.headers.get('ETag');
