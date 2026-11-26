@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from src import herdr_layout, herdr_ops, herdr_spaces
+from src.adapters.runtime_retention import rotate_herdr_server_log
 from src.adapters.supervisor_workspace import prepare_supervisor_workspace
 from src.agent_command import AgentCommandBuilder
 from src.domain.supervisor_session import (
@@ -421,6 +422,8 @@ def _bootstrap_supervisor_pane(client: Any, pane_id: str, foreground: list[dict[
 def _spawn_herdr_server(client: Any, ws: Path) -> bool:
     """Uruchamia proces `herdr server` i czeka do `HERDR_SERVER_START_TIMEOUT_S` s na gniazdo (AGP-141)."""
     herdr_ops._ensure_herdr_config_file()
+    # AGP-134: rotacja `herdr-server.log` wyłącznie tuż przed startem `herdr server` (katalog z `ws`, nie `Path.home()`).
+    rotate_herdr_server_log(ws / ".apcfg" / "home" / ".config" / "herdr")
     try:
         subprocess.Popen(
             ["herdr", "server"],

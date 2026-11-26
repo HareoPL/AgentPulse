@@ -48,6 +48,7 @@ from src import herdr_supervisor
 from src.__version__ import __version__
 from src.adapters.instance_token import load_or_create_token
 from src.api.process_cleanup import ProcessCleaningTerminalPort
+from src.api.runtime_guard import GUARD_CLEANUP_ORPHANS_PATH, RuntimeGuardService, handle_cleanup_orphans
 from src.api.server_control import (
     drain_before_reload,
     handle_server_reload,
@@ -59,6 +60,7 @@ from src.api.server_control import (
 from src.api.session_api import bearer_matches, handle_login, handle_logout, log_refusal, session_id_from_cookie
 from src.domain.activity_mode import IDLE_FULL_SCAN_S, MODE_IDLE
 from src.domain.backlog_row import is_closed_row
+from src.domain.runtime_guard import GUARD_CONFIG_DEFAULTS, GUARD_CONFIG_KEYS, validate_guard_config
 from src.domain.server_reload import RELOAD_EXIT_CODE, SERVER_RELOAD_PATH, SERVER_RESTARTS_PATH
 from src.domain.request_guard import (
     SESSION_PATH,
@@ -160,11 +162,11 @@ PIPELINE_TASK_FIELDS = ("primary_role", "verifier_role", "verifier_kind", "verif
 # AGP-036: przyczyna dla błędów odbioru spoza `SignoffError` (np. odrzucenie commita przez bramkę gita).
 SIGNOFF_GENERIC_REASON = "signoff_failed"
 
-# AGP-104 (D-19): klucze zapisywane przez `POST /api/config` — wyłącznie pola wysyłane przez GUI.
+# AGP-104 (D-19) / AGP-134: klucze zapisywane przez `POST /api/config` (GUI + progi i retencja strażnika).
 CONFIG_WRITABLE_KEYS: frozenset[str] = frozenset({
     "default_ai_tool", "default_model", "agent_mode", "effort", "interactive", "sandbox", "skip_permissions",
     "scan_interval_seconds", "git_user_name", "git_user_email",
-})
+}) | GUARD_CONFIG_KEYS
 # AGP-104 (D-19): tryb bez kontroli uprawnień nigdy z ciała żądania startu (tylko z pliku konfiguracji).
 BYPASS_PERMISSIONS_MODE = "bypassPermissions"
 REASON_INVALID_MODE = "invalid_mode"
@@ -203,6 +205,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "skip_permissions": False,
     "host": DEFAULT_HOST,
     "port": DEFAULT_PORT,
+    **GUARD_CONFIG_DEFAULTS,
 }
 
 
@@ -528,6 +531,9 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             return
         if parsed_path.rstrip("/") == SERVER_RELOAD_PATH:
             handle_server_reload(self, self.server)
+            return
+        if parsed_path.rstrip("/") == GUARD_CLEANUP_ORPHANS_PATH:
+            handle_cleanup_orphans(self, self.server)
             return
         if self._handle_terminal("POST", parsed_path):
             return
@@ -1829,6 +1835,8 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
                     if t.get("status") in ("NEED_FENCE", "OPEN", "DRAFT") or t.get("status") in working_statuses
                 )
 
+            guard = getattr(self.server, "runtime_guard", None)
+            payload["runtime_health"] = guard.snapshot() if guard is not None else None
             self._send_pulse_body(payload)
         except Exception as e:
             logger.exception("Błąd podczas generowania odpowiedzi GET /api/pulse")
@@ -1899,7 +1907,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             # AGP-037: tryb i effort muszą być obsługiwane przez narzędzie, które będzie wybrane po zapisie.
             effective = {**previous, **body}
             invalid = validate_tool_settings(str(effective.get("default_ai_tool") or ""), effective.get("agent_mode"), effective.get("effort"))
-            invalid = invalid or validate_git_identity(body)
+            invalid = invalid or validate_git_identity(body) or validate_guard_config(body, previous)
             if invalid:
                 self._send_json(400, {"status": "error", "message": invalid})
                 return
@@ -1986,6 +1994,7 @@ def create_server(
         server.qa_supervisor.set_verdict_listener(lambda p: rescan_repo_into_db(p, db_path))
     install_request_guard(server, repo_root, agentpulse_cfg)
     init_server_control_state(server)
+    server.runtime_guard = RuntimeGuardService(server=server, repo_root=repo_root, db_path=db_path, config_path=agentpulse_cfg)
     return server
 
 
@@ -2125,6 +2134,9 @@ def run_server(
         scanner_thread.start()
     daemon_thread.start()
     herdr_supervisor.start_herdr_runtime_in_background()
+    guard = getattr(server, "runtime_guard", None)
+    if guard is not None:
+        guard.start()
 
     reload_requested = False
     try:
@@ -2135,6 +2147,8 @@ def run_server(
         reload_requested = bool(getattr(server, "reload_pending", False))
         if reload_requested:
             drain_before_reload(server)
+        if guard is not None:
+            guard.stop()
         if scanner_thread:
             scanner_thread.stop()
             if scanner_thread.is_alive():

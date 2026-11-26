@@ -29,6 +29,11 @@ services:
       - no-new-privileges:true
     mem_limit: ${AGENTPULSE_MEM_LIMIT:-12g}
     pids_limit: ${AGENTPULSE_PIDS_LIMIT:-4096}
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
     # Klucze API (GEMINI_API_KEY, ANTHROPIC_API_KEY, GOOGLE_API_KEY) wyłącznie z `.apcfg/secrets.env`;
     # brak pliku nie blokuje startu. Nie dublować ich w `environment` — tam wygrywają nad env_file.
     env_file:
@@ -76,3 +81,8 @@ services:
     volumes:
       - ${WORKSPACE_ROOT:?Ustaw WORKSPACE_ROOT w docker/.env (wzór w docker/env.example)}/.apcfg/proxy:/srv/proxy
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"

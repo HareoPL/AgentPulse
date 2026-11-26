@@ -32,6 +32,7 @@
         <button id="btn-header-settings" class="btn btn-settings-header" onclick="openSettingsModal()" title="Ustawienia Globalne" data-tooltip="Globalny konfigurator parametrów agentów, modeli i interwałów skanowania">⚙️ Ustawienia</button>
       </div>
       <div class="header-actions">
+        <button type="button" class="badge runtime-health-pill hidden" id="runtime-health-pill" onclick="RuntimeGuard.toggleBanner()" title="Strażnik długiej pracy — kliknij, aby pokazać lub zwinąć szczegóły zasobów" aria-expanded="false">RAM —</button>
         <span class="badge status-badge" id="system-status">Pobieranie...</span>
         <span class="sync-time" id="last-sync-time">Ostatni puls: —</span>
         <button id="refresh-btn" class="btn" onclick="fetchPulse()">Odśwież</button>
@@ -47,6 +48,9 @@
   </nav>
 
   <main class="main-container">
+    <!-- AGP-134: Baner strażnika długiej pracy (widoczny na obu głównych zakładkach) -->
+    <section id="runtime-health-banner" class="runtime-health-banner hidden" role="status" aria-live="polite"></section>
+
     <!-- Widok: 🎯 Produkty & Scrum -->
     <section id="tab-view-scrum" class="tab-view hidden">
       <div id="scrum-board-root"></div>
@@ -588,6 +592,7 @@
                 <div id="daemon-repos-config-list" class="daemon-repos-list">
                   <!-- Generowane dynamicznie w app.js -->
                 </div>
+                <div id="daemon-concurrency-estimate" class="daemon-concurrency-estimate feedback-msg hidden" role="status" aria-live="polite"></div>
               </div>
 
               <div id="daemon-settings-feedback" class="feedback-msg hidden"></div>
@@ -820,6 +825,7 @@
   <script src="scrum_board.js"></script>
   <script src="conflict_resolver.js"></script>
   <script src="task_modal_view.js"></script>
+  <script src="runtime_guard.js"></script>
   <script src="qa_pipeline.js"></script>
   <script src="app.js"></script>
   <script src="app_pulse.js"></script>

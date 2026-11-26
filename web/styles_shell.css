@@ -273,3 +273,81 @@
 .product-group-icon {
   font-size: 1.1rem;
 }
+
+/* AGP-134: pigułka zasobów w nagłówku i baner strażnika długiej pracy */
+.runtime-health-pill {
+  cursor: pointer;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.25rem 0.65rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background-color: var(--badge-bg);
+  color: var(--text-main);
+}
+.runtime-health-ok { background-color: rgba(16, 185, 129, 0.14); border-color: #10b981; color: #6ee7b7; }
+.runtime-health-warning { background-color: rgba(245, 158, 11, 0.18); border-color: #f59e0b; color: #fcd34d; }
+.runtime-health-critical { background-color: rgba(239, 68, 68, 0.2); border-color: #ef4444; color: #fca5a5; }
+.runtime-health-banner {
+  margin-bottom: 1rem;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  border-left-width: 4px;
+  background-color: var(--bg-card);
+  color: var(--text-main);
+  font-size: 0.85rem;
+}
+.runtime-health-banner-ok { border-left-color: #10b981; }
+.runtime-health-banner-warning { border-left-color: #f59e0b; }
+.runtime-health-banner-critical { border-left-color: #ef4444; }
+.runtime-health-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+.runtime-health-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 0.35rem 1rem;
+}
+.runtime-health-est {
+  margin-top: 0.5rem;
+  color: #fcd34d;
+  font-weight: 500;
+}
+.runtime-health-actions {
+  margin-top: 0.65rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.guard-rec-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.guard-action-blocked {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin-top: 0.15rem;
+}
+.guard-rec-cmd {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+.guard-rec-cmd code {
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  padding: 0.2rem 0.45rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.78rem;
+}

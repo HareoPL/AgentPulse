@@ -272,6 +272,16 @@ class QuestionStore:
                 cur = conn.execute(sql, (question_id,))
                 return cur.rowcount > 0
 
+    def purge_resolved_questions(self, retention_days: int = 60, now: float | None = None) -> int:
+        """Usuwa wyłącznie rozwiązane pytania (`RESOLVED_*`) starsze niż `max(1, retention_days)` dni (AGP-134)."""
+        now_ts = time.time() if now is None else float(now)
+        cutoff = now_ts - max(1, int(retention_days)) * 86400.0
+        sql = "DELETE FROM questions WHERE state IN (?, ?) AND updated_at < ?;"
+        with self._connect() as conn:
+            with conn:
+                cur = conn.execute(sql, (STATE_RESOLVED_BY_HUMAN, STATE_RESOLVED_BY_PLANNER, cutoff))
+                return max(0, int(cur.rowcount))
+
     def clear(self) -> None:
         """Czyści całą tabelę pytań."""
         with self._connect() as conn:

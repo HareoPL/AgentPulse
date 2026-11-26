@@ -1349,6 +1349,35 @@ def test_agp104_auth_guard_is_first_script_of_both_pages() -> None:
     assert guard.count("\n") <= MODULE_LINE_LIMIT
 
 
+def test_agp134_runtime_guard_gui_assets_and_limits(app_js: str, index_html: str) -> None:
+    """AGP-134 (Wyrocznia f): `runtime_guard.js` przed `qa_pipeline.js`, elementy w `index.html`, limity linii i brak XSS."""
+    assets = local_assets("index.html")
+    assert "runtime_guard.js" in assets
+    assert assets.index("runtime_guard.js") < assets.index("qa_pipeline.js")
+
+    rg_js = _read("runtime_guard.js")
+    assert TOP_LEVEL_NAME.findall(rg_js) == [], "web/runtime_guard.js deklaruje nazwy poza IIFE"
+    iife_names = set(re.findall(r"^  (?:async\s+)?(?:function|var|const|let|class)\s+([A-Za-z_$][\w$]*)", rg_js, re.M))
+    shared = set(TOP_LEVEL_NAME.findall(app_js)) & iife_names
+    assert not shared, f"wspólne nazwy web/runtime_guard.js i grupy app: {sorted(shared)}"
+    assert "root.RuntimeGuard = api" in rg_js
+    assert rg_js.count("\n") <= 280
+
+    for name in ("runtime_guard.js", "app_pulse.js", "app_settings_daemon.js", "styles_shell.css", "styles_settings.css"):
+        count = _read(name).count("\n")
+        assert count <= MODULE_LINE_LIMIT, f"{name}: {count} linii > {MODULE_LINE_LIMIT}"
+
+    for el_id in ("runtime-health-pill", "runtime-health-banner", "daemon-concurrency-estimate"):
+        assert f'id="{el_id}"' in index_html, f"brak #{el_id} w web/index.html"
+    assert index_html.index('id="runtime-health-pill"') < index_html.index('id="system-status"')
+    assert index_html.index('<main class="main-container">') < index_html.index('id="runtime-health-banner"') < index_html.index('id="tab-view-scrum"')
+    assert index_html.index('id="daemon-repos-config-list"') < index_html.index('id="daemon-concurrency-estimate"') < index_html.index('id="daemon-settings-feedback"')
+
+    assert "RuntimeGuard.renderHealth" in _read("app_pulse.js")
+    assert "RuntimeGuard.renderConcurrencyEstimate" in _read("app_settings_daemon.js")
+    assert "data-guard-copy" in rg_js and "textContent" in rg_js and "esc(" in rg_js
+
+
 def test_agp104_login_page_without_inline_code_and_posts_json_session() -> None:
     html = _read("login.html")
     assert not re.search(r"<style\b", html) and "style=" not in html

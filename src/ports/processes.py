@@ -21,6 +21,7 @@ class ProcessRecord:
     herdr_server: bool
     cwd: str
     herdr_pane_id: str | None
+    rss_bytes: int = 0
 
 
 class ProcessTable(Protocol):

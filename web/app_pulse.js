@@ -4,6 +4,8 @@ let pulseEtag = null;
 let lastPulseStatus = null;
 // Klucz `repo::ticket` → status z ostatniego pulsu; `null` do pierwszego załadowania (bez dymków przy starcie).
 let knownTaskStatuses = null;
+// AGP-134: ostatnia migawka `runtime_health` z `/api/pulse` dla banera i kalkulatora współbieżności Demona.
+let lastRuntimeHealth = null;
 
 /** AGP-052: etykieta stanu z `web/qa_pipeline.js`; bez rundy (dymek zmiany stanu nie zna `verification_round`). */
 function statusLabel(status) {
@@ -163,6 +165,12 @@ function renderDashboard(data) {
 
   // 4. Płoty zadań i kontrakty
   renderTasksAndContracts(data.repositories || []);
+
+  // 5. Strażnik długiej pracy (AGP-134)
+  lastRuntimeHealth = data.runtime_health || null;
+  if (window.RuntimeGuard && typeof window.RuntimeGuard.renderHealth === 'function') {
+    window.RuntimeGuard.renderHealth(lastRuntimeHealth);
+  }
 }
 
 function renderRepositories(repositories) {

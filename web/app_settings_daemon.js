@@ -84,6 +84,7 @@ function renderDaemonReposConfigList() {
   const products = loadedProducts || [];
   if (repos.length === 0 && products.length === 0) {
     container.innerHTML = '<div class="empty-state">Brak zarejestrowanych repozytoriów</div>';
+    updateDaemonConcurrencyEstimate(container);
     return;
   }
 
@@ -204,6 +205,22 @@ function renderDaemonReposConfigList() {
   });
 
   container.innerHTML = html;
+  bindDaemonConcurrencyEstimateListeners(container);
+  updateDaemonConcurrencyEstimate(container);
+}
+
+function bindDaemonConcurrencyEstimateListeners(container) {
+  if (!container || container.dataset.guardEstimateBound === '1') return;
+  container.dataset.guardEstimateBound = '1';
+  const recalc = () => updateDaemonConcurrencyEstimate(container);
+  container.addEventListener('input', recalc);
+  container.addEventListener('change', recalc);
+}
+
+function updateDaemonConcurrencyEstimate(container) {
+  if (!window.RuntimeGuard || typeof window.RuntimeGuard.renderConcurrencyEstimate !== 'function') return;
+  const health = typeof lastRuntimeHealth !== 'undefined' ? lastRuntimeHealth : window.RuntimeGuard.getLastHealth();
+  window.RuntimeGuard.renderConcurrencyEstimate(health, container || document.getElementById('daemon-repos-config-list'));
 }
 
 async function saveDaemonSettings(event) {

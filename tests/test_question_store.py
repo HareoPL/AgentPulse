@@ -248,3 +248,33 @@ def test_question_store_concurrent_threads(tmp_path: Path) -> None:
     all_saved = store.list_questions()
     assert len(all_saved) == thread_count * questions_per_thread
     store.close()
+
+
+def test_agp134_purge_resolved_questions_preserves_active_and_recent() -> None:
+    """AGP-134 (Wyrocznia d): usuwa tylko stare RESOLVED_*, nigdy aktywne stany ani świeże (< 24 h / < retention)."""
+    store = QuestionStore(":memory:")
+    now, day = 1_800_000_000.0, 86400.0
+    rows = [
+        ("q-old-human", STATE_RESOLVED_BY_HUMAN, 70.0),
+        ("q-old-planner", STATE_RESOLVED_BY_PLANNER, 61.0),
+        ("q-old-pending-human", STATE_PENDING_HUMAN, 120.0),
+        ("q-old-pending-planner", STATE_PENDING_PLANNER, 120.0),
+        ("q-old-consulting", STATE_CONSULTING, 120.0),
+        ("q-fresh-planner", STATE_RESOLVED_BY_PLANNER, 10.0),
+        ("q-12h-human", STATE_RESOLVED_BY_HUMAN, 0.5),
+    ]
+    for qid, state, age_days in rows:
+        ts = now - age_days * day
+        store.save_question(QuestionItem(id=qid, ticket="AGP-1", worker_name="W1", question=qid, state=state, created_at=ts, updated_at=ts))
+
+    assert store.purge_resolved_questions(retention_days=60, now=now) == 2
+    assert {item.id for item in store.list_questions()} == {
+        "q-old-pending-human", "q-old-pending-planner", "q-old-consulting", "q-fresh-planner", "q-12h-human",
+    }
+
+    # Nawet retention_days=0 musi zawsze zachować co najmniej 24 h marginesu ochronnego.
+    assert store.purge_resolved_questions(retention_days=0, now=now) == 1
+    assert {item.id for item in store.list_questions()} == {
+        "q-old-pending-human", "q-old-pending-planner", "q-old-consulting", "q-12h-human",
+    }
+    store.close()

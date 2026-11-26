@@ -308,3 +308,15 @@ select:disabled {
   color: #ffffff;
   box-shadow: 0 0 10px rgba(59, 130, 246, 0.4);
 }
+
+/* AGP-134: szacunek szczytowego zużycia pamięci dla limitów współbieżności Demona */
+.daemon-concurrency-estimate {
+  margin-top: 0.75rem;
+  padding: 0.6rem 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background-color: rgba(59, 130, 246, 0.1);
+  color: var(--text-main);
+  font-size: 0.825rem;
+  line-height: 1.4;
+}

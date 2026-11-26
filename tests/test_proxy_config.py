@@ -243,3 +243,36 @@ def test_compose_agentpulse_service_hardening_and_limits() -> None:
     pids_match = PIDS_LIMIT_RE.fullmatch(pids_raw)
     assert pids_match is not None, f"pids_limit musi używać ${{AGENTPULSE_PIDS_LIMIT:-<liczba>}}, jest: {pids_raw!r}"
     assert int(pids_match.group(1)) >= 2048, f"domyślny pids_limit musi wynosić co najmniej 2048, jest: {pids_raw}"
+
+
+def _parse_logging_block(child_lines: list[str]) -> tuple[str, dict[str, str]]:
+    """Parsuje blok `logging:` usługi compose do `(driver, options)` bez PyYAML (AGP-134)."""
+    driver = ""
+    options: dict[str, str] = {}
+    in_options = False
+    for line in child_lines:
+        key, sep, raw_val = line.partition(":")
+        if not sep:
+            continue
+        k = key.strip()
+        v = raw_val.strip().strip("\"'")
+        if k == "driver" and not in_options:
+            driver = v
+        elif k == "options":
+            in_options = True
+        elif in_options:
+            options[k] = v
+    return driver, options
+
+
+def test_agp134_compose_logging_limits_on_both_services() -> None:
+    """AGP-134 (Wyrocznia a): obie usługi `agentpulse` i `proxy` ograniczają logi json-file (20m × 5)."""
+    order, services = _compose_services_map()
+    assert order == ["agentpulse", "proxy"]
+    for name in ("agentpulse", "proxy"):
+        svc = services[name]
+        assert "logging" in svc, f"usługa {name} musi definiować sekcję logging:"
+        driver, options = _parse_logging_block(svc["logging"][1])
+        assert driver == "json-file", f"usługa {name}: oczekiwano driver='json-file', jest {driver!r}"
+        assert options.get("max-size") == "20m", f"usługa {name}: oczekiwano max-size='20m', jest {options!r}"
+        assert options.get("max-file") == "5", f"usługa {name}: oczekiwano max-file='5', jest {options!r}"

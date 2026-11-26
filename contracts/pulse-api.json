@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.32.0",
+  "version": "1.33.0",
   "updated": "2026-11-25",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -185,10 +185,78 @@
             }
           ]
         }
-      ]
+      ],
+      "runtime_health": {
+        "measured_at": "2026-11-25T10:00:00Z",
+        "level": "ok",
+        "memory": {
+          "available": true,
+          "cgroup_version": 1,
+          "working_bytes": 353370112,
+          "cache_bytes": 681574400,
+          "limit_bytes": 12884901888,
+          "pct": 2.7,
+          "level": "ok"
+        },
+        "pids": {
+          "available": true,
+          "current": 48,
+          "limit": 4096,
+          "pct": 1.2,
+          "level": "ok"
+        },
+        "zombies_count": 0,
+        "groups": {
+          "tasks": { "count": 0, "rss_bytes": 0, "tickets": [] },
+          "system": { "count": 48, "rss_bytes": 353370112, "server_rss_bytes": 55574528 },
+          "orphaned": { "count": 0, "rss_bytes": 0, "tickets": [] },
+          "unassigned": { "count": 0, "rss_bytes": 0 }
+        },
+        "disk": {
+          "tmp": { "bytes": 16777216, "warn_mb": 512, "crit_mb": 1536, "level": "ok" },
+          "db": { "bytes": 208896, "warn_mb": 50, "crit_mb": 200, "level": "ok" },
+          "apcfg": {
+            "total_bytes": 721850368,
+            "measured_at": "2026-11-25T09:50:00Z",
+            "warn_mb": 2048,
+            "crit_mb": 4096,
+            "level": "ok",
+            "breakdown": {
+              "gemini_conversations_bytes": 486539264,
+              "gemini_brain_bytes": 190840832,
+              "gemini_logs_bytes": 8902656,
+              "claude_projects_bytes": 50268774,
+              "herdr_bytes": 2631926,
+              "herdr_server_log_bytes": 2188580,
+              "herdr_snapshots_count": 20
+            }
+          }
+        },
+        "concurrency_estimate": {
+          "configured_max_tasks": 2,
+          "estimated_typical_gib": 1.75,
+          "estimated_peak_gib": 3.15,
+          "estimated_peak_pids": 360,
+          "container_limit_gib": 12.0,
+          "container_pids_limit": 4096,
+          "safe_max_tasks": 6,
+          "status": "ok",
+          "message": "Przy limicie 2 zadań szczytowe zużycie ok. 3,15 GiB z 12,00 GiB (typowo ok. 1,75 GiB; bezpiecznie do 6 zadań)."
+        },
+        "recommendations": [],
+        "last_retention": null
+      }
     }
   },
   "fields": [
+    {
+      "id": "runtime_health",
+      "name": "runtime_health",
+      "type": "object",
+      "description": "Migawka strażnika długiej pracy kontenera (AGP-134): pamięć robocza cgroup bez page cache, PID-y, zombie, grupy procesów, dysk /tmp/.apcfg/DB, szacunek współbieżności, zalecane akcje z powodami blokady i ostatnia retencja (null gdy brak strażnika)",
+      "producer_key": "runtime_health",
+      "consumer_property": "runtime_health"
+    },
     {
       "id": "status",
       "name": "status",
@@ -940,7 +1008,22 @@
           "sandbox",
           "skip_permissions",
           "git_user_name",
-          "git_user_email"
+          "git_user_email",
+          "guard_warn_pct",
+          "guard_crit_pct",
+          "guard_interval_sec",
+          "guard_disk_interval_sec",
+          "guard_tmp_warn_mb",
+          "guard_tmp_crit_mb",
+          "guard_apcfg_warn_mb",
+          "guard_apcfg_crit_mb",
+          "guard_db_warn_mb",
+          "guard_db_crit_mb",
+          "logs_auto_cleanup",
+          "tmp_cleanup_days",
+          "tool_logs_retention_days",
+          "herdr_snapshots_max_keep",
+          "questions_retention_days"
         ]
       },
       "response": {
@@ -1486,6 +1569,28 @@
           "src_changed": false,
           "src_tree_at_start": "0123456789abcdef0123456789abcdef01234567",
           "src_tree_now": "0123456789abcdef0123456789abcdef01234567"
+        }
+      }
+    },
+    {
+      "path": "/api/guard/cleanup-orphans",
+      "method": "POST",
+      "description": "AGP-134: zatwierdzone przez Właściciela sprzątanie porzuconych procesów zadań zamkniętych lub bez drzewa (`sweep_task_processes`), logowane w `agentpulse.security`, z natychmiastowym odświeżeniem `runtime_health`; chronione pełną strażą D-19 (401/403/415) oraz blokadą przeładowania (409 `reload_pending`)",
+      "request": {
+        "content_type": "application/json",
+        "optional_fields": []
+      },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/guard_cleanup_orphans_response",
+        "example": {
+          "status": "ok",
+          "terminated": [
+            { "pid": 4321, "ticket": "AGP-131", "via": "pane", "program": "node" }
+          ],
+          "terminated_count": 1,
+          "runtime_health": null
         }
       }
     }

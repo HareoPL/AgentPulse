@@ -1173,3 +1173,36 @@ def test_agp166_daemon_activity_mode_contract_parity(contract, schema, tmp_path)
     idle_status = daemon.get_status()
     jsonschema.validate(instance=idle_status, schema=validator)
     assert idle_status["activity_mode"] == "idle"
+
+
+def test_agp134_runtime_guard_contract_parity(contract, schema):
+    """AGP-134 (Wyrocznia f): wersja ≥ 1.33.0, runtime_health, 15 kluczy /api/config, POST /api/guard/cleanup-orphans."""
+    from src.domain.runtime_guard import GUARD_CONFIG_KEYS
+
+    assert tuple(int(x) for x in contract["version"].split(".")) >= (1, 33, 0)
+    field = next(f for f in contract["fields"] if f["id"] == "runtime_health")
+    assert field["producer_key"] == "runtime_health" and field["consumer_property"] == "runtime_health"
+    assert "runtime_health" in contract["response"]["example"]
+
+    defs = schema["$defs"]
+    assert defs["pulse_response"]["properties"]["runtime_health"] == {
+        "oneOf": [{"$ref": "#/$defs/runtime_health"}, {"type": "null"}]
+    }
+    assert {"runtime_health", "guard_cleanup_orphans_response", "apcfg_breakdown", "runtime_retention_report"} <= set(defs)
+    assert defs["runtime_health"]["additionalProperties"] is False
+    cfg_props = defs["config_object"]["properties"]
+    assert GUARD_CONFIG_KEYS.issubset(cfg_props.keys())
+
+    endpoints = {(e["path"], e["method"]): e for e in contract["additional_endpoints"]}
+    cfg_post_fields = set(endpoints[("/api/config", "POST")]["request"]["optional_fields"])
+    assert GUARD_CONFIG_KEYS.issubset(cfg_post_fields)
+
+    cleanup_ep = endpoints[("/api/guard/cleanup-orphans", "POST")]
+    assert cleanup_ep["response"]["status_code"] == 200
+    assert cleanup_ep["response"]["schema_ref"] == "#/$defs/guard_cleanup_orphans_response"
+    jsonschema.validate(instance=cleanup_ep["response"]["example"], schema=_defs_validator(schema, "guard_cleanup_orphans_response"))
+
+    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    assert "GUARD_CLEANUP_ORPHANS_PATH" in server_source and '"runtime_health"' in server_source
+    app_source = script_group_source("index.html", "app")
+    assert "runtime_health" in app_source and "RuntimeGuard" in app_source

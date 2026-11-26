@@ -13,10 +13,29 @@ from src.ports.processes import ProcessRecord
 
 _PANE_ENV_PREFIX = b"HERDR_PANE_ID="
 _STAT_STARTTIME_INDEX = 19  # pole 22 w /proc/<pid>/stat (0-based po ostatnim ')')
+_STAT_RSS_INDEX = 21  # pole 24 w /proc/<pid>/stat: RSS w stronach pamięci (AGP-134)
 
 
-def _parse_stat(raw: str) -> tuple[str, str, int, int] | None:
-    """Parsuje `/proc/<pid>/stat` po ostatnim `)` ⇒ `(comm, state, ppid, start_time)` albo `None`."""
+def _page_size() -> int:
+    try:
+        size = int(os.sysconf("SC_PAGE_SIZE"))
+        return size if size > 0 else 0
+    except (OSError, ValueError, AttributeError):
+        return 0
+
+
+def _parse_rss_bytes(fields: list[str]) -> int:
+    if len(fields) <= _STAT_RSS_INDEX:
+        return 0
+    try:
+        pages = int(fields[_STAT_RSS_INDEX])
+    except ValueError:
+        return 0
+    return max(0, pages) * _page_size()
+
+
+def _parse_stat(raw: str) -> tuple[str, str, int, int, int] | None:
+    """Parsuje `/proc/<pid>/stat` po ostatnim `)` ⇒ `(comm, state, ppid, start_time, rss_bytes)` albo `None`."""
     lparen = raw.find("(")
     rparen = raw.rfind(")")
     if lparen < 0 or rparen <= lparen:
@@ -31,7 +50,7 @@ def _parse_stat(raw: str) -> tuple[str, str, int, int] | None:
         start_time = int(fields[_STAT_STARTTIME_INDEX])
     except ValueError:
         return None
-    return comm, state, ppid, start_time
+    return comm, state, ppid, start_time, _parse_rss_bytes(fields)
 
 
 def _read_program_and_herdr(entry: Path, comm: str) -> tuple[str, bool]:
@@ -101,7 +120,7 @@ class ProcTable:
         parsed = _parse_stat(stat_text)
         if parsed is None:
             return None
-        stat_comm, state, ppid, start_time = parsed
+        stat_comm, state, ppid, start_time, rss_bytes = parsed
         comm = _read_comm(entry, stat_comm)
         program, herdr_server = _read_program_and_herdr(entry, comm)
         cwd = _read_cwd(entry)
@@ -116,6 +135,7 @@ class ProcTable:
             herdr_server=herdr_server,
             cwd=cwd,
             herdr_pane_id=pane_id,
+            rss_bytes=rss_bytes,
         )
 
     def list_processes(self) -> list[ProcessRecord]:
@@ -145,5 +165,5 @@ class ProcTable:
         parsed = _parse_stat(stat_text)
         if parsed is None:
             return None
-        _, state, _, start_time = parsed
+        _, state, _, start_time, _ = parsed
         return start_time, state
