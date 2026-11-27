@@ -44,12 +44,29 @@ def scan_contracts(repo_path: Path) -> list[dict[str, Any]]:
     return contracts
 
 
-def _iter_visible_dirs(current: Path) -> list[Path]:
-    """Zwraca podkatalogi bez katalogów ukrytych (`.`), tłumiąc błędy uprawnień OSError."""
+def _is_dir_safe(path: Path) -> bool:
+    """Sprawdza, czy ścieżka jest katalogiem, zwracając `False` przy `OSError`."""
     try:
-        return [item for item in current.iterdir() if item.is_dir() and not item.name.startswith(".")]
-    except (PermissionError, OSError):
+        return path.is_dir()
+    except OSError:
+        return False
+
+
+def _has_git_dir(path: Path) -> bool:
+    """Sprawdza, czy katalog zawiera wpis `.git`, zwracając `False` przy `OSError`."""
+    try:
+        return (path / ".git").exists()
+    except OSError:
+        return False
+
+
+def _iter_visible_dirs(current: Path) -> list[Path]:
+    """Zwraca widoczne podkatalogi bez ukrytych (`.`), pomijając wpisy z błędem `OSError`."""
+    try:
+        entries = list(current.iterdir())
+    except OSError:
         return []
+    return [item for item in entries if not item.name.startswith(".") and _is_dir_safe(item)]
 
 
 def _walk_repositories(current: Path, depth: int, max_depth: int, discovered: set[Path]) -> None:
@@ -57,7 +74,7 @@ def _walk_repositories(current: Path, depth: int, max_depth: int, discovered: se
     if depth > max_depth:
         return
     for item in _iter_visible_dirs(current):
-        if (item / ".git").exists():
+        if _has_git_dir(item):
             discovered.add(item.resolve())
         elif depth < max_depth:
             _walk_repositories(item, depth + 1, max_depth, discovered)
@@ -74,10 +91,10 @@ def discover_repositories(search_dir: str | Path, max_depth: int = 2) -> list[Pa
         Posortowana lista unikalnych ścieżek do wykrytych repozytoriów.
     """
     root = Path(search_dir).resolve()
-    if not root.is_dir():
+    if not _is_dir_safe(root):
         return []
 
-    if (root / ".git").exists():
+    if _has_git_dir(root):
         return [root]
 
     discovered: set[Path] = set()

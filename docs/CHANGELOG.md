@@ -4,6 +4,12 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-27 (AGP-184, pomijanie katalogów bez uprawnień przy wykrywaniu repozytoriów — poprawka regresji AGP-174; Core bez zmiany wersji)
+
+### Naprawiono
+- Wykrywanie repozytoriów (`discover_repositories` w `src/adapters/scan/files.py`) bezpiecznie pomija nieczytelne podkatalogi oraz katalog startowy przy `OSError`/`PermissionError` podczas sprawdzania typu katalogu i obecności `.git`, zamiast przerywać start serwera AgentPulse albo gubić sąsiednie repozytoria w tym samym katalogu; dodano pomocniki `_is_dir_safe` i `_has_git_dir` oraz ograniczono blok `try/except OSError` w `_iter_visible_dirs` wyłącznie do `iterdir()`, bez zmiany publicznych sygnatur, re-eksportów i logowania (`AGP-184`).
+- Dodano zestaw testów `tests/test_scan_discovery.py` sprawdzający pomijanie katalogu bez uprawnień przy sprawdzeniu `.git`, zachowanie sąsiedniego repozytorium przy `PermissionError` z `is_dir`, pusty wynik dla nieczytelnego katalogu startowego oraz ścieżkę startu serwera (`discover_repositories` i `monitored_repos`) z prawdziwym katalogiem `chmod 000` (`AGP-184`).
+
 ## Niewydane — 2026-11-27 (AGP-174, dekompozycja `src/scanner.py` i `src/fence_parser.py` do pakietów warstw z cienkimi fasadami i oczyszczenie `scripts/hooks/quality-baseline.txt`; Core bez zmiany wersji)
 
 ### Dodano
