@@ -2,8 +2,8 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.34.0",
-  "updated": "2026-11-26",
+  "version": "1.35.0",
+  "updated": "2026-11-27",
   "endpoint": "/api/pulse",
   "method": "GET",
   "producer": "src/server.py",
@@ -1195,7 +1195,7 @@
     {
       "path": "/api/herdr/questions",
       "method": "GET",
-      "description": "Odczyt asynchronicznego bufora pytań agentów Herdr (rozwiązane przez Planistę vs oczekujące na Człowieka)",
+      "description": "Odczyt asynchronicznego bufora pytań agentów Herdr (rozwiązane przez Planistę vs oczekujące na Człowieka). Endpoint wyłącznie czyta bufor i nie uruchamia wykrywania ani konsultacji; pytania zbiera demon w każdym cyklu poza global_pause (AGP-163).",
       "response": {
         "status_code": 200,
         "content_type": "application/json"

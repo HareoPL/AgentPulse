@@ -4,6 +4,19 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-27 (AGP-163, wykrywanie pytań workerów w cyklu demona, `GET /api/herdr/questions` wyłącznie czyta bufor; Core `0.27.0` → `0.28.0`, kontrakt `pulse-api` `1.34.0` → `1.35.0`)
+
+### Dodano
+- Krok `_step_questions(global_pause)` oraz parametr nazwany `question_cycle` w `TaskDaemon` (`src/daemon.py`): demon zbiera pytania workerów w każdym cyklu w trybie `manual` i `auto`, pomijając krok przy `global_pause: true`, a wyjątek kroku loguje ostrzeżeniem bez przerywania cyklu (`AGP-163`).
+- Funkcja `build_question_cycle(db_path)` w `src/api/server/background_scanner.py` przekazująca wspólną ścieżkę bazy SQLite do `get_question_buffer(db_path=...)` i zwracająca `0` bez uruchamiania `hc ls`, gdy gniazdo Herdr jest niedostępne (`AGP-163`).
+- Zestaw testów `tests/test_daemon_questions.py` weryfikujący krok `_step_questions` (`manual`/`auto`/`global_pause`/wyjątek/brak `question_cycle`), `build_question_cycle` (z gniazdem i bez), brak wywołań Herdr w `GET /api/herdr/questions` oraz parzystość kontraktu `pulse-api.json` (`AGP-163`).
+
+### Zmieniono
+- `src/api/server/terminal_routes.py` (`_handle_herdr_questions_get`): usunięto tworzenie `HerdrClient` i wywołanie `process_pending_questions_cycle` — `GET /api/herdr/questions` jest teraz czystym odczytem bufora o niezmienionej strukturze odpowiedzi (`AGP-163`).
+- `src/api/server/background_scanner.py` (`create_daemon`) i `src/server.py` (`run_server`): przekazano `db_path=actual_db_path`, dzięki czemu cykl demona i odczyt HTTP korzystają z tego samego magazynu SQLite (`AGP-163`).
+- `src/planner_consultant.py`: zaktualizowano docstring `spawn_daemon_thread` (wątek tła dla cyklu demona zamiast `GET /api/herdr/questions`) (`AGP-163`).
+- `src/__version__.py` (`0.27.0` → `0.28.0`) oraz `contracts/pulse-api.json` (`1.34.0` → `1.35.0`, `updated: 2026-11-27`): doprecyzowano opis `GET /api/herdr/questions` o wyłączny odczyt bufora i wykrywanie pytań w cyklu demona (`AGP-163`).
+
 ## Niewydane — 2026-11-27 (AGP-054, dekompozycja `src/server.py` na cienką fasadę + podpakiet `src/api/server/` i oczyszczenie `scripts/hooks/quality-baseline.txt`; Core bez zmiany wersji)
 
 ### Dodano

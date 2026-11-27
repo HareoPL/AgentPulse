@@ -117,15 +117,8 @@ def _handle_terminal_grid(handler: Any) -> None:
 
 
 def _handle_herdr_questions_get(handler: Any) -> None:
-    from src.herdr_client import HerdrClient
-    from src.planner_consultant import process_pending_questions_cycle
     from src.question_buffer import get_question_buffer
 
-    hc = HerdrClient()
-    try:
-        process_pending_questions_cycle(hc)
-    except Exception as e:
-        logger.debug("Błąd cyklu pytań Herdr: %s", e)
     db_path = getattr(handler, "db_path", None)
     buf = get_question_buffer(db_path=db_path) if db_path else get_question_buffer()
     summary = buf.get_grouped_summary()

@@ -259,11 +259,13 @@ class TaskDaemon(threading.Thread):
         qa_supervisor: QASupervisor | None = None,
         reload_pending: Callable[[], bool] | None = None,
         activity_source: Callable[[], bool] | None = None,
+        question_cycle: Callable[[], int] | None = None,
     ) -> None:
         super().__init__(daemon=True, name="TaskDaemon")
         self.repos_provider = repos_provider
         self.reload_pending = reload_pending
         self.activity_source = activity_source
+        self.question_cycle = question_cycle
         self.target_repos = [Path(r).resolve() for r in target_repos] if target_repos else [Path.cwd().resolve()]
         self.control_file = Path(control_file).resolve() if control_file else (Path.cwd() / "daemon_control.json")
         self.config_file = Path(config_file).resolve() if config_file else (Path.cwd() / "agentpulse.json")
@@ -439,6 +441,19 @@ class TaskDaemon(threading.Thread):
             logger.error("Demon: błąd kroku przełącznika AI: %s", e, exc_info=True)
             return None
 
+    def _step_questions(self, global_pause: bool) -> int | None:
+        """AGP-163: wykrywanie pytań workerów w każdym cyklu (manual i auto; pomijane przy global_pause)."""
+        if self.question_cycle is None or global_pause:
+            return None
+        try:
+            started = int(self.question_cycle())
+        except Exception as exc:
+            logger.warning("Demon: błąd kroku pytań workerów: %s", exc)
+            return None
+        if started > 0:
+            logger.info("Demon: przekazano %d pytań workerów do konsultacji Planisty.", started)
+        return started
+
     @staticmethod
     def _find_sequential_candidate(
         tasks: list[dict[str, Any]],
@@ -485,6 +500,7 @@ class TaskDaemon(threading.Thread):
         cfg = self.reload_config()
         mode = cfg.get("mode", "manual")
         global_pause = bool(cfg.get("global_pause", False))
+        self._step_questions(global_pause)
         settings = normalize_activity_settings(cfg)
 
         repo_statuses: dict[str, Any] = {}

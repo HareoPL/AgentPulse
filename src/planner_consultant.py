@@ -115,7 +115,7 @@ def _next_consultation_number() -> int:
 
 
 def spawn_daemon_thread(job: Callable[[], None]) -> None:
-    """Uruchamia konsultację w wątku tła, aby `GET /api/herdr/questions` nie czekał na `claude -p`."""
+    """Uruchamia konsultację w wątku tła, aby cykl demona nie czekał na `claude -p`."""
     threading.Thread(target=job, name="planner-consultation", daemon=True).start()
 
 

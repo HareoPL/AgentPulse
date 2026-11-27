@@ -337,7 +337,7 @@ def run_server(
     ai_switch = AiSwitchService(repo_root)
     server_holder: list[Any] = [None]
     cfg_file = config_path or resolve_apcfg_path(repo_root, "agentpulse.json")
-    daemon_thread = create_daemon(repo_root, target_repos, repos_provider, (cfg_file, ai_switch, server_holder))
+    daemon_thread = create_daemon(repo_root, target_repos, repos_provider, (cfg_file, ai_switch, server_holder), db_path=actual_db_path)
     scanner_thread = BackgroundScanner(actual_db_path, target_repos, interval, repos_provider, daemon_thread.current_activity_mode) if interval > 0 else None
 
     actual_host, actual_port_cfg, address_source = resolve_listen_address(host, port, config)

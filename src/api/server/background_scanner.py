@@ -153,11 +153,29 @@ class BackgroundScanner(threading.Thread):
             self.is_scanning = False
 
 
+def build_question_cycle(db_path: Path | None) -> Callable[[], int]:
+    """Buduje krok wykrywania pytań workerów Herdr dla cyklu demona (AGP-163)."""
+
+    def _run_question_cycle() -> int:
+        from src.herdr_client import HerdrClient
+        from src.planner_consultant import process_pending_questions_cycle
+        from src.question_buffer import get_question_buffer
+
+        hc = HerdrClient()
+        if not hc.is_socket_available():
+            return 0
+        buf = get_question_buffer(db_path=db_path) if db_path else get_question_buffer()
+        return process_pending_questions_cycle(hc, buffer=buf)
+
+    return _run_question_cycle
+
+
 def create_daemon(
     repo_root: Path,
     target_repos: list[Path],
     repos_provider: Callable[[], list[Path]],
     runtime_ctx: tuple[Path, Any, list[Any]],
+    db_path: Path | None = None,
 ) -> TaskDaemon:
     """Tworzy wątek demona DAG powiązany ze stanem przeładowania i aktywności serwera."""
     config_file, ai_switch, server_holder = runtime_ctx
@@ -170,6 +188,7 @@ def create_daemon(
         ai_switch=ai_switch,
         reload_pending=lambda: bool(getattr(server_holder[0], "reload_pending", False)),
         activity_source=lambda: is_server_active(server_holder[0]),
+        question_cycle=build_question_cycle(db_path),
     )
 
 
