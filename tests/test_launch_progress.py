@@ -261,7 +261,7 @@ def test_iv_http_launch_progress_404_and_200_schema_valid(test_server: dict[str,
 
 
 # (v) Parzystość kontraktu i niezmienniki statyczne GUI
-def test_v_contract_parity_and_gui_static_invariants() -> None:
+def test_v_contract_parity() -> None:
     contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     assert tuple(int(p) for p in contract["version"].split(".")) >= (1, 36, 0)
@@ -271,20 +271,30 @@ def test_v_contract_parity_and_gui_static_invariants() -> None:
         ("/api/tasks/{repo_id}/{ticket}/launch-progress", "GET")
     ]
     assert ep["response"]["schema_ref"] == "#/$defs/launch_progress_response"
-    assert "404" in ep["response"]["error_responses"] and "launch_progress_response" in schema["$defs"]
+    assert "404" in ep["response"]["error_responses"]
+    assert "launch_progress_response" in schema["$defs"]
     example = ep["response"]["example"]
     jsonschema.validate(instance=example, schema=schema["$defs"]["launch_progress_response"])
-    assert len(example["steps"]) == 6 and [s["id"] for s in example["steps"]] == [sid for sid, _ in EXPECTED_LAUNCH_STEPS]
+    assert len(example["steps"]) == 6
+    assert [s["id"] for s in example["steps"]] == [sid for sid, _ in EXPECTED_LAUNCH_STEPS]
 
+
+def test_v_gui_static_invariants() -> None:
     lp_js = (ROOT / "web" / "launch_progress.js").read_text(encoding="utf-8")
-    assert len(lp_js.splitlines()) <= 200 and "launch-progress" in lp_js
-    assert "2000" in lp_js and "400" in lp_js and lp_js.index("res.status") < lp_js.index(".json()")
+    assert len(lp_js.splitlines()) <= 200
+    assert "launch-progress" in lp_js
+    assert "2000" in lp_js
+    assert "400" in lp_js
+    assert lp_js.index("res.status") < lp_js.index(".json()")
 
     index_html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
-    assert all(f'id="{el}"' in index_html for el in ("launch-progress-box", "launch-total-time", "launch-stepper"))
+    for el in ("launch-progress-box", "launch-total-time", "launch-stepper"):
+        assert f'id="{el}"' in index_html
     assert index_html.index('src="app_init.js"') < index_html.index('src="launch_progress.js"')
 
     app_launch = (ROOT / "web" / "app_launch.js").read_text(encoding="utf-8")
     app_modal = (ROOT / "web" / "app_task_modal.js").read_text(encoding="utf-8")
-    assert "startLaunchProgressPolling" in app_launch and "finishLaunchProgressRequest" in app_launch
-    assert "startLaunchProgressPolling" in app_modal and "stopLaunchProgressPolling" in app_modal
+    assert "startLaunchProgressPolling" in app_launch
+    assert "finishLaunchProgressRequest" in app_launch
+    assert "startLaunchProgressPolling" in app_modal
+    assert "stopLaunchProgressPolling" in app_modal
