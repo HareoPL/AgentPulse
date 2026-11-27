@@ -840,6 +840,7 @@ def test_scan_commit_ticket_map_and_step_debug_logs(tmp_path: Path, caplog):
 
 # (h) AGP-056: każde czytające wywołanie gita skanera idzie przez run_git_read (GIT_OPTIONAL_LOCKS=0)
 def test_h_scanner_git_reads_go_through_run_git_read(monkeypatch, tmp_path: Path):
+    import src.adapters.scan.git_reads as git_reads_mod
     import src.scanner as scanner_mod
 
     calls: list[list[str]] = []
@@ -851,7 +852,7 @@ def test_h_scanner_git_reads_go_through_run_git_read(monkeypatch, tmp_path: Path
     def forbidden_run(cmd, *args, **kwargs):
         raise AssertionError(f"skaner wywołał subprocess.run z pominięciem run_git_read: {cmd}")
 
-    monkeypatch.setattr(scanner_mod, "run_git_read", counting_read)
+    monkeypatch.setattr(git_reads_mod, "run_git_read", counting_read)
     monkeypatch.setattr(subprocess, "run", forbidden_run)
 
     scanner_mod.scan_git_status(tmp_path)
@@ -865,8 +866,16 @@ def test_h_scanner_git_reads_go_through_run_git_read(monkeypatch, tmp_path: Path
 
     subcommands = [c[0] for c in calls]
     assert subcommands == ["rev-parse", "status", "worktree", "branch", "log", "log", "log", "log", "log"]
-    source = Path(scanner_mod.__file__).read_text(encoding="utf-8")
-    assert "subprocess" not in source, "skaner nie uruchamia gita poza src/git_runner.py"
+    src_dir = Path(scanner_mod.__file__).resolve().parent
+    checked_files = [
+        Path(scanner_mod.__file__),
+        *sorted((src_dir / "adapters" / "scan").glob("*.py")),
+        *sorted((src_dir / "api" / "scan").glob("*.py")),
+    ]
+    for src_file in checked_files:
+        assert "subprocess" not in src_file.read_text(encoding="utf-8"), (
+            f"skaner nie uruchamia gita poza src/git_runner.py ({src_file.name})"
+        )
 
 
 def test_f_scan_warnings_backlog_lifecycle(caplog: pytest.LogCaptureFixture, tmp_path: Path):
@@ -1047,7 +1056,7 @@ def test_agp139_scan_tasks_uncommitted_fences_none_marks_all_draft_and_logs_once
 ) -> None:
     """AGP-139: `uncommitted_fences` = `None` ustawia `DRAFT` dla wszystkich płotów i loguje jedno ostrzeżenie na skan."""
     import logging
-    import src.scanner as scanner_mod
+    import src.api.scan.tasks as scan_tasks_mod
     from src.scan_cache import invalidate
 
     subprocess.run(["git", "init", "-b", "main"], cwd=str(tmp_path), check=True, capture_output=True)
@@ -1060,7 +1069,7 @@ def test_agp139_scan_tasks_uncommitted_fences_none_marks_all_draft_and_logs_once
             encoding="utf-8",
         )
 
-    monkeypatch.setattr(scanner_mod, "uncommitted_fences", lambda repo, files: None)
+    monkeypatch.setattr(scan_tasks_mod, "uncommitted_fences", lambda repo, files: None)
     invalidate(tmp_path)
     with caplog.at_level(logging.WARNING, logger="agentpulse.scanner"):
         tasks = scan_tasks(tmp_path)

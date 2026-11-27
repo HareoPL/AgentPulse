@@ -279,8 +279,23 @@ def test_dependency_warnings_field_in_contract_and_code(contract, schema):
     example_tasks = [t for r in contract["response"]["example"]["repositories"] for t in r.get("tasks", [])]
     assert any(t.get("dependency_warnings") for t in example_tasks), "Przykład kontraktu nie pokazuje ostrzeżeń"
 
-    fence_parser_source = (ROOT / "src" / "fence_parser.py").read_text(encoding="utf-8")
-    scanner_source = (ROOT / "src" / "scanner.py").read_text(encoding="utf-8")
+    fence_parser_source = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in [
+            ROOT / "src" / "fence_parser.py",
+            *sorted((ROOT / "src" / "domain" / "fences").glob("*.py")),
+            *sorted((ROOT / "src" / "api" / "scan").glob("*.py")),
+        ]
+    )
+    scanner_source = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in [
+            ROOT / "src" / "scanner.py",
+            *sorted((ROOT / "src" / "api" / "scan").glob("*.py")),
+            *sorted((ROOT / "src" / "domain" / "scan").glob("*.py")),
+            *sorted((ROOT / "src" / "adapters" / "scan").glob("*.py")),
+        ]
+    )
     assert '"dependency_warnings"' in fence_parser_source, "Szczegóły zadania nie zwracają dependency_warnings"
     assert '"dependency_warnings"' in scanner_source, "Skan zadań nie wyznacza dependency_warnings"
 

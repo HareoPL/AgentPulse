@@ -25,7 +25,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-import src.scanner as scanner_mod
+import src.api.scan.tasks as scan_tasks_mod
 from src.fence_parser import parse_task_file
 from src.scan_cache import compute_repo_fingerprint, invalidate, peek_cached_tasks
 from src.scanner import scan_tasks
@@ -472,7 +472,7 @@ def test_e_concurrent_threads_on_cold_cache_run_single_scan(
 
     invalidate(repo)
     counter = _GitLogCounter(monkeypatch)
-    orig_uncached = scanner_mod._scan_tasks_uncached
+    orig_uncached = scan_tasks_mod._scan_tasks_uncached
     uncached_calls = 0
     uncached_lock = threading.Lock()
 
@@ -482,7 +482,7 @@ def test_e_concurrent_threads_on_cold_cache_run_single_scan(
             uncached_calls += 1
         return orig_uncached(r_path)
 
-    monkeypatch.setattr(scanner_mod, "_scan_tasks_uncached", spy_uncached)
+    monkeypatch.setattr(scan_tasks_mod, "_scan_tasks_uncached", spy_uncached)
 
     barrier = threading.Barrier(5)
     results: list[list[dict[str, Any]]] = [[] for _ in range(5)]
