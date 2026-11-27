@@ -519,6 +519,7 @@ def test_f_code_conflict_still_raises_rebase_conflict_with_files(tmp_path: Path)
 
 
 # --- AGP-079: gałąź i worktree startu zadania przez kolejkę git (`run_git_write`) ------------------------------
+import src.adapters.git.worktrees as git_worktrees_mod  # noqa: E402
 import src.git_ops as git_ops_mod  # noqa: E402
 import src.git_runner as git_runner_mod  # noqa: E402
 from src.git_runner import GitLockedError  # noqa: E402
@@ -548,13 +549,13 @@ def _worktree_list(repo: Path) -> str:
 
 def _spy_writes(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     writes: list[list[str]] = []
-    real = git_ops_mod.run_git_write
+    real = git_worktrees_mod.run_git_write
 
     def spy(repo, args, extra_env=None):  # type: ignore[no-untyped-def]
         writes.append(list(args))
         return real(repo, args, extra_env)
 
-    monkeypatch.setattr(git_ops_mod, "run_git_write", spy)
+    monkeypatch.setattr(git_worktrees_mod, "run_git_write", spy)
     return writes
 
 

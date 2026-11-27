@@ -1165,11 +1165,13 @@ def test_server_cleanup_worktree_endpoint(test_server):
 
 
 def test_server_signoff_and_cleanup_inject_terminal_port():
-    """AGP-039: serwer wstrzykuje `HerdrTaskTerminalPort` do odbioru i sprzątania (bez importu terminal_bridge w task_manager)."""
+    """AGP-039: serwer wstrzykuje `HerdrTaskTerminalPort` do odbioru i sprzątania (bez importu terminal_bridge w task_manager i api/signoff)."""
     root = Path(__file__).resolve().parent.parent
     server_src = (root / "src" / "api" / "server" / "task_routes.py").read_text(encoding="utf-8")
     assert server_src.count("terminal=ProcessCleaningTerminalPort(HerdrTaskTerminalPort())") == 2
-    assert "from src.terminal_bridge" not in (root / "src" / "task_manager.py").read_text(encoding="utf-8")
+    signoff_files = [root / "src" / "task_manager.py", *sorted((root / "src" / "api" / "signoff").glob("*.py"))]
+    for path in signoff_files:
+        assert "from src.terminal_bridge" not in path.read_text(encoding="utf-8"), path.name
 
 
 def test_server_config_get_and_post(test_server):

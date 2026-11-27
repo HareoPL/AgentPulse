@@ -4,18 +4,19 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
-## Niewydane — 2026-11-27 (AGP-163, wykrywanie pytań workerów w cyklu demona, `GET /api/herdr/questions` wyłącznie czyta bufor; Core `0.27.0` → `0.28.0`, kontrakt `pulse-api` `1.34.0` → `1.35.0`)
+## Niewydane — 2026-11-27 (AGP-173, dekompozycja `src/git_ops.py` i `src/task_manager.py` do pakietów warstw z cienkimi fasadami i oczyszczenie `scripts/hooks/quality-baseline.txt`; Core bez zmiany wersji)
 
 ### Dodano
-- Krok `_step_questions(global_pause)` oraz parametr nazwany `question_cycle` w `TaskDaemon` (`src/daemon.py`): demon zbiera pytania workerów w każdym cyklu w trybie `manual` i `auto`, pomijając krok przy `global_pause: true`, a wyjątek kroku loguje ostrzeżeniem bez przerywania cyklu (`AGP-163`).
-- Funkcja `build_question_cycle(db_path)` w `src/api/server/background_scanner.py` przekazująca wspólną ścieżkę bazy SQLite do `get_question_buffer(db_path=...)` i zwracająca `0` bez uruchamiania `hc ls`, gdy gniazdo Herdr jest niedostępne (`AGP-163`).
-- Zestaw testów `tests/test_daemon_questions.py` weryfikujący krok `_step_questions` (`manual`/`auto`/`global_pause`/wyjątek/brak `question_cycle`), `build_question_cycle` (z gniazdem i bez), brak wywołań Herdr w `GET /api/herdr/questions` oraz parzystość kontraktu `pulse-api.json` (`AGP-163`).
+- Porty warstwy `ports/` (bez importów `src.*`): `src/ports/git.py` (`GitOpsPort`) oraz `src/ports/terminal.py` (`TerminalPort`) (`AGP-173`).
+- Podpakiet adapterów `src/adapters/git/` (4 acykliczne moduły `≤ 320` linii, bez importu fasad i bez `subprocess.Popen`): `repo_state.py`, `worktree_registry.py`, `worktrees.py`, `integration.py` oraz `__init__.py` (`AGP-173`).
+- Podpakiet domenowy `src/domain/signoff/` (2 czyste moduły `≤ 160` linii, bez I/O i bez importów spoza stdlib/`src.ports`): `request.py` (`SignoffRequest`) i `messages.py` (komunikaty błędów, podpowiedzi `--privileged`, składanie słowników wyników z `"terminal_closed": terminal_closed`) oraz `__init__.py` (`AGP-173`).
+- Podpakiet API `src/api/signoff/` (4 acykliczne moduły `≤ 380` linii, bez importu fasad, `src.api.server.*` ani `src.terminal_bridge`): `steps.py`, `worktree_flow.py`, `main_tree_flow.py`, `pipeline.py` oraz `__init__.py` (`AGP-173`).
+- Zestaw testów `tests/test_git_signoff_facade.py` weryfikujący stałą mapę 44 re-eksportów `src.git_ops` i 35 symboli `src.task_manager`, zachowanie sygnatury `signoff_task`, czysty import każdego nowego modułu w świeżym podprocesie, reguły importów warstw, acykliczność, limity rozmiaru/liczby modułów i oczyszczenie `quality-baseline.txt` (`AGP-173`).
 
 ### Zmieniono
-- `src/api/server/terminal_routes.py` (`_handle_herdr_questions_get`): usunięto tworzenie `HerdrClient` i wywołanie `process_pending_questions_cycle` — `GET /api/herdr/questions` jest teraz czystym odczytem bufora o niezmienionej strukturze odpowiedzi (`AGP-163`).
-- `src/api/server/background_scanner.py` (`create_daemon`) i `src/server.py` (`run_server`): przekazano `db_path=actual_db_path`, dzięki czemu cykl demona i odczyt HTTP korzystają z tego samego magazynu SQLite (`AGP-163`).
-- `src/planner_consultant.py`: zaktualizowano docstring `spawn_daemon_thread` (wątek tła dla cyklu demona zamiast `GET /api/herdr/questions`) (`AGP-163`).
-- `src/__version__.py` (`0.27.0` → `0.28.0`) oraz `contracts/pulse-api.json` (`1.34.0` → `1.35.0`, `updated: 2026-11-27`): doprecyzowano opis `GET /api/herdr/questions` o wyłączny odczyt bufora i wykrywanie pytań w cyklu demona (`AGP-163`).
+- `src/git_ops.py` (852 → 99 linii) i `src/task_manager.py` (681 → 131 linii): zamieniono monolity na cienkie fasady zachowujące pełną kompatybilność importów, `__all__`, sygnatur (`signoff_task`, `cleanup_task_worktree`), kolejności kroków trackera, komunikatów, kodów `reason` i kontraktu `pulse-api.json` (`AGP-173`).
+- `scripts/hooks/quality-baseline.txt` (238 → 227 pozycji): usunięto 10 zlikwidowanych pozycji `src/git_ops.py*` oraz `src/task_manager.py`; pozostała wyłącznie zachowana 10-parametrowa sygnatura `src/task_manager.py::signoff_task` (`AGP-173`).
+- `tests/test_facade_imports.py`, `tests/test_git_ops.py`, `tests/test_server.py`, `tests/contract/test_pulse_contract.py`, `tests/test_permission_hint.py`: rozszerzono `SOURCE_MODULES` na `src/**/*.py`, przekierowano szpiega `_spy_writes` na `src.adapters.git.worktrees` oraz zaktualizowano listy ścieżek sprawdzanych tekstowo bez osłabiania asercji (`AGP-173`).
 
 ## Niewydane — 2026-11-27 (AGP-054, dekompozycja `src/server.py` na cienką fasadę + podpakiet `src/api/server/` i oczyszczenie `scripts/hooks/quality-baseline.txt`; Core bez zmiany wersji)
 
@@ -1679,3 +1680,16 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
 ### Usunięto
 - `docker/appliance.Dockerfile`: usunięto `git config --system --add safe.directory "*"` (zamyka resztę ryzyka `R4` po migracji na natywny Linux `uid/gid 1000`, pomiar `DZ-11`) oraz usunięto nieaktualny zapis z `docker/README.md` (`AGP-124`).
+
+## Niewydane — 2026-11-27 (AGP-163, wykrywanie pytań workerów w cyklu demona, `GET /api/herdr/questions` wyłącznie czyta bufor; Core `0.27.0` → `0.28.0`, kontrakt `pulse-api` `1.34.0` → `1.35.0`)
+
+### Dodano
+- Krok `_step_questions(global_pause)` oraz parametr nazwany `question_cycle` w `TaskDaemon` (`src/daemon.py`): demon zbiera pytania workerów w każdym cyklu w trybie `manual` i `auto`, pomijając krok przy `global_pause: true`, a wyjątek kroku loguje ostrzeżeniem bez przerywania cyklu (`AGP-163`).
+- Funkcja `build_question_cycle(db_path)` w `src/api/server/background_scanner.py` przekazująca wspólną ścieżkę bazy SQLite do `get_question_buffer(db_path=...)` i zwracająca `0` bez uruchamiania `hc ls`, gdy gniazdo Herdr jest niedostępne (`AGP-163`).
+- Zestaw testów `tests/test_daemon_questions.py` weryfikujący krok `_step_questions` (`manual`/`auto`/`global_pause`/wyjątek/brak `question_cycle`), `build_question_cycle` (z gniazdem i bez), brak wywołań Herdr w `GET /api/herdr/questions` oraz parzystość kontraktu `pulse-api.json` (`AGP-163`).
+
+### Zmieniono
+- `src/api/server/terminal_routes.py` (`_handle_herdr_questions_get`): usunięto tworzenie `HerdrClient` i wywołanie `process_pending_questions_cycle` — `GET /api/herdr/questions` jest teraz czystym odczytem bufora o niezmienionej strukturze odpowiedzi (`AGP-163`).
+- `src/api/server/background_scanner.py` (`create_daemon`) i `src/server.py` (`run_server`): przekazano `db_path=actual_db_path`, dzięki czemu cykl demona i odczyt HTTP korzystają z tego samego magazynu SQLite (`AGP-163`).
+- `src/planner_consultant.py`: zaktualizowano docstring `spawn_daemon_thread` (wątek tła dla cyklu demona zamiast `GET /api/herdr/questions`) (`AGP-163`).
+- `src/__version__.py` (`0.27.0` → `0.28.0`) oraz `contracts/pulse-api.json` (`1.34.0` → `1.35.0`, `updated: 2026-11-27`): doprecyzowano opis `GET /api/herdr/questions` o wyłączny odczyt bufora i wykrywanie pytań w cyklu demona (`AGP-163`).

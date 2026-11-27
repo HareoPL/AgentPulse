@@ -21,10 +21,11 @@ UNPRIVILEGED_EXEC_RE = re.compile(
     r"docker\s+exec\s+(?![^\"'\n]*--privileged)[^\"'\n]*agentpulse-appliance",
 )
 EXPECTED_HINT_FILES: tuple[str, ...] = (
-    "src/git_ops.py",
+    "src/adapters/git/worktrees.py",
+    "src/adapters/git/worktree_registry.py",
     "src/api/server/task_routes.py",
     "src/api/server/launch_routes.py",
-    "src/task_manager.py",
+    "src/domain/signoff/messages.py",
     "contracts/pulse-api.json",
 )
 

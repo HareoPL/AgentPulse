@@ -729,7 +729,13 @@ def test_task_terminal_lifecycle_contract_parity(contract, schema):
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(instance={"status": "ok", "ticket": "AGP-039"}, schema=_defs_validator(schema, "task_terminal_release"))
 
-    producer = (pathlib.Path(__file__).resolve().parents[2] / "src" / "task_manager.py").read_text(encoding="utf-8")
+    src_root = pathlib.Path(__file__).resolve().parents[2] / "src"
+    producer_files = [
+        src_root / "task_manager.py",
+        *sorted((src_root / "api" / "signoff").glob("*.py")),
+        *sorted((src_root / "domain" / "signoff").glob("*.py")),
+    ]
+    producer = "\n".join(p.read_text(encoding="utf-8") for p in producer_files)
     assert '"terminal_closed": terminal_closed' in producer
     app_source = script_group_source("index.html", "app")
     assert "data.terminal_closed === false" in app_source and "Karta terminala nie została zamknięta" in app_source

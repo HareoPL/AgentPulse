@@ -31,16 +31,6 @@ src/fence_parser.py::compute_task_status
 src/fence_parser.py::extract_receipt
 src/fence_parser.py::parse_task_file
 src/fence_parser.py::update_backlog
-src/git_ops.py
-src/git_ops.py::check_worktree_permissions
-src/git_ops.py::cleanup_worktree
-src/git_ops.py::commit_task_signoff
-src/git_ops.py::ensure_worktree_usable
-src/git_ops.py::merge_to_main_if_needed
-src/git_ops.py::prepare_worktree
-src/git_ops.py::rebase_onto_base
-src/git_ops.py::resolve_base_repo
-src/git_ops.py::rollback_task_workspace
 src/git_runner.py::_queue_key
 src/herder_tui.py::herdr_pane_extra_action
 src/herder_tui.py::render_herder_dashboard
@@ -131,7 +121,6 @@ src/server.py::run_server
 src/signoff_progress.py::SignoffProgressTracker.finish_step
 src/task_assets.py::resolve_asset_file
 src/task_dependencies.py::parse_dependencies
-src/task_manager.py
 src/task_manager.py::signoff_task
 src/terminal_config.py::_normalize_bottom_action
 src/terminal_config.py::save_terminal_ui_config

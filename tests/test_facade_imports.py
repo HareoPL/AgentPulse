@@ -4,6 +4,7 @@ Wyrocznia: migawka `tests/snapshots/facade_names.json` — nazwy importowane z `
 `src.ideas` i `src.planner_consultant` w `src/` i `tests/` (from-import, atrybuty aliasu modułu, cele `patch` /
 `setattr`), zebrane `ast` na kodzie sprzed pierwszego przeniesienia (`main` po AGP-058, 2026-11-07). Pominięta jedyna
 nazwa, której nie było już wtedy w fasadzie: `_resolve_quick_actions_file` (znany czerwony test, AGP-040 „Decyzje”).
+Od AGP-173 `SOURCE_MODULES` obejmuje całe drzewo `src/**/*.py` (z pakietami warstw, bez `__init__.py`).
 """
 from __future__ import annotations
 
@@ -33,7 +34,11 @@ NEW_MODULES: tuple[str, ...] = (
     "src.planner_launch",
     "src.prompts",
 )
-SOURCE_MODULES: list[str] = sorted(f"src.{p.stem}" for p in (ROOT / "src").glob("*.py") if p.stem != "__init__")
+SOURCE_MODULES: list[str] = sorted(
+    ".".join(p.relative_to(ROOT).with_suffix("").parts)
+    for p in (ROOT / "src").rglob("*.py")
+    if p.stem != "__init__"
+)
 SNAPSHOT_NAMES: list[tuple[str, str]] = [
     (facade, name) for facade, names in json.loads(SNAPSHOT.read_text(encoding="utf-8")).items() for name in names
 ]
