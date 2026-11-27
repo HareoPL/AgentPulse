@@ -46,7 +46,6 @@ RUN apt-get update \
         npm \
     && rm -rf /var/lib/apt/lists/* \
     && git lfs install --system 2>/dev/null || true \
-    && git config --system --add safe.directory "*" \
     && git config --system color.ui auto \
     && git config --system core.pager "less -FRX" \
     && git config --system alias.st "status -sb" \
@@ -126,6 +125,33 @@ RUN set -eu; \
     install -o root -g root -m 0755 /tmp/agy/antigravity /usr/local/bin/agy; \
     rm -rf /tmp/agy; \
     test "$(AGY_CLI_DISABLE_AUTO_UPDATE=true agy --version)" = "${AGY_VERSION}"
+
+# Klient Docker CLI dla laboratorium sond `lab` (D-27, AGP-124): wyłącznie binarka `docker/docker`, bez demona.
+ARG DOCKER_CLI_VERSION=29.10.1
+ARG DOCKER_CLI_SHA256=061642059fa7f2ed9b2f04a327a951cff4249585cf04b2661c2a6539197c9962
+RUN set -eu; \
+    mkdir /tmp/docker-cli; \
+    curl -fsSL -o /tmp/docker-cli/docker.tgz \
+        "https://download.docker.com/linux/static/stable/x86_64/docker-${DOCKER_CLI_VERSION}.tgz"; \
+    echo "${DOCKER_CLI_SHA256}  /tmp/docker-cli/docker.tgz" | sha256sum -c -; \
+    tar -xzf /tmp/docker-cli/docker.tgz -C /tmp/docker-cli docker/docker; \
+    install -o root -g root -m 0755 /tmp/docker-cli/docker/docker /usr/local/bin/docker; \
+    rm -rf /tmp/docker-cli; \
+    ver="$(docker --version)"; \
+    case "${ver}" in *"${DOCKER_CLI_VERSION}"*) ;; *) echo "Błąd budowy: docker --version='${ver}' bez ${DOCKER_CLI_VERSION}" >&2; exit 1 ;; esac
+
+# Wtyczka `docker compose` dla klienta Docker CLI (D-27, AGP-124): suma z oficjalnego `checksums.txt` wydania.
+ARG DOCKER_COMPOSE_PLUGIN_VERSION=5.8.0
+ARG DOCKER_COMPOSE_PLUGIN_SHA256=b8840f5008c447f41fce0a57ae3adeab42c89b1eb6e6012524bcabbfb4ffbaf6
+RUN set -eu; \
+    curl -fsSL -o /tmp/docker-compose \
+        "https://github.com/docker/compose/releases/download/v${DOCKER_COMPOSE_PLUGIN_VERSION}/docker-compose-linux-x86_64"; \
+    echo "${DOCKER_COMPOSE_PLUGIN_SHA256}  /tmp/docker-compose" | sha256sum -c -; \
+    install -d -m 0755 /usr/local/lib/docker/cli-plugins; \
+    install -o root -g root -m 0755 /tmp/docker-compose /usr/local/lib/docker/cli-plugins/docker-compose; \
+    rm -f /tmp/docker-compose; \
+    ver="$(docker compose version)"; \
+    case "${ver}" in *"v${DOCKER_COMPOSE_PLUGIN_VERSION}"*) ;; *) echo "Błąd budowy: docker compose version='${ver}' bez v${DOCKER_COMPOSE_PLUGIN_VERSION}" >&2; exit 1 ;; esac
 
 # Konfiguracja tmux systemowa — niezależna od HOME użytkownika `agent`.
 COPY docker/.tmux.conf /etc/tmux.conf

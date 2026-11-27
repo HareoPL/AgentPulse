@@ -4,6 +4,20 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-27 (AGP-124, laboratorium sond `lab` w `sysbox-runc` (`D-27`), klient `docker`/`docker compose` w obrazie `appliance` i usunięcie `safe.directory "*"` zamykające resztę `R4`; Core bez zmiany wersji)
+
+### Dodano
+- Usługa `lab` (`container_name: agentpulse-lab`, `hostname: lab`, przypięty digestem `docker:29-dind`, `runtime: sysbox-runc` bez `privileged`, bez `ports:`, bez montowań `/workspace`, plików hosta ani `/var/run/docker.sock`) w `docker/docker-compose.yml`: 100 % ulotny stan w RAM (`tmpfs` `/var/lib/docker` z `size=${LAB_DISK_LIMIT:-2g}` oraz jedyny wolumen top-level `lab-certs` na `tmpfs` `16m`), limity `LAB_MEM_LIMIT:-4g` / `LAB_CPUS:-2` / `LAB_PIDS_LIMIT:-1024`, ograniczenie logów `json-file` `20m` × `5` i wydzielona sieć `lab_net` odcięta od `proxy` (`D-27`, `AGP-124`).
+- Przypięty klient `docker` (`DOCKER_CLI_VERSION=29.10.1`, wyłącznie binarka `docker/docker` w `/usr/local/bin/docker`, bez `dockerd`) oraz wtyczka `docker compose` (`DOCKER_COMPOSE_PLUGIN_VERSION=5.8.0` w `/usr/local/lib/docker/cli-plugins/docker-compose`) z weryfikacją SHA-256 w `docker/appliance.Dockerfile` (`AGP-124`).
+- Opcjonalne puste zmienne limitów laboratorium (`LAB_MEM_LIMIT=`, `LAB_CPUS=`, `LAB_PIDS_LIMIT=`, `LAB_DISK_LIMIT=`) w `docker/env.example` oraz rozdział `## Laboratorium sond (D-27, AGP-124)`, wpisy pinów i wpis testów w `docker/README.md` (`AGP-124`).
+- Zestaw statycznych testów konfiguracji laboratorium `tests/test_lab_config.py` oraz aktualizacje `tests/test_appliance_config.py` (dopuszczenie wyłącznie ulotnego wolumenu `tmpfs` `lab-certs` przy dalszym blokowaniu trwałych wolumenów D-10 oraz 4 zmiennych `LAB_*`) i `tests/test_proxy_config.py` (kolejność usług `["agentpulse", "proxy", "lab"]` i limity `logging:` na wszystkich 3 usługach) (`AGP-124`).
+
+### Zmieniono
+- `docker/docker-compose.yml`: dodano zmienne TLS (`DOCKER_HOST=tcp://lab:2376`, `DOCKER_TLS_VERIFY=1`, `DOCKER_CERT_PATH=/run/lab-certs`), montowanie tylko do odczytu `lab-certs:/run/lab-certs:ro` oraz sieci `default` i `lab_net` w usłudze `agentpulse` (bez `depends_on: lab`) (`AGP-124`).
+
+### Usunięto
+- `docker/appliance.Dockerfile`: usunięto `git config --system --add safe.directory "*"` (zamyka resztę ryzyka `R4` po migracji na natywny Linux `uid/gid 1000`, pomiar `DZ-11`) oraz usunięto nieaktualny zapis z `docker/README.md` (`AGP-124`).
+
 ## Niewydane — 2026-11-26 (AGP-120, izolacja testów od żywego `HOME`, `.apcfg` i gniazda Herdr, czyszczenie `workspace_repos._cache` oraz stabilny pełny `pytest`; Core bez zmiany wersji)
 
 ### Dodano

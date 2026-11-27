@@ -128,7 +128,7 @@ def _compose_services_map() -> tuple[list[str], dict[str, dict[str, tuple[str, l
 
 def test_compose_first_service_is_agentpulse_without_ports_and_with_proxy_tmpfs() -> None:
     order, services = _compose_services_map()
-    assert order == ["agentpulse", "proxy"], f"oczekiwano [agentpulse, proxy], jest: {order}"
+    assert order == ["agentpulse", "proxy", "lab"], f"oczekiwano [agentpulse, proxy, lab], jest: {order}"
     app = services["agentpulse"]
     assert "ports" not in app, "usługa agentpulse nie może publikować żadnego portu na hoście"
     assert "tmpfs" in app, "usługa agentpulse musi ukrywać .apcfg/proxy przez tmpfs"
@@ -266,10 +266,10 @@ def _parse_logging_block(child_lines: list[str]) -> tuple[str, dict[str, str]]:
 
 
 def test_agp134_compose_logging_limits_on_both_services() -> None:
-    """AGP-134 (Wyrocznia a): obie usługi `agentpulse` i `proxy` ograniczają logi json-file (20m × 5)."""
+    """AGP-134 + AGP-124: wszystkie trzy usługi (`agentpulse`, `proxy`, `lab`) ograniczają logi json-file (20m × 5)."""
     order, services = _compose_services_map()
-    assert order == ["agentpulse", "proxy"]
-    for name in ("agentpulse", "proxy"):
+    assert order == ["agentpulse", "proxy", "lab"]
+    for name in ("agentpulse", "proxy", "lab"):
         svc = services[name]
         assert "logging" in svc, f"usługa {name} musi definiować sekcję logging:"
         driver, options = _parse_logging_block(svc["logging"][1])

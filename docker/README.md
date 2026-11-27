@@ -2,7 +2,7 @@
 
 | Plik | Cel |
 |---|---|
-| `appliance.Dockerfile`, `docker-compose.yml` | obraz aplikacji (bez portu na hoście) oraz stos z reverse proxy Caddy (GUI pod `https://<adres publiczny>/`) |
+| `appliance.Dockerfile`, `docker-compose.yml` | obraz aplikacji (bez portu na hoście, z klientem `docker`/`docker compose`) oraz stos z reverse proxy Caddy (GUI pod `https://<adres publiczny>/`) i laboratorium sond `lab` (`sysbox-runc`, D-27) |
 | `Caddyfile` | konfiguracja reverse proxy Caddy z wewnętrznym CA (`tls internal`, H1/H2, `default_sni`) |
 | `proxy.env.example` | wzór `<WORKSPACE_ROOT>/.apcfg/proxy/proxy.env` (`AGENTPULSE_PUBLIC_HOST`) |
 | `entrypoint.sh` | bootstrap `.apcfg/` przy starcie — tylko brakujące pliki z `defaults/apcfg/` |
@@ -10,7 +10,7 @@
 | `defaults/apcfg/` | wartości domyślne stanu w obrazie (konfiguracja Herdr, szablon sekretów, `mcp/`) |
 | `selftest.Dockerfile`, `test.Dockerfile`, `run-tests.sh`, `run-tests.ps1` | testy `pr-safe` bez sieci |
 | `.tmux.conf` | konfiguracja tmux (w kontenerze `/etc/tmux.conf`) |
-| `env.example` | wzór `docker/.env` (`WORKSPACE_ROOT`, `APPLIANCE_PROFILES`, opcjonalne `AGENTPULSE_MEM_LIMIT`, `AGENTPULSE_PIDS_LIMIT`) |
+| `env.example` | wzór `docker/.env` (`WORKSPACE_ROOT`, `APPLIANCE_PROFILES`, opcjonalne limity `AGENTPULSE_*` oraz `LAB_*`) |
 | `profiles/` | opcjonalne profile instalowane przy budowie obrazu (D-25, np. `gui-test.sh`) |
 
 ## Zasada: `.apcfg/` jedynym katalogiem stanu (D-10, AGP-038)
@@ -28,7 +28,7 @@ Cały stan aplikacji i agentów leży w `<WORKSPACE_ROOT>/.apcfg/`:
 | `.apcfg/mcp/` | konfiguracje MCP per uruchomienie |
 
 - Jedyne montowanie danych to `${WORKSPACE_ROOT}:/workspace` (+ kod aplikacji `ro`) dla `agentpulse` oraz `${WORKSPACE_ROOT}/.apcfg/proxy:/srv/proxy` (i `Caddyfile:ro`) dla `proxy` (w kontenerze aplikacji `.apcfg/proxy` przykrywa pusty `tmpfs`). Profil użytkownika hosta
-  (`~/.claude.json`, `~/.claude`, `~/.gemini`, `~/.config`, `~/.gitconfig`) **nie** jest montowany; nie ma nazwanych wolumenów.
+  (`~/.claude.json`, `~/.claude`, `~/.gemini`, `~/.config`, `~/.gitconfig`) **nie** jest montowany; brak trwałych nazwanych wolumenów — jedyny wolumen top-level `lab-certs` (`type: tmpfs`, `device: tmpfs`, `16m`, montowany `:ro` w `agentpulse` jako `/run/lab-certs`) istnieje wyłącznie w RAM i znika przy `docker compose down` (D-27).
 - Cache poza `.apcfg`: `XDG_CACHE_HOME=/tmp/cache`, `npm_config_cache=/tmp/npm`. Gniazdo Herdr:
   `HERDR_SOCKET_PATH=/workspace/.apcfg/home/.config/herdr/herdr.sock`.
 - `entrypoint.sh` przy każdym starcie: tworzy brakujące pliki z `/app/defaults/apcfg/` (istniejący plik nigdy nie
@@ -37,9 +37,10 @@ Cały stan aplikacji i agentów leży w `<WORKSPACE_ROOT>/.apcfg/`:
   `antigravity-cli`, a `git config --global user.name/email` ustawia z kluczy `git_user_name` / `git_user_email`
   w `.apcfg/agentpulse.json`, jeśli są (zapis tylko przy różnicy).
 - Poza `.apcfg` w pliku `docker/.env` (poza gitem, tworzonym z wzoru `docker/env.example`: `cp docker/env.example docker/.env`)
-  leżą cztery zmienne: wymagana `WORKSPACE_ROOT` (brak zmiennej ⇒ `docker compose config` kończy się błędem
-  `Ustaw WORKSPACE_ROOT w docker/.env`) oraz trzy opcjonalne — `APPLIANCE_PROFILES` do budowy obrazu (D-25),
-  `AGENTPULSE_MEM_LIMIT` (domyślnie `12g`) i `AGENTPULSE_PIDS_LIMIT` (domyślnie `4096`) dla kontenera aplikacji (AGP-107).
+  leży wymagana zmienna `WORKSPACE_ROOT` (brak zmiennej ⇒ `docker compose config` kończy się błędem
+  `Ustaw WORKSPACE_ROOT w docker/.env`) oraz opcjonalne zmienne: `APPLIANCE_PROFILES` do budowy obrazu (D-25),
+  `AGENTPULSE_MEM_LIMIT` (domyślnie `12g`) i `AGENTPULSE_PIDS_LIMIT` (domyślnie `4096`) dla kontenera aplikacji (AGP-107)
+  oraz `LAB_MEM_LIMIT` (`4g`), `LAB_CPUS` (`2`), `LAB_PIDS_LIMIT` (`1024`) i `LAB_DISK_LIMIT` (`2g`) dla laboratorium `lab` (AGP-124).
 
 ## Logowanie sekretem instancji (D-19, AGP-104)
 
@@ -143,15 +144,50 @@ docker exec --privileged -u 0 agentpulse-appliance chown -R agent:agent <ścież
 Uwaga: podpowiedzi błędów w samej aplikacji do czasu ticketu `AGP-130` podają jeszcze polecenie bez `--privileged`,
 które po `AGP-107` kończy się błędem `Operation not permitted`.
 
+## Laboratorium sond (D-27, AGP-124)
+
+Usługa `lab` (`container_name: agentpulse-lab`, przypięty digestem obraz `docker:29-dind`) pozwala uruchamiać
+jednorazowe kontenery i próbne stosy `docker compose` wprost z kontenera `agentpulse-appliance` (np. z karty
+Planisty albo wykonawcy `devops-docker-engineer`) bez dostępu do gniazda Dockera hosta, bez uprawnień `privileged`
+i bez zapisywania stanu na dysku:
+
+- **Izolacja `sysbox-runc`:** `lab` działa w `runtime: sysbox-runc` bez flagi `privileged`, bez publikacji `ports:`
+  i bez żadnych montowań hosta, `/workspace` ani `/var/run/docker.sock`.
+- **TLS i ulotny stan w RAM (D-10):** `hostname: lab` gwarantuje SAN dla nazwy `lab` w certyfikacie wygenerowanym
+  przez `docker:29-dind` (`DOCKER_TLS_CERTDIR=/certs`). Certyfikaty trafiają do jedynego w stosie wolumenu top-level
+  `lab-certs` (`driver: local`, `type: tmpfs`, `device: tmpfs`, `16m`), montowanego wyłącznie do odczytu
+  (`lab-certs:/run/lab-certs:ro`) w `agentpulse`, gdzie zmienne `DOCKER_HOST=tcp://lab:2376`, `DOCKER_TLS_VERIFY=1`
+  i `DOCKER_CERT_PATH=/run/lab-certs` łączą przypiętego klienta `docker` i wtyczkę `docker compose` z demonem `lab`.
+  Katalog `/var/lib/docker` jest przykryty przez `tmpfs` z twardym limitem `LAB_DISK_LIMIT` (domyślnie `2g`, podzbiór
+  pamięci RAM w `LAB_MEM_LIMIT` — domyślnie `4g`; pozostałe limity: `LAB_CPUS=2`, `LAB_PIDS_LIMIT=1024`, `logging:`
+  `20m` × `5`).
+- **Wydzielona sieć `lab_net` i brak `depends_on`:** `lab` jest podłączony wyłącznie do sieci `lab_net`, `proxy`
+  wyłącznie do `default`, a `agentpulse` do obu sieci. Usługa `agentpulse` celowo nie ma `depends_on: lab`, więc
+  odtworzenie laboratorium nie restartuje aplikacji ani kart workerów.
+- **Przekazywanie plików zamiast `-v`:** z powodu izolacji nie działają bind-mounty `-v` ze ścieżkami z
+  `agentpulse` / `/workspace` (demon `lab` nie widzi `/workspace`); pliki do sond przekazuje się przez `docker build`,
+  `docker cp` albo `stdin`.
+- **Weryfikacja i reset:** z kontenera `agentpulse` sprawdź połączenie poleceniami `docker version` oraz
+  `docker ps -a` (pusta lista — kontenery hosta są niewidoczne). Pełny reset laboratorium (wyczyszczenie obrazów,
+  kontenerów i certyfikatów w RAM bez restartu `agentpulse`):
+  ```sh
+  docker compose -f docker/docker-compose.yml up -d --force-recreate lab
+  ```
+- **Świadome granice ochrony:** usługa `lab` ma wyjście do sieci (egress na pobieranie obrazów bazowych) — pełny
+  firewall egress jest planowany w S-18; do czasu piaskownicy agentów D-21 (S-13) zmienne `DOCKER_*` i katalog
+  `/run/lab-certs` w `agentpulse` są współdzielone w ramach wspólnego `uid 1000` (Zarządca Z1 pozostaje odcięty białą
+  listą `ap-read` z D-26).
+
 ## Jednorazowa migracja praw plików (uid 0 → `agent`)
 
 `docker/docker-compose.yml` uruchamia usługę `agentpulse` od razu jako `agent` (`user: "1000:1000"`), więc przy
 normalnym starcie przez compose **omija** fazę root w `entrypoint.sh` (nie wykonuje jednorazowej migracji właściciela
 ani korekty praw `.worktrees`).
 
-- **Windows (Docker Desktop, drvfs/9p z `metadata`):** pliki i katalogi tworzone z hosta mają w kontenerze właściciela
-  uid 0 i prawa `777`, więc użytkownik `agent` może w nich pisać bez migracji właściciela; w obrazie zostaje
-  `git config --system --add safe.directory "*"` do czasu migracji na Linux (DZ-11).
+- **Natywny Linux (`uid/gid 1000`, pomiar `DZ-11`, AGP-124):** po migracji na natywny Linux usunięto z
+  `docker/appliance.Dockerfile` wpis `git config --system --add safe.directory "*"` (zamyka resztę ryzyka `R4`) —
+  repozytoria główne i drzewa `worktree` należące do `1000:1000` przechodzą `git status` i `git log` bez wyjątku
+  `safe.directory`.
 - **`exec` w compose:** `docker compose -f docker/docker-compose.yml exec agentpulse bash` działa domyślnie jako `agent`.
 - **Faza root `entrypoint.sh` zostaje w obrazie dla `docker run` bez `--user`:**
   1. jeśli nie ma znacznika `.apcfg/.ownership_migrated` — wykonuje `find /workspace -xdev -uid 0 -exec chown -h 1000:1000 {} +`
@@ -298,6 +334,8 @@ Każda budowa obrazu instaluje te same, sprawdzone sumą wersje narzędzi (ryzyk
 | `HC` | 0.1.18 | `https://releases.herdr.dev/core/<wersja>/manifest.json`, archiwum `herdr-core-linux-x86_64.tar.gz` |
 | `CLAUDE_CODE`, `CLAUDE_CODE_LINUX_X64` | 2.1.319 | `npm view @anthropic-ai/claude-code@<wersja> dist.integrity` i to samo dla `@anthropic-ai/claude-code-linux-x64` (obie wersje równe) |
 | `AGY` | 1.5.9 | manifest `agy` `.../manifests/linux_amd64.json` — podaje **tylko najnowszą** wersję; adres pliku zawiera numer kompilacji, stąd `AGY_URL` |
+| `DOCKER_CLI` | 29.10.1 | statyczne archiwum `https://download.docker.com/linux/static/stable/x86_64/docker-<wersja>.tgz` (wyłącznie binarka `docker/docker`), suma SHA-256 zweryfikowana w `AGP-124` |
+| `DOCKER_COMPOSE_PLUGIN` | 5.8.0 | wydanie GitHub `docker/compose` (`docker-compose-linux-x86_64`), suma SHA-256 z oficjalnego `checksums.txt` |
 
 - **Tylko `linux-x86_64`:** piny dotyczą jednej architektury; inna (`uname -m` ≠ `x86_64`) przerywa budowę komunikatem.
 - **Samoaktualizacja wyłączona w obrazie:** Claude Code `DISABLE_AUTOUPDATER=1`, `agy` `AGY_CLI_DISABLE_AUTO_UPDATE=true`
@@ -307,6 +345,7 @@ Każda budowa obrazu instaluje te same, sprawdzone sumą wersje narzędzi (ryzyk
 
 ## Testy
 
+- `python -m pytest tests/test_lab_config.py -q` — konfiguracja laboratorium sond `lab` (`sysbox-runc`, sieć `lab_net`, ulotny `lab-certs` `tmpfs`, piny klienta `docker` / `docker compose`, usunięcie `safe.directory` i dokumentacja D-27, bez Dockera).
 - `python -m pytest tests/test_proxy_config.py -q` — konfiguracja reverse proxy Caddy, utwardzenie i limity `agentpulse`, `Caddyfile`, `proxy.env.example` i dokumentacja (bez Dockera).
 - `python -m pytest tests/test_tool_pins.py -q` — konwencja pinów w `docker/*.Dockerfile`, bez Dockera.
 - `python -m pytest tests/test_appliance_config.py -q` — konfiguracja appliance

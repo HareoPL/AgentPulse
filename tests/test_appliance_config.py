@@ -129,7 +129,13 @@ def test_a_compose_mounts_only_workspace_rw_and_no_host_profile() -> None:
 
 def test_a_compose_has_no_named_volumes_and_optional_secrets_env_file() -> None:
     text = COMPOSE_FILE.read_text(encoding="utf-8")
-    assert not re.search(r"^volumes:", text, re.MULTILINE), "nazwane wolumeny Dockera są zakazane (D-10)"
+    vol_blocks = re.findall(r"^volumes:\s*\n((?:[ \t]+[^\n]*\n|\n|#[^\n]*\n)*)", text + "\n", re.MULTILINE)
+    assert len(vol_blocks) <= 1, "zduplikowana sekcja volumes: w docker-compose.yml"
+    if vol_blocks:
+        vol_lines = [ln for ln in vol_blocks[0].splitlines() if ln.strip() and not ln.strip().startswith("#")]
+        assert re.findall(r"^  ([^\s#:]+):", "\n".join(vol_lines), re.MULTILINE) == ["lab-certs"], vol_lines
+        assert re.search(r"^\s+type:\s*tmpfs\s*$", vol_blocks[0], re.MULTILINE), "wolumen lab-certs musi mieć type: tmpfs"
+        assert re.search(r"^\s+device:\s*tmpfs\s*$", vol_blocks[0], re.MULTILINE), "wolumen lab-certs musi mieć device: tmpfs"
     assert "/.apcfg/secrets.env" in text
     assert re.search(r"required:\s*false", text), "brak secrets.env nie może blokować startu"
     env = _environment()
@@ -301,10 +307,8 @@ def test_d_entrypoint_git_identity_from_agentpulse_json_is_idempotent(tmp_path: 
 def test_env_example_template_has_empty_workspace_root() -> None:
     lines = [ln for ln in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#")]
     assert lines == [
-        "WORKSPACE_ROOT=",
-        "APPLIANCE_PROFILES=",
-        "AGENTPULSE_MEM_LIMIT=",
-        "AGENTPULSE_PIDS_LIMIT=",
+        "WORKSPACE_ROOT=", "APPLIANCE_PROFILES=", "AGENTPULSE_MEM_LIMIT=", "AGENTPULSE_PIDS_LIMIT=",
+        "LAB_MEM_LIMIT=", "LAB_CPUS=", "LAB_PIDS_LIMIT=", "LAB_DISK_LIMIT=",
     ], "wzór docker/.env bez wartości domyślnej (brak WORKSPACE_ROOT = błąd compose; zmienne limitów opcjonalne)"
     assert "docker/.env" in ENV_EXAMPLE.read_text(encoding="utf-8")
 
