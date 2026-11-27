@@ -4,6 +4,18 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-27 (AGP-167, postęp startu zadania na żywo w oknie zadania; Core `0.28.0` → `0.29.0`, kontrakt `pulse-api` `1.35.0` → `1.36.0`)
+
+### Dodano
+- Rejestr postępu startu zadania oparty na wspólnym `SignoffProgressTracker` (`src/signoff_progress.py`): `LAUNCH_STEP_DEFINITIONS` (6 kroków: `clean_check`, `pre_check`, `slot`, `workspace`, `trust`, `terminal`), metoda `record_step(...)` w klasie i protokole `SignoffProgressTrackerPort` oraz osobny singleton `get_launch_progress_tracker()` / `reset_launch_progress_tracker()` z TTL 60 s (`AGP-167`).
+- Endpoint REST `GET /api/tasks/{repo_id}/{ticket}/launch-progress` (`handle_get_launch_progress` w `src/api/server/task_routes.py`) zwracający bieżący stan kroków startu (200) lub 404 przy braku wpisu, wraz ze schematem `launch_progress_response` w `contracts/pulse-api.schema.json` i wpisem w `contracts/pulse-api.json` (`1.35.0` → `1.36.0`) (`AGP-167`).
+- Moduł GUI `web/launch_progress.js` (`renderLaunchStepper`, `startLaunchProgressPolling`, `finishLaunchProgressRequest`, `stopLaunchProgressPolling`) oraz ramka `#launch-progress-box` w `web/index.html` wyświetlająca w oknie zadania kroki startu na żywo, czas całkowity i treść błędu kroku `failed` (rytm 400 ms podczas aktywnego startu / po „Realizuj”, 2 s w spoczynku, ukryta bez wywołania `res.json()` przy 404) (`AGP-167`).
+- Zestaw testów `tests/test_launch_progress.py` pokrywający rejestr kroków, przebieg startu z atrapami Herdr (sukces, `clean_check_ms`, `TerminalUnavailableError`, blokada zależności, `already_running`, równoległy `launch_in_progress`), przekazywanie `origin="daemon"` i `clean_check_ms` z demona, endpoint HTTP 404/200 z walidacją JSON Schema, parzystość kontraktu i niezmienniki statyczne GUI (`AGP-167`).
+
+### Zmieniono
+- `src/launcher.py`, `src/daemon.py`, `src/__version__.py` (`0.28.0` → `0.29.0`): `launch_agent_cli` przyjmuje opcjonalne `origin` i `clean_check_ms`, rejestruje przebieg 6 kroków startu (z oznaczaniem kroku `failed` przy każdym wyjątku bez zmiany treści błędów i bez nadpisywania aktywnego wpisu przez `launch_in_progress`), a demon mierzy czas `git_clean_checker` w trybie sekwencyjnym i przekazuje go z `origin="daemon"` do `launcher_func` (`AGP-167`).
+- `web/app_launch.js`, `web/app_task_modal.js`: uruchomienie odpytywania postępu startu przy kliknięciu „Realizuj” (z ostatnim odczytem po odpowiedzi `POST …/launch-agent`) oraz przy otwieraniu okna zadania (widoczny również start z demona w trakcie i do 60 s po nim), z zatrzymaniem i ukryciem ramki przy zamknięciu okna (`AGP-167`).
+
 ## Niewydane — 2026-11-27 (AGP-173, dekompozycja `src/git_ops.py` i `src/task_manager.py` do pakietów warstw z cienkimi fasadami i oczyszczenie `scripts/hooks/quality-baseline.txt`; Core bez zmiany wersji)
 
 ### Dodano

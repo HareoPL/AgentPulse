@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.35.0",
+  "version": "1.36.0",
   "updated": "2026-11-27",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -750,6 +750,78 @@
             "example": {
               "status": "error",
               "message": "Brak zarejestrowanego postępu odbioru dla AgentPulse/AGP-099."
+            }
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/tasks/{repo_id}/{ticket}/launch-progress",
+      "method": "GET",
+      "description": "AGP-167: Pobranie aktualnego stanu etapów startu zadania (clean_check, pre_check, slot, workspace, trust, terminal) dla trwającego lub niedawno zakończonego startu; wpis żyje 60 s po zakończeniu",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/launch_progress_response",
+        "example": {
+          "status": "running",
+          "repo": "AgentPulse",
+          "ticket": "AGP-167",
+          "current_step": "workspace",
+          "total_duration_ms": 420.0,
+          "error": null,
+          "second_brain_committed": null,
+          "steps": [
+            {
+              "id": "clean_check",
+              "label": "Sprawdzenie czystości drzewa (demon)",
+              "status": "skipped",
+              "duration_ms": 0.0,
+              "error": null
+            },
+            {
+              "id": "pre_check",
+              "label": "Płot, stan i zależności zadania",
+              "status": "done",
+              "duration_ms": 45.2,
+              "error": null
+            },
+            {
+              "id": "slot",
+              "label": "Miejsce w limicie agentów",
+              "status": "done",
+              "duration_ms": 12.1,
+              "error": null
+            },
+            {
+              "id": "workspace",
+              "label": "Gałąź i worktree zadania",
+              "status": "running",
+              "duration_ms": 362.7,
+              "error": null
+            },
+            {
+              "id": "trust",
+              "label": "Zaufanie folderu dla CLI",
+              "status": "pending",
+              "duration_ms": 0.0,
+              "error": null
+            },
+            {
+              "id": "terminal",
+              "label": "Karta Herdr i uruchomienie CLI z promptem",
+              "status": "pending",
+              "duration_ms": 0.0,
+              "error": null
+            }
+          ]
+        },
+        "error_responses": {
+          "404": {
+            "description": "Brak aktywnego lub zapamiętanego postępu startu dla danego repozytorium i ticketu",
+            "example": {
+              "status": "error",
+              "message": "Brak zarejestrowanego postępu startu dla AgentPulse/AGP-167."
             }
           }
         }

@@ -108,6 +108,7 @@ async function openTaskModal(repoName, ticket) {
   const modal = document.getElementById('task-modal');
   if (!modal) return;
   modal.querySelectorAll('.launch-agent-feedback, .task-status-change-note').forEach(el => el.remove());
+  if (typeof stopLaunchProgressPolling === 'function') stopLaunchProgressPolling();
   const openSeq = ++taskModalOpenSeq;
 
   const listed = loadedTasks.find(t => t.repoName === repoName && t.ticket === ticket);
@@ -178,6 +179,7 @@ async function openTaskModal(repoName, ticket) {
   if (currentTask.status === 'READY_FOR_REVIEW') await refreshGitIdentity();
   if (!isTaskModalOpenCurrent(openSeq)) return;
   updateModalViewByStatus(currentTask.status);
+  if (typeof startLaunchProgressPolling === 'function') startLaunchProgressPolling(repoName, ticket);
 }
 
 /** Sekcja odbioru według `view.signoff`: `hidden` — cała ukryta, `edit` — pola edytowalne, `readonly` — zapis tylko do odczytu. */
@@ -303,6 +305,7 @@ function updateModalViewByStatus(status) {
 }
 
 function closeTaskModal() {
+  if (typeof stopLaunchProgressPolling === 'function') stopLaunchProgressPolling();
   const modal = document.getElementById('task-modal');
   if (modal) modal.classList.add('hidden');
   const progressBox = document.getElementById('signoff-progress-box');

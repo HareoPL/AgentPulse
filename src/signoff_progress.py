@@ -17,7 +17,7 @@ import logging
 import threading
 import time
 from contextlib import contextmanager
-from typing import Any, Iterator, Protocol
+from typing import Any, Iterator, Protocol, Sequence
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +30,15 @@ STEP_DEFINITIONS: list[tuple[str, str]] = [
     ("herdr_cleanup", "Zamknięcie karty i procesu agenta w Herdr"),
     ("worktree_remove", "Usunięcie dedykowanego worktree i gałęzi"),
     ("second_brain_sync", "Synchronizacja notatki i commit w Second Brain"),
+]
+
+LAUNCH_STEP_DEFINITIONS: list[tuple[str, str]] = [
+    ("clean_check", "Sprawdzenie czystości drzewa (demon)"),
+    ("pre_check", "Płot, stan i zależności zadania"),
+    ("slot", "Miejsce w limicie agentów"),
+    ("workspace", "Gałąź i worktree zadania"),
+    ("trust", "Zaufanie folderu dla CLI"),
+    ("terminal", "Karta Herdr i uruchomienie CLI z promptem"),
 ]
 
 
@@ -53,6 +62,17 @@ class SignoffProgressTrackerPort(Protocol):
         error: str | None = None,
     ) -> None:
         """Zamyka krok ze wskazanym statusem (done, failed, skipped)."""
+        ...
+
+    def record_step(
+        self,
+        repo: str,
+        ticket: str,
+        step_id: str,
+        status: str,
+        duration_ms: float,
+    ) -> None:
+        """Zapisuje krok ze statusem i czasem zmierzonym poza rejestrem."""
         ...
 
     def finish_signoff(
@@ -82,9 +102,16 @@ class SignoffProgressTrackerPort(Protocol):
 class SignoffProgressTracker:
     """Wątkowo bezpieczny rejestr etapów procedury signoff z automatycznym TTL."""
 
-    def __init__(self, ttl_seconds: float = DEFAULT_SIGNOFF_TTL_SECONDS) -> None:
+    def __init__(
+        self,
+        ttl_seconds: float = DEFAULT_SIGNOFF_TTL_SECONDS,
+        step_definitions: Sequence[tuple[str, str]] | None = None,
+    ) -> None:
         self._lock = threading.RLock()
         self._ttl_seconds = float(ttl_seconds)
+        self._step_definitions: list[tuple[str, str]] = (
+            list(step_definitions) if step_definitions is not None else list(STEP_DEFINITIONS)
+        )
         self._entries: dict[tuple[str, str], dict[str, Any]] = {}
 
     def _make_empty_steps(self) -> list[dict[str, Any]]:
@@ -97,8 +124,15 @@ class SignoffProgressTracker:
                 "error": None,
                 "start_perf": 0.0,
             }
-            for sid, label in STEP_DEFINITIONS
+            for sid, label in self._step_definitions
         ]
+
+    @staticmethod
+    def _find_step(entry: dict[str, Any], step_id: str) -> dict[str, Any] | None:
+        for step in entry["steps"]:
+            if step["id"] == step_id:
+                return step
+        return None
 
     def start_signoff(self, repo: str, ticket: str) -> dict[str, Any]:
         """Rozpoczyna rejestrację nowej procedury odbioru."""
@@ -169,6 +203,27 @@ class SignoffProgressTracker:
     def skip_step(self, repo: str, ticket: str, step_id: str) -> None:
         """Oznacza krok jako pominięty (skipped)."""
         self.finish_step(repo, ticket, step_id, status="skipped")
+
+    def record_step(
+        self,
+        repo: str,
+        ticket: str,
+        step_id: str,
+        status: str,
+        duration_ms: float,
+    ) -> None:
+        """Zapisuje krok ze statusem i czasem zmierzonym poza rejestrem (np. clean_check z demona)."""
+        with self._lock:
+            entry = self._entries.get((repo, ticket))
+            if not entry:
+                return
+            if entry.get("current_step") == step_id:
+                entry["current_step"] = None
+            step = self._find_step(entry, step_id)
+            if step is not None:
+                step["status"] = status
+                step["duration_ms"] = round(max(0.0, float(duration_ms)), 1)
+                step["error"] = None
 
     def finish_signoff(
         self,
@@ -296,3 +351,24 @@ def reset_signoff_progress_tracker() -> None:
     global _GLOBAL_TRACKER
     with _GLOBAL_TRACKER_LOCK:
         _GLOBAL_TRACKER = SignoffProgressTracker()
+
+
+_GLOBAL_LAUNCH_TRACKER: SignoffProgressTracker | None = None
+_GLOBAL_LAUNCH_TRACKER_LOCK = threading.Lock()
+
+
+def get_launch_progress_tracker() -> SignoffProgressTracker:
+    """Zwraca globalny singleton rejestru postępu startu zadania (AGP-167)."""
+    global _GLOBAL_LAUNCH_TRACKER
+    if _GLOBAL_LAUNCH_TRACKER is None:
+        with _GLOBAL_LAUNCH_TRACKER_LOCK:
+            if _GLOBAL_LAUNCH_TRACKER is None:
+                _GLOBAL_LAUNCH_TRACKER = SignoffProgressTracker(step_definitions=LAUNCH_STEP_DEFINITIONS)
+    return _GLOBAL_LAUNCH_TRACKER
+
+
+def reset_launch_progress_tracker() -> None:
+    """Resetuje stan globalnego rejestru postępu startu zadania (do użycia w testach)."""
+    global _GLOBAL_LAUNCH_TRACKER
+    with _GLOBAL_LAUNCH_TRACKER_LOCK:
+        _GLOBAL_LAUNCH_TRACKER = SignoffProgressTracker(step_definitions=LAUNCH_STEP_DEFINITIONS)

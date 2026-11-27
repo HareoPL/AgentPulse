@@ -229,6 +229,15 @@
             <button type="button" id="btn-modal-verify-qa" class="btn btn-action-review hidden" onclick="verifyQaFromModal()">🔍 Uruchom weryfikację QA</button>
           </div>
 
+          <!-- AGP-167: Stepper postępu startu zadania na żywo -->
+          <div id="launch-progress-box" class="signoff-progress-box hidden" aria-live="polite">
+            <div class="signoff-progress-header">
+              <span class="signoff-progress-title">Postęp startu zadania</span>
+              <span id="launch-total-time" class="signoff-total-time">0.0s</span>
+            </div>
+            <ul id="launch-stepper" class="signoff-stepper"></ul>
+          </div>
+
           <!-- Oś potoku ról i stan nadzoru recenzenta QA (AGP-052) -->
           <div id="modal-qa-pipeline" class="qa-pipeline hidden">
             <div class="info-label">Potok ról:</div>
@@ -847,5 +856,6 @@
   <script src="app_ideas_list.js"></script>
   <script src="app_launch.js"></script>
   <script src="app_init.js"></script>
+  <script src="launch_progress.js"></script>
 </body>
 </html>

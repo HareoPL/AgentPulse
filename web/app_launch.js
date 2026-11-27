@@ -169,6 +169,23 @@ function relaunchAgentFromModal() {
   launchAgentForTask(repoName, ticket);
 }
 
+function isLaunchModalOpenFor(repoName, ticket) {
+  const modal = document.getElementById('task-modal');
+  return Boolean(modal && !modal.classList.contains('hidden') && currentTask && currentTask.repoName === repoName && currentTask.ticket === ticket);
+}
+
+function beginModalLaunchProgress(repoName, ticket) {
+  if (!isLaunchModalOpenFor(repoName, ticket) || typeof startLaunchProgressPolling !== 'function') return false;
+  startLaunchProgressPolling(repoName, ticket, true);
+  return true;
+}
+
+function endModalLaunchProgress(active, repoName, ticket) {
+  if (active && typeof finishLaunchProgressRequest === 'function') {
+    finishLaunchProgressRequest(repoName, ticket);
+  }
+}
+
 async function launchAgentForTask(repoName, ticket) {
   const key = launchKey(repoName, ticket);
   if (launchingTickets.has(key)) return;
@@ -179,6 +196,7 @@ async function launchAgentForTask(repoName, ticket) {
   launchingTickets.add(key);
   setLaunchButtonsBusy(repoName, ticket, true);
   const toast = showToast(`${ticket}: przygotowuję worktree i terminal agenta…`, 'info');
+  const modalProgressActive = beginModalLaunchProgress(repoName, ticket);
   try {
     const aiTool = globalConfig.default_ai_tool || localStorage.getItem('agentpulse_ai_tool') || 'agy';
     const url = `/api/tasks/${encodeURIComponent(repoName)}/${encodeURIComponent(ticket)}/launch-agent`;
@@ -227,6 +245,7 @@ async function launchAgentForTask(repoName, ticket) {
     } else {
       setLaunchButtonsBusy(repoName, ticket, false);
     }
+    endModalLaunchProgress(modalProgressActive, repoName, ticket);
     fetchPulse();
   }
 }

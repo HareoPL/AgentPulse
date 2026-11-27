@@ -12,6 +12,7 @@ import shutil  # noqa: F401  reeksport fasady: testy łatają `src.launcher.shut
 import subprocess
 import threading
 import urllib.request  # noqa: F401  reeksport fasady: testy łatają `src.launcher.urllib.request.urlopen`
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,7 @@ from src.product_prompts import find_ticket_sprint_context
 from src.prompts import build_agent_prompt
 from src.scanner import extract_task_role
 from src.second_brain_sync import resolve_second_brain_dir
+from src.signoff_progress import SignoffProgressTrackerPort, get_launch_progress_tracker
 from src.tmux_ops import is_tmux_available, tmux_has_session, tmux_open_worker_pane
 
 logger = logging.getLogger("agentpulse.launcher")
@@ -153,6 +155,37 @@ def resolve_agent_file(repo: Path, role: str, second_brain_dir: Path | str | Non
     return effective, f".claude/agents/{effective}.md"
 
 
+def _record_clean_check_step(
+    tracker: SignoffProgressTrackerPort,
+    repo_name: str,
+    ticket: str,
+    clean_check_ms: float | None,
+) -> None:
+    """Rejestruje krok `clean_check` (czas zmierzony przez demona albo `skipped`)."""
+    if clean_check_ms is not None:
+        tracker.record_step(repo_name, ticket, "clean_check", "done", clean_check_ms)
+    else:
+        tracker.skip_step(repo_name, ticket, "clean_check")
+
+
+def _skip_remaining_launch_steps(tracker: SignoffProgressTrackerPort, repo_name: str, ticket: str) -> None:
+    """Pomija kroki po `pre_check`, gdy działająca karta Herdr została tylko sfokusowana."""
+    for step_id in ("slot", "workspace", "trust", "terminal"):
+        tracker.skip_step(repo_name, ticket, step_id)
+
+
+def _mark_launch_failed_if_running(
+    tracker: SignoffProgressTrackerPort,
+    repo_name: str,
+    ticket: str,
+    error: str,
+) -> None:
+    """Domyka wpis startu jako `failed`, jeśli wyjątek uciekł spoza aktywnego `tracker.step(...)`."""
+    snap = tracker.get_progress(repo_name, ticket)
+    if snap is not None and snap.get("status") == "running":
+        tracker.finish_signoff(repo_name, ticket, status="failed", error=error)
+
+
 def launch_agent_cli(
     repo_path: Path | str,
     ticket: str,
@@ -169,6 +202,8 @@ def launch_agent_cli(
     use_worktree: bool = True,
     use_tmux: bool | None = None,
     ai_runtime_root: Path | str | None = None,
+    origin: str = "gui",
+    clean_check_ms: float | None = None,
 ) -> dict[str, Any]:
     """Weryfikuje stan zadania, izoluje w git worktree lub gałęzi roboczej i uruchamia terminal agenta.
 
@@ -181,11 +216,20 @@ def launch_agent_cli(
     key = LAUNCH_GUARD.try_acquire(repo, ticket) if not dry_run else None
     if key is None and not dry_run:
         raise TaskBlockedError(f"Start zadania {ticket} już trwa — poczekaj na jego wynik.", reason=LAUNCH_IN_PROGRESS_REASON)
+    tracker = get_launch_progress_tracker()
+    tracker.start_signoff(repo.name, ticket)
+    _record_clean_check_step(tracker, repo.name, ticket, clean_check_ms)
+    logger.debug("Start zadania %s w %s (źródło: %s)", ticket, repo.name, origin)
     try:
-        return _launch_agent_locked(
+        result = _launch_agent_locked(
             repo, ticket, role, ai_tool, model, mode, effort, interactive, sandbox, skip_permissions,
             second_brain_dir, dry_run, use_worktree, use_tmux, ai_runtime_root,
         )
+        tracker.finish_signoff(repo.name, ticket, status="done")
+        return result
+    except Exception as exc:
+        _mark_launch_failed_if_running(tracker, repo.name, ticket, str(exc))
+        raise
     finally:
         if key is not None:
             LAUNCH_GUARD.release(key)
@@ -232,61 +276,72 @@ def _launch_agent_locked(
     use_worktree: bool, use_tmux: bool | None, ai_runtime_root: Path | str | None,
 ) -> dict[str, Any]:
     """Właściwy start agenta pod blokadą `LAUNCH_GUARD`."""
+    tracker = get_launch_progress_tracker()
+    already_running = False
+    with tracker.step(repo.name, ticket, "pre_check"):
+        tasks_dir = repo / "docs" / "tasks"
+        task_file = tasks_dir / f"{ticket}.md"
+        if not task_file.is_file():
+            candidates = list(tasks_dir.glob(f"*{ticket}*.md")) if tasks_dir.is_dir() else []
+            if candidates:
+                task_file = candidates[0]
+            else:
+                raise RuntimeError(f"Zadanie {ticket} nie posiada pliku płotu (stan: NEED_FENCE).")
 
-    tasks_dir = repo / "docs" / "tasks"
-    task_file = tasks_dir / f"{ticket}.md"
-    if not task_file.is_file():
-        candidates = list(tasks_dir.glob(f"*{ticket}*.md")) if tasks_dir.is_dir() else []
-        if candidates:
-            task_file = candidates[0]
+        task_data = parse_task_file(task_file, repo_path=repo)
+        status = str(task_data.get("status") or "")
+        if status == "CLOSED":
+            raise RuntimeError(f"Zadanie {ticket} posiada już status CLOSED. Nie można uruchomić agenta.")
+        launch_decision = decide_launch(status)
+        if not launch_decision.allowed:
+            if launch_decision.reason == FENCE_NOT_COMMITTED_REASON:
+                msg = (
+                    f"Płot zadania {ticket} nie jest zacommitowany w gałęzi bazowej — "
+                    "zacommituj płot (Planista) i spróbuj ponownie."
+                )
+            else:
+                msg = f"Zadanie {ticket} jest w stanie {status} — start agenta wykonawczego niedozwolony."
+            raise TaskBlockedError(msg, reason=launch_decision.reason or "task_not_launchable")
+        _apply_launcher_cross_repo_overlay(repo, task_data)
+        if task_data.get("has_dependency_cycle"):
+            raise TaskBlockedError(f"Zadanie {ticket} posiada cykl w grafie zależności. Nie można uruchomić agenta.", reason="dependency_cycle")
+        if task_data.get("is_blocked"):
+            blocked_by = task_data.get("blocked_by", [])
+            blocked_by_repo = task_data.get("blocked_by_repo", {})
+            formatted_blockers = [
+                f"{b} ({blocked_by_repo[b]})" if b in blocked_by_repo else b
+                for b in blocked_by
+            ]
+            raise TaskBlockedError(f"Zadanie {ticket} jest zablokowane przez niezamknięte zadania: {', '.join(formatted_blockers) or 'poprzednicy'}.")
+        ensure_ai_switch_allows_launch(ai_runtime_root)
+
+        title = task_data.get("title", ticket)
+        allowed_paths = task_data.get("allowed_paths", [])
+        task_role = role or task_data.get("role") or extract_task_role(task_file.read_text(encoding="utf-8"), allowed_paths) or "ui-developer"
+        effective_role, agent_file = resolve_agent_file(repo, task_role, second_brain_dir=second_brain_dir)
+        base_branch = detect_base_branch(repo)
+        verifier_role = task_data.get("verifier_role")
+
+        should_use_herdr = is_herdr_available()
+        if should_use_herdr and not dry_run and herdr_focus_task_tab(ticket, _expected_worktree(repo, ticket, use_worktree)):
+            already_running = True
         else:
-            raise RuntimeError(f"Zadanie {ticket} nie posiada pliku płotu (stan: NEED_FENCE).")
+            # AGP-074: fokus działającej karty niczego nie tworzy, więc kolizję sprawdzamy dopiero przed limitem i worktree.
+            ensure_no_sequential_path_conflict(repo, ticket, task_data.get("path_conflicts_with", []))
 
-    task_data = parse_task_file(task_file, repo_path=repo)
-    status = str(task_data.get("status") or "")
-    if status == "CLOSED":
-        raise RuntimeError(f"Zadanie {ticket} posiada już status CLOSED. Nie można uruchomić agenta.")
-    launch_decision = decide_launch(status)
-    if not launch_decision.allowed:
-        if launch_decision.reason == FENCE_NOT_COMMITTED_REASON:
-            msg = (
-                f"Płot zadania {ticket} nie jest zacommitowany w gałęzi bazowej — "
-                "zacommituj płot (Planista) i spróbuj ponownie."
-            )
-        else:
-            msg = f"Zadanie {ticket} jest w stanie {status} — start agenta wykonawczego niedozwolony."
-        raise TaskBlockedError(msg, reason=launch_decision.reason or "task_not_launchable")
-    _apply_launcher_cross_repo_overlay(repo, task_data)
-    if task_data.get("has_dependency_cycle"):
-        raise TaskBlockedError(f"Zadanie {ticket} posiada cykl w grafie zależności. Nie można uruchomić agenta.", reason="dependency_cycle")
-    if task_data.get("is_blocked"):
-        blocked_by = task_data.get("blocked_by", [])
-        blocked_by_repo = task_data.get("blocked_by_repo", {})
-        formatted_blockers = [
-            f"{b} ({blocked_by_repo[b]})" if b in blocked_by_repo else b
-            for b in blocked_by
-        ]
-        raise TaskBlockedError(f"Zadanie {ticket} jest zablokowane przez niezamknięte zadania: {', '.join(formatted_blockers) or 'poprzednicy'}.")
-    ensure_ai_switch_allows_launch(ai_runtime_root)
-
-    title = task_data.get("title", ticket)
-    allowed_paths = task_data.get("allowed_paths", [])
-    task_role = role or task_data.get("role") or extract_task_role(task_file.read_text(encoding="utf-8"), allowed_paths) or "ui-developer"
-    effective_role, agent_file = resolve_agent_file(repo, task_role, second_brain_dir=second_brain_dir)
-    base_branch = detect_base_branch(repo)
-    verifier_role = task_data.get("verifier_role")
-
-    should_use_herdr = is_herdr_available()
-    if should_use_herdr and not dry_run and herdr_focus_task_tab(ticket, _expected_worktree(repo, ticket, use_worktree)):
+    if already_running:
+        _skip_remaining_launch_steps(tracker, repo.name, ticket)
         return _already_running_result(repo, ticket, effective_role)
-    # AGP-074: fokus działającej karty niczego nie tworzy, więc kolizję sprawdzamy dopiero przed limitem i worktree.
-    ensure_no_sequential_path_conflict(repo, ticket, task_data.get("path_conflicts_with", []))
+
     reservation: SlotReservation | None = None
     max_agents: int | None = None
     if should_use_herdr and not dry_run:
         # AGP-034/AGP-059/AGP-079: limit repozytorium bazowego wobec kart i startów w toku, ZANIM powstanie gałąź i worktree.
-        max_agents = get_repo_agent_limit(repo)
-        reservation = reserve_launch_slot(repo, ticket, max_agents)
+        with tracker.step(repo.name, ticket, "slot"):
+            max_agents = get_repo_agent_limit(repo)
+            reservation = reserve_launch_slot(repo, ticket, max_agents)
+    else:
+        tracker.skip_step(repo.name, ticket, "slot")
     try:
         return _launch_reserved(
             repo, ticket, title, allowed_paths, effective_role, agent_file, base_branch, ai_tool, model, mode, effort,
@@ -334,36 +389,48 @@ def _launch_reserved(
     verifier_role: str | None = None,
 ) -> dict[str, Any]:
     """Gałąź, worktree i terminal agenta po zajęciu miejsca w limicie (AGP-079)."""
-    snapshot = snapshot_task_workspace(repo, ticket) if not dry_run else {}
-    target_dir, worktree_path, target_branch = _prepare_workspace(repo, ticket, title, base_branch, snapshot, use_worktree, dry_run)
+    tracker = get_launch_progress_tracker()
+    with tracker.step(repo.name, ticket, "workspace"):
+        snapshot = snapshot_task_workspace(repo, ticket) if not dry_run else {}
+        target_dir, worktree_path, target_branch = _prepare_workspace(
+            repo, ticket, title, base_branch, snapshot, use_worktree, dry_run
+        )
 
     req_tool = (ai_tool or "").strip().lower()
     cli_tool = resolve_cli_tool(req_tool)
-    trust = trust_task_dir(cli_tool, worktree_path, repo, ticket) if not dry_run else TrustResult(tool=cli_tool)
-    canon = "GEMINI.md" if (cli_tool == "agy" and (target_dir / "GEMINI.md").is_file()) else ("CLAUDE.md" if (target_dir / "CLAUDE.md").is_file() else "GEMINI.md")
+    if dry_run:
+        trust = TrustResult(tool=cli_tool)
+        tracker.skip_step(repo.name, ticket, "trust")
+    else:
+        with tracker.step(repo.name, ticket, "trust"):
+            trust = trust_task_dir(cli_tool, worktree_path, repo, ticket)
 
-    sprint_ctx = find_ticket_sprint_context(ticket, workspace=repo.parent if repo else None)
-    prompt_text = build_agent_prompt(
-        ticket, target_branch, effective_role, agent_file, canon, allowed_paths, sprint_context=sprint_ctx, verifier_role=verifier_role
-    )
-    builder = AgentCommandBuilder(cli_tool).with_model(model).with_effort(effort).with_mode(mode).with_sandbox(sandbox).with_skip_permissions(skip_permissions).with_interactive(interactive).with_prompt(prompt_text).with_work_dir(target_dir).with_settings_file(trust.settings_file)
+    with (nullcontext() if dry_run else tracker.step(repo.name, ticket, "terminal")):
+        canon = "GEMINI.md" if (cli_tool == "agy" and (target_dir / "GEMINI.md").is_file()) else ("CLAUDE.md" if (target_dir / "CLAUDE.md").is_file() else "GEMINI.md")
+        sprint_ctx = find_ticket_sprint_context(ticket, workspace=repo.parent if repo else None)
+        prompt_text = build_agent_prompt(
+            ticket, target_branch, effective_role, agent_file, canon, allowed_paths, sprint_context=sprint_ctx, verifier_role=verifier_role
+        )
+        builder = AgentCommandBuilder(cli_tool).with_model(model).with_effort(effort).with_mode(mode).with_sandbox(sandbox).with_skip_permissions(skip_permissions).with_interactive(interactive).with_prompt(prompt_text).with_work_dir(target_dir).with_settings_file(trust.settings_file)
 
-    cmd = builder.build_terminal_command()
-    should_use_tmux = use_tmux is True or (
-        use_tmux is None
-        and is_tmux_available()
-        and (tmux_has_session("herder-grid") or os.environ.get("AGENTPULSE_HERDER_GRID") == "1")
-    )
-    opened_via = "dry_run"
-    if not dry_run:
-        try:
-            opened_via = _open_agent_terminal(ticket, target_dir, cmd, builder.build_worker_cli_command(), should_use_herdr, should_use_tmux, max_agents)
-        except TerminalUnavailableError as e:
-            rollback = rollback_task_workspace(repo, ticket, snapshot, target_branch, base_branch)
-            if rollback.get("worktree_removed") and worktree_path is not None:
-                _release_worker_traces(ticket, worktree_path, should_use_herdr)
-            logger.warning("Terminal agenta %s nie powstał (%s); wycofanie miejsca pracy: %s", ticket, e, rollback)
-            raise TerminalUnavailableError(f"{e} Zadanie zostaje w stanie „Ogrodzone”.", rollback=rollback) from e
+        cmd = builder.build_terminal_command()
+        should_use_tmux = use_tmux is True or (
+            use_tmux is None
+            and is_tmux_available()
+            and (tmux_has_session("herder-grid") or os.environ.get("AGENTPULSE_HERDER_GRID") == "1")
+        )
+        opened_via = "dry_run"
+        if dry_run:
+            tracker.skip_step(repo.name, ticket, "terminal")
+        else:
+            try:
+                opened_via = _open_agent_terminal(ticket, target_dir, cmd, builder.build_worker_cli_command(), should_use_herdr, should_use_tmux, max_agents)
+            except TerminalUnavailableError as e:
+                rollback = rollback_task_workspace(repo, ticket, snapshot, target_branch, base_branch)
+                if rollback.get("worktree_removed") and worktree_path is not None:
+                    _release_worker_traces(ticket, worktree_path, should_use_herdr)
+                logger.warning("Terminal agenta %s nie powstał (%s); wycofanie miejsca pracy: %s", ticket, e, rollback)
+                raise TerminalUnavailableError(f"{e} Zadanie zostaje w stanie „Ogrodzone”.", rollback=rollback) from e
 
     messages = {
         "herdr": f"Uruchomiono terminal w Herdr dla Agenta Wykonawczego ({effective_role}) dla zadania {ticket}.",

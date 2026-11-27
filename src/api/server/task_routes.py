@@ -16,7 +16,7 @@ from src.db import list_repository_rows, open_db
 from src.domain.backlog_row import is_closed_row
 from src.fence_parser import compute_task_status
 from src.scanner import scan_tasks
-from src.signoff_progress import get_signoff_progress_tracker
+from src.signoff_progress import get_launch_progress_tracker, get_signoff_progress_tracker
 from src.task_assets import AssetMediaTypeError, AssetNotFoundError, AssetSecurityError, get_asset_bytes_and_headers
 from src.task_manager import (
     RebaseConflictError, SignoffError, WorktreePermissionError, cleanup_task_worktree, parse_task_file, signoff_task,
@@ -182,6 +182,20 @@ def handle_get_signoff_progress(handler: Any, repo_id: str, ticket: str) -> None
     handler._send_json(200, progress)
 
 
+def handle_get_launch_progress(handler: Any, repo_id: str, ticket: str) -> None:
+    """Obsługuje GET /api/tasks/{repo_id}/{ticket}/launch-progress (AGP-167)."""
+    tracker = get_launch_progress_tracker()
+    progress = tracker.get_progress(repo_id, ticket)
+    if progress is None:
+        repo_path = handler._resolve_repo_path(repo_id)
+        if repo_path:
+            progress = tracker.get_progress(repo_path.name, ticket)
+    if progress is None:
+        handler._send_json(404, {"status": "error", "message": f"Brak zarejestrowanego postępu startu dla {repo_id}/{ticket}."})
+        return
+    handler._send_json(200, progress)
+
+
 def _extract_signoff_fields(body: dict[str, Any]) -> tuple[str, str, str, str] | None:
     zmieniono = body.get("zmieniono", "")
     zmierzono = body.get("zmierzono", "")
@@ -338,6 +352,9 @@ def _handle_tasks_get(handler: Any, parsed_path: str) -> bool:
         return True
     if m := re.match(r"^/api/tasks/([^/]+)/([^/]+)/signoff-progress/?$", parsed_path):
         handler._handle_get_signoff_progress(m.group(1), m.group(2))
+        return True
+    if m := re.match(r"^/api/tasks/([^/]+)/([^/]+)/launch-progress/?$", parsed_path):
+        handle_get_launch_progress(handler, m.group(1), m.group(2))
         return True
     if m := re.match(r"^/api/tasks/([^/]+)/([^/]+)/conflicts(?:/([^/]+))?/?$", parsed_path):
         handle_conflicts_route(handler, m.group(1), m.group(2), m.group(3), method="GET")

@@ -637,6 +637,34 @@
         }
       }
     },
+    "launch_progress_response": {
+      "type": "object",
+      "description": "AGP-167: Stan postępu startu zadania (GET /api/tasks/{repo_id}/{ticket}/launch-progress)",
+      "required": ["status", "repo", "ticket", "steps"],
+      "properties": {
+        "status": { "type": "string", "enum": ["pending", "running", "done", "failed"] },
+        "repo": { "type": "string" },
+        "ticket": { "type": "string" },
+        "current_step": { "type": ["string", "null"] },
+        "total_duration_ms": { "type": "number" },
+        "error": { "type": ["string", "null"] },
+        "second_brain_committed": { "type": ["boolean", "null"] },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "label", "status", "duration_ms"],
+            "properties": {
+              "id": { "type": "string" },
+              "label": { "type": "string" },
+              "status": { "type": "string", "enum": ["pending", "running", "done", "failed", "skipped"] },
+              "duration_ms": { "type": "number" },
+              "error": { "type": ["string", "null"] }
+            }
+          }
+        }
+      }
+    },
     "ai_selection": {
       "type": "object",
       "description": "AGP-055: zmiana któregokolwiek pola (narzędzie, model, effort, tryb) restartuje Zarządcę; pusty effort / mode = domyślne CLI",

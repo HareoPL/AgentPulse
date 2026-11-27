@@ -345,10 +345,8 @@ class TaskDaemon(threading.Thread):
         return {}
 
     def _dispatch_task(
-        self,
-        repo_path: Path,
-        task: dict[str, Any],
-        use_worktree: bool = True,
+        self, repo_path: Path, task: dict[str, Any],
+        use_worktree: bool = True, clean_check_ms: float | None = None,
     ) -> dict[str, Any]:
         """Uruchamia agenta CLI dla wybranego zadania; drzewo robocze tworzy launcher po rezerwacji limitu (AGP-079)."""
         ticket = task["ticket"]
@@ -356,37 +354,29 @@ class TaskDaemon(threading.Thread):
         if block:
             raise TaskBlockedError(block, reason=PENDING_REASON)
         role = task.get("role", "")
-        logger.info(
-            "Demon [%s]: Uruchamianie agenta dla zadania %s (rola: %s, worktree: %s)...",
-            repo_path.name,
-            ticket,
-            role,
-            use_worktree,
-        )
+        logger.info("Demon [%s]: Uruchamianie agenta dla zadania %s (rola: %s, worktree: %s)...", repo_path.name, ticket, role, use_worktree)
 
         # AGP-079: gałąź i worktree tworzy launcher dopiero po rezerwacji miejsca w limicie (kolejność AGP-034);
         # `agent_limit` z launchera ⇒ `_try_dispatch` loguje INFO i zadanie czeka do następnego cyklu.
         ai_cfg = self._get_ai_config()
-        launch_res = self.launcher_func(
-            repo_path=repo_path,
-            ticket=ticket,
-            role=role,
-            ai_tool=ai_cfg.get("default_ai_tool", "agy"),
-            model=ai_cfg.get("default_model", ""),
-            mode=ai_cfg.get("agent_mode", "accept-edits"),
-            effort=ai_cfg.get("effort", "high"),
-            interactive=ai_cfg.get("interactive", True),
-            sandbox=ai_cfg.get("sandbox", False),
-            skip_permissions=ai_cfg.get("skip_permissions", False),
-            dry_run=self.dry_run,
-            use_worktree=use_worktree,
-        )
+        launch_kwargs: dict[str, Any] = {
+            "repo_path": repo_path, "ticket": ticket, "role": role,
+            "ai_tool": ai_cfg.get("default_ai_tool", "agy"),
+            "model": ai_cfg.get("default_model", ""),
+            "mode": ai_cfg.get("agent_mode", "accept-edits"),
+            "effort": ai_cfg.get("effort", "high"),
+            "interactive": ai_cfg.get("interactive", True),
+            "sandbox": ai_cfg.get("sandbox", False),
+            "skip_permissions": ai_cfg.get("skip_permissions", False),
+            "dry_run": self.dry_run, "use_worktree": use_worktree, "origin": "daemon",
+        }
+        if clean_check_ms is not None:
+            launch_kwargs["clean_check_ms"] = clean_check_ms
+        launch_res = self.launcher_func(**launch_kwargs)
         invalidate_scan_cache(repo_path)
 
         entry = {
-            "ticket": ticket,
-            "repo": repo_path.name,
-            "use_worktree": use_worktree,
+            "ticket": ticket, "repo": repo_path.name, "use_worktree": use_worktree,
             "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "launch_result": launch_res,
         }
@@ -398,13 +388,15 @@ class TaskDaemon(threading.Thread):
         """Czy serwer zaplanował przeładowanie (AGP-135): blokuje nowe starty i próby QA."""
         return bool(self.reload_pending()) if self.reload_pending is not None else False
 
-    def _try_dispatch(self, repo_path: Path, task: dict[str, Any], use_worktree: bool) -> dict[str, Any] | None:
+    def _try_dispatch(
+        self, repo_path: Path, task: dict[str, Any], use_worktree: bool, clean_check_ms: float | None = None,
+    ) -> dict[str, Any] | None:
         """Dysponuje zadanie; None, gdy start jest zablokowany (np. `reload_pending`, `ai_switch_pending`, limit agentów)."""
         if self._is_reload_pending():
             logger.info("Demon [%s]: start %s wstrzymany (reload_pending).", repo_path.name, task.get("ticket"))
             return None
         try:
-            return self._dispatch_task(repo_path, task, use_worktree=use_worktree)
+            return self._dispatch_task(repo_path, task, use_worktree=use_worktree, clean_check_ms=clean_check_ms)
         except TaskBlockedError as e:
             logger.info("Demon [%s]: start %s wstrzymany (%s): %s", repo_path.name, task.get("ticket"), e.reason, e)
             return None
@@ -479,7 +471,9 @@ class TaskDaemon(threading.Thread):
         candidate = self._find_sequential_candidate(tasks, sprint_tickets)
         if candidate is None:
             return None, None
+        clean_t0 = time.perf_counter()
         clean = bool(self.git_clean_checker(repo_path))
+        clean_check_ms = round((time.perf_counter() - clean_t0) * 1000.0, 1)
         self._repo_clean_state[repo_path.name] = clean
         if not clean:
             logger.debug("Demon [%s]: repozytorium nie jest czyste, wstrzymano sekwencyjny start.", repo_path.name)
@@ -490,7 +484,9 @@ class TaskDaemon(threading.Thread):
         if not dec.allowed:
             logger.info("Demon [%s]: wstrzymano start %s: %s", repo_path.name, candidate["ticket"], dec.message)
             return clean, None
-        return clean, self._try_dispatch(repo_path, candidate, use_worktree=(exec_mode == "worktree"))
+        return clean, self._try_dispatch(
+            repo_path, candidate, use_worktree=(exec_mode == "worktree"), clean_check_ms=clean_check_ms,
+        )
 
     def tick(self) -> dict[str, Any]:
         """Wykonuje jeden deterministyczny cykl sprawdzania stanu zadań i dysponowania agentów."""
