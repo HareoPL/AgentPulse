@@ -22,7 +22,8 @@ UNPRIVILEGED_EXEC_RE = re.compile(
 )
 EXPECTED_HINT_FILES: tuple[str, ...] = (
     "src/git_ops.py",
-    "src/server.py",
+    "src/api/server/task_routes.py",
+    "src/api/server/launch_routes.py",
     "src/task_manager.py",
     "contracts/pulse-api.json",
 )

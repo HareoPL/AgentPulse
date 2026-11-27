@@ -4,19 +4,16 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
-## Niewydane — 2026-11-27 (AGP-124, laboratorium sond `lab` w `sysbox-runc` (`D-27`), klient `docker`/`docker compose` w obrazie `appliance` i usunięcie `safe.directory "*"` zamykające resztę `R4`; Core bez zmiany wersji)
+## Niewydane — 2026-11-27 (AGP-054, dekompozycja `src/server.py` na cienką fasadę + podpakiet `src/api/server/` i oczyszczenie `scripts/hooks/quality-baseline.txt`; Core bez zmiany wersji)
 
 ### Dodano
-- Usługa `lab` (`container_name: agentpulse-lab`, `hostname: lab`, przypięty digestem `docker:29-dind`, `runtime: sysbox-runc` bez `privileged`, bez `ports:`, bez montowań `/workspace`, plików hosta ani `/var/run/docker.sock`) w `docker/docker-compose.yml`: 100 % ulotny stan w RAM (`tmpfs` `/var/lib/docker` z `size=${LAB_DISK_LIMIT:-2g}` oraz jedyny wolumen top-level `lab-certs` na `tmpfs` `16m`), limity `LAB_MEM_LIMIT:-4g` / `LAB_CPUS:-2` / `LAB_PIDS_LIMIT:-1024`, ograniczenie logów `json-file` `20m` × `5` i wydzielona sieć `lab_net` odcięta od `proxy` (`D-27`, `AGP-124`).
-- Przypięty klient `docker` (`DOCKER_CLI_VERSION=29.10.1`, wyłącznie binarka `docker/docker` w `/usr/local/bin/docker`, bez `dockerd`) oraz wtyczka `docker compose` (`DOCKER_COMPOSE_PLUGIN_VERSION=5.8.0` w `/usr/local/lib/docker/cli-plugins/docker-compose`) z weryfikacją SHA-256 w `docker/appliance.Dockerfile` (`AGP-124`).
-- Opcjonalne puste zmienne limitów laboratorium (`LAB_MEM_LIMIT=`, `LAB_CPUS=`, `LAB_PIDS_LIMIT=`, `LAB_DISK_LIMIT=`) w `docker/env.example` oraz rozdział `## Laboratorium sond (D-27, AGP-124)`, wpisy pinów i wpis testów w `docker/README.md` (`AGP-124`).
-- Zestaw statycznych testów konfiguracji laboratorium `tests/test_lab_config.py` oraz aktualizacje `tests/test_appliance_config.py` (dopuszczenie wyłącznie ulotnego wolumenu `tmpfs` `lab-certs` przy dalszym blokowaniu trwałych wolumenów D-10 oraz 4 zmiennych `LAB_*`) i `tests/test_proxy_config.py` (kolejność usług `["agentpulse", "proxy", "lab"]` i limity `logging:` na wszystkich 3 usługach) (`AGP-124`).
+- Podpakiet warstwy `api/` `src/api/server/` (8 acyklicznych modułów `≤ 380` linii, bez importu fasady `src.server` i bez `subprocess.Popen`): `config_routes.py`, `daemon_ai_routes.py`, `background_scanner.py`, `pulse_routes.py`, `terminal_routes.py` (z jawnym `import subprocess` dla `tmux resize-window`), `task_routes.py`, `launch_routes.py`, `ideas_repos_routes.py` oraz `__init__.py` (`AGP-054`).
+- Zestaw testów `tests/test_server_facade.py` weryfikujący re-eksporty i tożsamość obiektów fasady `src.server`, przechwytywanie `PulseRequestHandler._handle_terminal` w `do_GET`/`do_POST`, czysty import każdego modułu w podprocesie, acykliczność AST, limity rozmiaru/liczby modułów i usunięcie 19 wpisów z `quality-baseline.txt` (`AGP-054`).
 
 ### Zmieniono
-- `docker/docker-compose.yml`: dodano zmienne TLS (`DOCKER_HOST=tcp://lab:2376`, `DOCKER_TLS_VERIFY=1`, `DOCKER_CERT_PATH=/run/lab-certs`), montowanie tylko do odczytu `lab-certs:/run/lab-certs:ro` oraz sieci `default` i `lab_net` w usłudze `agentpulse` (bez `depends_on: lab`) (`AGP-124`).
-
-### Usunięto
-- `docker/appliance.Dockerfile`: usunięto `git config --system --add safe.directory "*"` (zamyka resztę ryzyka `R4` po migracji na natywny Linux `uid/gid 1000`, pomiar `DZ-11`) oraz usunięto nieaktualny zapis z `docker/README.md` (`AGP-124`).
+- `src/server.py` (2194 → 377 linii): zamieniono monolit na cienką fasadę i kompozytor z zachowaniem pełnej kompatybilności API HTTP/REST, kontraktu `pulse-api.json`, sygnatur publicznych (`PulseRequestHandler.__init__`, `create_server`, `run_server`, `BackgroundScanner.__init__`) oraz `monkeypatch`/`patch` w istniejących testach (`AGP-054`).
+- `scripts/hooks/quality-baseline.txt` (257 → 238 pozycji): usunięto 13 zlikwidowanych pozycji `src/server.py*` (pozostały wyłącznie 3 zachowane sygnatury `parametry`) oraz 6 nieaktualnych (`[usuń z listy]`) wpisów z innych modułów (`AGP-054`).
+- `tests/contract/test_pulse_contract.py`, `tests/test_server.py`, `tests/test_permission_hint.py`: dodano pomocnik `producer_source()` składający źródło fasady i `src/api/server/*.py` oraz zaktualizowano ścieżki plików sprawdzanych tekstowo bez osłabiania asercji (`AGP-054`).
 
 ## Niewydane — 2026-11-26 (AGP-120, izolacja testów od żywego `HOME`, `.apcfg` i gniazda Herdr, czyszczenie `workspace_repos._cache` oraz stabilny pełny `pytest`; Core bez zmiany wersji)
 
@@ -80,21 +77,16 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 - Komunikat kroków poza zakresem skryptu w `docker/install-host.sh` (`print_manual_steps`): wskazuje pełną ścieżkę `secound-brain/info/MIGRACJA_LINUX.md` dla listy migracji `SB-030` (`AGP-164`).
 - Rozdział „Przygotowanie hosta Linux (`install-host.sh`)” w `docker/README.md`: punkt „Kolejność z listy migracji” zawiera literał ścieżki `` `secound-brain/info/MIGRACJA_LINUX.md` `` obok identyfikatora `SB-030` (`AGP-164`).
 
-## Niewydane — 2026-11-25 (AGP-166, bezczynny AgentPulse nie obciąża CPU: tryb pracy i bezczynności, `git status` tylko przy próbie startu, pomijanie niezmienionych repozytoriów w skanie w tle; Core `0.24.2` → `0.25.0`, kontrakt `pulse-api` `1.31.0` → `1.32.0`)
-
-### Dodano
-- Czysty moduł domenowy `src/domain/activity_mode.py` (bez I/O, wstrzykiwany zegar, stała `IDLE_FULL_SCAN_S = 600`): normalizacja i ograniczanie zakresu ustawień aktywności (`poll_interval_sec` 1–300 domyślnie 5, `idle_poll_interval_sec` 5–600 domyślnie 30 i nigdy mniej niż `poll_interval_sec`, `idle_after_sec` 0–3600 domyślnie 120; wartość niecałkowita przyjmuje domyślną), wątkowo-bezpieczny `ActivityTracker` (start serwera liczy się jako aktywność, `note_activity`, wyznaczanie trybu `active` / `idle` i `last_activity_at` w ISO 8601 UTC) oraz czyste predykaty oceny źródeł aktywności (`AGP-166`).
-- Funkcja `is_server_active` w `src/api/server_control.py` (z portem `HerdrSnapshotClient` bez `list_terminals` ani `get_active_agents_list`): wykrywa aktywność na podstawie `agents[].agent_status` w `{working, blocked}` z `HerdrClient.get_snapshot()`, operacji `signoff`/`launch`/`qa` z `collect_busy_items` (bez `scan`), flagi `reload_pending` oraz przełącznika AI w stanie innym niż `idle` (`AiSwitchService.status()`, bez wywoływania `try_switch`) (`AGP-166`).
-- Nowe testy jednostkowe, integracyjne, statyczne i kontraktowe: `tests/test_activity_mode.py` (Wyrocznia a), przypadki źródeł aktywności w `tests/test_server_control.py` (Wyrocznia b), przypadki wywołań `git_clean_checker` i pętli `active`/`idle` + `wake()` w `tests/test_daemon.py` (Wyrocznia c–d), testy budzenia demona przez `POST` i skanera w `idle` w `tests/test_server.py` (Wyrocznia e–f) oraz testy parzystości kontraktu i GUI w `tests/contract/test_pulse_contract.py` i `tests/test_web_static.py` (Wyrocznia g) (`AGP-166`).
+## AgentPulse Core 0.24.2 — 2026-11-15 (AGP-097)
 
 ### Zmieniono
-- Demon zadań (`src/daemon.py`, `TaskDaemon`):
-  - `git_clean_checker` wywołuje się wyłącznie w gałęzi sekwencyjnej (`sequential` albo `max_concurrent_agents <= 1`) przy `mode == "auto"`, bez `global_pause`, włączonym repozytorium, `num_active == 0` i obecnym kandydacie `FENCED`; `repositories.<repo>.is_clean` zwraca wynik ostatniego sprawdzenia w tym procesie albo `null` (także przed pierwszym cyklem);
-  - pętla `TaskDaemon.run` w trybie `active` wykonuje pełny cykl co `poll_interval_sec`, a w trybie `idle` wykonuje pełny cykl co `idle_poll_interval_sec` (od startu poprzedniego pełnego cyklu) z lekkimi sondami źródeł aktywności co `poll_interval_sec`; `wake()` i `stop()` natychmiast przerywają oczekiwanie przez zdarzenie `_wake_event` czyszczone dopiero po wybudzeniu przed kolejnym cyklem (pobudka w trakcie `tick()` nie ginie);
-  - `GET /api/daemon/status` (`tick` i `get_status`) zwraca ograniczone `poll_interval_sec`, `idle_poll_interval_sec`, `idle_after_sec` oraz liczone na żywo `activity_mode` (`active` | `idle`) i `last_activity_at` (`AGP-166`).
-- Serwer HTTP i skaner w tle (`src/server.py`): każde przyjęte żądanie `POST` (po `_refuse_request` i `reject_if_reload_pending`) budzi demona przez `TaskDaemon.wake()`; `BackgroundScanner` (z opcjonalnym `activity_mode_provider`) w trybie `idle` pomija pełny skan repozytoriów o niezmienionym `compute_repo_fingerprint` i pełnym skanie młodszym niż `IDLE_FULL_SCAN_S = 600` s, przekazując pełną listę repozytoriów do `prune_unmonitored_repositories`; `run_server` łączy `is_server_active` z demonem i `daemon_thread.current_activity_mode` ze skanerem (`AGP-166`).
-- Zakładka Ustawień Demona (`web/index.html`, `web/app_settings_daemon.js`): etykieta „Odświeżanie podczas pracy (sekundy)” z nowym dymkiem, pola „Odświeżanie przy bezczynności (sekundy)” (`daemon-idle-poll-interval`, 5–600, domyślnie 30) i „Przejście w bezczynność po (sekundy)” (`daemon-idle-after`, 0–3600, domyślnie 120) z zachowaniem wartości `0` przy wypełnianiu i zapisie (`??` / `Number.isFinite`) oraz dopisek o 10 minutach w dymku pola „Interwał skanowania w tle” (`AGP-166`).
-- Kontrakt `contracts/pulse-api.json` (`1.31.0` → `1.32.0`, `updated: 2026-11-25`), schemat `contracts/pulse-api.schema.json` (`daemon_status_response`, `daemon_control_request`) oraz wersja komponentu Core `src/__version__.py` (`0.24.2` → `0.25.0`) (`AGP-166`).
+- Standard prowadzenia projektu podniesiony z `v1.8.5` do `v1.9.0` (`scripts/hooks/STANDARD_VERSION` = `v1.9.0`): pobrane z tagu `v1.9.0` pliki generyczne `MANIFEST.generic` (32 pozycje, w tym narzędzie `scripts/hooks/check_quality.py` i pakiet `scripts/hooks/quality/`), przeniesiony diff `v1.8.5 → v1.9.0` szablonów `.claude/rules/{code-quality,tests,git-github,cross-cutting}.md` oraz dokumentów `docs/Guide_Senior_Standard/{DLA_AI,STANDARD_README}.md` i `docs/standard-prowadzenia-projektu.md` (`AGP-097`).
+- Włączona bramka jakości kodu w trybie ostrzegawczym (`QUALITY_GATE` = `warn`, `QUALITY_BASELINE` = `scripts/hooks/quality-baseline.txt`, `QUALITY_EXCLUDE` = `(^|/)(vendor|third_party|generated)/` w `scripts/hooks/gates.conf`) wraz z wygenerowaną listą startową `scripts/hooks/quality-baseline.txt` (302 pozycje: `src/` 161, `tests/` 82, `web/` 59; `BLOCK 0`) (`AGP-097`).
+- Odwołania do „Standard 1.8.5” w `src/prompts.py`, `src/product_prompts.py`, `src/fence_parser.py`, `src/git_ops.py` oraz w 13 migawkach `tests/snapshots/prompts/*.txt` zastąpione nazwą bez numeru wersji („Standard Prowadzenia Projektu” / „STANDARD PROWADZENIA PROJEKTU”), a stopka commita planisty w `src/prompts.py:150` zmieniona na `Wyrocznia: standard-prowadzenia-projektu` (`AGP-097`).
+
+### Naprawiono
+- `SET@@STANDARD_REPO@@../secound-brain/standard-library/standard.git` w `scripts/hooks/gates.conf` zastępuje nieistniejącą ścieżkę Windows `C:/.Code/0_AI_Workspace/secound-brain/standard-prowadzenia-projektu-1.8.5`, dzięki czemu `update-standard.sh` działa na hoście i w kontenerze (`AGP-097`).
+- Katalog standardu w promptach konsultacji Planisty (`src/prompts.py:232`, `src/planner_consultant.py:5`) wskazuje istniejący katalog `standard-prowadzenia-projektu/` zamiast usuniętego w SB-019 `standard-prowadzenia-projektu-1.8.5/` (`AGP-097`).
 
 ## Niewydane — 2026-11-24 (AGP-135, restart serwera AgentPulse bez restartu kontenera: pętla `serve.sh`, strona awaryjna 503, zapis restartów i REST `/api/server/reload` + `/api/server/restarts`; Core bez zmiany wersji, kontrakt `pulse-api` 1.31.0)
 
@@ -310,17 +302,6 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
 ### Zmieniono
 - Bramka jakości kodu w `scripts/hooks/gates.conf` przełączona z trybu `warn` na `block` (`SET@@QUALITY_GATE@@block`, progi z normy `02_Areas/Code_Quality/` Second Brain): `commit-msg`, `pre-push` i `check-range.sh` zatrzymują (`✗`) nowy plik lub nową funkcję ponad próg blokady oraz istniejącą pozycję spoza listy startowej, która w zmianie przekracza próg blokady; pozycje z `scripts/hooks/quality-baseline.txt` nadal dają ostrzeżenie `⚠` bez zatrzymania. W trybie `block` dwa dodatkowe przypadki przechodzą z `⚠` na `✗`: push bez bazy zakresu (gałąź bez `<remote>/main` lub push po adresie URL) oraz brak Pythona ≥ 3.9. Znane ograniczenie hosta Windows (Git Bash): z powodu konwersji wzorca `--exclude` `(^|/)` przez powłokę nowy plik w `web/vendor/` ponad próg blokady jest odrzucany (`✗`) — biblioteki należy dołączać commitem w kontenerze Docker Appliance (naprawa zaplanowana w wydaniu standardu) (`AGP-103`).
-
-## AgentPulse Core 0.24.2 — 2026-11-15 (AGP-097)
-
-### Zmieniono
-- Standard prowadzenia projektu podniesiony z `v1.8.5` do `v1.9.0` (`scripts/hooks/STANDARD_VERSION` = `v1.9.0`): pobrane z tagu `v1.9.0` pliki generyczne `MANIFEST.generic` (32 pozycje, w tym narzędzie `scripts/hooks/check_quality.py` i pakiet `scripts/hooks/quality/`), przeniesiony diff `v1.8.5 → v1.9.0` szablonów `.claude/rules/{code-quality,tests,git-github,cross-cutting}.md` oraz dokumentów `docs/Guide_Senior_Standard/{DLA_AI,STANDARD_README}.md` i `docs/standard-prowadzenia-projektu.md` (`AGP-097`).
-- Włączona bramka jakości kodu w trybie ostrzegawczym (`QUALITY_GATE` = `warn`, `QUALITY_BASELINE` = `scripts/hooks/quality-baseline.txt`, `QUALITY_EXCLUDE` = `(^|/)(vendor|third_party|generated)/` w `scripts/hooks/gates.conf`) wraz z wygenerowaną listą startową `scripts/hooks/quality-baseline.txt` (302 pozycje: `src/` 161, `tests/` 82, `web/` 59; `BLOCK 0`) (`AGP-097`).
-- Odwołania do „Standard 1.8.5” w `src/prompts.py`, `src/product_prompts.py`, `src/fence_parser.py`, `src/git_ops.py` oraz w 13 migawkach `tests/snapshots/prompts/*.txt` zastąpione nazwą bez numeru wersji („Standard Prowadzenia Projektu” / „STANDARD PROWADZENIA PROJEKTU”), a stopka commita planisty w `src/prompts.py:150` zmieniona na `Wyrocznia: standard-prowadzenia-projektu` (`AGP-097`).
-
-### Naprawiono
-- `SET@@STANDARD_REPO@@../secound-brain/standard-library/standard.git` w `scripts/hooks/gates.conf` zastępuje nieistniejącą ścieżkę Windows `C:/.Code/0_AI_Workspace/secound-brain/standard-prowadzenia-projektu-1.8.5`, dzięki czemu `update-standard.sh` działa na hoście i w kontenerze (`AGP-097`).
-- Katalog standardu w promptach konsultacji Planisty (`src/prompts.py:232`, `src/planner_consultant.py:5`) wskazuje istniejący katalog `standard-prowadzenia-projektu/` zamiast usuniętego w SB-019 `standard-prowadzenia-projektu-1.8.5/` (`AGP-097`).
 
 ## AgentPulse Core 0.24.1 — 2026-11-13 (AGP-052)
 
@@ -1660,10 +1641,6 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
 ## Niewydane — 2026-11-24 (AGP-075, Usunięcie trybu Windows z kodu AgentPulse (D-13): bez gałęzi `win32`, `wt.exe`, `powershell` i `cmd.exe`; Core bez zmiany wersji, kontrakt `pulse-api` 1.30.1)
 
-### Usunięto
-- Martwe gałęzie uruchamiania serwera bezpośrednio na Windows (`src/agent_command.py`, `src/herdr_ops.py`, `src/herder_tui.py`, `src/claude_trust.py`, `src/pty_ws.py`, `src/herdr_supervisor.py`, `src/herdr_workers.py`, `src/second_brain_sync.py`): usunięto wykrywanie `wt.exe`/`wt`, `powershell.exe`, `cmd.exe`, gałęzie `sys.platform == "win32"`, blok naprawy `gitdir: [A-Za-z]:/` w `_GIT_BASH_RC_CONTENT`, obejście braku `fcntl` w `src/claude_trust.py`, stałą `WINDOWS_SECOND_BRAIN_DIR` oraz parametr `platform` w `src/second_brain_sync.py` (z zachowaniem odrzucania ścieżek DOS w `is_dos_path` / `_sanitize`) (`AGP-075`, D-13).
-- Jednorazowy skrypt migracji profilu hosta `scripts/migrate_host_profile.py`, jego zestaw testów `tests/test_migrate_host_profile.py` oraz odpowiadający rozdział i wywołanie testu w `docker/README.md` (`AGP-075`, D-13).
-
 ### Zmieniono
 - Komunikaty, etykiety i komentarze mechanizmu przenośności worktree (`src/git_ops.py`, `src/task_manager.py`, `src/scanner.py`, `web/app.js`): zastąpiono odwołania do systemu Windows ogólnym opisem relacji host / kontener bez zmiany zachowania `ensure_worktree_usable`, `WorktreePathMismatchError`, powodu `worktree_path_mismatch` ani endpointu `cleanup-worktree` (`AGP-075`, D-13).
 - Kontrakt `contracts/pulse-api.json` (`1.30.0` → `1.30.1`, `updated: 2026-11-24`): zastąpiono przykładowe ścieżki `C:/.Code/0_AI_Workspace/...` ścieżkami `/workspace/...` oraz uogólniono opis `POST /api/tasks/{repo_id}/{ticket}/cleanup-worktree` bez zmian w schemacie, polach, powodach i kodach odpowiedzi; zaktualizowano asercję wersji w `tests/contract/test_pulse_contract.py` (`>= (1, 30, 0)`) (`AGP-075`).
@@ -1671,3 +1648,21 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
 ### Naprawiono
 - Strażnik testów gniazda Herdr (`src/herdr_client.py`): usunięto zakodowany na stałe literał `/root/.config/herdr/herdr.sock` na rzecz porównania wyłącznie z `home_socket_path()` i `get_default_socket_path()`, naprawiając test `tests/test_herdr_tab_lifecycle.py::test_no_hardcoded_root_paths_outside_home_branch` i aktualizując test strażnika w `tests/test_terminal_pty.py` (`AGP-075`).
+
+### Usunięto
+- Martwe gałęzie uruchamiania serwera bezpośrednio na Windows (`src/agent_command.py`, `src/herdr_ops.py`, `src/herder_tui.py`, `src/claude_trust.py`, `src/pty_ws.py`, `src/herdr_supervisor.py`, `src/herdr_workers.py`, `src/second_brain_sync.py`): usunięto wykrywanie `wt.exe`/`wt`, `powershell.exe`, `cmd.exe`, gałęzie `sys.platform == "win32"`, blok naprawy `gitdir: [A-Za-z]:/` w `_GIT_BASH_RC_CONTENT`, obejście braku `fcntl` w `src/claude_trust.py`, stałą `WINDOWS_SECOND_BRAIN_DIR` oraz parametr `platform` w `src/second_brain_sync.py` (z zachowaniem odrzucania ścieżek DOS w `is_dos_path` / `_sanitize`) (`AGP-075`, D-13).
+- Jednorazowy skrypt migracji profilu hosta `scripts/migrate_host_profile.py`, jego zestaw testów `tests/test_migrate_host_profile.py` oraz odpowiadający rozdział i wywołanie testu w `docker/README.md` (`AGP-075`, D-13).
+
+## Niewydane — 2026-11-27 (AGP-124, laboratorium sond `lab` w `sysbox-runc` (`D-27`), klient `docker`/`docker compose` w obrazie `appliance` i usunięcie `safe.directory "*"` zamykające resztę `R4`; Core bez zmiany wersji)
+
+### Dodano
+- Usługa `lab` (`container_name: agentpulse-lab`, `hostname: lab`, przypięty digestem `docker:29-dind`, `runtime: sysbox-runc` bez `privileged`, bez `ports:`, bez montowań `/workspace`, plików hosta ani `/var/run/docker.sock`) w `docker/docker-compose.yml`: 100 % ulotny stan w RAM (`tmpfs` `/var/lib/docker` z `size=${LAB_DISK_LIMIT:-2g}` oraz jedyny wolumen top-level `lab-certs` na `tmpfs` `16m`), limity `LAB_MEM_LIMIT:-4g` / `LAB_CPUS:-2` / `LAB_PIDS_LIMIT:-1024`, ograniczenie logów `json-file` `20m` × `5` i wydzielona sieć `lab_net` odcięta od `proxy` (`D-27`, `AGP-124`).
+- Przypięty klient `docker` (`DOCKER_CLI_VERSION=29.10.1`, wyłącznie binarka `docker/docker` w `/usr/local/bin/docker`, bez `dockerd`) oraz wtyczka `docker compose` (`DOCKER_COMPOSE_PLUGIN_VERSION=5.8.0` w `/usr/local/lib/docker/cli-plugins/docker-compose`) z weryfikacją SHA-256 w `docker/appliance.Dockerfile` (`AGP-124`).
+- Opcjonalne puste zmienne limitów laboratorium (`LAB_MEM_LIMIT=`, `LAB_CPUS=`, `LAB_PIDS_LIMIT=`, `LAB_DISK_LIMIT=`) w `docker/env.example` oraz rozdział `## Laboratorium sond (D-27, AGP-124)`, wpisy pinów i wpis testów w `docker/README.md` (`AGP-124`).
+- Zestaw statycznych testów konfiguracji laboratorium `tests/test_lab_config.py` oraz aktualizacje `tests/test_appliance_config.py` (dopuszczenie wyłącznie ulotnego wolumenu `tmpfs` `lab-certs` przy dalszym blokowaniu trwałych wolumenów D-10 oraz 4 zmiennych `LAB_*`) i `tests/test_proxy_config.py` (kolejność usług `["agentpulse", "proxy", "lab"]` i limity `logging:` na wszystkich 3 usługach) (`AGP-124`).
+
+### Zmieniono
+- `docker/docker-compose.yml`: dodano zmienne TLS (`DOCKER_HOST=tcp://lab:2376`, `DOCKER_TLS_VERIFY=1`, `DOCKER_CERT_PATH=/run/lab-certs`), montowanie tylko do odczytu `lab-certs:/run/lab-certs:ro` oraz sieci `default` i `lab_net` w usłudze `agentpulse` (bez `depends_on: lab`) (`AGP-124`).
+
+### Usunięto
+- `docker/appliance.Dockerfile`: usunięto `git config --system --add safe.directory "*"` (zamyka resztę ryzyka `R4` po migracji na natywny Linux `uid/gid 1000`, pomiar `DZ-11`) oraz usunięto nieaktualny zapis z `docker/README.md` (`AGP-124`).

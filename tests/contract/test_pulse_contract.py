@@ -29,6 +29,15 @@ CONSUMER_PATH = ROOT / "web" / "app.js"
 BACKLOG_PATH = ROOT / "docs" / "plans" / "backlog.md"
 
 
+def producer_source() -> str:
+    """Łączy źródło fasady `src/server.py` oraz wszystkich modułów `src/api/server/*.py` (AGP-054)."""
+    parts = [PRODUCER_PATH.read_text(encoding="utf-8")]
+    server_pkg = ROOT / "src" / "api" / "server"
+    if server_pkg.is_dir():
+        parts.extend(p.read_text(encoding="utf-8") for p in sorted(server_pkg.glob("*.py")))
+    return "\n".join(parts)
+
+
 def validate_pulse_response(payload: dict) -> None:
     """Helper walidujący dowolną odpowiedź serwera GET /api/pulse ze schematem kontraktu."""
     schema_data = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
@@ -136,7 +145,7 @@ def test_producer_matches_contract_or_has_deviation(contract):
             "Odstępstwo producenta 'pulse_endpoint' jest zarejestrowane, ale plik src/server.py "
             "już istnieje — usuń wpis z deviations i zamknij ticket AGP-004!"
         )
-        source = PRODUCER_PATH.read_text(encoding="utf-8")
+        source = producer_source()
         assert "/api/pulse" in source, (
             "Plik src/server.py nie zawiera odwołania do endpointu /api/pulse!"
         )
@@ -220,7 +229,7 @@ def test_task_endpoints_parity(contract):
     assert paths[cleanup_key]["method"] == "POST"
 
     # Weryfikacja kodu producenta (src/server.py)
-    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    server_source = producer_source()
     assert "signoff" in server_source, "Serwer nie zawiera obsługi signoff"
     assert "launch-planner" in server_source, "Serwer nie zawiera obsługi launch-planner"
     assert "launch-agent" in server_source, "Serwer nie zawiera obsługi launch-agent"
@@ -278,7 +287,7 @@ def test_dependency_warnings_field_in_contract_and_code(contract, schema):
     app_source = script_group_source("index.html", "app")
     assert "dependency_warnings" in app_source, "web/app.js nie obsługuje pola dependency_warnings"
 
-    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    server_source = producer_source()
     producer_deviations = _get_deviations(contract, "producer")
     pipeline_line = next((l for l in server_source.splitlines() if l.startswith("PIPELINE_TASK_FIELDS")), "")
     if "dependency_warnings" in pipeline_line:
@@ -322,13 +331,13 @@ def test_blocked_by_repo_field_in_contract_and_code(contract, schema):
     cross_repo_source = (ROOT / "src" / "cross_repo_deps.py").read_text(encoding="utf-8")
     assert "blocked_by_repo" in cross_repo_source
 
-    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    server_source = producer_source()
     assert "blocked_by_repo" in server_source
 
     app_source = script_group_source("index.html", "app")
     assert "blocked_by_repo" in app_source
 
-    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    server_source = producer_source()
     assert "peek_scan_warnings" in server_source, "src/server.py nie wywołuje peek_scan_warnings"
     assert '"scan_warnings"' in server_source, "src/server.py nie ustawia scan_warnings"
 
@@ -347,7 +356,7 @@ def test_task_worktree_field_in_contract_and_code(contract, schema):
     assert "worktree_path" in task_props, "Schemat pulse-api.schema.json nie definiuje właściwości 'worktree_path'"
 
     # Weryfikacja kodu producenta (src/server.py)
-    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    server_source = producer_source()
     assert "use_worktree" in server_source, "Serwer nie obsługuje parametru use_worktree"
 
 
@@ -378,7 +387,7 @@ def test_config_and_models_endpoints_parity(contract):
     assert expected_fields.issubset(post_config_fields), f"Brak wymaganych pól w kontrakcie POST /api/config: {expected_fields - post_config_fields}"
 
     # Weryfikacja kodu producenta (src/server.py)
-    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    server_source = producer_source()
     assert "/api/config" in server_source, "src/server.py nie obsługuje /api/config"
     assert "/api/models/available" in server_source, "src/server.py nie obsługuje /api/models/available"
 
@@ -413,7 +422,7 @@ def test_signoff_conflict_response_contract_parity(contract, schema):
     jsonschema.validate(instance=sample_conflict, schema=conflict_schema)
 
     # Parzystość serwera (producent) i frontendu (konsument)
-    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    server_source = producer_source()
     assert "RebaseConflictError" in server_source, "src/server.py musi obsługiwać RebaseConflictError"
     assert "conflicted_files" in server_source, "src/server.py musi przekazywać conflicted_files"
 
@@ -461,7 +470,7 @@ def test_daemon_endpoints_contract_parity(contract, schema):
     assert "daemon_control_request" in schema.get("$defs", {}), "Brak $defs/daemon_control_request w schemacie"
 
     # Weryfikacja kodu producenta (src/server.py)
-    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    server_source = producer_source()
     assert "/api/daemon/status" in server_source, "src/server.py nie obsługuje /api/daemon/status"
     assert "/api/daemon/control" in server_source, "src/server.py nie obsługuje /api/daemon/control"
 
@@ -493,7 +502,7 @@ def test_terminal_status_contract_parity(contract, schema):
     jsonschema.validate(instance=sample_status, schema=terminal_schema)
 
     # Parzystość serwera (producent)
-    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    server_source = producer_source()
     assert "/api/terminal/status" in server_source, "src/server.py nie obsługuje /api/terminal/status"
     assert "/ws/terminal" in server_source, "src/server.py nie obsługuje /ws/terminal"
     assert "handle_websocket" in server_source, "src/server.py nie integruje handle_websocket"
@@ -543,7 +552,7 @@ def test_available_models_response_source_contract_parity(schema, monkeypatch):
     assert "extra_models" in example_cfg, "agentpulse.example.json nie dokumentuje klucza extra_models"
     jsonschema.validate(instance=example_cfg, schema=_defs_validator(schema, "config_object"))
 
-    assert '"source": source' in PRODUCER_PATH.read_text(encoding="utf-8"), "src/server.py nie zwraca pola source"
+    assert '"source": source' in producer_source(), "src/server.py nie zwraca pola source"
     assert "data.source" in script_group_source("index.html", "app"), "web/app.js nie czyta pola source"
 
 
@@ -565,7 +574,7 @@ def test_launch_agent_error_responses_contract_parity(contract, schema):
     for code in ("400", "409", "503"):
         jsonschema.validate(instance=errors[code]["example"], schema=error_schema)
 
-    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    server_source = producer_source()
     assert "TerminalUnavailableError" in server_source and "503" in server_source
     assert '"reason": e.reason' in server_source, "src/server.py musi przekazywać pole reason"
 
@@ -610,7 +619,7 @@ def test_ai_switch_contract_parity(contract, schema, tmp_path):
     assert PENDING_REASON in agent_ep["response"]["error_responses"]["409"]["reasons"]
     assert PENDING_REASON in schema["$defs"]["launch_agent_error_response"]["properties"]["reason"]["enum"]
 
-    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    server_source = producer_source()
     assert "/api/ai-switch" in server_source and "/api/ai-switch/retry" in server_source
     app_source = script_group_source("index.html", "app")
     assert "/api/ai-switch" in app_source and "/api/ai-switch/retry" in app_source
@@ -636,7 +645,7 @@ def test_supervisor_reset_contract_parity(contract, schema, tmp_path):
     status = AiSwitchService(tmp_path, port=None).status()
     jsonschema.validate(instance=status, schema=_defs_validator(schema, "ai_switch_status_response"))
 
-    assert "/api/herdr/supervisor/reset" in PRODUCER_PATH.read_text(encoding="utf-8")
+    assert "/api/herdr/supervisor/reset" in producer_source()
     assert "/api/herdr/supervisor/reset" in script_group_source("index.html", "app")
 
 
@@ -658,7 +667,7 @@ def test_signoff_error_response_contract_parity(contract, schema):
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(instance={**response["conflict_response"], "conflicted_files": []}, schema=_defs_validator(schema, "signoff_error_response"))
 
-    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    server_source = producer_source()
     assert '"is_conflict": False' in server_source and "SIGNOFF_GENERIC_REASON" in server_source
     app_source = script_group_source("index.html", "app")
     assert "data.is_conflict === true" in app_source, "web/app.js musi pokazywać ramkę konfliktu tylko przy is_conflict"
@@ -688,7 +697,7 @@ def test_tool_capabilities_contract_parity(contract, schema):
     config_post = next(e for e in contract["additional_endpoints"] if (e["path"], e["method"]) == ("/api/config", "POST"))
     assert "400" in config_post["response"]["error_responses"]
 
-    assert '"capabilities": tool_capabilities(tool)' in PRODUCER_PATH.read_text(encoding="utf-8"), "src/server.py nie zwraca capabilities"
+    assert '"capabilities": tool_capabilities(tool)' in producer_source(), "src/server.py nie zwraca capabilities"
     assert "data.capabilities" in script_group_source("index.html", "app"), "web/app.js nie czyta pola capabilities"
 
 
@@ -828,7 +837,7 @@ def test_agp_065_assets_and_ideas_endpoints_contract_parity(contract):
     assert idea_status_key in paths_and_methods, f"Brak definicji endpointu {idea_status_key} w kontrakcie"
     assert ideas_get_key in paths_and_methods, f"Brak definicji endpointu {ideas_get_key} w kontrakcie"
 
-    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    server_source = producer_source()
     assert "/api/tasks/([^/]+)/assets" in server_source, "src/server.py nie obsługuje /api/tasks/{repo_id}/assets"
     assert "/api/ideas/([^/]+)/([^/]+)/status" in server_source, "src/server.py nie obsługuje /api/ideas/.../status"
 
@@ -869,7 +878,7 @@ def test_repository_execution_mode_and_path_conflict_contract_parity(contract, s
     assert "path_conflict" in errors["409"]["reasons"]
     assert "path_conflict" in schema["$defs"]["launch_agent_error_response"]["properties"]["reason"]["enum"]
 
-    assert 'r["execution_mode"] = execution_mode_from_config(' in PRODUCER_PATH.read_text(encoding="utf-8")
+    assert 'r["execution_mode"] = execution_mode_from_config(' in producer_source()
     launcher = (ROOT / "src" / "launcher.py").read_text(encoding="utf-8")
     assert 'PATH_CONFLICT_REASON = "path_conflict"' in launcher
     consumer = script_group_source("index.html", "app")
@@ -894,7 +903,7 @@ def test_repository_agent_slots_and_git_locked_launch_contract_parity(contract, 
     assert "git_locked" in errors["409"]["reasons"]
     assert "git_locked" in schema["$defs"]["launch_agent_error_response"]["properties"]["reason"]["enum"]
 
-    assert 'r["agent_slots"] = agent_slots(' in PRODUCER_PATH.read_text(encoding="utf-8")
+    assert 'r["agent_slots"] = agent_slots(' in producer_source()
     launcher = (ROOT / "src" / "launcher.py").read_text(encoding="utf-8")
     assert "reason=GIT_LOCKED_REASON" in launcher
     consumer = script_group_source("index.html", "app")
@@ -913,7 +922,7 @@ def test_products_api_and_daemon_sprint_contract_parity(contract, schema):
     assert "product_detail_response" in schema["$defs"]
     assert "product_planning_prompt_response" in schema["$defs"]
 
-    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    server_source = producer_source()
     assert "_handle_products" in server_source or "handle_products_api" in server_source
 
     daemon_source = (ROOT / "src" / "daemon.py").read_text(encoding="utf-8")
@@ -935,7 +944,7 @@ def test_repo_archive_and_restore_contract_parity(contract, schema):
     assert restore_ep["method"] == "POST"
     assert "repo_restore_response" in schema["$defs"]
 
-    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    server_source = producer_source()
     assert "_handle_repos" in server_source
     assert "_handle_repo_archive" in server_source
     assert "_handle_repo_restore" in server_source
@@ -961,7 +970,7 @@ def test_signoff_progress_contract_parity(contract, schema):
     assert example["ticket"] == "AGP-089"
     assert len(example["steps"]) == 6
 
-    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    server_source = producer_source()
     assert "signoff-progress" in server_source
     assert "_handle_get_signoff_progress" in server_source
 
@@ -997,7 +1006,7 @@ def test_terminal_ui_config_contract_parity(contract, schema):
     jsonschema.validate(instance=post_example, schema=target_schema)
 
     # Sprawdzenie obecności handlera w src/server.py
-    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    server_source = producer_source()
     assert "/api/terminal/config" in server_source
     assert "get_terminal_ui_config" in server_source
     assert "save_terminal_ui_config" in server_source
@@ -1033,7 +1042,7 @@ def test_agp092_qa_dispatch_and_verify_contract_parity(contract, schema):
     assert cleanup["response"]["error_responses"]["409"]["reasons"] == ["qa_in_progress"]
     assert "auto_qa_handoff" in endpoints[("/api/daemon/control", "POST")]["request"]["optional_fields"]
 
-    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    server_source = producer_source()
     assert '"qa_dispatch"' in server_source and "qa_in_progress" in server_source
 
 
@@ -1069,7 +1078,7 @@ def test_agp104_session_and_guard_contract_parity(contract, schema):
     for path in ("/api/repos/{repo_id}/archive", "/api/repos/{repo_id}/restore"):
         assert "invalid_repo_id" in endpoints[(path, "POST")]["response"]["error_responses"]["404"]["reasons"]
 
-    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    server_source = producer_source()
     for reason in ("invalid_mode", "invalid_config_key", "invalid_repo_id"):
         assert f'"{reason}"' in server_source, reason
     assert "send_header(\"Access-Control-" not in server_source
@@ -1123,7 +1132,7 @@ def test_agp135_server_reload_restarts_and_common_errors_contract_parity(contrac
     common_schema = schema["$defs"]["contract"]["properties"]["common_error_responses"]["properties"]
     assert "409" in common_schema and "503" in common_schema
 
-    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    server_source = producer_source()
     assert "SERVER_RELOAD_PATH" in server_source and "SERVER_RESTARTS_PATH" in server_source
     assert "reject_if_reload_pending" in server_source
 
@@ -1202,7 +1211,7 @@ def test_agp134_runtime_guard_contract_parity(contract, schema):
     assert cleanup_ep["response"]["schema_ref"] == "#/$defs/guard_cleanup_orphans_response"
     jsonschema.validate(instance=cleanup_ep["response"]["example"], schema=_defs_validator(schema, "guard_cleanup_orphans_response"))
 
-    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    server_source = producer_source()
     assert "GUARD_CLEANUP_ORPHANS_PATH" in server_source and '"runtime_health"' in server_source
     app_source = script_group_source("index.html", "app")
     assert "runtime_health" in app_source and "RuntimeGuard" in app_source
@@ -1239,7 +1248,7 @@ def test_agp161_server_restarts_ack_and_gui_contract_parity(contract, schema):
     assert set(err_400["example"]) == set(build_invalid_ack_payload())
     assert err_400["example"]["reason"] == REASON_INVALID_ACK_TS
 
-    server_source = PRODUCER_PATH.read_text(encoding="utf-8")
+    server_source = producer_source()
     assert "SERVER_RESTARTS_ACK_PATH" in server_source
     assert "handle_server_control_post" in server_source
 
