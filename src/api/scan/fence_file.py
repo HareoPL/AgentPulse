@@ -149,57 +149,79 @@ def _resolve_task_status(
     return status, verification_round
 
 
+@dataclass(frozen=True)
+class _ParsedFenceText:
+    ticket: str
+    title: str
+    allowed_paths: list[str]
+    receipt: dict[str, str]
+    primary_role: str
+    verifier_role: str | None
+    depends_on: list[str]
+    dep_warnings: list[str]
+    content: str
+
+
+def _parse_fence_text(task_path: Path) -> _ParsedFenceText:
+    """Parsuje surową treść pliku płotu (nagłówek, ścieżki, role, zależności, sekcję Odbiór)."""
+    text = task_path.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    ticket, title = parse_fence_header(lines, fallback_ticket=task_path.stem)
+    allowed_paths = extract_allowed_paths(lines)
+    roles = parse_task_roles(text)
+    dependencies = parse_dependencies(text, own_ticket=ticket)
+    return _ParsedFenceText(
+        ticket=ticket,
+        title=title,
+        allowed_paths=allowed_paths,
+        receipt=extract_receipt(text),
+        primary_role=roles.primary or _role_from_paths(allowed_paths),
+        verifier_role=roles.verifier,
+        depends_on=dependencies.tickets,
+        dep_warnings=list(dependencies.warnings),
+        content=text,
+    )
+
+
 def parse_task_file(task_path: Path, repo_path: Path | None = None) -> dict[str, Any]:
     """Ekstrahuje metadane, role, płot, status, zawartość oraz sekcję Odbiór z pliku zadania markdown."""
     if not task_path.is_file():
         raise FileNotFoundError(f"Nie znaleziono pliku zadania: {task_path}")
 
-    text = task_path.read_text(encoding="utf-8")
-    lines = text.splitlines()
-    ticket, title = parse_fence_header(lines, fallback_ticket=task_path.stem)
-    allowed_paths = extract_allowed_paths(lines)
-    receipt = extract_receipt(text)
-
+    parsed = _parse_fence_text(task_path)
     target_repo, task_tree_root = _resolve_target_repo(task_path, repo_path)
-    roles = parse_task_roles(text)
     agents_root = target_repo or task_tree_root
-    verifier_kind = resolve_verifier_kind(agents_root / ".claude" / "agents" if agents_root else None, roles.verifier)
-
-    found = _lookup_scanned_task(target_repo, ticket)
-    worktree_path: str | None = found.get("worktree_path")
-    is_closed = _is_task_closed(ticket, found, is_receipt_filled(receipt), target_repo, task_tree_root)
-    fence_committed = (
-        bool(found["fence_committed"])
-        if "fence_committed" in found
-        else _resolve_fence_committed(target_repo, task_path)
+    verifier_kind = resolve_verifier_kind(
+        agents_root / ".claude" / "agents" if agents_root else None, parsed.verifier_role
     )
-    status_inputs = _StatusInputs(ticket, roles.verifier is not None, is_closed, fence_committed, worktree_path)
-    status, verification_round = _resolve_task_status(status_inputs, found, target_repo)
-
-    primary_role = roles.primary or _role_from_paths(allowed_paths)
-    dependencies = parse_dependencies(text, own_ticket=ticket)
-    dependency_warnings = list(dict.fromkeys([*dependencies.warnings, *found.get("dependency_warnings", [])]))
-    path_conflicts = [] if is_closed else list(found.get("path_conflicts_with", []))
+    found = _lookup_scanned_task(target_repo, parsed.ticket)
+    worktree_path: str | None = found.get("worktree_path")
+    is_closed = _is_task_closed(parsed.ticket, found, is_receipt_filled(parsed.receipt), target_repo, task_tree_root)
+    fence_committed = (
+        bool(found["fence_committed"]) if "fence_committed" in found else _resolve_fence_committed(target_repo, task_path)
+    )
+    inputs = _StatusInputs(parsed.ticket, parsed.verifier_role is not None, is_closed, fence_committed, worktree_path)
+    status, verification_round = _resolve_task_status(inputs, found, target_repo)
 
     return {
-        "ticket": ticket,
-        "title": title,
+        "ticket": parsed.ticket,
+        "title": parsed.title,
         "status": status,
         "fence_committed": fence_committed,
-        "role": primary_role,
-        "primary_role": primary_role,
-        "verifier_role": roles.verifier,
+        "role": parsed.primary_role,
+        "primary_role": parsed.primary_role,
+        "verifier_role": parsed.verifier_role,
         "verifier_kind": verifier_kind,
         "verification_round": verification_round,
-        "allowed_paths": allowed_paths,
-        "depends_on": dependencies.tickets,
-        "dependency_warnings": dependency_warnings,
+        "allowed_paths": parsed.allowed_paths,
+        "depends_on": parsed.depends_on,
+        "dependency_warnings": list(dict.fromkeys([*parsed.dep_warnings, *found.get("dependency_warnings", [])])),
         "is_blocked": bool(found.get("is_blocked", False)),
         "blocked_by": list(found.get("blocked_by", [])),
         "blocked_by_repo": dict(found.get("blocked_by_repo", {})),
         "has_dependency_cycle": bool(found.get("has_dependency_cycle", False)),
-        "path_conflicts_with": path_conflicts,
+        "path_conflicts_with": [] if is_closed else list(found.get("path_conflicts_with", [])),
         "worktree_path": worktree_path,
-        "receipt": receipt,
-        "content": text,
+        "receipt": parsed.receipt,
+        "content": parsed.content,
     }
