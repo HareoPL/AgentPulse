@@ -154,18 +154,18 @@ class BackgroundScanner(threading.Thread):
 
 
 def build_question_cycle(db_path: Path | None) -> Callable[[], int]:
-    """Buduje krok wykrywania pytań workerów Herdr dla cyklu demona (AGP-163)."""
+    """Buduje krok wykrywania pytań workerów Herdr dla cyklu demona (AGP-163) ze skrzynką Zarządcy (AGP-048)."""
 
     def _run_question_cycle() -> int:
+        from src.api.supervisor.inbox_cycle import run_question_cycle
         from src.herdr_client import HerdrClient
-        from src.planner_consultant import process_pending_questions_cycle
         from src.question_buffer import get_question_buffer
 
         hc = HerdrClient()
         if not hc.is_socket_available():
             return 0
         buf = get_question_buffer(db_path=db_path) if db_path else get_question_buffer()
-        return process_pending_questions_cycle(hc, buffer=buf)
+        return run_question_cycle(hc, buf)
 
     return _run_question_cycle
 

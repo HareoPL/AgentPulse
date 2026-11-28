@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
@@ -22,6 +23,7 @@ from src.herdr_agents import AgentChannel, AgentResult, HerdrAgentChannel
 from src.herdr_client import HerdrClient
 from src.question_buffer import (
     STATE_PENDING_PLANNER,
+    STATE_PENDING_SUPERVISOR,
     QuestionBuffer,
     QuestionItem,
     get_question_buffer,
@@ -104,6 +106,7 @@ def consult_planner_headless(
 
 ConsultFn = Callable[..., tuple[bool, str]]
 SpawnFn = Callable[[Callable[[], None]], None]
+RouteFn = Callable[[QuestionItem], str]
 
 _consultation_counter = itertools.count(1)
 _counter_lock = threading.Lock()
@@ -175,15 +178,41 @@ def _run_consultation(
     _deliver_planner_answer(herdr_client, buf, item, answer_or_reason, channel)
 
 
+@dataclass(frozen=True)
+class ConsultationRunner:
+    """Start konsultacji pytania już przejętego `claim_for_consultation` (zapas skrzynki Zarządcy, AGP-048)."""
+
+    consult: ConsultFn | None = None
+    spawn: SpawnFn | None = None
+    second_brain_dir: Path | str | None = None
+
+    def start(self, herdr_client: HerdrClient, buf: QuestionBuffer, item: QuestionItem, cwd: str) -> None:
+        """Konsultacja w tle jak w `process_pending_questions_cycle`; nie czeka na jej wynik."""
+        consult_fn = self.consult or consult_planner_headless
+        spawn_fn = self.spawn or spawn_daemon_thread
+        sb_dir = self.second_brain_dir
+        spawn_fn(lambda: _run_consultation(herdr_client, buf, item, cwd, consult_fn, sb_dir))
+
+
+def _move_to_supervisor_inbox(buf: QuestionBuffer, item: QuestionItem, route: RouteFn | None) -> None:
+    """Przy `route(item) == PENDING_SUPERVISOR` nowe pytanie trafia do skrzynki Zarządcy zamiast do konsultacji."""
+    if route is None or route(item) != STATE_PENDING_SUPERVISOR:
+        return
+    if buf.claim_for_consultation(item.id, from_states=(STATE_PENDING_PLANNER,), to_state=STATE_PENDING_SUPERVISOR):
+        logger.info("Pytanie %s (%s) w skrzynce Zarządcy — konsultacja Planisty czeka na zapas.", item.id, item.ticket)
+
+
 def process_pending_questions_cycle(
     herdr_client: HerdrClient,
     buffer: QuestionBuffer | None = None,
     second_brain_dir: Path | str | None = None,
     consult: ConsultFn | None = None,
     spawn: SpawnFn | None = None,
+    route: RouteFn | None = None,
 ) -> int:
     """Cykl nadzoru: karty workerów `blocked` ⇒ nowe pytania przejęte do konsultacji w tle (AGP-058).
 
+    `route` (AGP-048, tylko przy `Z2`) wskazuje stan nowego pytania; `None` ⇒ zachowanie sprzed skrzynki Zarządcy.
     Zwraca liczbę pytań przekazanych do konsultacji w tym cyklu; nie czeka na jej wynik.
     """
     buf = buffer or get_question_buffer()
@@ -212,6 +241,7 @@ def process_pending_questions_cycle(
             raw_output=raw_out,
             initial_state=STATE_PENDING_PLANNER,
         )
+        _move_to_supervisor_inbox(buf, item, route)
         if not buf.claim_for_consultation(item.id):
             logger.debug("Pytanie %s (%s) pominięte: już przejęte lub rozpatrzone", item.id, name)
             continue

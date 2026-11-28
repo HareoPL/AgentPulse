@@ -17,6 +17,7 @@ from typing import Any
 
 from src import herdr_layout, herdr_ops, herdr_spaces
 from src.adapters.runtime_retention import rotate_herdr_server_log
+from src.adapters.supervisor_config import read_supervisor_level
 from src.adapters.supervisor_workspace import prepare_supervisor_workspace
 from src.agent_command import AgentCommandBuilder
 from src.domain.supervisor_session import (
@@ -78,7 +79,8 @@ def _resolve_supervisor_agent_cmd(ws: Path) -> str:
         return herder_fallback
     sup_dir = supervisor_dir(ws_root)
     monitored = workspace_monitored_repos(ws_root)
-    settings = build_supervisor_settings(ws_root, monitored)
+    level = read_supervisor_level(ws_root)
+    settings = build_supervisor_settings(ws_root, monitored, level=level)
     if not prepare_supervisor_workspace(sup_dir, supervisor_profile_source(ws_root), settings):
         logger.warning(
             "Agent Zarządca: nie udało się przygotować katalogu %s — start Herder TUI zamiast '%s'.",
@@ -86,7 +88,7 @@ def _resolve_supervisor_agent_cmd(ws: Path) -> str:
             SUPERVISOR_TOOL,
         )
         return herder_fallback
-    prompt = build_supervisor_prompt(ws_root, monitored)
+    prompt = build_supervisor_prompt(ws_root, monitored, level=level)
     agent_cmd = (
         AgentCommandBuilder(SUPERVISOR_TOOL)
         .with_agent_profile(SUPERVISOR_AGENT_ROLE)

@@ -425,7 +425,12 @@
         "tmp_cleanup_days": { "type": "integer", "minimum": 1, "maximum": 365 },
         "tool_logs_retention_days": { "type": "integer", "minimum": 1, "maximum": 365 },
         "herdr_snapshots_max_keep": { "type": "integer", "minimum": 1, "maximum": 500 },
-        "questions_retention_days": { "type": "integer", "minimum": 1, "maximum": 3650 }
+        "questions_retention_days": { "type": "integer", "minimum": 1, "maximum": 3650 },
+        "supervisor_level": {
+          "type": "string",
+          "enum": ["Z1", "Z2"],
+          "description": "AGP-048: poziom Agenta Zarządcy — Z1 tylko odczyt, Z2 skrzynka pytań workerów; brak klucza ⇒ Z1; zmiana restartuje sesję Zarządcy"
+        }
       }
     },
     "git_identity": {
@@ -685,6 +690,34 @@
       "properties": {
         "status": { "type": "string", "enum": ["ok", "error"] },
         "message": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "supervisor_inbox_response": {
+      "type": "object",
+      "description": "AGP-048: odpowiedź GET /api/supervisor/inbox — zdarzenia skrzynki Zarządcy (tylko PENDING_SUPERVISOR, najstarsze pierwsze)",
+      "required": ["status", "level", "events", "count"],
+      "properties": {
+        "status": { "type": "string", "const": "ok" },
+        "level": { "type": "string", "enum": ["Z1", "Z2"] },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "kind", "ticket", "worker_name", "question", "created_at", "waiting_s"],
+            "properties": {
+              "id": { "type": "string" },
+              "kind": { "type": "string", "enum": ["QUESTION"], "description": "AGP-180 / AGP-181 dopiszą kolejne rodzaje zdarzeń" },
+              "ticket": { "type": "string" },
+              "worker_name": { "type": "string" },
+              "question": { "type": "string", "maxLength": 2000 },
+              "created_at": { "type": "number" },
+              "waiting_s": { "type": "integer", "minimum": 0 }
+            },
+            "additionalProperties": false
+          }
+        },
+        "count": { "type": "integer", "minimum": 0 }
       },
       "additionalProperties": false
     },

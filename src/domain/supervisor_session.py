@@ -1,8 +1,8 @@
-"""Czysta logika domenowa sesji Agenta Zarządcy w roli `supervisor` (etap Z1, tylko odczyt; AGP-123, AGP-158, D-26).
+"""Czysta logika domenowa sesji Agenta Zarządcy w roli `supervisor` (Z1 tylko odczyt, Z2 skrzynka; AGP-123, AGP-158, AGP-048, D-26).
 
 Moduł bez I/O: jedno źródło tabeli odczytów `ap-read` (ścieżki GET + funkcje widoków),
 walidacji jej argumentów, słownika uprawnień `<ws>/.apcfg/supervisor/.claude/settings.json`
-oraz promptu sesji Zarządcy.
+oraz promptu sesji Zarządcy. Odczyt `inbox` (Z2) leży poza `READ_ENDPOINTS` w `INBOX_READ_ENDPOINTS` (AGP-048).
 """
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from src.domain.supervisor_inbox import LEVEL_Z1, LEVEL_Z2, render_inbox
 from src.domain.supervisor_views import (
     TASK_STATUSES,
     render_overview,
@@ -23,7 +24,6 @@ from src.domain.supervisor_views import (
 
 SUPERVISOR_TOOL = "claude"
 SUPERVISOR_AGENT_ROLE = "supervisor"
-SUPERVISOR_LEVEL = "Z1"
 SUPERVISOR_REL_DIR = Path(".apcfg") / "supervisor"
 SUPERVISOR_PROFILE_REL_PATH = Path("AgentPulse") / ".claude" / "agents" / "supervisor.md"
 AP_READ_REL_PATH = "AgentPulse/scripts/ap-read"
@@ -33,15 +33,22 @@ TICKET_RE = re.compile(r"^[A-Z][A-Z0-9]+-[0-9]{1,5}$")
 SPRINT_RE = re.compile(r"^S-[0-9]{1,3}$")
 STATUS_RE = re.compile(r"^(?:" + "|".join(re.escape(status) for status in TASK_STATUSES) + r")$")
 
+SUPERVISOR_PROMPT_LEVEL_LINE = "POZIOM: {level}\n"
 SUPERVISOR_PROMPT_TEMPLATE = (
-    "POZIOM: Z1\n"
     "Stan AgentPulse czytasz wyłącznie poleceniem {ap_read} <odczyt> "
     "(dozwolone odczyty: {reads}), "
     "a płoty (docs/tasks/), backlogi i ROADMAP.md narzędziem Read z monitorowanych katalogów{repos_note}.\n"
     "Na pytania o stan, odbiory, pytania workerów i karty zacznij od {ap_read} overview, "
     "a po szczegóły sięgaj odczytami task, tasks, questions, sprint.\n"
     "Wywołuj {ap_read} samodzielnie, bez potoków, przekierowań i innych poleceń, bo są odrzucane.\n"
+    "{inbox_note}"
     "Przedstaw się jednym zdaniem i czekaj na pytanie Właściciela."
+)
+SUPERVISOR_PROMPT_INBOX_NOTE = (
+    "Po linii „📥 …” w polu wpisywania czytasz skrzynkę poleceniem {ap_read} inbox.\n"
+    "Pytania workerów przedstawiasz Właścicielowi z odnośnikiem do faktów, ale nie odpowiadasz workerom "
+    "i nie piszesz do ich kart (kanał odpowiedzi doda AgentPulse).\n"
+    "Pytanie nieobsłużone w 5 minut AgentPulse przekazuje Planiście.\n"
 )
 
 
@@ -147,7 +154,11 @@ READ_ENDPOINTS: tuple[ReadEndpoint, ...] = (
     ),
 )
 
-_ENDPOINTS_BY_NAME: dict[str, ReadEndpoint] = {ep.name: ep for ep in READ_ENDPOINTS}
+INBOX_READ_ENDPOINTS: tuple[ReadEndpoint, ...] = (
+    ReadEndpoint("inbox", (), ("/api/supervisor/inbox",), render_inbox),
+)
+
+_ENDPOINTS_BY_NAME: dict[str, ReadEndpoint] = {ep.name: ep for ep in (*READ_ENDPOINTS, *INBOX_READ_ENDPOINTS)}
 
 
 def _norm_posix(path: Path | str) -> str:
@@ -172,6 +183,13 @@ def ap_read_path(ws: Path | str) -> str:
 def format_read_usage() -> str:
     """Jednowierszowa lista wszystkich dozwolonych odczytów z `READ_ENDPOINTS`."""
     return ", ".join(ep.usage for ep in READ_ENDPOINTS)
+
+
+def format_read_usage_for_level(level: str) -> str:
+    """Lista odczytów w prompcie: `Z1` jak `format_read_usage()`, `Z2` z dopisanym `inbox`."""
+    if level != LEVEL_Z2:
+        return format_read_usage()
+    return ", ".join([format_read_usage(), *(ep.usage for ep in INBOX_READ_ENDPOINTS)])
 
 
 def resolve_read_command(argv: Sequence[str]) -> ResolvedRead:
@@ -204,8 +222,11 @@ def resolve_read_command(argv: Sequence[str]) -> ResolvedRead:
     return ResolvedRead(name=endpoint.name, paths=paths, view=endpoint.view, view_kwargs=view_kwargs)
 
 
-def build_supervisor_settings(ws: Path | str, monitored_repos: Sequence[Path | str]) -> dict[str, Any]:
-    """Buduje słownik `<ws>/.apcfg/supervisor/.claude/settings.json` (etap Z1, D-26)."""
+def build_supervisor_settings(
+    ws: Path | str, monitored_repos: Sequence[Path | str], level: str = LEVEL_Z1,
+) -> dict[str, Any]:
+    """Buduje słownik `<ws>/.apcfg/supervisor/.claude/settings.json` (D-26); `allow` i `deny` równe na Z1 i Z2."""
+    del level  # AGP-048: Z2 nie dodaje reguł — jedynym poleceniem karty zostaje `ap-read`
     ws_posix = _norm_posix(ws)
     ws_no_leading = ws_posix.lstrip("/")
     return {
@@ -231,12 +252,18 @@ def build_supervisor_settings(ws: Path | str, monitored_repos: Sequence[Path | s
     }
 
 
-def build_supervisor_prompt(ws: Path | str, monitored_repos: Sequence[Path | str] = ()) -> str:
-    """Buduje prompt sesji Zarządcy (Z1) ze wspólnej tabeli `READ_ENDPOINTS` bez URL-i ani sekretów."""
+def build_supervisor_prompt(
+    ws: Path | str, monitored_repos: Sequence[Path | str] = (), level: str = LEVEL_Z1,
+) -> str:
+    """Buduje prompt sesji Zarządcy ze wspólnej tabeli odczytów bez URL-i ani sekretów; `Z2` dodaje skrzynkę."""
     repos = [_norm_posix(repo) for repo in monitored_repos]
     repos_note = f" ({', '.join(repos)})" if repos else ""
-    return SUPERVISOR_PROMPT_TEMPLATE.format(
-        ap_read=ap_read_path(ws),
-        reads=format_read_usage(),
+    ap_read = ap_read_path(ws)
+    effective = LEVEL_Z2 if level == LEVEL_Z2 else LEVEL_Z1
+    inbox_note = SUPERVISOR_PROMPT_INBOX_NOTE.format(ap_read=ap_read) if effective == LEVEL_Z2 else ""
+    return SUPERVISOR_PROMPT_LEVEL_LINE.format(level=effective) + SUPERVISOR_PROMPT_TEMPLATE.format(
+        ap_read=ap_read,
+        reads=format_read_usage_for_level(effective),
         repos_note=repos_note,
+        inbox_note=inbox_note,
     )

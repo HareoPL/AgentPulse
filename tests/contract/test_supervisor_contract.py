@@ -1,0 +1,117 @@
+"""Test parzystości kontraktu skrzynki Zarządcy i poziomu `supervisor_level` (AGP-048, Wyrocznia c).
+
+Wyrocznia: kontrakt `contracts/pulse-api.json` 1.38.0 walidowany schematem `contracts/pulse-api.schema.json`;
+odpowiedzi prawdziwych handlerów (`GET /api/supervisor/inbox`, `GET /api/config` po zapisie `Z2`) walidowane
+`jsonschema` wobec `$defs` schematu; ścieżka trasy czytana ze źródła `src/api/supervisor/routes.py`.
+"""
+from __future__ import annotations
+
+import json
+import pathlib
+from typing import Any
+
+import jsonschema
+import pytest
+
+from src.api.server import config_routes
+from src.api.supervisor import routes
+from src.question_buffer import QuestionBuffer
+from src.question_store import STATE_PENDING_HUMAN, STATE_PENDING_SUPERVISOR
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+CONTRACT_PATH = ROOT / "contracts" / "pulse-api.json"
+SCHEMA_PATH = ROOT / "contracts" / "pulse-api.schema.json"
+ROUTES_PATH = ROOT / "src" / "api" / "supervisor" / "routes.py"
+
+
+@pytest.fixture(scope="module")
+def schema() -> dict[str, Any]:
+    return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def contract(schema: dict[str, Any]) -> dict[str, Any]:
+    data = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
+    jsonschema.validate(instance=data, schema=schema)
+    return data
+
+
+def _endpoints(contract: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
+    return {(e["path"], e["method"]): e for e in contract["additional_endpoints"]}
+
+
+def _def_schema(schema: dict[str, Any], name: str) -> dict[str, Any]:
+    return {"$ref": f"#/$defs/{name}", "$defs": schema["$defs"]}
+
+
+class _Handler:
+    def __init__(self, root: pathlib.Path) -> None:
+        self.repo_root = root
+        self.db_path = None
+        self.sent: list[tuple[int, dict[str, Any]]] = []
+
+    def _send_json(self, code: int, payload: dict[str, Any]) -> None:
+        self.sent.append((code, payload))
+
+
+def test_c_version_endpoint_and_def(contract: dict[str, Any], schema: dict[str, Any]) -> None:
+    assert contract["version"] == "1.38.0"
+    inbox_ep = _endpoints(contract)[("/api/supervisor/inbox", "GET")]
+    assert inbox_ep["response"]["schema_ref"] == "#/$defs/supervisor_inbox_response"
+    jsonschema.validate(inbox_ep["response"]["example"], _def_schema(schema, "supervisor_inbox_response"))
+    kind = schema["$defs"]["supervisor_inbox_response"]["properties"]["events"]["items"]["properties"]["kind"]
+    assert kind["enum"] == ["QUESTION"] and "const" not in kind
+    assert routes.SUPERVISOR_INBOX_PATH == "/api/supervisor/inbox"
+    assert '"/api/supervisor/inbox"' in ROUTES_PATH.read_text(encoding="utf-8")
+
+
+def test_c_inbox_handler_response_matches_schema(
+    schema: dict[str, Any], tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buf = QuestionBuffer()
+    buf.add_or_update("AGP-901", "AGP-901", "Pytanie w skrzynce?", initial_state=STATE_PENDING_SUPERVISOR)
+    buf.add_or_update("AGP-902", "AGP-902", "Y" * 2600, initial_state=STATE_PENDING_SUPERVISOR)
+    buf.add_or_update("AGP-903", "AGP-903", "Do Właściciela?", initial_state=STATE_PENDING_HUMAN)
+    monkeypatch.setattr(routes, "get_question_buffer", lambda db_path=None: buf)
+    handler = _Handler(tmp_path)
+
+    assert routes.handle_supervisor(handler, "GET", "/api/supervisor/inbox") is True
+
+    code, payload = handler.sent[0]
+    assert code == 200
+    jsonschema.validate(payload, _def_schema(schema, "supervisor_inbox_response"))
+    assert payload["level"] == "Z1" and payload["count"] == 2
+
+
+def test_c_supervisor_level_in_config_contract(contract: dict[str, Any], schema: dict[str, Any]) -> None:
+    post = _endpoints(contract)[("/api/config", "POST")]
+    assert "supervisor_level" in post["request"]["optional_fields"]
+    assert "supervisor_restart" in post["response"]["fields"]
+    assert set(post["request"]["optional_fields"]) == set(config_routes.CONFIG_WRITABLE_KEYS)
+    level = schema["$defs"]["config_object"]["properties"]["supervisor_level"]
+    assert level["enum"] == ["Z1", "Z2"]
+
+
+def test_c_get_config_after_saving_z2_matches_schema(
+    contract: dict[str, Any], schema: dict[str, Any], tmp_path: pathlib.Path,
+) -> None:
+    root = tmp_path / "ws"
+    (root / ".apcfg").mkdir(parents=True)
+    config_routes.save_config({"supervisor_level": "Z2"}, config_path=root / ".apcfg" / "agentpulse.json")
+    handler = _Handler(root)
+
+    config_routes.handle_get_config(handler)
+
+    code, payload = handler.sent[0]
+    assert code == 200 and payload["config"]["supervisor_level"] == "Z2"
+    jsonschema.validate(payload["config"], _def_schema(schema, "config_object"))
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({**payload["config"], "supervisor_level": "Z3"}, _def_schema(schema, "config_object"))
+    assert _endpoints(contract)[("/api/config", "GET")]["response"]["fields"]["config"] == "#/$defs/config_object"
+
+
+def test_c_herdr_questions_description_names_new_fields(contract: dict[str, Any]) -> None:
+    desc = _endpoints(contract)[("/api/herdr/questions", "GET")]["description"]
+    assert "pending_supervisor" in desc and "total_pending_supervisor_count" in desc
+    summary = QuestionBuffer().get_grouped_summary()
+    assert "pending_supervisor" in summary and "total_pending_supervisor_count" in summary

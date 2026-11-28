@@ -1,0 +1,186 @@
+"""Czysta logika skrzynki zdarzeń Agenta Zarządcy (etap Z2, część 1; AGP-048, D-26).
+
+Moduł bez I/O: poziom Zarządcy, decyzja routingu nowego pytania workera, decyzja zapasu (konsultacja Planisty),
+decyzja i tekst linii budzika, zdarzenia skrzynki `GET /api/supervisor/inbox`, widok `ap-read inbox` oraz
+zestawienie pytań czekających na Zarządcę dla `GET /api/herdr/questions`. Nie importuje `supervisor_session`
+(to `supervisor_session` składa odczyt `inbox` z widoku `render_inbox`).
+"""
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any, Protocol
+
+LEVEL_Z1 = "Z1"
+LEVEL_Z2 = "Z2"
+SUPERVISOR_LEVELS: tuple[str, ...] = (LEVEL_Z1, LEVEL_Z2)
+SUPERVISOR_LEVEL_KEY = "supervisor_level"
+
+FALLBACK_TIMEOUT_S = 300.0
+WAKE_DEBOUNCE_S = 30.0
+WAKE_CARD_STATES: frozenset[str] = frozenset({"idle", "done"})
+MAX_EVENT_QUESTION_CHARS = 2000
+WORKTREE_PATH_MARKER = "/.worktrees/"
+
+EVENT_KIND_QUESTION = "QUESTION"
+
+REASON_TIMEOUT = "timeout"
+REASON_NO_SUPERVISOR = "no_supervisor"
+REASON_LEVEL_Z1 = "level_z1"
+WORKER_NOT_WAITING_REASON = "worker już nie czeka na to pytanie"
+
+
+class InboxQuestion(Protocol):
+    """Pytanie z bufora widziane przez domenę skrzynki (strukturalnie `QuestionItem`)."""
+
+    id: str
+    ticket: str
+    worker_name: str
+    question: str
+    state: str
+    created_at: float
+
+    def to_dict(self) -> dict[str, Any]: ...
+
+
+def normalize_level(value: Any) -> str:
+    """Poziom Zarządcy z wartości konfiguracji: `Z2` wyłącznie dla dokładnie `"Z2"`, wszystko inne ⇒ `Z1`."""
+    return LEVEL_Z2 if value == LEVEL_Z2 else LEVEL_Z1
+
+
+def validate_level_update(body: Mapping[str, Any]) -> str | None:
+    """Komunikat błędu dla `supervisor_level` spoza {Z1, Z2} w żądaniu `POST /api/config`; brak klucza ⇒ `None`."""
+    if SUPERVISOR_LEVEL_KEY not in body:
+        return None
+    value = body[SUPERVISOR_LEVEL_KEY]
+    if isinstance(value, str) and value in SUPERVISOR_LEVELS:
+        return None
+    return f"Niepoprawny poziom Zarządcy {value!r} (dozwolone: {', '.join(SUPERVISOR_LEVELS)})."
+
+
+def routes_to_supervisor(level: str, supervisor_present: bool) -> bool:
+    """Nowe pytanie workera trafia do skrzynki wyłącznie przy `Z2` i obecnej karcie Zarządcy."""
+    return level == LEVEL_Z2 and supervisor_present
+
+
+def fallback_reason(level: str, supervisor_present: bool, age_s: float) -> str | None:
+    """Powód zapasu (konsultacji Planisty) dla pytania w skrzynce albo `None`, gdy pytanie zostaje w skrzynce."""
+    if level != LEVEL_Z2:
+        return REASON_LEVEL_Z1
+    if not supervisor_present:
+        return REASON_NO_SUPERVISOR
+    if age_s >= FALLBACK_TIMEOUT_S:
+        return REASON_TIMEOUT
+    return None
+
+
+def _is_worktree_pane(pane: Mapping[str, Any]) -> bool:
+    cwd = str(pane.get("cwd") or pane.get("foreground_cwd") or "").replace("\\", "/")
+    return WORKTREE_PATH_MARKER in cwd
+
+
+def _tab_panes(snapshot: Mapping[str, Any], tab_id: str) -> list[Mapping[str, Any]]:
+    panes = snapshot.get("panes")
+    if not isinstance(panes, list):
+        return []
+    return [p for p in panes if isinstance(p, Mapping) and str(p.get("tab_id") or "") == tab_id]
+
+
+def select_single_tab_pane(snapshot: Mapping[str, Any] | None, tab_id: str | None) -> str | None:
+    """`pane_id` jedynego panelu karty `tab_id` w snapshocie Herdr; brak karty, panelu albo kilka paneli ⇒ `None`.
+
+    Panel w katalogu worktree zadania nigdy nie jest kartą Zarządcy: reguła pozycyjna `supervisor_tab_id`
+    (sesja z jedną przestrzenią, brak karty `supervisor`) potrafi wskazać kartę workera, a budzik nie pisze do workera.
+    """
+    if not tab_id or not isinstance(snapshot, Mapping):
+        return None
+    matching = _tab_panes(snapshot, tab_id)
+    if len(matching) != 1 or _is_worktree_pane(matching[0]):
+        return None
+    return str(matching[0].get("pane_id") or "") or None
+
+
+def parse_agent_info(response: Mapping[str, Any] | None) -> tuple[str | None, str]:
+    """`(agent, status)` z odpowiedzi `agent.get` Herdr; brak danych ⇒ `(None, "unknown")`."""
+    result = response.get("result") if isinstance(response, Mapping) else None
+    agent = result.get("agent") if isinstance(result, Mapping) else None
+    if not isinstance(agent, Mapping):
+        return None, "unknown"
+    name = agent.get("agent")
+    status = agent.get("agent_status") or agent.get("status") or "unknown"
+    return (str(name).lower() if name else None), str(status).lower()
+
+
+def can_type_into_card(card_status: str) -> bool:
+    """Budzik pisze do karty Zarządcy wyłącznie w stanie `idle` albo `done` (pomiar DZ-43)."""
+    return card_status in WAKE_CARD_STATES
+
+
+def unannounced_ids(pending_ids: Sequence[str], announced: Iterable[str]) -> list[str]:
+    """Identyfikatory zdarzeń skrzynki, których budzik jeszcze nie zapowiedział (kolejność wejścia)."""
+    seen = set(announced)
+    return [event_id for event_id in pending_ids if event_id not in seen]
+
+
+def should_wake(level: str, card_status: str, new_event_count: int, last_wake_at: float | None, now: float) -> bool:
+    """Decyzja budzika: `Z2`, karta `idle`/`done`, co najmniej jedno nowe zdarzenie i ≥ 30 s od poprzedniego wpisania."""
+    if level != LEVEL_Z2 or new_event_count < 1 or not can_type_into_card(card_status):
+        return False
+    return last_wake_at is None or (now - last_wake_at) >= WAKE_DEBOUNCE_S
+
+
+def wake_line(new_event_count: int, ap_read_command: str) -> str:
+    """Jedna linia budzika wpisywana w pole karty Zarządcy (bez Enter; Enter wysyła osobny krok)."""
+    return f"📥 {new_event_count} nowych zdarzeń — sprawdź: {ap_read_command} inbox"
+
+
+def build_inbox_events(items: Iterable[InboxQuestion], now: float) -> list[dict[str, Any]]:
+    """Zdarzenia `QUESTION` skrzynki, najstarsze pierwsze; treść pytania obcięta do 2000 znaków."""
+    ordered = sorted(items, key=lambda item: item.created_at)
+    return [
+        {
+            "id": item.id,
+            "kind": EVENT_KIND_QUESTION,
+            "ticket": item.ticket,
+            "worker_name": item.worker_name,
+            "question": item.question[:MAX_EVENT_QUESTION_CHARS],
+            "created_at": item.created_at,
+            "waiting_s": max(0, int(now - item.created_at)),
+        }
+        for item in ordered
+    ]
+
+
+def build_inbox_payload(level: str, items: Iterable[InboxQuestion], now: float) -> dict[str, Any]:
+    """Odpowiedź `GET /api/supervisor/inbox` (`$defs/supervisor_inbox_response`)."""
+    events = build_inbox_events(items, now)
+    return {"status": "ok", "level": normalize_level(level), "events": events, "count": len(events)}
+
+
+def summarize_pending_supervisor(items: Iterable[InboxQuestion], state: str) -> dict[str, Any]:
+    """Pola `pending_supervisor` (pytania w stanie `state` pogrupowane po ticketach) i `total_pending_supervisor_count`."""
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for item in items:
+        if item.state == state:
+            grouped.setdefault(item.ticket, []).append(item.to_dict())
+    return {
+        "pending_supervisor": grouped,
+        "total_pending_supervisor_count": sum(len(questions) for questions in grouped.values()),
+    }
+
+
+def render_inbox(payload: Mapping[str, Any]) -> str:
+    """Widok `ap-read inbox`: poziom, liczba zdarzeń i zdarzenia najstarsze pierwsze."""
+    level = str(payload.get("level") or LEVEL_Z1)
+    events = payload.get("events")
+    events_list = [ev for ev in events if isinstance(ev, Mapping)] if isinstance(events, list) else []
+    if not events_list:
+        return f"Skrzynka Zarządcy (poziom {level}): brak zdarzeń.\n"
+    lines = [f"Skrzynka Zarządcy (poziom {level}): {len(events_list)} zdarzeń, najstarsze pierwsze."]
+    for ev in events_list:
+        lines.append(
+            f"- [{ev.get('kind', '')}] {ev.get('id', '')} | {ev.get('ticket', '')} ({ev.get('worker_name', '')})"
+            f" | czeka {ev.get('waiting_s', 0)} s"
+        )
+        lines.append(f"  {ev.get('question', '')}")
+    lines.append("Przedstaw pytania Właścicielowi; odpowiedź do workera dostarcza AgentPulse.")
+    return "\n".join(lines) + "\n"

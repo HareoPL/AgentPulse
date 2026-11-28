@@ -4,6 +4,18 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-28 (AGP-048, skrzynka zdarzeń Zarządcy Z2, część 1 z 2 — Core `0.30.0` → `0.31.0`, `pulse-api` `1.37.0` → `1.38.0`)
+
+### Dodano
+- Ustawienie `supervisor_level` (`Z1` albo `Z2`) w `POST /api/config`; brak klucza oznacza `Z1`, inna wartość daje 400 z komunikatem bez zapisu. Zmiana poziomu restartuje sesję Zarządcy jeden raz (także przy jednoczesnej zmianie AI), a odpowiedź niesie pole `supervisor_restart` (`ok`, `message`); zapis bez zmiany poziomu nie restartuje sesji (AGP-048).
+- Na poziomie `Z2` sesja Zarządcy dostaje pierwszą linię `POZIOM: Z2`, odczyt `ap-read inbox` i trzy zdania o skrzynce; uprawnienia karty (`allow`, `deny`) są takie same jak na `Z1`. Na `Z1` prompt i ustawienia są bit w bit jak dotąd (AGP-048).
+- Przy `Z2` i obecnej karcie Zarządcy nowe pytanie workera trafia najpierw do skrzynki (stan `PENDING_SUPERVISOR`), bez konsultacji Planisty. Budzik demona wpisuje do karty Zarządcy w stanie `idle` albo `done` jedną linię „📥 N nowych zdarzeń — sprawdź: …/ap-read inbox” i Enter dopiero po ponownym sprawdzeniu stanu karty, nie częściej niż co 30 s i bez powtórek dla tych samych zdarzeń; nigdy nie wysyła samego Enter ani nie pisze przy `working` / `blocked` (AGP-048).
+- Zapas: pytanie ze skrzynki starsze niż 5 minut, bez karty Zarządcy albo po powrocie do `Z1` idzie do konsultacji Planisty jak dotąd, ale tylko gdy karta workera jest wtedy w `blocked`; inaczej trafia do Właściciela z powodem „worker już nie czeka na to pytanie” (AGP-048).
+- `GET /api/supervisor/inbox` (pytania `PENDING_SUPERVISOR`, najstarsze pierwsze, treść do 2000 znaków) i pola `pending_supervisor` oraz `total_pending_supervisor_count` w `GET /api/herdr/questions`. Odpowiedź Właściciela przez `POST /api/herdr/questions/answer` działa także dla pytania w skrzynce (AGP-048).
+
+### Zmieniono
+- Panel w katalogu worktree zadania nigdy nie jest uznawany za kartę Zarządcy, także gdy reguła pozycyjna `supervisor_tab_id` wskazuje kartę workera w sesji z jedną przestrzenią — budzik nie pisze do workera (AGP-048).
+
 ## Niewydane — 2026-11-28 (AGP-182, werdykt QA związany z ocenionym HEAD i odbiór bez brudnego worktree — Core `0.29.0` → `0.30.0`, `pulse-api` `1.36.0` → `1.37.0`)
 
 ### Dodano

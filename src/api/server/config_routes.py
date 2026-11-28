@@ -18,6 +18,7 @@ from src.cli_tool import SUPPORTED_TOOLS, tool_capabilities, validate_tool_setti
 from src.db import open_db
 from src.domain.request_guard import is_valid_repo_id
 from src.domain.runtime_guard import GUARD_CONFIG_DEFAULTS, GUARD_CONFIG_KEYS, validate_guard_config
+from src.domain.supervisor_inbox import SUPERVISOR_LEVEL_KEY, normalize_level, validate_level_update
 from src.git_runner import GIT_IDENTITY_KEYS, apply_global_git_identity, read_global_git_identity, validate_git_identity
 from src.io_utils import atomic_write_json, resolve_apcfg_path
 from src.launcher import discover_available_models
@@ -32,10 +33,11 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DEFAULT_INTERVAL_SECONDS = 60
 
-# AGP-104 (D-19) / AGP-134: klucze zapisywane przez `POST /api/config` (GUI + progi i retencja strażnika).
+# AGP-104 (D-19) / AGP-134 / AGP-048: klucze zapisywane przez `POST /api/config` (GUI, strażnik, poziom Zarządcy).
+# `supervisor_level` celowo bez wpisu w `DEFAULT_CONFIG`: brak klucza czytany jest jako `Z1`.
 CONFIG_WRITABLE_KEYS: frozenset[str] = frozenset({
     "default_ai_tool", "default_model", "agent_mode", "effort", "interactive", "sandbox", "skip_permissions",
-    "scan_interval_seconds", "git_user_name", "git_user_email",
+    "scan_interval_seconds", "git_user_name", "git_user_email", SUPERVISOR_LEVEL_KEY,
 }) | GUARD_CONFIG_KEYS
 
 REASON_INVALID_CONFIG_KEY = "invalid_config_key"
@@ -217,7 +219,32 @@ def _validate_config_update(body: dict[str, Any], previous: dict[str, Any]) -> s
     tool_err = validate_tool_settings(
         str(effective.get("default_ai_tool") or ""), effective.get("agent_mode"), effective.get("effort"),
     )
-    return tool_err or validate_git_identity(body) or validate_guard_config(body, previous)
+    return (
+        tool_err or validate_git_identity(body) or validate_guard_config(body, previous) or validate_level_update(body)
+    )
+
+
+def _switch_restarted_supervisor(before: dict[str, Any], after: dict[str, Any]) -> bool:
+    """Czy `try_switch` w tym żądaniu zrestartował sesję Zarządcy (nowe `active` albo świeże `failed`)."""
+    if after.get("active") != before.get("active"):
+        return True
+    return after.get("state") == "failed" and before.get("state") != "failed"
+
+
+def _restart_on_level_change(
+    handler: Any, previous: dict[str, Any], saved: dict[str, Any], switch_before: dict[str, Any], switch: dict[str, Any],
+) -> dict[str, Any] | None:
+    """AGP-048: zmiana `supervisor_level` ⇒ jeden restart sesji Zarządcy; brak zmiany ⇒ `None` (bez pola w odpowiedzi)."""
+    level = normalize_level(saved.get(SUPERVISOR_LEVEL_KEY))
+    if level == normalize_level(previous.get(SUPERVISOR_LEVEL_KEY)):
+        return None
+    if _switch_restarted_supervisor(switch_before, switch):
+        ok = switch.get("state") != "failed"
+        return {"ok": ok, "message": f"Poziom Zarządcy {level}: sesję Zarządcy uruchomiła ponownie zmiana AI."}
+    ok, error = handler._ai_switch_service().reset_supervisor()
+    if ok:
+        return {"ok": True, "message": f"Poziom Zarządcy {level}: sesja Zarządcy uruchomiona ponownie."}
+    return {"ok": False, "message": f"Poziom Zarządcy {level} zapisany, ale restart sesji Zarządcy nie powiódł się: {error}"}
 
 
 def _format_save_config_message(switch: dict[str, Any], identity: dict[str, Any]) -> str:
@@ -242,15 +269,20 @@ def handle_save_config(handler: Any) -> None:
             handler._send_json(400, {"status": "error", "message": invalid})
             return
         cleaned = {k: (v.strip() if k in GIT_IDENTITY_KEYS and isinstance(v, str) else v) for k, v in body.items()}
+        switch_before = handler._ai_switch_service().status()
         saved = save_config(cleaned, config_path=config_file)
         switch = handler._ai_switch_service().on_config_saved(previous, saved)
+        supervisor_restart = _restart_on_level_change(handler, previous, saved, switch_before, switch)
         identity = apply_global_git_identity(handler.repo_root, cleaned)
-        handler._send_json(200, {
+        response = {
             "status": "ok", "config": saved, "ai_switch": switch,
             "message": _format_save_config_message(switch, identity),
             "git_identity": identity["git_identity"], "git_identity_applied": identity["applied"],
             "git_identity_warning": identity["warning"],
-        })
+        }
+        if supervisor_restart is not None:
+            response["supervisor_restart"] = supervisor_restart
+        handler._send_json(200, response)
     except Exception as e:
         logger.exception("Błąd zapisu konfiguracji: %s", e)
         handler._send_json(500, {"status": "error", "message": str(e)})

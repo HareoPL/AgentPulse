@@ -16,15 +16,18 @@ import os
 import threading
 import time
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from src.domain.supervisor_inbox import summarize_pending_supervisor
 from src.io_utils import resolve_apcfg_path
 from src.question_store import (
     STATE_ACTIVE_STATES,
     STATE_CONSULTING,
     STATE_PENDING_HUMAN,
     STATE_PENDING_PLANNER,
+    STATE_PENDING_SUPERVISOR,
     STATE_RESOLVED_BY_HUMAN,
     STATE_RESOLVED_BY_PLANNER,
     QuestionItem,
@@ -123,16 +126,32 @@ class QuestionBuffer:
                     newest = item
         return newest
 
-    def claim_for_consultation(self, question_id: str) -> bool:
-        """Atomowo przejmuje pytanie `PENDING_PLANNER` do konsultacji; `True` wyłącznie dla jednego wywołującego."""
+    def claim_for_consultation(
+        self,
+        question_id: str,
+        *,
+        from_states: tuple[str, ...] = (STATE_PENDING_PLANNER,),
+        to_state: str = STATE_CONSULTING,
+    ) -> bool:
+        """Atomowo przenosi pytanie z jednego ze stanów `from_states` do `to_state`; `True` tylko dla jednego wywołującego.
+
+        Domyślnie: `PENDING_PLANNER` ⇒ `CONSULTING` (AGP-058); zapas skrzynki Zarządcy podaje
+        `from_states=(STATE_PENDING_SUPERVISOR,)` wprost (AGP-048).
+        """
         with self._lock:
             item = self._items.get(question_id)
-            if item is None or item.state != STATE_PENDING_PLANNER:
+            if item is None or item.state not in from_states:
                 return False
-            item.state = STATE_CONSULTING
+            item.state = to_state
             item.updated_at = time.time()
             self._store.save_question(item)
             return True
+
+    def items_in_state(self, state: str) -> list[QuestionItem]:
+        """Kopie pytań w stanie `state`, najstarsze pierwsze (skrzynka Zarządcy, zapas, budzik; AGP-048)."""
+        with self._lock:
+            found = [replace(item) for item in self._items.values() if item.state == state]
+        return sorted(found, key=lambda item: item.created_at)
 
     def release_workers_except(self, blocked_workers: set[str]) -> None:
         """Zapomina odcisk pytania kart, które nie są już w stanie `blocked` — kolejne pytanie znów się rejestruje."""
@@ -214,6 +233,7 @@ class QuestionBuffer:
                 "pending_human": pending_human,
                 "total_pending_human_count": sum(len(qs) for qs in pending_human.values()),
                 "total_resolved_count": len(resolved_planner),
+                **summarize_pending_supervisor(sorted_items, STATE_PENDING_SUPERVISOR),
             }
 
     def clear(self) -> None:
