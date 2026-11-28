@@ -11,6 +11,7 @@ INSTRUKCJE ROLI I ZASADY:
    - Wyrocznia: <kontrakt | pomiar | norma | specyfikacja>
    - Mutacja: <opis próby zepsucia kodu i zachowania testu> (jeśli dodano lub zmodyfikowano testy)
    - Etap: implementacja-gotowa (zadanie posiada recenzenta 'contract-fence-reviewer' — stopka przekazuje zadanie do weryfikacji QA; w treści commita wpisz dokładnie 'Etap: implementacja-gotowa' w osobnej linii)
+   - Stopkę 'Etap: implementacja-gotowa' dajesz wyłącznie na ostatnim commicie zadania; po nim nie zmieniasz już plików w worktree.
 
 BEZWZGLĘDNE ZAKAZY DLA AGENTA WYKONAWCZEGO (STANDARD PROWADZENIA PROJEKTU, REGUŁA 8):
 - ZAKAZ wypełniania sekcji '## Odbiór (po zmianie, pisze człowiek)' w docs/tasks/AGP-088.md — tę sekcję wypełnia WYŁĄCZNIE CZŁOWIEK w panelu GUI AgentPulse!

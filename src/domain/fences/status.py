@@ -19,6 +19,8 @@ ACTIVE_STATUSES: frozenset[str] = frozenset({"IN_PROGRESS", "IN_VERIFICATION", "
 EVENT_READY = "ready"
 EVENT_PASS = "pass"
 EVENT_FAIL = "fail"
+EVENT_IMPL = "impl"
+"""Commit z kodem bez `Etap: implementacja-gotowa` (AGP-182); liczy się tylko po wcześniejszym PASS."""
 
 _STAGE_READY_RE = re.compile(r"^Etap:[ \t]*implementacja-gotowa[ \t]*$", re.MULTILINE | re.IGNORECASE)
 _VERDICT_RE = re.compile(r"^Weryfikacja:[ \t]*(PASS|FAIL)\b", re.MULTILINE | re.IGNORECASE)
@@ -53,12 +55,27 @@ def extract_verification_events(commit_body: str) -> list[str]:
     return events
 
 
+def keep_impl_after_pass(events: Sequence[str]) -> list[str]:
+    """Zostawia zdarzenia `impl` wyłącznie po wcześniejszym `pass` (mapa zadań bez PASS bez zmian, AGP-182)."""
+    kept: list[str] = []
+    seen_pass = False
+    for event in events:
+        seen_pass = seen_pass or event == EVENT_PASS
+        if event != EVENT_IMPL or seen_pass:
+            kept.append(event)
+    return kept
+
+
 def summarize_verification(events: Sequence[str]) -> tuple[str | None, int]:
-    """Zwija chronologiczne zdarzenia w (stan weryfikacji, numer rundy); werdykt liczy się tylko w trwającej rundzie."""
+    """Zwija chronologiczne zdarzenia w (stan weryfikacji, numer rundy); werdykt liczy się tylko w trwającej rundzie.
+
+    AGP-182: `impl` (commit z kodem) po PASS otwiera kolejną rundę jak `ready`; w innych stanach nic nie zmienia.
+    """
     state: str | None = None
     rounds = 0
     for event in events:
-        if event == EVENT_READY and state != "IN_VERIFICATION":
+        reopens = event == EVENT_READY or (event == EVENT_IMPL and state == "READY_FOR_REVIEW")
+        if reopens and state != "IN_VERIFICATION":
             rounds += 1
             state = "IN_VERIFICATION"
         elif state == "IN_VERIFICATION" and event == EVENT_PASS:

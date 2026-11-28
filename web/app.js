@@ -286,6 +286,7 @@ const SIGNOFF_REASON_LABELS = {
   rebase_failed: 'rebase nie powiódł się (bez konfliktu w plikach)',
   git_locked: 'repozytorium zajęte przez inny proces git',
   git_identity_missing: 'brak tożsamości gita (Ustawienia → Git / Tożsamość)',
+  dirty_task_worktree: 'niezatwierdzone zmiany w worktree zadania',
 };
 // AGP-056: komunikaty dla błędów gita, które nie są konfliktem.
 const GIT_LOCKED_MESSAGE = 'Repozytorium zajęte przez inny proces git — spróbuj ponownie za chwilę';

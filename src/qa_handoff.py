@@ -20,6 +20,7 @@ from typing import Any, Protocol
 from src import herdr_layout, herdr_spaces
 from src.agent_command import AgentCommandBuilder, in_task_dir
 from src.agent_trust import trust_task_dir
+from src.domain.qa_head import HEAD_CHANGED, WORKTREE_DIRTY, with_reviewed_head
 from src.git_ops import detect_base_branch, head_short_sha
 from src.git_runner import git_output, repo_write_lock, run_git_read, run_git_write
 from src.herdr_agents import AgentChannel, AgentResult, HerdrAgentChannel
@@ -263,6 +264,7 @@ class ReviewRun:
         raw = task.get("worktree_path")
         self.worktree: Path | None = Path(str(raw)).resolve() if raw else None
         self.nonce = nonce
+        self.reviewed_head: str | None = None
 
     def _branch_ok(self, worktree: Path) -> bool:
         return bool(re.fullmatch(rf"(?:{BRANCH_TYPES})/{re.escape(self.ticket)}(?:-.*)?", _git_text(worktree, ["rev-parse", "--abbrev-ref", "HEAD"])))
@@ -282,6 +284,9 @@ class ReviewRun:
         trust = self.deps.trust_fn(self.cfg.tool, wt, self.repo, self.ticket)
         if getattr(trust, "warning", None):
             return _config_error("trust_warning", str(trust.warning)), ""
+        _ensure_agentpulse_exclude(wt)
+        if _git_text(wt, ["status", "--porcelain"]):
+            return _config_error(WORKTREE_DIRTY, "worktree ma niezatwierdzone zmiany — recenzja wstrzymana"), ""
         return None, role
 
     def _prompt(self, wt: Path, nonce: str) -> str:
@@ -301,10 +306,11 @@ class ReviewRun:
             return err or _config_error("no_worktree", "brak worktree")
         nonce = new_verdict_nonce()
         self.nonce = nonce
+        self.reviewed_head = _git_text(self.worktree, ["rev-parse", "HEAD"]) or None
         prompt = self._prompt(self.worktree, nonce)
         command = in_task_dir(AgentCommandBuilder(self.cfg.tool).with_agent_profile(role).build_worker_cli_command(), self.worktree)
         label = f"{self.ticket}{herdr_layout.QA_LABEL_SUFFIX}"
-        self.report(state="starting", last_error=None, nonce=nonce)
+        self.report(state="starting", last_error=None, nonce=nonce, reviewed_head=self.reviewed_head)
         opened = self.deps.tabs.open_tab(label, self.worktree)
         pane_id = herdr_spaces.root_pane_id(opened)
         if not opened or not pane_id:
@@ -415,10 +421,10 @@ class ReviewRun:
                 else "brak linii WERDYKT w ekranie recenzenta (po znaczniku końca zlecenia, a bez znacznika — w całym odczycie)"
             )
             return _failed("no_verdict", msg)
-        guard = self._commit_guard()
+        guard = self._guard_or_close(pane_id)
         if guard is not None or self.worktree is None:
             return guard or _config_error("no_worktree", "brak worktree")
-        message = self.deps.commit_msg_fn(self.ticket, verdict, self.role, screen, self.nonce)
+        message = self._verdict_message(verdict, screen)
         try:
             commit_hash = self.deps.commit_fn(self.worktree, message)
         except Exception as exc:
@@ -441,6 +447,17 @@ class ReviewRun:
         when = f"reset {reset_at}" if reset_at else "czas resetu nieznany"
         return AttemptOutcome(STATUS_LIMIT, f"{LIMIT_ERROR_PREFIX}: {label} — {when}", reset_at=reset_at, limit_kind=kind)
 
+    def _guard_or_close(self, pane_id: str) -> AttemptOutcome | None:
+        """Strażnik zapisu; nieaktualna recenzja (`head_changed`, `worktree_dirty`) zamyka kartę recenzenta (AGP-182)."""
+        guard = self._commit_guard()
+        if guard is not None and guard.error.startswith((HEAD_CHANGED, WORKTREE_DIRTY)):
+            self._close_card(pane_id)
+        return guard
+
+    def _verdict_message(self, verdict: str, screen: str) -> str:
+        message = self.deps.commit_msg_fn(self.ticket, verdict, self.role, screen, self.nonce)
+        return with_reviewed_head(message, self.reviewed_head) if self.reviewed_head else message
+
     def _commit_guard(self) -> AttemptOutcome | None:
         invalidate_scan_cache(self.repo)
         task = next((t for t in self.deps.scan_fn(self.repo) if t.get("ticket") == self.ticket), None)
@@ -450,7 +467,17 @@ class ReviewRun:
         if wt is None or not self._branch_ok(wt):
             return _config_error("branch_mismatch", f"HEAD nie jest gałęzią zadania {self.ticket}")
         if _git_text(wt, ["status", "--porcelain"]):
-            return _config_error("worktree_dirty", "worktree ma niezatwierdzone zmiany — commit werdyktu wstrzymany")
+            return _config_error(WORKTREE_DIRTY, "worktree ma niezatwierdzone zmiany — commit werdyktu wstrzymany")
+        return self._head_guard(wt)
+
+    def _head_guard(self, wt: Path) -> AttemptOutcome | None:
+        """AGP-182: werdykt tylko dla ocenionego commita; rekord sprzed zmiany (bez SHA) ⇒ ostrzeżenie i zapis jak dawniej."""
+        if self.reviewed_head is None:
+            logger.warning("Brak SHA ocenionego commita dla recenzji %s — zapis werdyktu bez sprawdzenia HEAD.", self.ticket)
+            return None
+        head = _git_text(wt, ["rev-parse", "HEAD"])
+        if head != self.reviewed_head:
+            return _config_error(HEAD_CHANGED, f"HEAD {head[:12] or '?'} różni się od ocenionego {self.reviewed_head[:12]} — nowa recenzja")
         return None
 
     def _close_card(self, pane_id: str) -> None:

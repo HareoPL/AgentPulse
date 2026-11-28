@@ -4,6 +4,20 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-28 (AGP-182, werdykt QA związany z ocenionym HEAD i odbiór bez brudnego worktree — Core `0.29.0` → `0.30.0`, `pulse-api` `1.36.0` → `1.37.0`)
+
+### Dodano
+- Recenzja QA zapamiętuje pełny SHA ocenianego commita (`qa_dispatch.reviewed_head` w `GET /api/pulse`, pole obecne tylko przy znanym SHA). Werdykt trafia do commita wyłącznie wtedy, gdy HEAD worktree jest nadal tym commitem, a commit werdyktu dostaje stopkę `Recenzja-HEAD: <sha>` przed `Refs:`. Inny HEAD daje błąd `head_changed`: bez commita werdyktu, karta recenzenta zamknięta, a w najbliższym cyklu demona startuje nowa recenzja. Dzięki temu „Wznów weryfikację QA” nie zapisuje już starego PASS z ekranu na nowszym, nieocenionym HEAD (przypadek AGP-167) (AGP-182).
+- Odbiór zadania w worktree odmawia z powodem `dirty_task_worktree` (409), gdy worktree zadania ma zmienione albo nieśledzone pliki. Pomija przy tym `docs/tasks/<T>.md` i `docs/plans/backlog.md`, które zapisuje sam odbiór. Odmowa pada przed rebase, commitem, scaleniem, zamknięciem karty i usunięciem worktree, a komunikat podaje nazwę worktree i do 10 zmienionych ścieżek. Niezacommitowana praca workera nie jest już usuwana przez `git worktree remove --force` (AGP-182).
+- Czysty moduł domenowy `src/domain/qa_head.py` (`is_stale_error`, `stale_record_fields`, `with_reviewed_head`) i zestaw testów `tests/test_qa_head_binding.py` (AGP-182).
+
+### Zmieniono
+- Commit z kodem po werdykcie PASS (bez `Etap: implementacja-gotowa`) przenosi zadanie z `READY_FOR_REVIEW` z powrotem do `IN_VERIFICATION` w kolejnej rundzie, więc „Odbierz” nie jest dostępne dla nieocenionego kodu (przypadek AGP-174). Commit samego płotu albo backlogu i pusty commit werdyktu niczego nie zmieniają, a zadania bez PASS mają status jak dotąd (AGP-182).
+- Recenzja nie startuje przy brudnym worktree zadania (`worktree_dirty`, bez otwierania karty). Błędy `worktree_dirty` i `head_changed` nie liczą się do `qa_max_attempts`: zadanie przechodzi w `cooldown`, nigdy w `exhausted` (AGP-182).
+- Prompt workera zadania z recenzentem mówi, że stopkę `Etap: implementacja-gotowa` daje się wyłącznie na ostatnim commicie i po niej nie zmienia się plików w worktree (AGP-182).
+- Notatka okna zadania w `IN_VERIFICATION` przy stanie nadzoru `exhausted`, `config_error` albo `cooldown` podaje „Ostatni błąd: …”. Etykieta GUI dla nowego powodu odbioru `dirty_task_worktree` (AGP-182).
+- Odbiór z nieśledzonym plikiem w worktree, który wcześniej kończył się `rebase_failed`, kończy się teraz `dirty_task_worktree` przed rebase (AGP-182).
+
 ## Niewydane — 2026-11-28 (AGP-098, nowy dług jakości testów do zera i `tests/README.md` bez placeholderów — wyłącznie `tests/`; Core bez zmiany wersji)
 
 ### Zmieniono

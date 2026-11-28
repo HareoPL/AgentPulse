@@ -52,6 +52,21 @@ def dirty_main_tree_precheck_message(repo_name: str) -> str:
     )
 
 
+DIRTY_WORKTREE_LISTED_PATHS = 10
+
+
+def dirty_task_worktree_message(worktree_name: str, status_lines: list[str]) -> str:
+    """AGP-182: odbiór odmawia przy zmienionych albo nieśledzonych plikach w worktree zadania."""
+    listed = [line.strip() for line in status_lines[:DIRTY_WORKTREE_LISTED_PATHS]]
+    rest = len(status_lines) - len(listed)
+    tail = f"\n… i {rest} innych" if rest > 0 else ""
+    return (
+        f"Worktree zadania '{worktree_name}' ma niezatwierdzone zmiany — odbiór wstrzymany przed rebase i scaleniem:\n"
+        + "\n".join(listed) + tail
+        + "\nZacommituj albo wycofaj te zmiany w karcie zadania i ponów odbiór."
+    )
+
+
 def dirty_main_tree_merge_message(repo_name: str) -> str:
     return f"Główne drzewo robocze repozytorium '{repo_name}' posiada niezatwierdzone zmiany (uncommitted changes)."
 

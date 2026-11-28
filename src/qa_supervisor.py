@@ -24,6 +24,7 @@ from typing import Any
 
 from src.adapters.claude_transcript import read_session_records
 from src.adapters.qa_fix_order import STATUS_READY, deliver_fix_order, find_fail_verdict_commit, prepare_fix_executor
+from src.domain.qa_head import is_stale_error, stale_record_fields
 from src.domain.qa_report import (
     FIX_STATE_DELIVERED, FIX_STATE_LIMIT_WAIT, FIX_STATE_NO_REPORT, FIX_STATE_SENDING, STEP_RUN, FixTransition,
     apply_fix_outcome, build_fix_order, build_verdict_commit_from_screen, check_sending_recovery,
@@ -99,6 +100,17 @@ def _to_outcome(result: Any) -> AttemptOutcome:
 
 def _is_limit_or_no_verdict(outcome: AttemptOutcome) -> bool:
     return outcome.status == STATUS_LIMIT or (outcome.status == STATUS_FAILED and outcome.error.startswith(NO_VERDICT_PREFIX))
+
+
+_SNAPSHOT_KEYS = ("state", "round", "attempts", "reviewer_status", "last_error", "next_retry_at", "started_at", "updated_at")
+
+
+def _snapshot_entry(rec: Mapping[str, Any], max_attempts: int) -> dict[str, Any]:
+    """Wpis `$defs/qa_dispatch`; `reviewed_head` (AGP-182) tylko przy znanym SHA ocenionego commita."""
+    entry = {**{k: rec.get(k) for k in _SNAPSHOT_KEYS}, "max_attempts": max_attempts}
+    if rec.get("reviewed_head") is not None:
+        entry["reviewed_head"] = rec["reviewed_head"]
+    return entry
 
 
 def _limit_of(outcome: AttemptOutcome) -> UsageLimit | None:
@@ -205,8 +217,7 @@ class QASupervisor:
     def snapshot(self, repo: str) -> dict[str, dict[str, Any]]:
         """Stan nadzoru per ticket do `GET /api/pulse` (`$defs/qa_dispatch`)."""
         max_attempts = self.config().max_attempts
-        keys = ("state", "round", "attempts", "reviewer_status", "last_error", "next_retry_at", "started_at", "updated_at")
-        return {t: {**{k: rec.get(k) for k in keys}, "max_attempts": max_attempts} for t, rec in self.store.for_repo(repo).items()}
+        return {t: _snapshot_entry(rec, max_attempts) for t, rec in self.store.for_repo(repo).items()}
 
     def poll(self, repo_path: Path, tasks: list[dict[str, Any]], *, allow_auto: bool) -> list[dict[str, Any]]:
         """Jeden przebieg decyzji dla zadań z recenzentem; zwraca wpisy `dispatched_history` dla zleconych prób."""
@@ -471,8 +482,7 @@ class QASupervisor:
                 outcome: AttemptOutcome | None = _to_outcome(self._review_fn(repo_path=repo_path, task_data=task))
                 invalidate_scan_cache(repo_path)
             else:
-                nonce = (self.store.get(repo, ticket) or {}).get("nonce") if mode != "start" else None
-                run = ReviewRun(repo_path, task, self._get_deps(), self.config(), report, nonce=nonce)
+                run = self._make_run(repo_path, task, mode, report)
                 outcome = run.start() if mode == "start" else (run.watch(pane_id or "") if mode == "watch" else run.finish(pane_id or ""))
                 outcome = self._settle_limit(repo, ticket, run, outcome)
         except Exception as exc:
@@ -487,6 +497,13 @@ class QASupervisor:
         finally:
             with self._lock:
                 self._jobs.pop((repo, ticket), None)
+
+    def _make_run(self, repo_path: Path, task: dict[str, Any], mode: str, report: Callable[..., None]) -> ReviewRun:
+        """`ReviewRun` z `nonce` i `reviewed_head` z rekordu dla `watch`/`finish` (AGP-182); `start` ustala je sam."""
+        rec = (self.store.get(repo_path.name, str(task["ticket"])) or {}) if mode != "start" else {}
+        run = ReviewRun(repo_path, task, self._get_deps(), self.config(), report, nonce=rec.get("nonce"))
+        run.reviewed_head = rec.get("reviewed_head")
+        return run
 
     def _settle_limit(self, repo: str, ticket: str, run: ReviewRun, outcome: AttemptOutcome) -> AttemptOutcome | None:
         """Decyzje limitu konta w tym samym zadaniu puli: `None` = rekord zapisany (czekanie), inaczej wynik do `_apply`."""
@@ -516,7 +533,9 @@ class QASupervisor:
             self.store.delete(repo, ticket)
         elif outcome.status == STATUS_FAIL:
             state = STATE_ESCALATED if rnd >= MAX_ROUNDS else STATE_AWAITING_FIX
-            self.store.update(repo, ticket, round=rnd, state=state, attempts=0, last_error=None, pane_id=None, terminal_id=None, agent_session=None, tab_id=None, reviewer_status=None, nonce=None, **CLEARED_LIMIT)
+            self.store.update(repo, ticket, round=rnd, state=state, attempts=0, last_error=None, pane_id=None, terminal_id=None, agent_session=None, tab_id=None, reviewer_status=None, nonce=None, reviewed_head=None, **CLEARED_LIMIT)
+        elif is_stale_error(outcome.error):
+            self._record_stale(repo, ticket, rnd, outcome.error)
         elif outcome.status != STATUS_RUNNING:
             keeps_card = outcome.status == STATUS_CONFIG_ERROR or outcome.error.startswith(COMMIT_FAILED_PREFIX)
             self._record_failure(repo, task, outcome.error, config_error=outcome.status == STATUS_CONFIG_ERROR, clear_pane=not keeps_card)
@@ -534,6 +553,13 @@ class QASupervisor:
             **CLEARED_LIMIT,
         }
         if clear_pane:
-            fields.update(pane_id=None, terminal_id=None, agent_session=None, tab_id=None, reviewer_status=None, nonce=None)
+            fields.update(pane_id=None, terminal_id=None, agent_session=None, tab_id=None, reviewer_status=None, nonce=None, reviewed_head=None)
         self.store.update(repo, ticket, **fields)
         logger.warning("Nadzór QA [%s]: próba %d/%d dla %s nieudana: %s", repo, attempts, cfg.max_attempts, ticket, error)
+
+    def _record_stale(self, repo: str, ticket: str, rnd: int, error: str) -> None:
+        """AGP-182: `head_changed` / `worktree_dirty` ⇒ `cooldown` bez liczenia próby (nigdy `exhausted`)."""
+        fields = stale_record_fields(error, self._clock(), self.config().retry_cooldown_s)
+        fields["next_retry_at"] = format_time(fields["next_retry_at"])
+        self.store.update(repo, ticket, round=rnd, **fields, **CLEARED_LIMIT)
+        logger.warning("Nadzór QA [%s]: recenzja %s nieaktualna, próba niezliczona: %s", repo, ticket, error)

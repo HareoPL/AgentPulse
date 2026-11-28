@@ -2939,8 +2939,8 @@ def test_g_signoff_reports_git_locked_and_keeps_lock(tmp_path: Path, monkeypatch
     assert wt.exists(), "przy nieudanym scaleniu worktree zostaje"
 
 
-# (e) rebase, który nie może wystartować bez konfliktu (nieśledzony plik w worktree), ⇒ rebase_failed z treścią gita
-def test_e_signoff_rebase_blocked_without_conflict_reports_rebase_failed(tmp_path: Path):
+# (e) zmieniony albo nieśledzony plik w worktree ⇒ dirty_task_worktree przed rebase
+def test_e_signoff_with_local_file_in_worktree_reports_dirty_task_worktree(tmp_path: Path):
     from src.task_manager import RebaseConflictError, SignoffError, is_rebase_in_progress
 
     repo, wt = _repo_with_task_worktree(tmp_path, "AGP-903")
@@ -2952,8 +2952,8 @@ def test_e_signoff_rebase_blocked_without_conflict_reports_rebase_failed(tmp_pat
     with pytest.raises(SignoffError) as exc_info:
         _signoff_agp056(repo, "AGP-903", tmp_path / "sb")
     assert not isinstance(exc_info.value, RebaseConflictError)
-    assert exc_info.value.reason == "rebase_failed"
-    assert "would be overwritten" in str(exc_info.value)
+    assert exc_info.value.reason == "dirty_task_worktree"
+    assert "clash.txt" in str(exc_info.value)
     assert not is_rebase_in_progress(wt)
     assert (wt / "clash.txt").read_text(encoding="utf-8") == "lokalny plik właściciela\n"
 

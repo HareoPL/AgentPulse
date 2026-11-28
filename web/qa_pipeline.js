@@ -15,6 +15,8 @@
   var VERIFY_RESUME_LABEL = '🔁 Wznów weryfikację QA';
   // Stany `qa_dispatch`, w których recenzent nie pracuje i Właściciel może zlecić próbę ręcznie (`force` w wartości).
   var VERIFY_FORCE_BY_STATE = { cooldown: false, exhausted: true, config_error: true };
+  // Stany `qa_dispatch`, przy których notatka okna zadania dopisuje ostatni błąd nadzoru (AGP-182).
+  var STAGE_NOTE_ERROR_STATES = { exhausted: true, config_error: true, cooldown: true };
 
   var ACTION_PLAN = { kind: 'plan', label: '🧠 Zaplanuj płot' };
   var ACTION_LAUNCH = { kind: 'launch', label: '🚀 Realizuj zadanie' };
@@ -169,8 +171,11 @@
     var status = task ? task.status : '';
     var round = verificationRound(task);
     if (status === 'IN_VERIFICATION') {
-      return '🟣 Recenzent ' + String(task.verifier_role || 'QA') + ' weryfikuje zadanie' + roundSuffix(round)
+      var note = '🟣 Recenzent ' + String(task.verifier_role || 'QA') + ' weryfikuje zadanie' + roundSuffix(round)
         + '. Odbiór będzie możliwy po werdykcie PASS.';
+      var qa = task.qa_dispatch || null;
+      // AGP-182: przy wstrzymanej recenzji notatka okna zadania podaje powód (jak wiersz i okno „Wznów”).
+      return qa && STAGE_NOTE_ERROR_STATES[qa.state] ? note + ' Ostatni błąd: ' + errorText(qa) : note;
     }
     if (status === 'QA_FAILED' && round !== null && round >= MAX_VERIFICATION_ROUNDS) {
       return '🔴 Zadanie odrzucone przez QA w rundzie ' + MAX_VERIFICATION_ROUNDS + ' — eskalacja do Właściciela.';

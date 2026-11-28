@@ -29,6 +29,7 @@ from src.domain.signoff.messages import (
     build_worktree_result,
     dirty_main_tree_merge_message,
     dirty_main_tree_precheck_message,
+    dirty_task_worktree_message,
     merge_failed_message,
 )
 from src.fence_parser import parse_task_file, update_backlog, write_task_signoff
@@ -56,12 +57,25 @@ class _CommitResult:
     preserved_backlog_content: str | None = None
 
 
-def _pre_check_worktree(ctx: SignoffContext) -> None:
+def _task_worktree_changes(worktree_path: Path, ticket: str) -> list[str]:
+    """Wiersze `git status --porcelain` worktree zadania bez plików zapisywanych przez sam odbiór (Recovery Mode)."""
+    res = run_git_read(worktree_path, ["status", "--porcelain", "--untracked-files=all"])
+    if res.returncode != 0:
+        return []
+    own = {f"docs/tasks/{ticket}.md", "docs/plans/backlog.md"}
+    return [line for line in (res.stdout or "").splitlines() if line.strip() and line[3:].strip('"') not in own]
+
+
+def _pre_check_worktree(ctx: SignoffContext, worktree_path: Path) -> None:
     with ctx.tracker.step(ctx.main_repo.name, ctx.request.ticket, "pre_check"):
         # AGP-056 (D3): bez tożsamości gita odbiór nie zaczyna żadnej operacji git (także naprawy worktree).
         ensure_repo_git_identity(ctx.repo)
         if not is_tree_clean(ctx.main_repo):
             raise SignoffError(dirty_main_tree_precheck_message(ctx.main_repo.name), reason="dirty_main_tree")
+        # AGP-182: niezacommitowana praca workera blokuje odbiór przed rebase, scaleniem i usunięciem worktree.
+        changes = _task_worktree_changes(worktree_path, ctx.request.ticket)
+        if changes:
+            raise SignoffError(dirty_task_worktree_message(worktree_path.name, changes), reason="dirty_task_worktree")
 
 
 def _resolve_worktree_branch(main_repo: Path, worktree_path: Path, ticket: str) -> str:
@@ -251,7 +265,7 @@ def _load_worktree_state(ctx: SignoffContext, task_worktree_path: Path) -> tuple
 def run_worktree_signoff(ctx: SignoffContext, task_worktree_path: Path) -> dict[str, Any]:
     """Realizuje pełny potok odbioru zadania w dedykowanym drzewie roboczym worktree."""
     ticket = ctx.request.ticket
-    _pre_check_worktree(ctx)
+    _pre_check_worktree(ctx, task_worktree_path)
     state, is_closed = _load_worktree_state(ctx, task_worktree_path)
 
     recovery_mode = False

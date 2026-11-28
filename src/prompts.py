@@ -51,6 +51,7 @@ def build_agent_prompt(
         stage_footer = (
             f"   - Etap: implementacja-gotowa (zadanie posiada recenzenta '{clean_verifier}' "
             f"— stopka przekazuje zadanie do weryfikacji QA; w treści commita wpisz dokładnie 'Etap: implementacja-gotowa' w osobnej linii)\n"
+            "   - Stopkę 'Etap: implementacja-gotowa' dajesz wyłącznie na ostatnim commicie zadania; po nim nie zmieniasz już plików w worktree.\n"
         )
 
     return (

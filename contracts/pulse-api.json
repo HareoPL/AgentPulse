@@ -2,8 +2,8 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.36.0",
-  "updated": "2026-11-27",
+  "version": "1.37.0",
+  "updated": "2026-11-28",
   "endpoint": "/api/pulse",
   "method": "GET",
   "producer": "src/server.py",
@@ -429,7 +429,7 @@
       "id": "repositories[].tasks[].status",
       "name": "status",
       "type": "string",
-      "description": "Precyzyjny stan cyklu życia zadania (NEED_FENCE, DRAFT, FENCED, IN_PROGRESS, IN_VERIFICATION, QA_FAILED, READY_FOR_REVIEW, CLOSED, OPEN); DRAFT oznacza płot na dysku różny od płotu w gałęzi bazowej albo jej brak — start niedozwolony (AGP-139, D-28); stany IN_VERIFICATION i QA_FAILED wyznaczają stopki Etap:/Weryfikacja:/Recenzent: commitów płotu z recenzentem (AGP-028, D-09)",
+      "description": "Precyzyjny stan cyklu życia zadania (NEED_FENCE, DRAFT, FENCED, IN_PROGRESS, IN_VERIFICATION, QA_FAILED, READY_FOR_REVIEW, CLOSED, OPEN); DRAFT oznacza płot na dysku różny od płotu w gałęzi bazowej albo jej brak — start niedozwolony (AGP-139, D-28); stany IN_VERIFICATION i QA_FAILED wyznaczają stopki Etap:/Weryfikacja:/Recenzent: commitów płotu z recenzentem (AGP-028, D-09); AGP-182: commit z kodem po PASS ⇒ IN_VERIFICATION, kolejna runda",
       "producer_key": "status",
       "consumer_property": "status"
     },
@@ -541,7 +541,7 @@
       "id": "repositories[].tasks[].qa_dispatch",
       "name": "qa_dispatch",
       "type": "object",
-      "description": "AGP-092: stan nadzoru przekazania zadania recenzentowi QA (state, round, attempts, max_attempts, reviewer_status, last_error, next_retry_at, started_at, updated_at); obiekt albo null przy zadaniu z verifier_role, brak pola przy zadaniu bez recenzenta; AGP-137: stan limit_wait — karta recenzenta czeka na reset limitu konta narzędzia bez liczenia próby, next_retry_at = czas resetu limitu albo najbliższego sprawdzenia po resecie",
+      "description": "AGP-092: stan nadzoru przekazania zadania recenzentowi QA (state, round, attempts, max_attempts, reviewer_status, last_error, next_retry_at, started_at, updated_at); obiekt albo null przy zadaniu z verifier_role, brak pola przy zadaniu bez recenzenta; AGP-137: stan limit_wait — karta recenzenta czeka na reset limitu konta narzędzia bez liczenia próby, next_retry_at = czas resetu limitu albo najbliższego sprawdzenia po resecie; AGP-182: `reviewed_head` — pełny SHA HEAD ocenianego commita albo null; obecne przy znanym SHA; `head_changed` i `worktree_dirty` nie liczą się do prób (`cooldown`)",
       "producer_key": "qa_dispatch",
       "consumer_property": "qa_dispatch"
     },
@@ -670,8 +670,8 @@
             }
           },
           "409": {
-            "description": "Błąd odbioru inny niż konflikt rebase (AGP-036): is_conflict false, przyczyna w reason; GUI pokazuje ramkę konfliktu wyłącznie przy is_conflict true i niepustej liście conflicted_files. AGP-056: rebase_failed — rebase zatrzymany bez skonfliktowanych plików (np. brak tożsamości gita), wycofany przez abort, message z treścią gita; git_locked — blokada .git/*.lock innego procesu po wyczerpaniu ponowień (AgentPulse nie usuwa index.lock); git_identity_missing — git nie zna autora/zatwierdzającego (git var GIT_AUTHOR_IDENT / GIT_COMMITTER_IDENT) w repozytorium zadania, sprawdzane przed pierwszą operacją git odbioru, repozytorium bez zmian; rebase_failed zostaje dla innych przyczyn",
-            "reasons": ["worktree_path_mismatch", "dirty_main_tree", "already_closed", "branch_checkout_failed", "merge_failed", "signoff_failed", "rebase_failed", "git_locked", "git_identity_missing"],
+            "description": "Błąd odbioru inny niż konflikt rebase (AGP-036): is_conflict false, przyczyna w reason; GUI pokazuje ramkę konfliktu wyłącznie przy is_conflict true i niepustej liście conflicted_files. AGP-056: rebase_failed — rebase zatrzymany bez skonfliktowanych plików (np. brak tożsamości gita), wycofany przez abort, message z treścią gita; git_locked — blokada .git/*.lock innego procesu po wyczerpaniu ponowień (AgentPulse nie usuwa index.lock); git_identity_missing — git nie zna autora/zatwierdzającego (git var GIT_AUTHOR_IDENT / GIT_COMMITTER_IDENT) w repozytorium zadania, sprawdzane przed pierwszą operacją git odbioru, repozytorium bez zmian; rebase_failed zostaje dla innych przyczyn. AGP-182: dirty_task_worktree — worktree zadania ma zmienione albo nieśledzone pliki (poza docs/tasks/<T>.md i docs/plans/backlog.md zapisywanymi przez sam odbiór); odbiór odmawia przed rebase, commitem, scaleniem, zamknięciem karty i usunięciem worktree, message podaje nazwę worktree i do 10 ścieżek",
+            "reasons": ["worktree_path_mismatch", "dirty_main_tree", "dirty_task_worktree", "already_closed", "branch_checkout_failed", "merge_failed", "signoff_failed", "rebase_failed", "git_locked", "git_identity_missing"],
             "example": {
               "status": "error",
               "is_conflict": false,
