@@ -40,6 +40,10 @@ def _base_restarts(**overrides: Any) -> dict[str, Any]:
     return data
 
 
+def _exit_restart(ts: str, error: str) -> dict[str, Any]:
+    return {"ts": ts, "kind": "exit", "rc": 1, "ran_s": 42.0, "attempts": 0, "error": error}
+
+
 def test_e1_src_changed_highlights_reload_button_and_shows_banner(
     browser_context: Any,
     browser_server: tuple[str, ServerCallCounter],
@@ -178,16 +182,7 @@ def test_e4_restarts_banner_xss_safe_and_ack_hides_banner(
             200,
             _base_restarts(
                 acknowledged_ts=ack_ts,
-                restarts=[
-                    {
-                        "ts": latest_ts,
-                        "kind": "exit",
-                        "rc": 1,
-                        "ran_s": 42.0,
-                        "attempts": 0,
-                        "error": xss_payload,
-                    }
-                ],
+                restarts=[_exit_restart(latest_ts, xss_payload)],
             ),
         )
 

@@ -4,6 +4,17 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-28 (AGP-098, nowy dług jakości testów do zera i `tests/README.md` bez placeholderów — wyłącznie `tests/`; Core bez zmiany wersji)
+
+### Zmieniono
+- Testy AgentPulse nie mają już ostrzeżeń jakości spoza listy startowej (`scripts/hooks/quality-baseline.txt` bez zmian): 19 ostrzeżeń → 0, w `tests/` zostaje 82 pozycji ze starego długu (AGP-098).
+- Pliki testów dłuższe niż 400 linii (`test_install_host`, `test_qa_supervisor`, `test_server_control`, `test_runtime_guard`, `test_herdr_agents`, `test_serve_loop`) podzielone tematycznie na `tests/test_<moduł>_<temat>.py`; atrapy, pomocniki i fixture'y zostają w pliku oryginalnym i są importowane po nazwie. Wyjątek od reguły 1 `.claude/rules/tests.md` — decyzja Właściciela 2026-11-27 (AGP-098).
+- Skrócone, uproszczone albo z mniejszą liczbą parametrów funkcje w 10 testach i 3 pomocnikach (`test_browser_index_page`, `test_e4_restarts_banner_xss_safe_and_ack_hides_banner`, `test_agp135_server_reload_restarts_and_common_errors_contract_parity`, `test_e_fallback_serves_503_html_and_json_with_headers_and_escaped_error`, `test_c3_summarize_restarts_banner_serve_sh_series_fallback_reload_and_empty` i inne) bez zmiany sprawdzanych asercji; żaden test nie zniknął (241 nazw przed i po, razem 2590 zbieranych testów) (AGP-098).
+- `tests/README.md` opisuje prawdziwy układ katalogu (`contract/`, `browser/`, `fixtures/`, `snapshots/`, brak `external/`), polecenia uruchamiania i wszystkie 11 modułów strażnika terminala (AGP-098).
+
+### Dodano
+- Test parzystości `tests/test_tests_readme.py` (16 przypadków): każdy moduł z `GUARDED_MODULES`, każdy podkatalog `tests/*/` i brak `<!-- WYPEŁNIJ` w `tests/README.md` (AGP-098).
+
 ## Niewydane — 2026-11-27 (AGP-184, pomijanie katalogów bez uprawnień przy wykrywaniu repozytoriów — poprawka regresji AGP-174; Core bez zmiany wersji)
 
 ### Naprawiono

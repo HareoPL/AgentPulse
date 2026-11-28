@@ -617,6 +617,11 @@ def test_agp109_parse_verdict_accepts_nonce_formats_and_last_wins(line: str, exp
     assert parse_verdict(reply(f"WERDYKT-{NONCE}: PASS", f"WERDYKT-{NONCE}: FAIL"), NONCE) == "FAIL"
 
 
+def _assert_no_verdict_pattern(text: str) -> None:
+    assert not VERDICT_LINE_RE.findall(text)
+    assert not NONCE_VERDICT_LINE_RE.findall(text)
+
+
 def test_agp109_two_starts_generate_distinct_nonces_and_no_verdict_pattern(repo: Path) -> None:
     reports1: list[dict[str, Any]] = []
     ch1 = FakeChannel(delegate=[AgentResult("timeout")], infos=[idle_info("idle"), idle_info("working")])
@@ -634,10 +639,10 @@ def test_agp109_two_starts_generate_distinct_nonces_and_no_verdict_pattern(repo:
     assert re.fullmatch(r"[0-9a-f]{8}", n1) and re.fullmatch(r"[0-9a-f]{8}", n2)
     assert n1 != n2 and n2 != "00000000"
     assert n1 in ch1.prompts[0] and n2 in ch2.prompts[0]
-    assert not VERDICT_LINE_RE.findall(ch2.prompts[0]) and not NONCE_VERDICT_LINE_RE.findall(ch2.prompts[0])
+    _assert_no_verdict_pattern(ch2.prompts[0])
     full_prompt = (repo / f".agentpulse/prompts/{TICKET}-qa.md").read_text(encoding="utf-8")
     assert n2 in full_prompt
-    assert not VERDICT_LINE_RE.findall(full_prompt) and not NONCE_VERDICT_LINE_RE.findall(full_prompt)
+    _assert_no_verdict_pattern(full_prompt)
 
 
 def test_agp109_no_verdict_hides_nonce_and_legacy_none_warns(repo: Path, caplog: pytest.LogCaptureFixture) -> None:

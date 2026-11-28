@@ -4,7 +4,6 @@ from __future__ import annotations
 import ast
 import http.client
 import json
-import logging
 import os
 import threading
 from pathlib import Path
@@ -13,29 +12,19 @@ from typing import Any
 import jsonschema
 import pytest
 
-from src.adapters.cgroup_reader import CgroupReader
-from src.adapters.proc_table import ProcTable
-from src.adapters.runtime_retention import (
-    cleanup_tmp_artifacts,
-    cleanup_tool_logs,
-    read_apcfg_disk,
-    read_fast_disk,
-    rotate_herdr_server_log,
-)
-from src.api.runtime_guard import GUARD_CLEANUP_ORPHANS_PATH, RuntimeGuardDeps, RuntimeGuardService
-from src.api.session_api import SESSION_COOKIE
+from src.api.runtime_guard import RuntimeGuardDeps, RuntimeGuardService
 from src.db import init_schema, open_db
 from src.domain.process_attribution import CleanupContext
 from src.domain.runtime_guard import (
+    estimate_concurrency_usage,
+    evaluate_runtime_health,
     GIB,
+    group_processes,
     MIB,
+    normalize_guard_config,
     RESTART_CONTAINER_CMD,
     RuntimeGuardConfig,
     RuntimeHealthInput,
-    estimate_concurrency_usage,
-    evaluate_runtime_health,
-    group_processes,
-    normalize_guard_config,
     validate_guard_config,
 )
 from src.ports.processes import ProcessRecord
@@ -92,83 +81,6 @@ def _cg(working_mb: float, limit_gib: float | None = 12.0, cache_mb: float = 700
 
 
 # --- (b) Cgroup v1/v2 i odczyt RSS z /proc/<pid>/stat ---------------------------------------------------------
-
-
-def test_b_cgroup_v1_uses_total_rss_excluding_page_cache(tmp_path: Path) -> None:
-    """Wyrocznia (b): cgroup v1 liczy pamięć roboczą z `total_rss` (350 MiB), nie z `usage` (1050 MiB z cache)."""
-    mem = tmp_path / "memory"
-    pids = tmp_path / "pids"
-    mem.mkdir()
-    pids.mkdir()
-    (mem / "memory.usage_in_bytes").write_text(str(1050 * MIB), encoding="utf-8")
-    (mem / "memory.limit_in_bytes").write_text(str(12 * GIB), encoding="utf-8")
-    (mem / "memory.stat").write_text(f"total_rss {350 * MIB}\ntotal_cache {700 * MIB}\n", encoding="utf-8")
-    (pids / "pids.current").write_text("125\n", encoding="utf-8")
-    (pids / "pids.max").write_text("4096\n", encoding="utf-8")
-
-    snap = CgroupReader(tmp_path).read()
-    assert snap.available is True and snap.version == 1
-    assert snap.memory_working_bytes == 350 * MIB
-    assert snap.memory_cache_bytes == 700 * MIB
-    assert snap.memory_limit_bytes == 12 * GIB
-    assert snap.pids_current == 125 and snap.pids_limit == 4096
-
-
-def test_b_cgroup_v1_fallback_and_unlimited_limit(tmp_path: Path) -> None:
-    """Brak `total_rss` ⇒ `usage - total_cache`; limit >= 1 << 60 ⇒ `None`."""
-    mem = tmp_path / "memory"
-    mem.mkdir()
-    (mem / "memory.usage_in_bytes").write_text(str(1050 * MIB), encoding="utf-8")
-    (mem / "memory.limit_in_bytes").write_text(str(1 << 62), encoding="utf-8")
-    (mem / "memory.stat").write_text(f"total_cache {700 * MIB}\n", encoding="utf-8")
-
-    snap = CgroupReader(tmp_path).read()
-    assert snap.available is True and snap.version == 1
-    assert snap.memory_working_bytes == 350 * MIB
-    assert snap.memory_limit_bytes is None and snap.pids_limit is None
-
-
-def test_b_cgroup_v2_subtracts_file_cache_and_handles_max(tmp_path: Path) -> None:
-    """Wyrocznia (b): cgroup v2 liczy `current - file` (350 MiB), `memory.max` i `pids.max=max` ⇒ `None`."""
-    (tmp_path / "memory.current").write_text(str(1050 * MIB), encoding="utf-8")
-    (tmp_path / "memory.max").write_text(str(12 * GIB), encoding="utf-8")
-    (tmp_path / "memory.stat").write_text(f"anon {340 * MIB}\nfile {700 * MIB}\n", encoding="utf-8")
-    (tmp_path / "pids.current").write_text("64\n", encoding="utf-8")
-    (tmp_path / "pids.max").write_text("max\n", encoding="utf-8")
-
-    snap = CgroupReader(tmp_path).read()
-    assert snap.available is True and snap.version == 2
-    assert snap.memory_working_bytes == 350 * MIB
-    assert snap.memory_cache_bytes == 700 * MIB
-    assert snap.memory_limit_bytes == 12 * GIB
-    assert snap.pids_current == 64 and snap.pids_limit is None
-
-
-def test_b_cgroup_missing_returns_unavailable_without_exception(tmp_path: Path) -> None:
-    snap = CgroupReader(tmp_path / "missing").read()
-    assert snap.available is False and snap.version is None
-    assert snap.memory_working_bytes == 0 and snap.memory_limit_bytes is None
-
-
-def test_b_proc_table_parses_rss_from_stat_field_24(tmp_path: Path) -> None:
-    """Wyrocznia (b): `ProcTable` mnoży `fields[21]` (pole 24 `/proc/<pid>/stat`) przez `SC_PAGE_SIZE`."""
-    pdir = tmp_path / "501"
-    pdir.mkdir()
-    tail = ["S", "1"] + ["0"] * 17 + ["12345", "999999", "2560"]
-    (pdir / "stat").write_text(f"501 (my proc) {' '.join(tail)}\n", encoding="utf-8")
-    (pdir / "comm").write_text("my proc\n", encoding="utf-8")
-    (pdir / "cmdline").write_bytes(b"/usr/bin/python3\x00app.py\x00")
-
-    short_dir = tmp_path / "502"
-    short_dir.mkdir()
-    short_tail = ["S", "1"] + ["0"] * 17 + ["12345"]
-    (short_dir / "stat").write_text(f"502 (short) {' '.join(short_tail)}\n", encoding="utf-8")
-
-    uid = pdir.stat().st_uid
-    records = {r.pid: r for r in ProcTable(root=tmp_path, uid=uid).list_processes()}
-    page_size = os.sysconf("SC_PAGE_SIZE")
-    assert records[501].rss_bytes == 2560 * page_size > 0
-    assert records[502].rss_bytes == 0
 
 
 # --- (c) Domena: konfiguracja, grupy procesów, zalecenia i kalkulator współbieżności -------------------------
@@ -327,35 +239,6 @@ def test_c_evaluate_zombies_and_server_reload_busy_vs_free() -> None:
 # --- (d) Bezpieczna retencja `/tmp`, `.apcfg` i rotacja `herdr-server.log` -----------------------------------
 
 
-def test_d_cleanup_tmp_whitelist_24h_margin_and_active_workers(tmp_path: Path) -> None:
-    """Wyrocznia (d): tylko stara biała lista znika; `< 24 h`, obce katalogi i aktywni workerzy chronieni."""
-    old_pytest = tmp_path / "pytest-of-agent" / "pytest-0"
-    fresh_pytest = tmp_path / "pytest-of-agent" / "pytest-1"
-    old_pw = tmp_path / "playwright-1"
-    foreign = tmp_path / "important"
-    _touch_age(old_pytest / "a.txt", 5 * DAY, 100)
-    _set_dir_age(old_pytest, 5 * DAY)
-    _touch_age(fresh_pytest / "b.txt", 12 * 3600, 100)
-    _set_dir_age(fresh_pytest, 12 * 3600)
-    _touch_age(old_pw / "c.txt", 5 * DAY, 200)
-    _set_dir_age(old_pw, 5 * DAY)
-    _touch_age(foreign / "keep.txt", 30 * DAY, 300)
-    _set_dir_age(foreign, 30 * DAY)
-
-    rem_busy, freed_busy, skipped = cleanup_tmp_artifacts(tmp_path, older_than_days=3, active_workers_count=1, now=NOW)
-    assert (rem_busy, freed_busy, skipped) == (0, 0, True)
-    assert old_pytest.exists() and old_pw.exists()
-
-    rem, freed, skipped2 = cleanup_tmp_artifacts(tmp_path, older_than_days=3, active_workers_count=0, now=NOW)
-    assert skipped2 is False and rem == 2 and freed == 300
-    assert not old_pytest.exists() and not old_pw.exists()
-    assert fresh_pytest.exists() and foreign.exists()
-
-    # Nawet older_than_days=0 musi zachować 24 h marginesu ochronnego.
-    rem_zero, _, _ = cleanup_tmp_artifacts(tmp_path, older_than_days=0, active_workers_count=0, now=NOW)
-    assert rem_zero == 0 and fresh_pytest.exists()
-
-
 def _populate_apcfg_fixture(tmp_path: Path) -> dict[str, Path]:
     apcfg = tmp_path / ".apcfg"
     gem = apcfg / "home" / ".gemini" / "antigravity-cli"
@@ -377,82 +260,6 @@ def _populate_apcfg_fixture(tmp_path: Path) -> dict[str, Path]:
     for j in range(2):
         _touch_age(snaps / f"session-200-{j:02d}-1.json", (2 + j) * 3600, 50)
     return paths
-
-
-def test_d_read_apcfg_disk_breakdown(tmp_path: Path) -> None:
-    """Wyrocznia (d): `read_apcfg_disk` wylicza rozbicie `ApcfgBreakdown` dla `agy`, `claude` i `herdr`."""
-    p = _populate_apcfg_fixture(tmp_path)
-    total, bd = read_apcfg_disk(p["apcfg"])
-    assert total >= 1000 + 800 + 500 + 400 + 700 + 2048 + 256 + 27 * 50
-    assert bd.gemini_conversations_bytes == 1000
-    assert bd.gemini_brain_bytes == 800
-    assert bd.gemini_logs_bytes == 900
-    assert bd.claude_projects_bytes == 700
-    assert bd.herdr_server_log_bytes == 2048
-    assert bd.herdr_snapshots_count == 27
-
-
-def test_d_cleanup_tool_logs_protects_conversations_fresh_and_herdr_log(tmp_path: Path) -> None:
-    """Wyrocznia (d): usuwa stare `cli-*.log` i nadmiarowe migawki > 24 h; nie rusza `conversations/`, `brain/`, `herdr-server.log`."""
-    p = _populate_apcfg_fixture(tmp_path)
-    agy_rem, agy_freed, snap_rem, snap_freed = cleanup_tool_logs(p["apcfg"], retention_days=14, max_snapshots=20, now=NOW)
-    assert (agy_rem, agy_freed, snap_rem, snap_freed) == (1, 500, 7, 350)
-    assert not p["old_log"].exists()
-    for protected_key in ("fresh_log", "conv", "brain", "summary_db", "claude_proj", "herdr_log", "session_json"):
-        assert p[protected_key].exists(), f"chroniony plik {protected_key} zniknął!"
-    assert len(list(p["snaps"].glob("session-*.json"))) == 20
-
-
-def test_d_rotate_herdr_server_log_and_spawn_integration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Wyrocznia (d): rotacja przesuwa plik >= 10 MiB do `.1` (i `.1→.2`, `.2→.3`), poniżej progu nie rusza."""
-    import src.herdr_ops as herdr_ops_mod
-    import src.herdr_supervisor as sup
-
-    herdr_dir = tmp_path / ".apcfg" / "home" / ".config" / "herdr"
-    herdr_dir.mkdir(parents=True)
-    small = herdr_dir / "herdr-server.log"
-    small.write_bytes(b"a" * 1024)
-    assert rotate_herdr_server_log(herdr_dir, max_bytes=10 * MIB) is False
-    assert small.is_file() and not (herdr_dir / "herdr-server.log.1").exists()
-
-    (herdr_dir / "herdr-server.log.1").write_bytes(b"old1")
-    (herdr_dir / "herdr-server.log.2").write_bytes(b"old2")
-    small.write_bytes(b"b" * (10 * MIB))
-    assert rotate_herdr_server_log(herdr_dir, max_bytes=10 * MIB, keep=3) is True
-    assert not small.exists()
-    assert (herdr_dir / "herdr-server.log.1").stat().st_size == 10 * MIB
-    assert (herdr_dir / "herdr-server.log.2").read_bytes() == b"old1"
-    assert (herdr_dir / "herdr-server.log.3").read_bytes() == b"old2"
-
-    # Integracja ze `_spawn_herdr_server(client, ws)`: rotacja następuje ZANIM wystartuje Popen.
-    small.write_bytes(b"c" * (10 * MIB + 1))
-    seen_before_popen: list[bool] = []
-
-    def fake_popen(cmd: list[str], **kwargs: Any) -> object:
-        seen_before_popen.append(not small.exists() and (herdr_dir / "herdr-server.log.1").is_file())
-        return object()
-
-    class _FakeClient:
-        def is_socket_available(self) -> bool:
-            return True
-
-    monkeypatch.setattr(herdr_ops_mod, "_ensure_herdr_config_file", lambda cfg_dir=None: None)
-    monkeypatch.setattr(sup.subprocess, "Popen", fake_popen)
-    monkeypatch.setattr(sup.time, "sleep", lambda _: None)
-    assert sup._spawn_herdr_server(_FakeClient(), tmp_path) is True
-    assert seen_before_popen == [True]
-
-
-def test_d_read_fast_disk_measures_tmp_and_sqlite_wal(tmp_path: Path) -> None:
-    tmp_dir = tmp_path / "tmp"
-    (tmp_dir / "sub").mkdir(parents=True)
-    (tmp_dir / "sub" / "f.bin").write_bytes(b"0" * 512)
-    db = tmp_path / "agentpulse.db"
-    db.write_bytes(b"1" * 1000)
-    Path(f"{db}-wal").write_bytes(b"2" * 400)
-    Path(f"{db}-shm").write_bytes(b"3" * 100)
-    tmp_b, db_b = read_fast_disk(tmp_dir, db)
-    assert tmp_b == 512 and db_b == 1500
 
 
 # --- (e) Serwer HTTP, ETag, D-19, POST /api/config i wątek RuntimeGuardService -------------------------------
@@ -546,117 +353,6 @@ def guard_http_server(tmp_path: Path) -> dict[str, Any]:
     finally:
         server.shutdown()
         server.server_close()
-
-
-def test_e_pulse_exposes_runtime_health_with_stable_etag_304(guard_http_server: dict[str, Any]) -> None:
-    """Wyrocznia (e1): `GET /api/pulse` zwraca `runtime_health` zgodne ze schematem i stabilny `ETag` (`304`)."""
-    port = guard_http_server["port"]
-    auth = {"Authorization": f"Bearer {guard_http_server['server'].instance_token}"}
-    st1, h1, data1 = _raw_request(port, "GET", "/api/pulse", headers=auth)
-    assert st1 == 200 and data1 is not None and data1["runtime_health"] is not None
-    jsonschema.validate(instance=data1, schema=_schema_validator())
-    etag = h1["etag"]
-
-    st2, h2, data2 = _raw_request(port, "GET", "/api/pulse", headers={**auth, "If-None-Match": etag})
-    assert st2 == 304 and data2 is None and h2["etag"] == etag
-
-
-def test_e_cleanup_orphans_d19_reload_pending_and_success(guard_http_server: dict[str, Any]) -> None:
-    """Wyrocznia (e2): `POST /api/guard/cleanup-orphans` ⇒ 401 bez sesji, 403 obcy Origin, 409 reload_pending, 200 sukces."""
-    port = guard_http_server["port"]
-    srv = guard_http_server["server"]
-
-    st_401, _, body_401 = _raw_request(port, "POST", GUARD_CLEANUP_ORPHANS_PATH, body={})
-    assert st_401 == 401 and body_401 and body_401["reason"] == "unauthenticated"
-
-    sid = srv.session_store.create()
-    st_403, _, body_403 = _raw_request(
-        port, "POST", GUARD_CLEANUP_ORPHANS_PATH, body={},
-        headers={"Cookie": f"{SESSION_COOKIE}={sid}", "Origin": "https://evil.example"},
-    )
-    assert st_403 == 403 and body_403 and body_403["reason"] == "forbidden_origin"
-
-    auth = {"Authorization": f"Bearer {srv.instance_token}"}
-    srv.reload_pending = True
-    st_409, _, body_409 = _raw_request(port, "POST", GUARD_CLEANUP_ORPHANS_PATH, body={}, headers=auth)
-    assert st_409 == 409 and body_409 and body_409["reason"] == "reload_pending"
-    srv.reload_pending = False
-
-    st_200, _, body_200 = _raw_request(
-        port, "POST", GUARD_CLEANUP_ORPHANS_PATH, body={},
-        headers={"Cookie": f"{SESSION_COOKIE}={sid}", "Origin": f"http://127.0.0.1:{port}"},
-    )
-    assert st_200 == 200 and body_200 is not None
-    assert body_200["terminated_count"] == 1
-    assert body_200["runtime_health"]["groups"]["orphaned"]["count"] == 0
-    jsonschema.validate(instance=body_200, schema=_schema_validator("guard_cleanup_orphans_response"))
-
-
-def test_e_post_config_accepts_guard_keys_and_rejects_invalid(guard_http_server: dict[str, Any]) -> None:
-    """Wyrocznia (e3): `POST /api/config` przyjmuje poprawne klucze strażnika, odrzuca `crit <= warn` i nieznane klucze."""
-    port = guard_http_server["port"]
-    auth = {"Authorization": f"Bearer {guard_http_server['server'].instance_token}"}
-
-    st_ok, _, data_ok = _raw_request(port, "POST", "/api/config", body={"guard_warn_pct": 75, "logs_auto_cleanup": False}, headers=auth)
-    assert st_ok == 200 and data_ok is not None
-    assert data_ok["config"]["guard_warn_pct"] == 75 and data_ok["config"]["logs_auto_cleanup"] is False
-    stored = json.loads((guard_http_server["tmp_path"] / "agentpulse.json").read_text(encoding="utf-8"))
-    assert stored == {"guard_warn_pct": 75, "logs_auto_cleanup": False}
-
-    st_bad, _, data_bad = _raw_request(port, "POST", "/api/config", body={"guard_warn_pct": 99, "guard_crit_pct": 80}, headers=auth)
-    assert st_bad == 400 and data_bad is not None and data_bad["status"] == "error"
-
-    st_unk, _, data_unk = _raw_request(port, "POST", "/api/config", body={"unknown_guard_flag": 1}, headers=auth)
-    assert st_unk == 400 and data_unk is not None and data_unk["reason"] == "invalid_config_key"
-
-
-def test_e_service_live_reload_refresh_and_retention_logging(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    """`snapshot()` odświeża na żywo `reload_server.available`; retencja loguje `INFO` wyłącznie przy >= 1 usunięciu."""
-    busy_state: list[dict[str, str]] = [{"kind": "scan"}]
-
-    class _Cleaner:
-        def __init__(self, count: int) -> None:
-            self.count = count
-
-        def cleanup_tmp(self, *a: Any, **k: Any) -> tuple[int, int, bool]:
-            return self.count, self.count * 100, False
-
-        def cleanup_tool_logs(self, *a: Any, **k: Any) -> tuple[int, int, int, int]:
-            return 0, 0, 0, 0
-
-    cleaner = _Cleaner(0)
-    deps = RuntimeGuardDeps(
-        cgroup_reader=_FakeCgroup(_cg(300.0, 12.0)),
-        proc_table=_FakeProcTable([_proc(10, ppid=1, rss_bytes=300 * MIB)]),
-        disk_reader=_FakeDiskReader(),
-        retention_cleaner=cleaner,
-        snapshot_provider=lambda: {"panes": [], "tabs": []},
-        question_purger=lambda days, now: 0,
-        repos_provider=lambda: [],
-        closed_tickets_provider=lambda: set(),
-        products_provider=lambda: [],
-        daemon_control_provider=lambda: {},
-        busy_provider=lambda: list(busy_state),
-        reload_pending_provider=lambda: False,
-        server_pid=10,
-        now_fn=lambda: NOW,
-    )
-    svc = RuntimeGuardService(repo_root=tmp_path, db_path=tmp_path / "x.db", deps=deps)
-    snap1 = svc.snapshot()
-    rec1 = next(r for r in snap1["recommendations"] if r["id"] == "reload_server")
-    assert rec1["available"] is False
-
-    busy_state.clear()
-    snap2 = svc.snapshot()
-    rec2 = next(r for r in snap2["recommendations"] if r["id"] == "reload_server")
-    assert rec2["available"] is True and snap2["measured_at"] == snap1["measured_at"]
-
-    with caplog.at_level(logging.INFO, logger="agentpulse.runtime_guard"):
-        svc.run_retention()
-        assert "Retencja strażnika" not in caplog.text
-        cleaner.count = 2
-        svc.run_retention()
-        assert "Retencja strażnika" in caplog.text
 
 
 # --- Architektura warstw (`kb_layer_packages.md`) ------------------------------------------------------------

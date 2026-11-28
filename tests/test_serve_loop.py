@@ -11,7 +11,6 @@ import os
 import shutil
 import signal
 import subprocess
-import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -119,6 +118,14 @@ def _read_support_events(log_path: Path) -> list[dict[str, Any]]:
     if not log_path.is_file():
         return []
     return [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def _select_records(events: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
+    return [e for e in events if e["cmd"] == "record" and e["kind"] == kind]
+
+
+def _select_calls(events: list[dict[str, Any]], cmd: str) -> list[dict[str, Any]]:
+    return [e for e in events if e["cmd"] == cmd]
 
 
 def _start_serve(
@@ -276,9 +283,9 @@ wait "$spid"
     try:
         _wait_for(fallback_ready.is_file, timeout_s=12.0, message="pętla nie weszła w tryb awaryjny po 5 porażkach")
         events_at_fb = _read_support_events(support_log)
-        failed_starts = [e for e in events_at_fb if e["cmd"] == "record" and e["kind"] == "failed_start"]
-        fb_records = [e for e in events_at_fb if e["cmd"] == "record" and e["kind"] == "fallback"]
-        fb_calls = [e for e in events_at_fb if e["cmd"] == "fallback"]
+        failed_starts = _select_records(events_at_fb, "failed_start")
+        fb_records = _select_records(events_at_fb, "fallback")
+        fb_calls = _select_calls(events_at_fb, "fallback")
         assert len(failed_starts) == 5
         assert [e["attempts"] for e in failed_starts] == [1, 2, 3, 4, 5]
         assert len(fb_records) == 1 and fb_records[0]["attempts"] == 5
@@ -332,94 +339,3 @@ wait "$spid"
     stderr_seen = records[0]["stderr"]
     assert 'File "/app/src/server.py", line 123' in stderr_seen
     assert "SyntaxError: invalid syntax" in stderr_seen
-
-
-@needs_bash
-def test_e_sigterm_during_server_run_forwards_term_and_exits_0(tmp_path: Path) -> None:
-    """TERM w stanie serwera ⇒ atrapa serwera dostaje TERM, pętla kończy kodem 0 w < 2 s."""
-    ready = tmp_path / "server.ready"
-    term_log = tmp_path / "server.term"
-    server = _write_script(
-        tmp_path / "fake_server.sh",
-        f"""#!/usr/bin/env bash
-sleep 30 &
-spid=$!
-trap 'printf "TERM\\n" > "{term_log}"; kill "$spid" 2>/dev/null; exit 0' TERM
-printf 'ready\\n' > "{ready}"
-wait "$spid"
-""",
-    )
-    proc, _ = _start_serve(tmp_path, server)
-    try:
-        _wait_for(ready.is_file, timeout_s=5.0, message="serwer nie zgłosił gotowości")
-        rc, elapsed = _stop_serve(proc)
-        assert rc == 0
-        assert elapsed < 2.0
-        assert term_log.is_file() and "TERM" in term_log.read_text(encoding="utf-8")
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait(timeout=3.0)
-
-
-@needs_bash
-def test_f_sigterm_during_backoff_pause_forwards_term_and_exits_0(tmp_path: Path) -> None:
-    """TERM w stanie przerwy (sleep) ⇒ potomek przerwy dostaje TERM, pętla kończy kodem 0 w < 2 s."""
-    fake_bin = tmp_path / "bin"
-    fake_bin.mkdir()
-    sleep_ready = tmp_path / "sleep.ready"
-    sleep_term = tmp_path / "sleep.term"
-    _write_script(
-        fake_bin / "sleep",
-        f"""#!/usr/bin/env bash
-trap 'printf "TERM\\n" > "{sleep_term}"; exit 0' TERM
-printf 'sleeping\\n' > "{sleep_ready}"
-"{sys.executable}" -c "import signal, time; signal.signal(signal.SIGTERM, lambda *_: exit(0)); time.sleep(30)" &
-wait $!
-""",
-    )
-    server = _write_script(tmp_path / "fake_server.sh", "#!/usr/bin/env bash\nexit 1\n")
-    proc, _ = _start_serve(
-        tmp_path,
-        server,
-        extra_env={
-            "PATH": f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}",
-            "AP_SERVE_BACKOFF_STEP_S": "20",
-        },
-    )
-    try:
-        _wait_for(sleep_ready.is_file, timeout_s=5.0, message="pętla nie weszła w przerwę backoff")
-        rc, elapsed = _stop_serve(proc)
-        assert rc == 0
-        assert elapsed < 2.0
-        assert sleep_term.is_file() and "TERM" in sleep_term.read_text(encoding="utf-8")
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait(timeout=3.0)
-
-
-@needs_bash
-def test_g_sigterm_during_fallback_forwards_term_and_exits_0(tmp_path: Path) -> None:
-    """TERM w stanie strony awaryjnej ⇒ strona dostaje TERM, pętla kończy kodem 0 w < 2 s."""
-    fallback_ready = tmp_path / "fallback.ready"
-    fallback_term = tmp_path / "fallback.term"
-    server = _write_script(tmp_path / "fake_server.sh", "#!/usr/bin/env bash\nexit 1\n")
-    proc, _ = _start_serve(
-        tmp_path,
-        server,
-        extra_env={
-            "AP_SERVE_MAX_FAILS": "1",
-            "AP_SERVE_RETRY_S": "30",
-        },
-    )
-    try:
-        _wait_for(fallback_ready.is_file, timeout_s=5.0, message="strona awaryjna nie wystartowała")
-        rc, elapsed = _stop_serve(proc)
-        assert rc == 0
-        assert elapsed < 2.0
-        assert fallback_term.is_file() and "TERM" in fallback_term.read_text(encoding="utf-8")
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait(timeout=3.0)

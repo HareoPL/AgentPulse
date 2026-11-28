@@ -46,6 +46,17 @@ def _call_with_utc_fmt(fn: str, payload: dict[str, Any]) -> Any:
     return _run_node(script)
 
 
+def _summarize(started_at: str, restarts: list[dict[str, Any]], acknowledged_ts: str | None = None) -> Any:
+    payload = {"started_at": started_at, "restarts": restarts, "acknowledged_ts": acknowledged_ts}
+    return _call_with_utc_fmt("summarizeRestartsBanner", payload)
+
+
+def _row(ts: str, kind: str, ran_s: float, attempts: int, error: str | None) -> dict[str, Any]:
+    """Wiersz `server_restarts.jsonl`; `rc` = 3 dla `reload` (kod przeładowania `serve.sh`), inaczej 1."""
+    rc = 3 if kind == "reload" else 1
+    return {"ts": ts, "kind": kind, "rc": rc, "ran_s": ran_s, "attempts": attempts, "error": error}
+
+
 def test_c1_iife_exports_and_no_node_globals() -> None:
     """Wyrocznia (c) 1: brak deklaracji poza IIFE i brak globali w `node`."""
     source = SERVER_RELOAD_JS.read_text(encoding="utf-8")
@@ -91,19 +102,17 @@ def test_c2_filter_unacknowledged_restarts() -> None:
 
 def test_c3_summarize_restarts_banner_serve_sh_series_fallback_reload_and_empty() -> None:
     """Wyrocznia (c) 3: 5× `failed_start` + 1× `fallback` ⇒ `count === 5`; sam `fallback`; pojedynczy `reload`; brak wpisów."""
+    syntax = "SyntaxError w src/server.py:123"
     # Najnowszy najpierw (kolejność `read_recent_restarts` po zapisie z `docker/serve.sh:180-191`).
     serve_sh_series = [
-        {"ts": "2026-11-26T10:04:00Z", "kind": "fallback", "rc": 1, "ran_s": 0.4, "attempts": 5, "error": "SyntaxError w src/server.py:123"},
-        {"ts": "2026-11-26T10:04:00Z", "kind": "failed_start", "rc": 1, "ran_s": 0.4, "attempts": 5, "error": "SyntaxError w src/server.py:123"},
-        {"ts": "2026-11-26T10:03:00Z", "kind": "failed_start", "rc": 1, "ran_s": 0.3, "attempts": 4, "error": "SyntaxError w src/server.py:123"},
-        {"ts": "2026-11-26T10:02:00Z", "kind": "failed_start", "rc": 1, "ran_s": 0.3, "attempts": 3, "error": "SyntaxError w src/server.py:123"},
-        {"ts": "2026-11-26T10:01:00Z", "kind": "failed_start", "rc": 1, "ran_s": 0.3, "attempts": 2, "error": "SyntaxError w src/server.py:123"},
-        {"ts": "2026-11-26T10:00:00Z", "kind": "failed_start", "rc": 1, "ran_s": 0.2, "attempts": 1, "error": "SyntaxError w src/server.py:123"},
+        _row("2026-11-26T10:04:00Z", "fallback", 0.4, 5, syntax),
+        _row("2026-11-26T10:04:00Z", "failed_start", 0.4, 5, syntax),
+        _row("2026-11-26T10:03:00Z", "failed_start", 0.3, 4, syntax),
+        _row("2026-11-26T10:02:00Z", "failed_start", 0.3, 3, syntax),
+        _row("2026-11-26T10:01:00Z", "failed_start", 0.3, 2, syntax),
+        _row("2026-11-26T10:00:00Z", "failed_start", 0.2, 1, syntax),
     ]
-    res = _call_with_utc_fmt(
-        "summarizeRestartsBanner",
-        {"started_at": "2026-11-26T10:05:00Z", "restarts": serve_sh_series, "acknowledged_ts": None},
-    )
+    res = _summarize("2026-11-26T10:05:00Z", serve_sh_series)
     assert res["visible"] is True
     assert res["severity"] == "critical"
     assert res["count"] == 5
@@ -111,61 +120,30 @@ def test_c3_summarize_restarts_banner_serve_sh_series_fallback_reload_and_empty(
     assert res["latestTs"] == "2026-11-26T10:04:00Z"
     assert len(res["details"]) == 6
 
-    only_fallback = _call_with_utc_fmt(
-        "summarizeRestartsBanner",
-        {
-            "started_at": "2026-11-26T10:06:00Z",
-            "restarts": [{"ts": "2026-11-26T10:04:00Z", "kind": "fallback", "rc": 1, "ran_s": 0.4, "attempts": 5, "error": "crash"}],
-            "acknowledged_ts": None,
-        },
-    )
+    only_fallback = _summarize("2026-11-26T10:06:00Z", [_row("2026-11-26T10:04:00Z", "fallback", 0.4, 5, "crash")])
     assert only_fallback["visible"] is True
     assert only_fallback["severity"] == "critical"
     assert only_fallback["count"] == 5
 
-    single_exit = _call_with_utc_fmt(
-        "summarizeRestartsBanner",
-        {
-            "started_at": "2026-11-26T10:06:00Z",
-            "restarts": [{"ts": "2026-11-26T10:04:00Z", "kind": "exit", "rc": 1, "ran_s": 300.0, "attempts": 0, "error": "OOM"}],
-            "acknowledged_ts": None,
-        },
-    )
+    single_exit = _summarize("2026-11-26T10:06:00Z", [_row("2026-11-26T10:04:00Z", "exit", 300.0, 0, "OOM")])
     assert single_exit["visible"] is True and single_exit["severity"] == "warning" and single_exit["count"] == 1
     assert single_exit["headline"] == "Serwer zrestartował się po awarii o 10:04 (OOM), działa od 10:06"
 
-    single_reload = _call_with_utc_fmt(
-        "summarizeRestartsBanner",
-        {
-            "started_at": "2026-11-26T10:10:00Z",
-            "restarts": [{"ts": "2026-11-26T10:09:00Z", "kind": "reload", "rc": 3, "ran_s": 120.0, "attempts": 0, "error": None}],
-            "acknowledged_ts": None,
-        },
-    )
+    single_reload = _summarize("2026-11-26T10:10:00Z", [_row("2026-11-26T10:09:00Z", "reload", 120.0, 0, None)])
     assert single_reload["visible"] is True and single_reload["severity"] == "info" and single_reload["count"] == 1
     assert single_reload["headline"] == "Serwer przeładowany (1×, ostatnio 10:09), działa od 10:10"
 
-    mixed = _call_with_utc_fmt(
-        "summarizeRestartsBanner",
-        {
-            "started_at": "2026-11-26T10:12:00Z",
-            "restarts": [
-                {"ts": "2026-11-26T10:11:00Z", "kind": "reload", "rc": 3, "ran_s": 40.0, "attempts": 0, "error": None},
-                {"ts": "2026-11-26T10:04:00Z", "kind": "exit", "rc": 1, "ran_s": 300.0, "attempts": 0, "error": "OOM"},
-            ],
-            "acknowledged_ts": None,
-        },
+    mixed = _summarize(
+        "2026-11-26T10:12:00Z",
+        [_row("2026-11-26T10:11:00Z", "reload", 40.0, 0, None), _row("2026-11-26T10:04:00Z", "exit", 300.0, 0, "OOM")],
     )
     assert mixed["visible"] is True and mixed["severity"] == "warning" and mixed["count"] == 1
     assert "przeładowań: 1" in mixed["headline"] and mixed["latestTs"] == "2026-11-26T10:11:00Z"
 
-    empty = _call_with_utc_fmt(
-        "summarizeRestartsBanner",
-        {
-            "started_at": "2026-11-26T10:12:00Z",
-            "restarts": [{"ts": "2026-11-26T10:09:00Z", "kind": "reload", "rc": 3, "ran_s": 120.0, "attempts": 0, "error": None}],
-            "acknowledged_ts": "2026-11-26T10:09:00Z",
-        },
+    empty = _summarize(
+        "2026-11-26T10:12:00Z",
+        [_row("2026-11-26T10:09:00Z", "reload", 120.0, 0, None)],
+        "2026-11-26T10:09:00Z",
     )
     assert empty["visible"] is False and empty["count"] == 0 and empty["latestTs"] is None
 

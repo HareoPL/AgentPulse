@@ -1105,14 +1105,30 @@ def test_agp104_session_and_guard_contract_parity(contract, schema):
     assert "send_header(\"Access-Control-" not in server_source
 
 
+def _assert_common_error_responses_reload(contract, schema):
+    """Część `common_error_responses` (409 `reload_pending`, 503 `server_down`) testu AGP-135."""
+    from src.domain.server_reload import REASON_RELOAD_PENDING, build_reload_pending_payload
+
+    common = contract["common_error_responses"]
+    assert "reload_pending" in common["description"] and "503" in common["description"]
+    assert common["409"]["reasons"] == [REASON_RELOAD_PENDING]
+    assert set(common["409"]["example"]) == set(build_reload_pending_payload())
+    assert common["409"]["example"]["reason"] == REASON_RELOAD_PENDING
+
+    err_503 = common["503"]
+    assert err_503["producer"] == "docker/serve_support.py"
+    assert "D-19" in err_503["description"] and "docker/serve_support.py" in err_503["description"]
+    assert err_503["headers"]["Retry-After"] == "60"
+    assert set(err_503["example"]) == {"status", "since", "attempts", "error"}
+    assert err_503["example"]["status"] == "server_down"
+
+    common_schema = schema["$defs"]["contract"]["properties"]["common_error_responses"]["properties"]
+    assert "409" in common_schema and "503" in common_schema
+
+
 def test_agp135_server_reload_restarts_and_common_errors_contract_parity(contract, schema):
     """AGP-135 (Wyrocznia e): wersja 1.31.0, `/api/server/reload`, `/api/server/restarts`, `common_error_responses` 409 i 503."""
-    from src.domain.server_reload import (
-        REASON_RELOAD_PENDING,
-        REASON_SERVER_BUSY,
-        build_busy_payload,
-        build_reload_pending_payload,
-    )
+    from src.domain.server_reload import REASON_SERVER_BUSY, build_busy_payload
 
     assert tuple(int(x) for x in contract["version"].split(".")) >= (1, 31, 0)
 
@@ -1137,21 +1153,7 @@ def test_agp135_server_reload_restarts_and_common_errors_contract_parity(contrac
     }
     assert restarts_example["status"] == "ok" and isinstance(restarts_example["restarts"], list)
 
-    common = contract["common_error_responses"]
-    assert "reload_pending" in common["description"] and "503" in common["description"]
-    assert common["409"]["reasons"] == [REASON_RELOAD_PENDING]
-    assert set(common["409"]["example"]) == set(build_reload_pending_payload())
-    assert common["409"]["example"]["reason"] == REASON_RELOAD_PENDING
-
-    err_503 = common["503"]
-    assert err_503["producer"] == "docker/serve_support.py"
-    assert "D-19" in err_503["description"] and "docker/serve_support.py" in err_503["description"]
-    assert err_503["headers"]["Retry-After"] == "60"
-    assert set(err_503["example"]) == {"status", "since", "attempts", "error"}
-    assert err_503["example"]["status"] == "server_down"
-
-    common_schema = schema["$defs"]["contract"]["properties"]["common_error_responses"]["properties"]
-    assert "409" in common_schema and "503" in common_schema
+    _assert_common_error_responses_reload(contract, schema)
 
     server_source = producer_source()
     assert "SERVER_RELOAD_PATH" in server_source and "SERVER_RESTARTS_PATH" in server_source

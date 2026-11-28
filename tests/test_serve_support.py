@@ -22,32 +22,17 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SUPPORT_PY = REPO_ROOT / "docker" / "serve_support.py"
 
 
-def _run_record(
-    workspace: Path,
-    *,
-    kind: str,
-    rc: int,
-    ran: float,
-    attempts: int,
-    stderr_file: Path,
-) -> subprocess.CompletedProcess[str]:
+RECORD_FIELDS = ("kind", "rc", "ran", "attempts")
+
+
+def _run_record(workspace: Path, *, stderr_file: Path, **fields: Any) -> subprocess.CompletedProcess[str]:
+    """Uruchamia `serve_support.py record`; `fields` = `kind`, `rc`, `ran`, `attempts`."""
     env = {**os.environ, "AGENTPULSE_WORKSPACE_ROOT": str(workspace)}
+    argv = [sys.executable, str(SUPPORT_PY), "record"]
+    for name in RECORD_FIELDS:
+        argv += [f"--{name}", str(fields[name])]
     return subprocess.run(
-        [
-            sys.executable,
-            str(SUPPORT_PY),
-            "record",
-            "--kind",
-            kind,
-            "--rc",
-            str(rc),
-            "--ran",
-            str(ran),
-            "--attempts",
-            str(attempts),
-            "--stderr",
-            str(stderr_file),
-        ],
+        [*argv, "--stderr", str(stderr_file)],
         env=env,
         capture_output=True,
         text=True,
@@ -157,88 +142,90 @@ def test_d_record_write_failure_logs_stderr_and_exits_0(tmp_path: Path) -> None:
     assert res.stderr.strip() != ""
 
 
-def test_e_fallback_serves_503_html_and_json_with_headers_and_escaped_error() -> None:
-    """Strona awaryjna: 503 HTML (escapowane `<script>`, bez D-19) i 503 JSON dla `/api/*`, nagłówki `Retry-After` i `Cache-Control`."""
-    port = _free_port()
-    since = "2026-11-24T15:00:00Z"
-    injected_error = "SyntaxError w src/server.py:123 <script>alert(1)</script>"
-    proc = subprocess.Popen(
+def _start_fallback(port: int, since: str, error: str) -> subprocess.Popen[str]:
+    return subprocess.Popen(
         [
-            sys.executable,
-            str(SUPPORT_PY),
-            "fallback",
-            "--since",
-            since,
-            "--attempts",
-            "5",
-            "--error",
-            injected_error,
-            "--port",
-            str(port),
-            "--host",
-            "127.0.0.1",
+            sys.executable, str(SUPPORT_PY), "fallback",
+            "--since", since,
+            "--attempts", "5",
+            "--error", error,
+            "--port", str(port),
+            "--host", "127.0.0.1",
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
     )
-    try:
-        deadline = time.monotonic() + 5.0
-        while time.monotonic() < deadline:
-            try:
-                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1.0)
-                conn.request("GET", "/", headers={"Host": "obcy.host.example"})
-                resp = conn.getresponse()
-                html_body = resp.read().decode("utf-8")
-                html_headers = dict(resp.getheaders())
-                html_status = resp.status
-                conn.close()
-                break
-            except OSError:
-                time.sleep(0.05)
-        else:
-            raise AssertionError("Serwer strony awaryjnej nie otworzył portu w 5 s")
 
-        assert html_status == 503
-        assert html_headers.get("Retry-After") == "60"
-        assert html_headers.get("Cache-Control") == "no-store"
-        assert "text/html" in (html_headers.get("Content-Type") or "")
-        assert "AgentPulse — serwer nie wstaje" in html_body
-        assert since in html_body
-        assert "5" in html_body
-        assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html_body
-        assert "<script>" not in html_body
-        assert "<form" not in html_body.lower()
-        assert "Herdr i workerzy działają dalej, start serwera ponawiany co minutę" in html_body
-        assert "docker logs agentpulse-appliance" in html_body
 
-        for method, path in (("GET", "/api/pulse"), ("POST", "/api/x")):
-            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2.0)
-            conn.request(method, path, headers={"Host": "obcy.host.example"})
+def _get_html_when_ready(port: int) -> tuple[int, dict[str, str], str]:
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1.0)
+            conn.request("GET", "/", headers={"Host": "obcy.host.example"})
             resp = conn.getresponse()
-            raw = resp.read().decode("utf-8")
-            assert resp.status == 503
-            assert resp.getheader("Retry-After") == "60"
-            assert resp.getheader("Cache-Control") == "no-store"
-            assert "application/json" in (resp.getheader("Content-Type") or "")
-            data = json.loads(raw)
-            assert data == {
-                "status": "server_down",
-                "since": since,
-                "attempts": 5,
-                "error": injected_error,
-            }
+            result = (resp.status, dict(resp.getheaders()), resp.read().decode("utf-8"))
             conn.close()
+            return result
+        except OSError:
+            time.sleep(0.05)
+    raise AssertionError("Serwer strony awaryjnej nie otworzył portu w 5 s")
 
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2.0)
-        conn.request("HEAD", "/api/pulse")
-        head_resp = conn.getresponse()
-        head_body = head_resp.read()
-        assert head_resp.status == 503
-        assert head_resp.getheader("Retry-After") == "60"
-        assert head_resp.getheader("Cache-Control") == "no-store"
-        assert head_body == b""
-        conn.close()
+
+def _assert_html_page(status: int, headers: dict[str, str], body: str, since: str) -> None:
+    assert status == 503
+    assert headers.get("Retry-After") == "60"
+    assert headers.get("Cache-Control") == "no-store"
+    assert "text/html" in (headers.get("Content-Type") or "")
+    assert "AgentPulse — serwer nie wstaje" in body
+    assert since in body
+    assert "5" in body
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in body
+    assert "<script>" not in body
+    assert "<form" not in body.lower()
+    assert "Herdr i workerzy działają dalej, start serwera ponawiany co minutę" in body
+    assert "docker logs agentpulse-appliance" in body
+
+
+def _assert_json_503(port: int, method: str, path: str, expected: dict[str, Any]) -> None:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2.0)
+    conn.request(method, path, headers={"Host": "obcy.host.example"})
+    resp = conn.getresponse()
+    raw = resp.read().decode("utf-8")
+    assert resp.status == 503
+    assert resp.getheader("Retry-After") == "60"
+    assert resp.getheader("Cache-Control") == "no-store"
+    assert "application/json" in (resp.getheader("Content-Type") or "")
+    assert json.loads(raw) == expected
+    conn.close()
+
+
+def _assert_head_503(port: int) -> None:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2.0)
+    conn.request("HEAD", "/api/pulse")
+    head_resp = conn.getresponse()
+    head_body = head_resp.read()
+    assert head_resp.status == 503
+    assert head_resp.getheader("Retry-After") == "60"
+    assert head_resp.getheader("Cache-Control") == "no-store"
+    assert head_body == b""
+    conn.close()
+
+
+def test_e_fallback_serves_503_html_and_json_with_headers_and_escaped_error() -> None:
+    """Strona awaryjna: 503 HTML (escapowane `<script>`, bez D-19) i 503 JSON dla `/api/*`, nagłówki `Retry-After` i `Cache-Control`."""
+    port = _free_port()
+    since = "2026-11-24T15:00:00Z"
+    injected_error = "SyntaxError w src/server.py:123 <script>alert(1)</script>"
+    proc = _start_fallback(port, since, injected_error)
+    try:
+        html_status, html_headers, html_body = _get_html_when_ready(port)
+        _assert_html_page(html_status, html_headers, html_body, since)
+        expected = {"status": "server_down", "since": since, "attempts": 5, "error": injected_error}
+        for method, path in (("GET", "/api/pulse"), ("POST", "/api/x")):
+            _assert_json_503(port, method, path, expected)
+        _assert_head_503(port)
     finally:
         proc.send_signal(signal.SIGTERM)
         rc = proc.wait(timeout=5.0)

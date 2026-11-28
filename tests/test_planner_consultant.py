@@ -148,18 +148,31 @@ class FakeHerdr:
         self, method: str, params: dict[str, Any] | None = None, req_id: str = "req-1"
     ) -> dict[str, Any] | None:
         self.socket_calls.append(method)
-        p = params or {}
-        if method == "agent.get":
-            target = str(p.get("target") or "").removeprefix("pane:")
-            states = {t["name"]: t["state"] for t in self.terminals}
-            return {"result": {"agent": {"pane_id": f"pane:{target}", "agent_status": states.get(target, "unknown")}}}
-        if method == "agent.read":
-            target = str(p.get("target") or "").removeprefix("pane:")
-            return {"result": {"read": {"text": self.screens.get(target, "")}}}
-        if method == "pane.send_input":
-            self.sent.append((str(p.get("pane_id") or "").removeprefix("pane:"), str(p.get("text") or "")))
-            return {"result": {"type": "ok"}}
+        handlers = {
+            "agent.get": self._agent_get,
+            "agent.read": self._agent_read,
+            "pane.send_input": self._pane_send_input,
+        }
+        handler = handlers.get(method)
+        if handler is not None:
+            return handler(params or {})
         return {"result": {"type": "ok"}} if method == "pane.send_keys" else None
+
+    @staticmethod
+    def _target(params: dict[str, Any]) -> str:
+        return str(params.get("target") or "").removeprefix("pane:")
+
+    def _agent_get(self, params: dict[str, Any]) -> dict[str, Any]:
+        target = self._target(params)
+        states = {t["name"]: t["state"] for t in self.terminals}
+        return {"result": {"agent": {"pane_id": f"pane:{target}", "agent_status": states.get(target, "unknown")}}}
+
+    def _agent_read(self, params: dict[str, Any]) -> dict[str, Any]:
+        return {"result": {"read": {"text": self.screens.get(self._target(params), "")}}}
+
+    def _pane_send_input(self, params: dict[str, Any]) -> dict[str, Any]:
+        self.sent.append((str(params.get("pane_id") or "").removeprefix("pane:"), str(params.get("text") or "")))
+        return {"result": {"type": "ok"}}
 
 
 class CountingConsult:

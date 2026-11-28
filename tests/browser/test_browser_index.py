@@ -7,6 +7,27 @@ from src.__version__ import __version__
 from tests.browser.conftest import ServerCallCounter
 
 
+def _assert_tab_switching(page: Any, expect_api: Any) -> None:
+    # Stan startowy zakładek (brak produktów -> aktywny infra, ukryty scrum w DOM)
+    tab_infra = page.locator("#tab-view-infra")
+    tab_scrum = page.locator("#tab-view-scrum")
+    expect_api(tab_infra).to_be_visible()
+    expect_api(tab_scrum).to_be_attached()
+    expect_api(tab_scrum).to_be_hidden()
+
+    # Przełączenie na scrum
+    btn_scrum = page.locator("#tab-btn-scrum")
+    btn_scrum.click()
+    expect_api(tab_scrum).to_be_visible()
+    expect_api(tab_infra).to_be_hidden()
+
+    # Przełączenie z powrotem na infra
+    btn_infra = page.locator("#tab-btn-infra")
+    btn_infra.click()
+    expect_api(tab_infra).to_be_visible()
+    expect_api(tab_scrum).to_be_hidden()
+
+
 def test_browser_index_page(
     browser_context: Any,
     browser_server: tuple[str, ServerCallCounter],
@@ -46,24 +67,7 @@ def test_browser_index_page(
     tasks_container = page.locator("#tasks-accordion-container")
     expect_api(tasks_container).to_be_visible()
 
-    # Stan startowy zakładek (brak produktów -> aktywny infra, ukryty scrum w DOM)
-    tab_infra = page.locator("#tab-view-infra")
-    tab_scrum = page.locator("#tab-view-scrum")
-    expect_api(tab_infra).to_be_visible()
-    expect_api(tab_scrum).to_be_attached()
-    expect_api(tab_scrum).to_be_hidden()
-
-    # Przełączenie na scrum
-    btn_scrum = page.locator("#tab-btn-scrum")
-    btn_scrum.click()
-    expect_api(tab_scrum).to_be_visible()
-    expect_api(tab_infra).to_be_hidden()
-
-    # Przełączenie z powrotem na infra
-    btn_infra = page.locator("#tab-btn-infra")
-    btn_infra.click()
-    expect_api(tab_infra).to_be_visible()
-    expect_api(tab_scrum).to_be_hidden()
+    _assert_tab_switching(page, expect_api)
 
     # Izolacja serwera: weryfikacja licznika zablokowanych żądań przed sprawdzeniem konsoli
     assert server_counter.count == 0, f"Żądania dotarły do blokowanych endpointów: {server_counter.intercepted_calls}"
