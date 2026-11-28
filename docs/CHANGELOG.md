@@ -4,10 +4,12 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
-## Niewydane — 2026-11-28 (AGP-190, pliki GUI z `Cache-Control: no-cache`; Core bez zmiany wersji)
+## Niewydane — 2026-11-28 (AGP-189, karty pytań w centrum decyzji bez wstrzyknięcia HTML i JS z treści pytania workera — wyłącznie `web/terminal_questions.js`; Core bez zmiany wersji)
 
 ### Naprawiono
-- Pliki GUI (strony i skrypty z `web/`) są wysyłane z nagłówkiem `Cache-Control: no-cache`: przeglądarka sprawdza je u serwera przy każdym wczytaniu (niezmienione skrypty dalej odpowiadają 304), więc po przeładowaniu serwera nie zostaje na starych skryptach i nie zapisuje ustawień ze starego kodu bez twardego odświeżania. Odpowiedzi REST i `HEAD` bez zmian (AGP-190).
+- Treść pytania workera w centrum decyzji Web Terminala („Czeka na człowieka”, „Czeka na Zarządcę”, „Rozwiązane przez Planistę”) jest zawsze wyświetlana jako zwykły tekst i nie może już wykonać kodu w przeglądarce Właściciela — także gdy zawiera cudzysłów, apostrof, encję HTML (np. `&#39;`) albo znacznik (np. `<img onerror=…>`). Karty i przyciski nie mają już kodu z danymi w atrybutach `onclick`; kliknięcia obsługuje jeden nasłuch okna centrum decyzji, a treść pytania do akcji pochodzi z ostatniej odpowiedzi serwera (AGP-189).
+- „Odpowiedz w czacie” i kliknięcie karty wklejają do pola czatu pełną treść pytania, również z cudzysłowem i apostrofem (dotąd pole zostawało puste albo bez treści pytania). Nowe linie w treści są jak dotąd zamieniane na spację. Przyciski „Tak (y)”, „Nie (n)” i „Terminal Workera” działają bez zmian i nie zaznaczają karty (AGP-189).
+- `escapeHtml` na stronie terminala koduje także `"` i `'`, więc jego wynik jest bezpieczny również w wartości atrybutu (np. nazwa workera w `data-worker`); dla tekstu bez tych znaków wynik jest taki jak dotąd (AGP-189).
 
 ## Niewydane — 2026-11-28 (AGP-048, skrzynka zdarzeń Zarządcy Z2, część 1 z 2 — Core `0.30.0` → `0.31.0`, `pulse-api` `1.37.0` → `1.38.0`)
 
@@ -39,14 +41,14 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
 ## Niewydane — 2026-11-28 (AGP-098, nowy dług jakości testów do zera i `tests/README.md` bez placeholderów — wyłącznie `tests/`; Core bez zmiany wersji)
 
+### Dodano
+- Test parzystości `tests/test_tests_readme.py` (16 przypadków): każdy moduł z `GUARDED_MODULES`, każdy podkatalog `tests/*/` i brak `<!-- WYPEŁNIJ` w `tests/README.md` (AGP-098).
+
 ### Zmieniono
 - Testy AgentPulse nie mają już ostrzeżeń jakości spoza listy startowej (`scripts/hooks/quality-baseline.txt` bez zmian): 19 ostrzeżeń → 0, w `tests/` zostaje 82 pozycji ze starego długu (AGP-098).
 - Pliki testów dłuższe niż 400 linii (`test_install_host`, `test_qa_supervisor`, `test_server_control`, `test_runtime_guard`, `test_herdr_agents`, `test_serve_loop`) podzielone tematycznie na `tests/test_<moduł>_<temat>.py`; atrapy, pomocniki i fixture'y zostają w pliku oryginalnym i są importowane po nazwie. Wyjątek od reguły 1 `.claude/rules/tests.md` — decyzja Właściciela 2026-11-27 (AGP-098).
 - Skrócone, uproszczone albo z mniejszą liczbą parametrów funkcje w 10 testach i 3 pomocnikach (`test_browser_index_page`, `test_e4_restarts_banner_xss_safe_and_ack_hides_banner`, `test_agp135_server_reload_restarts_and_common_errors_contract_parity`, `test_e_fallback_serves_503_html_and_json_with_headers_and_escaped_error`, `test_c3_summarize_restarts_banner_serve_sh_series_fallback_reload_and_empty` i inne) bez zmiany sprawdzanych asercji; żaden test nie zniknął (241 nazw przed i po, razem 2590 zbieranych testów) (AGP-098).
 - `tests/README.md` opisuje prawdziwy układ katalogu (`contract/`, `browser/`, `fixtures/`, `snapshots/`, brak `external/`), polecenia uruchamiania i wszystkie 11 modułów strażnika terminala (AGP-098).
-
-### Dodano
-- Test parzystości `tests/test_tests_readme.py` (16 przypadków): każdy moduł z `GUARDED_MODULES`, każdy podkatalog `tests/*/` i brak `<!-- WYPEŁNIJ` w `tests/README.md` (AGP-098).
 
 ## Niewydane — 2026-11-27 (AGP-184, pomijanie katalogów bez uprawnień przy wykrywaniu repozytoriów — poprawka regresji AGP-174; Core bez zmiany wersji)
 
@@ -1769,3 +1771,8 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 ### Zmieniono
 - `src/launcher.py`, `src/daemon.py`, `src/__version__.py` (`0.28.0` → `0.29.0`): `launch_agent_cli` przyjmuje opcjonalne `origin` i `clean_check_ms`, rejestruje przebieg 6 kroków startu (z oznaczaniem kroku `failed` przy każdym wyjątku bez zmiany treści błędów i bez nadpisywania aktywnego wpisu przez `launch_in_progress`), a demon mierzy czas `git_clean_checker` w trybie sekwencyjnym i przekazuje go z `origin="daemon"` do `launcher_func` (`AGP-167`).
 - `web/app_launch.js`, `web/app_task_modal.js`: uruchomienie odpytywania postępu startu przy kliknięciu „Realizuj” (z ostatnim odczytem po odpowiedzi `POST …/launch-agent`) oraz przy otwieraniu okna zadania (widoczny również start z demona w trakcie i do 60 s po nim), z zatrzymaniem i ukryciem ramki przy zamknięciu okna (`AGP-167`).
+
+## Niewydane — 2026-11-28 (AGP-190, pliki GUI z `Cache-Control: no-cache`; Core bez zmiany wersji)
+
+### Naprawiono
+- Pliki GUI (strony i skrypty z `web/`) są wysyłane z nagłówkiem `Cache-Control: no-cache`: przeglądarka sprawdza je u serwera przy każdym wczytaniu (niezmienione skrypty dalej odpowiadają 304), więc po przeładowaniu serwera nie zostaje na starych skryptach i nie zapisuje ustawień ze starego kodu bez twardego odświeżania. Odpowiedzi REST i `HEAD` bez zmian (AGP-190).

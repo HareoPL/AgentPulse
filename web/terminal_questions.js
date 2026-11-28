@@ -1,34 +1,43 @@
+// AGP-189: kodowanie bez elementu DOM; wynik poprawny w treści i w atrybucie w podwójnym cudzysłowie.
+const HTML_ENTITY_BY_CHAR = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
 function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text || '';
-  return div.innerHTML;
+  if (text === null || text === undefined) return '';
+  return String(text).replace(/[&<>"']/g, ch => HTML_ENTITY_BY_CHAR[ch]);
 }
 
-function escapeJsSingle(text) {
-  return String(text || '')
-    .replace(/\\/g, '\\\\')
-    .replace(/'/g, "\\'")
-    .replace(/\r?\n/g, ' ');
+// AGP-189: treść pytania do akcji pochodzi z ostatniej odpowiedzi serwera, nigdy z atrybutu ani z HTML karty.
+let questionActionData = { pending: new Map(), resolved: [] };
+
+function rememberQuestionActionData(pendingGroups, resolvedCards) {
+  const pendingById = new Map();
+  pendingGroups.forEach(group => {
+    Object.keys(group || {}).forEach(ticket => {
+      (group[ticket] || []).forEach(q => pendingById.set(String(q.id), { ticket: ticket, q: q }));
+    });
+  });
+  questionActionData = { pending: pendingById, resolved: resolvedCards };
+}
+
+// Treść idzie potem przez `send_keys` z Enterem — jedna linia, jak dawniej w napisie JS.
+function singleLineQuestion(text) {
+  return String(text || '').replace(/\r?\n/g, ' ');
 }
 
 function pendingQuestionCardHtml(ticket, q) {
   const isSel = activeSelectedQuestion && activeSelectedQuestion.id === q.id ? 'selected' : '';
-  const safeTicket = escapeJsSingle(ticket);
-  const safeQid = escapeJsSingle(q.id);
-  const safeWorker = escapeJsSingle(q.worker_name || ticket);
-  const safeQuestion = escapeJsSingle(q.question);
   return `
-                <div class="question-card question-card-pending ${isSel}" data-qid="${escapeHtml(q.id)}" data-ticket="${escapeHtml(ticket)}" onclick="window.selectQuestionForChat('${safeTicket}', '${safeQid}', '${safeWorker}', '${safeQuestion}')">
+                <div class="question-card question-card-pending ${isSel}" data-qid="${escapeHtml(q.id)}" data-ticket="${escapeHtml(ticket)}" data-worker="${escapeHtml(q.worker_name || ticket)}">
                   <div class="question-card-header">
                     <span class="question-ticket">🎫 ${escapeHtml(ticket)} (${escapeHtml(q.worker_name)})</span>
                     <span class="question-click-hint">👆 Kliknij ➔ Wklej do czatu ↵</span>
                   </div>
                   <div class="question-text">${escapeHtml(q.question)}</div>
-                  <div class="question-ctx-actions" onclick="event.stopPropagation();">
-                    <button class="btn-ctx-pill" onclick="window.selectQuestionForChat('${safeTicket}', '${safeQid}', '${safeWorker}', '${safeQuestion}')" title="Wklej pytanie do dużego czatu z nową linią na odpowiedź">✍️ Odpowiedz w czacie</button>
-                    <button class="btn-ctx-pill" onclick="window.quickQuestionReply('${safeTicket}', '${safeQid}', 'y')" title="Szybko zatwierdź (wyślij y)">✓ Tak (y)</button>
-                    <button class="btn-ctx-pill" onclick="window.quickQuestionReply('${safeTicket}', '${safeQid}', 'n')" title="Szybko odrzuć (wyślij n)">✕ Nie (n)</button>
-                    <button class="btn-ctx-pill" onclick="window.focusWorkerFromModal('${safeTicket}')" title="Przełącz fokus na terminal tego workera">🎯 Terminal Workera</button>
+                  <div class="question-ctx-actions">
+                    <button class="btn-ctx-pill" data-action="chat" title="Wklej pytanie do dużego czatu z nową linią na odpowiedź">✍️ Odpowiedz w czacie</button>
+                    <button class="btn-ctx-pill" data-action="yes" title="Szybko zatwierdź (wyślij y)">✓ Tak (y)</button>
+                    <button class="btn-ctx-pill" data-action="no" title="Szybko odrzuć (wyślij n)">✕ Nie (n)</button>
+                    <button class="btn-ctx-pill" data-action="focus" title="Przełącz fokus na terminal tego workera">🎯 Terminal Workera</button>
                   </div>
                 </div>
               `;
@@ -73,67 +82,42 @@ function renderPendingSupervisor(data) {
   });
 }
 
-function loadHerdrQuestions() {
-  return fetch('/api/herdr/questions')
-    .then(res => res.json())
-    .then(data => {
-      if (data.status !== 'ok') return;
+function setQuestionBadge(badge, text, totalHuman) {
+  if (!badge) return;
+  badge.textContent = text;
+  badge.className = `decision-hub-badge ${totalHuman > 0 ? 'badge-amber' : 'badge-emerald'}`;
+}
 
-      const pending = data.pending_human || {};
-      const resolved = data.resolved_by_planner || [];
-      const totalHuman = data.total_pending_human_count || 0;
-      const totalPlanner = data.total_resolved_count || 0;
+function updateQuestionCounters(totalHuman, totalPlanner) {
+  document.title = totalHuman > 0 ? `(${totalHuman}) ⚠️ Pytanie od workera — AgentPulse` : 'AgentPulse — Web Terminal Zarządcy';
+  setQuestionBadge(badgeHumanCount, `${totalHuman} oczekujących`, totalHuman);
+  setQuestionBadge(headerHumanBadge, `${totalHuman}`, totalHuman);
+  setQuestionBadge(modalBadgeHumanCount, `${totalHuman} oczekujących`, totalHuman);
+  if (badgePlannerCount) badgePlannerCount.textContent = `${totalPlanner}`;
+  if (modalBadgePlannerCount) modalBadgePlannerCount.textContent = `${totalPlanner}`;
+}
 
-      if (totalHuman > 0) {
-        document.title = `(${totalHuman}) ⚠️ Pytanie od workera — AgentPulse`;
-      } else {
-        document.title = 'AgentPulse — Web Terminal Zarządcy';
-      }
+function pendingHumanHtml(pending) {
+  const tickets = Object.keys(pending);
+  if (tickets.length === 0) {
+    return '<div style="font-size: 12px; color: #94a3b8; font-style: italic; padding: 6px 0;">Brak pytań wymagających interwencji. Kliknij dowolne szybkie pytanie poniżej lub pisz bezpośrednio w czacie po prawej.</div>';
+  }
+  let html = '';
+  tickets.forEach(ticket => {
+    (pending[ticket] || []).forEach(q => { html += pendingQuestionCardHtml(ticket, q); });
+  });
+  return html;
+}
 
-      if (badgeHumanCount) {
-        badgeHumanCount.textContent = `${totalHuman} oczekujących`;
-        badgeHumanCount.className = `decision-hub-badge ${totalHuman > 0 ? 'badge-amber' : 'badge-emerald'}`;
-      }
-      if (headerHumanBadge) {
-        headerHumanBadge.textContent = `${totalHuman}`;
-        headerHumanBadge.className = `decision-hub-badge ${totalHuman > 0 ? 'badge-amber' : 'badge-emerald'}`;
-      }
-      if (modalBadgeHumanCount) {
-        modalBadgeHumanCount.textContent = `${totalHuman} oczekujących`;
-        modalBadgeHumanCount.className = `decision-hub-badge ${totalHuman > 0 ? 'badge-amber' : 'badge-emerald'}`;
-      }
-      if (badgePlannerCount) badgePlannerCount.textContent = `${totalPlanner}`;
-      if (modalBadgePlannerCount) modalBadgePlannerCount.textContent = `${totalPlanner}`;
-
-      const pendingSignature = JSON.stringify({
-        selected: activeSelectedQuestion ? activeSelectedQuestion.id : null,
-        pending: pending,
-      });
-      renderIfChanged(containerPendingHuman, pendingSignature, () => {
-        const tickets = Object.keys(pending);
-        if (tickets.length === 0) {
-          return '<div style="font-size: 12px; color: #94a3b8; font-style: italic; padding: 6px 0;">Brak pytań wymagających interwencji. Kliknij dowolne szybkie pytanie poniżej lub pisz bezpośrednio w czacie po prawej.</div>';
-        } else {
-          let html = '';
-          tickets.forEach(ticket => {
-            (pending[ticket] || []).forEach(q => { html += pendingQuestionCardHtml(ticket, q); });
-          });
-          return html;
-        }
-      });
-
-      renderPendingSupervisor(data);
-
-      renderIfChanged(containerResolvedPlanner, JSON.stringify(resolved.slice(-10)), () => {
-        if (resolved.length === 0) {
-          return '<div style="font-size: 11px; color: #64748b; font-style: italic;">Brak zarejestrowanych odpowiedzi w bieżącej sesji.</div>';
-        } else {
-          let html = '';
-          resolved.slice(-10).reverse().forEach(q => {
-            const safeTicket = escapeJsSingle(q.ticket || 'supervisor');
-            const safeQuestion = escapeJsSingle(q.question || '');
-            html += `
-              <div class="question-card question-card-resolved" onclick="window.selectTemplateQuestionForChat('${safeTicket}', '${safeQuestion}')">
+// `resolvedCards` = `resolved.slice(-10).reverse()`; `data-index` wskazuje pozycję w tej liście.
+function resolvedPlannerHtml(resolvedCards) {
+  if (resolvedCards.length === 0) {
+    return '<div style="font-size: 11px; color: #64748b; font-style: italic;">Brak zarejestrowanych odpowiedzi w bieżącej sesji.</div>';
+  }
+  let html = '';
+  resolvedCards.forEach((q, index) => {
+    html += `
+              <div class="question-card question-card-resolved" data-index="${index}">
                 <div class="question-card-header">
                   <span class="question-ticket">🎫 ${escapeHtml(q.ticket)}</span>
                   <span style="color: #a7f3d0; font-size: 10px;">✓ Rozwiązane przez Planistę (Kliknij, aby wkleić)</span>
@@ -142,10 +126,26 @@ function loadHerdrQuestions() {
                 <div class="planner-answer-text"><strong>Odp:</strong> ${escapeHtml(q.planner_answer || '')}</div>
               </div>
             `;
-          });
-          return html;
-        }
+  });
+  return html;
+}
+
+function loadHerdrQuestions() {
+  return fetch('/api/herdr/questions')
+    .then(res => res.json())
+    .then(data => {
+      if (data.status !== 'ok') return;
+      const pending = data.pending_human || {};
+      const resolvedRecent = (data.resolved_by_planner || []).slice(-10);
+      rememberQuestionActionData([pending, data.pending_supervisor], resolvedRecent.slice().reverse());
+      updateQuestionCounters(data.total_pending_human_count || 0, data.total_resolved_count || 0);
+      const pendingSignature = JSON.stringify({
+        selected: activeSelectedQuestion ? activeSelectedQuestion.id : null,
+        pending: pending,
       });
+      renderIfChanged(containerPendingHuman, pendingSignature, () => pendingHumanHtml(pending));
+      renderPendingSupervisor(data);
+      renderIfChanged(containerResolvedPlanner, JSON.stringify(resolvedRecent), () => resolvedPlannerHtml(questionActionData.resolved));
     })
     .catch(err => console.warn('Nie udało się pobrać pytań Herdr:', err));
 }
@@ -193,3 +193,46 @@ if (btnRefreshQuestions) {
     loadActiveAgents();
   });
 }
+
+function selectPendingQuestion(entry) {
+  const q = entry.q;
+  window.selectQuestionForChat(entry.ticket, q.id, q.worker_name || entry.ticket, singleLineQuestion(q.question));
+}
+
+const QUESTION_BUTTON_ACTIONS = {
+  chat: entry => selectPendingQuestion(entry),
+  yes: entry => window.quickQuestionReply(entry.ticket, entry.q.id, 'y'),
+  no: entry => window.quickQuestionReply(entry.ticket, entry.q.id, 'n'),
+  focus: entry => window.focusWorkerFromModal(entry.ticket),
+};
+
+// Kliknięcie w obszarze przycisków nigdy nie zaznacza karty (dawniej `stopPropagation`).
+function handlePendingCardClick(card, target) {
+  const entry = questionActionData.pending.get(card.getAttribute('data-qid'));
+  if (!entry) return;
+  const actions = target.closest('.question-ctx-actions');
+  if (!actions) {
+    selectPendingQuestion(entry);
+    return;
+  }
+  const button = target.closest('[data-action]');
+  const run = button && actions.contains(button) ? QUESTION_BUTTON_ACTIONS[button.getAttribute('data-action')] : null;
+  if (run) run(entry);
+}
+
+function handleResolvedCardClick(card) {
+  const q = questionActionData.resolved[Number(card.getAttribute('data-index'))];
+  if (q) window.selectTemplateQuestionForChat(q.ticket || 'supervisor', singleLineQuestion(q.question));
+}
+
+function handleQuestionCardClick(event) {
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  const card = target.closest('.question-card');
+  if (!card) return;
+  if (card.classList.contains('question-card-resolved')) handleResolvedCardClick(card);
+  else if (card.classList.contains('question-card-pending')) handlePendingCardClick(card, target);
+}
+
+// Jeden nasłuch na oknie centrum decyzji obejmuje też grupę z `ensurePendingSupervisorGroup`.
+if (decisionModal) decisionModal.addEventListener('click', handleQuestionCardClick);
