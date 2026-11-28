@@ -8,6 +8,7 @@ import urllib.parse
 from typing import Any, Callable
 
 from src.api.server.config_routes import server_symbol
+from src.domain.agent_panes import is_agent_pane
 from src.terminal_bridge import (
     close_terminal_tab,
     create_terminal_tab,
@@ -278,6 +279,36 @@ def _run_standard_pane_action(act: str, target: str, keys: str, body: dict[str, 
     return False
 
 
+def _is_quoted_question_send(act: str, body: dict[str, Any]) -> bool:
+    """AGP-196: wyłącznie JSON `true` (nie napis `"true"`) włącza sprawdzenie karty celu przed `send_keys`."""
+    return act == "send_keys" and body.get("quoted_question") is True
+
+
+def _verified_agent_pane_id(target: str) -> str | None:
+    """`pane_id` karty celu z działającym agentem CLI na żywej migawce Herdr; inaczej `None` (powłoka, brak Herdr)."""
+    if not target or not server_symbol("is_herdr_available", is_herdr_available)():
+        return None
+    from src.herdr_client import HerdrClient
+
+    client = HerdrClient()
+    if not client.is_socket_available():
+        return None
+    pane_id = client.resolve_pane_id(target)
+    return pane_id if pane_id and is_agent_pane(client.get_snapshot(), pane_id) else None
+
+
+def _send_quoted_question(handler: Any, target: str, keys: str, body: dict[str, Any]) -> None:
+    """Cytat pytania workera (tekst agenta AI) trafia tylko do sprawdzonego panelu z agentem, nigdy do powłoki."""
+    pane_id = _verified_agent_pane_id(target)
+    if pane_id is None:
+        logger.warning("AGP-196: odrzucono send_keys z cytatem pytania do karty bez agenta: %r", target)
+        message = f"Karta {target or '(brak celu)'} nie ma uruchomionego agenta CLI — tekst z cytatem pytania workera nie trafi do powłoki, nic nie wysłano."
+        handler._send_json(409, {"status": "error", "reason": "target_not_agent", "message": message})
+        return
+    ok = bool(keys) and tmux_send_keys(keys, target=pane_id, enter=bool(body.get("enter", True)))
+    handler._send_json(200, {"status": "ok" if ok else "warning", "action": "send_keys", "applied": ok, "target": target})
+
+
 def _handle_create_tab_action(handler: Any, body: dict[str, Any], target: str, ws_id: str | None) -> None:
     name = str(body.get("name", "")).strip()
     cmd = str(body.get("command", "")).strip()
@@ -306,6 +337,9 @@ def _handle_terminal_pane_action(handler: Any) -> None:
         handler._send_json(200, _run_extra_pane_action(act, target, body))
         return
     keys = str(body.get("keys", "")).strip()
+    if _is_quoted_question_send(act, body):
+        _send_quoted_question(handler, target, keys, body)
+        return
     ok = _run_standard_pane_action(act, target, keys, body)
     handler._send_json(200, {"status": "ok" if ok else "warning", "action": act, "applied": ok, "target": target})
 

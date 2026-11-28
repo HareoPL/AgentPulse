@@ -166,6 +166,70 @@ function extractQuestionAndManualReply(rawText) {
   return { hasQuotedQuestion: false, header: '', manualReply: (rawText || '').trim() };
 }
 
+function composeChatMessage(rawVal, parsed, selQ) {
+  if (!parsed.hasQuotedQuestion) return rawVal.trim();
+  if (parsed.manualReply && selQ && selQ.question) return `${selQ.question}\nOdpowiedź / Decyzja: ${parsed.manualReply}`;
+  if (parsed.manualReply) return `${parsed.header}\n${parsed.manualReply}`;
+  if (selQ && selQ.question) return selQ.question;
+  return rawVal.trim();
+}
+
+function appendToChatPreview(line) {
+  if (!supervisorLiveOutput) return;
+  supervisorLiveOutput.textContent += `\n\n❯ ${line}\n`;
+  supervisorLiveOutput.scrollTop = supervisorLiveOutput.scrollHeight;
+}
+
+// AGP-196: stan zaznaczenia sprzed wysyłki — po odmowie serwera (karta bez agenta) wraca w całości,
+// więc ponowna wysyłka składa ten sam tekst, a Właściciel widzi, na które pytanie odpowiada.
+function captureChatSelection(rawVal) {
+  const selectedCards = document.querySelectorAll('#decision-hub-modal .question-card.selected');
+  return {
+    rawVal: rawVal,
+    question: activeSelectedQuestion,
+    bannerLabel: chatSelectedQuestionLabel ? chatSelectedQuestionLabel.textContent : '',
+    isBannerActive: Boolean(chatSelectedQuestionBanner && chatSelectedQuestionBanner.classList.contains('active')),
+    selectedQids: Array.from(selectedCards).map(card => card.getAttribute('data-qid'))
+  };
+}
+
+function restoreChatSelection(saved) {
+  activeSelectedQuestion = saved.question;
+  if (supervisorChatInput) supervisorChatInput.value = saved.rawVal;
+  if (chatSelectedQuestionLabel) chatSelectedQuestionLabel.textContent = saved.bannerLabel;
+  if (chatSelectedQuestionBanner) chatSelectedQuestionBanner.classList.toggle('active', saved.isBannerActive);
+  document.querySelectorAll('#decision-hub-modal .question-card').forEach(function (card) {
+    card.classList.toggle('selected', saved.selectedQids.includes(card.getAttribute('data-qid')));
+  });
+}
+
+function answerPendingQuestion(selQ, parsed, rawVal) {
+  const finalAnswer = parsed.manualReply || rawVal.trim();
+  appendToChatPreview(`[Odpowiedź dla ${selQ.ticket}]: ${finalAnswer}`);
+  window.sendQuestionReply(selQ.ticket, selQ.id, finalAnswer);
+}
+
+function sendKeysToChatTarget(targetPane, messageToSend, isQuotedQuestion, saved) {
+  const payload = { action: 'send_keys', keys: messageToSend, target: targetPane };
+  if (isQuotedQuestion) payload.quoted_question = true;
+  fetch('/api/terminal/pane/action', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  })
+    .then(res => res.json().catch(() => ({})))
+    .then(data => {
+      if (data && data.reason === 'target_not_agent') {
+        restoreChatSelection(saved);
+        refreshSupervisorPreview();
+        alert(data.message || `Karta ${targetPane} nie ma uruchomionego agenta — nic nie wysłano.`);
+        return;
+      }
+      setTimeout(refreshSupervisorPreview, 350);
+    })
+    .catch(() => {});
+}
+
 function sendChatToSupervisor(forceSupervisorTarget) {
   if (!supervisorChatInput) return;
   const rawVal = supervisorChatInput.value;
@@ -173,45 +237,21 @@ function sendChatToSupervisor(forceSupervisorTarget) {
 
   const parsed = extractQuestionAndManualReply(rawVal);
   const selQ = activeSelectedQuestion;
+  const saved = captureChatSelection(rawVal);
   supervisorChatInput.value = '';
   window.clearSelectedQuestionForChat();
 
-  // 1. Jeśli kliknięto oczekujące pytanie od workera (posiada question_id w buforze) i nie wymuszono wysyłki wyłącznie do Zarządcy:
+  // 1. Oczekujące pytanie workera (z question_id w buforze), bez wymuszenia wysyłki wyłącznie do Zarządcy.
   if (selQ && selQ.id && !forceSupervisorTarget) {
-    const finalAnswer = parsed.manualReply || rawVal.trim();
-    if (supervisorLiveOutput) {
-      supervisorLiveOutput.textContent += `\n\n❯ [Odpowiedź dla ${selQ.ticket}]: ${finalAnswer}\n`;
-      supervisorLiveOutput.scrollTop = supervisorLiveOutput.scrollHeight;
-    }
-    window.sendQuestionReply(selQ.ticket, selQ.id, finalAnswer);
+    answerPendingQuestion(selQ, parsed, rawVal);
     return;
   }
 
-  // 2. Wysyłka do terminala docelowego (supervisor lub wybrany worker)
+  // 2. Wysyłka do terminala docelowego (supervisor lub wybrany worker); cytat pytania tylko do karty z agentem (AGP-196).
   const targetPane = forceSupervisorTarget ? 'supervisor' : (currentModalChatTarget || 'supervisor');
-  let messageToSend = rawVal.trim();
-  if (parsed.hasQuotedQuestion) {
-    if (parsed.manualReply && selQ && selQ.question) {
-      messageToSend = `${selQ.question}\nOdpowiedź / Decyzja: ${parsed.manualReply}`;
-    } else if (parsed.manualReply) {
-      messageToSend = `${parsed.header}\n${parsed.manualReply}`;
-    } else if (selQ && selQ.question) {
-      messageToSend = selQ.question;
-    }
-  }
-
-  if (supervisorLiveOutput) {
-    supervisorLiveOutput.textContent += `\n\n❯ ${messageToSend}\n`;
-    supervisorLiveOutput.scrollTop = supervisorLiveOutput.scrollHeight;
-  }
-
-  fetch('/api/terminal/pane/action', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'send_keys', keys: messageToSend, target: targetPane })
-  })
-    .then(() => setTimeout(refreshSupervisorPreview, 350))
-    .catch(() => {});
+  const messageToSend = composeChatMessage(rawVal, parsed, selQ);
+  appendToChatPreview(messageToSend);
+  sendKeysToChatTarget(targetPane, messageToSend, parsed.hasQuotedQuestion, saved);
 }
 
 window.sendChatExplicitlyToSupervisor = function () {

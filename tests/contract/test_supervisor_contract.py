@@ -1,6 +1,6 @@
 """Test parzystości kontraktu skrzynki Zarządcy i poziomu `supervisor_level` (AGP-048, Wyrocznia c).
 
-Wyrocznia: kontrakt `contracts/pulse-api.json` 1.38.0 walidowany schematem `contracts/pulse-api.schema.json`;
+Wyrocznia: kontrakt `contracts/pulse-api.json` 1.39.0 walidowany schematem `contracts/pulse-api.schema.json`;
 odpowiedzi prawdziwych handlerów (`GET /api/supervisor/inbox`, `GET /api/config` po zapisie `Z2`) walidowane
 `jsonschema` wobec `$defs` schematu; ścieżka trasy czytana ze źródła `src/api/supervisor/routes.py`.
 """
@@ -55,7 +55,7 @@ class _Handler:
 
 
 def test_c_version_endpoint_and_def(contract: dict[str, Any], schema: dict[str, Any]) -> None:
-    assert contract["version"] == "1.38.0"
+    assert contract["version"] == "1.39.0"
     inbox_ep = _endpoints(contract)[("/api/supervisor/inbox", "GET")]
     assert inbox_ep["response"]["schema_ref"] == "#/$defs/supervisor_inbox_response"
     jsonschema.validate(inbox_ep["response"]["example"], _def_schema(schema, "supervisor_inbox_response"))

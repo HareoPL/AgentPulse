@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.38.0",
+  "version": "1.39.0",
   "updated": "2026-11-28",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -1255,15 +1255,22 @@
     {
       "path": "/api/terminal/pane/action",
       "method": "POST",
-      "description": "Wykonanie akcji na kafelku lub przestrzeni Herdr/tmux (focus, focus_workspace, new_tab, close_tab, send_keys, zoom) - AGP-087",
+      "description": "Wykonanie akcji na kafelku lub przestrzeni Herdr/tmux (focus, focus_workspace, new_tab, close_tab, send_keys, zoom) - AGP-087. AGP-196: send_keys z quoted_question równym JSON true (tekst z cytatem pytania workera z czatu centrum decyzji) przed wysyłką sprawdza na żywej migawce Herdr, czy panel, do którego rozwiązuje się target, ma działającego agenta CLI (niepuste pole agent w panes[] albo agents[]); tak ⇒ klawisze idą na sprawdzony pane_id, odpowiedź 200 z polem target równym żądanemu; nie (powłoka, karta nieznana, pusty target, brak Herdr albo gniazda) ⇒ 409 i nic nie wysłano. Brak quoted_question, false albo inna wartość niż JSON true ⇒ send_keys bez zmian",
       "request": {
         "content_type": "application/json",
         "required_fields": ["action"],
-        "optional_fields": ["target", "keys", "command", "name", "workspace_id", "direction", "enter", "repo"]
+        "optional_fields": ["target", "keys", "command", "name", "workspace_id", "direction", "enter", "repo", "quoted_question"]
       },
       "response": {
         "status_code": 200,
-        "content_type": "application/json"
+        "content_type": "application/json",
+        "error_responses": {
+          "409": {
+            "description": "AGP-196: target_not_agent — send_keys z quoted_question true do karty bez działającego agenta CLI (powłoka, karta nieznana, pusty target, brak Herdr albo gniazda); tmux_send_keys niewywołane, nic nie wysłano; message dla Właściciela",
+            "reasons": ["target_not_agent"],
+            "example": { "status": "error", "reason": "target_not_agent", "message": "Karta git·AgentPulse nie ma uruchomionego agenta CLI — tekst z cytatem pytania workera nie trafi do powłoki, nic nie wysłano." }
+          }
+        }
       }
     },
     {

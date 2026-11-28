@@ -4,6 +4,15 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-28 (AGP-196, czat centrum decyzji nie wpisuje cytatu pytania workera do karty bez agenta — Core `0.31.0` → `0.32.0`, `pulse-api` `1.38.0` → `1.39.0`)
+
+### Naprawiono
+- Tekst z cytatem pytania workera (pierwsza linia pola czatu zaczyna się od `>`) wysłany z czatu centrum decyzji trafia wyłącznie do karty, w której działa agent CLI (`claude`, `agy`). Do karty z samą powłoką (np. `git·…`, karta workera po zakończeniu `claude`), do karty nieznanej albo bez Herdr czat odmawia: nic nie jest wpisywane ani zatwierdzane Enterem, Właściciel widzi komunikat, a pole czatu, wybrane pytanie i baner zaznaczenia wracają do stanu sprzed wysyłki. Dotąd powłoka wykonywała treść pytania napisaną przez agenta AI jako polecenie. Odmowa dotyczy każdego tekstu z `>` w pierwszej linii, także szybkich szablonów i wklejek Właściciela (AGP-196).
+
+### Zmieniono
+- `POST /api/terminal/pane/action` z `send_keys` przyjmuje pole `quoted_question`. Przy wartości JSON `true` serwer sprawdza na żywej migawce Herdr panel, do którego rozwiązuje się `target`: z agentem — klawisze idą na ten sprawdzony panel (także gdy fokus w karcie zmieni się przed wysyłką), odpowiedź 200 jak dotąd; bez agenta — 409 z powodem `target_not_agent` i komunikatem. Bez pola, z `false` albo inną wartością (np. napisem `"true"`) `send_keys` działa jak dotąd, więc szybkie akcje i polecenia Właściciela do powłoki bez cytatu się nie zmieniają. Odpowiedź na oczekujące pytanie workera (`POST /api/herdr/questions/answer`) bez zmian (AGP-196).
+- Czat centrum decyzji czyta odpowiedź serwera po wysyłce do terminala (dotąd ignorowaną) i dołącza `quoted_question: true` tylko do tekstu z cytatem (AGP-196).
+
 ## Niewydane — 2026-11-28 (AGP-189, karty pytań w centrum decyzji bez wstrzyknięcia HTML i JS z treści pytania workera — wyłącznie `web/terminal_questions.js`; Core bez zmiany wersji)
 
 ### Naprawiono
