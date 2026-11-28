@@ -220,6 +220,7 @@ async function saveGlobalSettings(event) {
     sandbox: isChecked('global-sandbox-checkbox'),
     skip_permissions: isChecked('global-skip-permissions-checkbox'),
     scan_interval_seconds: parseInt(getVal('global-scan-interval'), 10) || 60,
+    supervisor_level: getVal('global-supervisor-level-select') === 'Z2' ? 'Z2' : 'Z1',
   };
 
   if (saveBtn) {
@@ -244,14 +245,16 @@ async function saveGlobalSettings(event) {
     populateModelDropdowns();
     if (data.ai_switch) renderAiSwitch(data.ai_switch);
     const switchState = data.ai_switch ? data.ai_switch.state : 'idle';
+    const restart = data.supervisor_restart || null;  // AGP-048: tylko przy zmianie poziomu Zarządcy
 
     if (feedback) {
-      feedback.className = `feedback-msg ${switchState === 'failed' ? 'error' : 'alert-success'}`;
-      feedback.textContent = switchState === 'idle'
+      const failed = switchState === 'failed' || (restart && restart.ok === false);
+      feedback.className = `feedback-msg ${failed ? 'error' : 'alert-success'}`;
+      feedback.textContent = (switchState === 'idle'
         ? '✅ Konfiguracja została pomyślnie zapisana!'
-        : `✅ Konfiguracja zapisana. ${data.ai_switch.message || ''}`;
+        : `✅ Konfiguracja zapisana. ${data.ai_switch.message || ''}`) + (restart ? ` ${restart.message || ''}` : '');
       feedback.classList.remove('hidden');
-      if (switchState === 'idle') {
+      if (switchState === 'idle' && !restart) {
         setTimeout(() => {
           closeSettingsModal();
         }, 1200);

@@ -658,6 +658,18 @@
                 <button type="button" id="btn-ai-switch-retry" class="btn btn-sm btn-action-launch hidden" onclick="retryAiSwitch()" data-tooltip="Ponów nieudane przełączenie AI (restart Agenta Zarządcy na nowym CLI)">🔁 Ponów zmianę AI</button>
                 <button type="button" id="btn-supervisor-reset" class="btn btn-sm btn-action-launch" onclick="resetSupervisorSession()" data-tooltip="Nowa sesja Agenta Zarządcy na bieżącym CLI (z potwierdzeniem); karty workerów pracują dalej, historia rozmowy z Zarządcą przepada">♻️ Resetuj sesję Zarządcy</button>
               </div>
+
+              <div class="form-group">
+                <label for="global-supervisor-level-select">
+                  Poziom Zarządcy
+                  <span class="tooltip-icon" data-tooltip="Z1: Zarządca tylko czyta stan AgentPulse. Z2: pytanie workera trafia najpierw do skrzynki Zarządcy (ap-read inbox); bez reakcji w 5 minut, bez karty Zarządcy albo po powrocie do Z1 konsultuje je Planista. Pytanie czekające na Zarządcę widać w centrum decyzji i możesz odpowiedzieć sam (AGP-048).">ℹ️</span>
+                </label>
+                <select id="global-supervisor-level-select" class="form-control" data-tooltip="Z1 (tylko odczyt) albo Z2 (skrzynka pytań workerów)">
+                  <option value="Z1">Z1 (tylko odczyt)</option>
+                  <option value="Z2">Z2 (skrzynka pytań workerów)</option>
+                </select>
+                <div id="global-supervisor-level-hint" class="effort-hint">Zmiana poziomu restartuje sesję Zarządcy — historia rozmowy z Zarządcą przepada.</div>
+              </div>
             </div>
 
             <div class="settings-section">

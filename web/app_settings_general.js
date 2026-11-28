@@ -152,6 +152,7 @@ function openSettingsModal(initialTab = 'daemon') {
   setChecked('global-sandbox-checkbox', Boolean(globalConfig.sandbox));
   setChecked('global-skip-permissions-checkbox', Boolean(globalConfig.skip_permissions));
   setVal('global-scan-interval', globalConfig.scan_interval_seconds || 60);
+  setVal('global-supervisor-level-select', globalConfig.supervisor_level === 'Z2' ? 'Z2' : 'Z1');
   populateGitIdentityForm();
 
   // AGP-037: pola trybu/effort/piaskownicy wg możliwości zapisanego narzędzia; lista modeli tylko tego narzędzia.

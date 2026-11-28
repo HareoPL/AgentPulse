@@ -11,6 +11,68 @@ function escapeJsSingle(text) {
     .replace(/\r?\n/g, ' ');
 }
 
+function pendingQuestionCardHtml(ticket, q) {
+  const isSel = activeSelectedQuestion && activeSelectedQuestion.id === q.id ? 'selected' : '';
+  const safeTicket = escapeJsSingle(ticket);
+  const safeQid = escapeJsSingle(q.id);
+  const safeWorker = escapeJsSingle(q.worker_name || ticket);
+  const safeQuestion = escapeJsSingle(q.question);
+  return `
+                <div class="question-card question-card-pending ${isSel}" data-qid="${escapeHtml(q.id)}" data-ticket="${escapeHtml(ticket)}" onclick="window.selectQuestionForChat('${safeTicket}', '${safeQid}', '${safeWorker}', '${safeQuestion}')">
+                  <div class="question-card-header">
+                    <span class="question-ticket">🎫 ${escapeHtml(ticket)} (${escapeHtml(q.worker_name)})</span>
+                    <span class="question-click-hint">👆 Kliknij ➔ Wklej do czatu ↵</span>
+                  </div>
+                  <div class="question-text">${escapeHtml(q.question)}</div>
+                  <div class="question-ctx-actions" onclick="event.stopPropagation();">
+                    <button class="btn-ctx-pill" onclick="window.selectQuestionForChat('${safeTicket}', '${safeQid}', '${safeWorker}', '${safeQuestion}')" title="Wklej pytanie do dużego czatu z nową linią na odpowiedź">✍️ Odpowiedz w czacie</button>
+                    <button class="btn-ctx-pill" onclick="window.quickQuestionReply('${safeTicket}', '${safeQid}', 'y')" title="Szybko zatwierdź (wyślij y)">✓ Tak (y)</button>
+                    <button class="btn-ctx-pill" onclick="window.quickQuestionReply('${safeTicket}', '${safeQid}', 'n')" title="Szybko odrzuć (wyślij n)">✕ Nie (n)</button>
+                    <button class="btn-ctx-pill" onclick="window.focusWorkerFromModal('${safeTicket}')" title="Przełącz fokus na terminal tego workera">🎯 Terminal Workera</button>
+                  </div>
+                </div>
+              `;
+}
+
+// AGP-048: grupa „Czeka na Zarządcę” powstaje w skrypcie (terminal.html bez zmian); stary serwer bez pola ⇒ brak grupy.
+function ensurePendingSupervisorGroup() {
+  const existing = document.getElementById('group-pending-supervisor');
+  if (existing || !containerPendingHuman || !containerPendingHuman.parentElement) return existing;
+  const group = document.createElement('div');
+  group.id = 'group-pending-supervisor';
+  group.style.cssText = 'border-top: 1px solid #1e293b; padding-top: 10px;';
+  group.innerHTML = `
+    <div style="font-size: 10px; font-weight: 700; color: #f59e0b; text-transform: uppercase; margin-bottom: 6px; letter-spacing: 0.5px;">
+      👑 Czeka na Zarządcę (zapas Planisty po 5 min): <span id="badge-pending-supervisor-count" class="decision-hub-badge badge-amber">0</span>
+    </div>
+    <div id="container-pending-supervisor"></div>`;
+  containerPendingHuman.parentElement.insertAdjacentElement('afterend', group);
+  return group;
+}
+
+function renderPendingSupervisor(data) {
+  const pendingSup = data.pending_supervisor;
+  const total = data.total_pending_supervisor_count || 0;
+  if (!pendingSup || total === 0) {
+    const stale = document.getElementById('group-pending-supervisor');
+    if (stale) stale.remove();
+    return;
+  }
+  ensurePendingSupervisorGroup();
+  const badge = document.getElementById('badge-pending-supervisor-count');
+  if (badge) badge.textContent = `${total}`;
+  const container = document.getElementById('container-pending-supervisor');
+  if (!container) return;
+  const signature = JSON.stringify({ selected: activeSelectedQuestion ? activeSelectedQuestion.id : null, pending: pendingSup });
+  renderIfChanged(container, signature, () => {
+    let html = '';
+    Object.keys(pendingSup).forEach(ticket => {
+      (pendingSup[ticket] || []).forEach(q => { html += pendingQuestionCardHtml(ticket, q); });
+    });
+    return html;
+  });
+}
+
 function loadHerdrQuestions() {
   return fetch('/api/herdr/questions')
     .then(res => res.json())
@@ -54,33 +116,13 @@ function loadHerdrQuestions() {
         } else {
           let html = '';
           tickets.forEach(ticket => {
-            const questions = pending[ticket] || [];
-            questions.forEach(q => {
-              const isSel = activeSelectedQuestion && activeSelectedQuestion.id === q.id ? 'selected' : '';
-              const safeTicket = escapeJsSingle(ticket);
-              const safeQid = escapeJsSingle(q.id);
-              const safeWorker = escapeJsSingle(q.worker_name || ticket);
-              const safeQuestion = escapeJsSingle(q.question);
-              html += `
-                <div class="question-card question-card-pending ${isSel}" data-qid="${escapeHtml(q.id)}" data-ticket="${escapeHtml(ticket)}" onclick="window.selectQuestionForChat('${safeTicket}', '${safeQid}', '${safeWorker}', '${safeQuestion}')">
-                  <div class="question-card-header">
-                    <span class="question-ticket">🎫 ${escapeHtml(ticket)} (${escapeHtml(q.worker_name)})</span>
-                    <span class="question-click-hint">👆 Kliknij ➔ Wklej do czatu ↵</span>
-                  </div>
-                  <div class="question-text">${escapeHtml(q.question)}</div>
-                  <div class="question-ctx-actions" onclick="event.stopPropagation();">
-                    <button class="btn-ctx-pill" onclick="window.selectQuestionForChat('${safeTicket}', '${safeQid}', '${safeWorker}', '${safeQuestion}')" title="Wklej pytanie do dużego czatu z nową linią na odpowiedź">✍️ Odpowiedz w czacie</button>
-                    <button class="btn-ctx-pill" onclick="window.quickQuestionReply('${safeTicket}', '${safeQid}', 'y')" title="Szybko zatwierdź (wyślij y)">✓ Tak (y)</button>
-                    <button class="btn-ctx-pill" onclick="window.quickQuestionReply('${safeTicket}', '${safeQid}', 'n')" title="Szybko odrzuć (wyślij n)">✕ Nie (n)</button>
-                    <button class="btn-ctx-pill" onclick="window.focusWorkerFromModal('${safeTicket}')" title="Przełącz fokus na terminal tego workera">🎯 Terminal Workera</button>
-                  </div>
-                </div>
-              `;
-            });
+            (pending[ticket] || []).forEach(q => { html += pendingQuestionCardHtml(ticket, q); });
           });
           return html;
         }
       });
+
+      renderPendingSupervisor(data);
 
       renderIfChanged(containerResolvedPlanner, JSON.stringify(resolved.slice(-10)), () => {
         if (resolved.length === 0) {
