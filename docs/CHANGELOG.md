@@ -4,6 +4,11 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-28 (AGP-190, pliki GUI z `Cache-Control: no-cache`; Core bez zmiany wersji)
+
+### Naprawiono
+- Pliki GUI (strony i skrypty z `web/`) są wysyłane z nagłówkiem `Cache-Control: no-cache`: przeglądarka sprawdza je u serwera przy każdym wczytaniu (niezmienione skrypty dalej odpowiadają 304), więc po przeładowaniu serwera nie zostaje na starych skryptach i nie zapisuje ustawień ze starego kodu bez twardego odświeżania. Odpowiedzi REST i `HEAD` bez zmian (AGP-190).
+
 ## Niewydane — 2026-11-28 (AGP-048, skrzynka zdarzeń Zarządcy Z2, część 1 z 2 — Core `0.30.0` → `0.31.0`, `pulse-api` `1.37.0` → `1.38.0`)
 
 ### Dodano

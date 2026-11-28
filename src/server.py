@@ -112,9 +112,23 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             web_dir.mkdir(parents=True, exist_ok=True)
         super().__init__(*args, directory=str(web_dir), **kwargs)
 
-    def _serve_static_file(self, static_path: str) -> None:
-        self.path = static_path
-        super().do_GET()
+    _is_web_file_response = False
+
+    def _serve_static_file(self, static_path: str | None = None) -> None:
+        """Jedyna wysyłka plików `web/`; znacznik `no-cache` (AGP-190) tylko na czas tej odpowiedzi i tylko na `self`."""
+        if static_path is not None:
+            self.path = static_path
+        self._is_web_file_response = True
+        try:
+            super().do_GET()
+        finally:
+            self._is_web_file_response = False
+
+    def end_headers(self) -> None:
+        """Pliki `web/` z `Cache-Control: no-cache` (RFC 9111 § 5.2.2.4): przeglądarka sprawdza je przy każdym wczytaniu."""
+        if self._is_web_file_response:
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
 
     def _dispatch_get(self, parsed_path: str) -> bool:
         if self._handle_terminal("GET", parsed_path):
@@ -134,7 +148,7 @@ class PulseRequestHandler(SimpleHTTPRequestHandler):
             return
         if self._dispatch_get(parsed_path):
             return
-        super().do_GET()
+        self._serve_static_file()
 
     def _wake_daemon(self) -> None:
         """Budzi demona po przyjętym żądaniu `POST` (AGP-166); brak demona ⇒ brak wywołania."""
