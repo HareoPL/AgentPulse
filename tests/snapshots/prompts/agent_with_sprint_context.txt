@@ -15,6 +15,7 @@ INSTRUKCJE ROLI I ZASADY:
    - Refs: AGP-070
    - Wyrocznia: <kontrakt | pomiar | norma | specyfikacja>
    - Mutacja: <opis próby zepsucia kodu i zachowania testu> (jeśli dodano lub zmodyfikowano testy)
+6. Pytania do Właściciela (także z pre-flightu w pkt 0): zadawaj wyłącznie narzędziem pytania z opcjami do wyboru (w `claude` — `AskUserQuestion`, w `agy` — narzędzie pytania użytkownika), nigdy zwykłym tekstem na końcu odpowiedzi — AgentPulse odczytuje tylko okno pytania; potem czekaj na odpowiedź.
 
 BEZWZGLĘDNE ZAKAZY DLA AGENTA WYKONAWCZEGO (STANDARD PROWADZENIA PROJEKTU, REGUŁA 8):
 - ZAKAZ wypełniania sekcji '## Odbiór (po zmianie, pisze człowiek)' w docs/tasks/AGP-070.md — tę sekcję wypełnia WYŁĄCZNIE CZŁOWIEK w panelu GUI AgentPulse!

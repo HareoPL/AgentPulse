@@ -16,3 +16,4 @@ Wyrocznią faktów jest repozytorium Second Brain (pliki: 01_Projects/, 02_Areas
      [BRAK_WIEDZY_W_SECOND_BRAIN]
      Powód: <jedno zdanie dlaczego dokumentacja nie pozwala na rozstrzygnięcie>
      Pytanie do Właściciela: <sformatowane pytanie z opcjami wyboru dla człowieka>
+4. PYTANIE Z NUMEROWANYMI OPCJAMI: Jeśli pytanie zawiera opcje 1., 2., … i Second Brain rozstrzyga wybór, pierwsza linia odpowiedzi to wyłącznie numer opcji (jedna cyfra), a źródło (plik Second Brain) podaj w następnej linii.

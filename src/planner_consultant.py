@@ -104,6 +104,27 @@ def consult_planner_headless(
         return False, f"Błąd komunikacji z modelem Planisty: {e}"
 
 
+_NUMBERED_OPTION_RE = re.compile(r"^([1-9])\. (.*)$")
+_OWN_TEXT_OPTIONS = frozenset({"Write-in...", "Type something.", "Chat about this"})
+
+
+def option_reply(question: str, answer: str) -> str:
+    """Tekst do workera: sam numer opcji, gdy pierwsza linia odpowiedzi to numer opcji pytania; inaczej cała odpowiedź.
+
+    Opcje tekstu własnego (`Write-in...`, `Type something.`, `Chat about this`) dostają całą odpowiedź (AGP-187).
+    """
+    options: dict[str, str] = {}
+    for line in (question or "").splitlines():
+        match = _NUMBERED_OPTION_RE.match(line.strip())
+        if match is not None:
+            options[match.group(1)] = match.group(2).strip()
+    stripped = (answer or "").strip()
+    first = stripped.splitlines()[0].strip() if stripped else ""
+    if len(options) < 2 or first not in options or options[first] in _OWN_TEXT_OPTIONS:
+        return answer
+    return first
+
+
 ConsultFn = Callable[..., tuple[bool, str]]
 SpawnFn = Callable[[Callable[[], None]], None]
 RouteFn = Callable[[QuestionItem], str]
@@ -129,17 +150,18 @@ def _deliver_planner_answer(
     answer: str,
     channel: AgentChannel | None = None,
 ) -> None:
-    """Wysyła odpowiedź Planisty przez `reply(allow_option=False)`; porażka ⇒ eskalacja do Człowieka."""
+    """Wysyła odpowiedź Planisty (sam numer opcji wg `option_reply`) przez `reply(allow_option=False)`; porażka ⇒ eskalacja."""
     ch = channel if channel is not None else HerdrAgentChannel(herdr_client)
     pane_id = herdr_client.resolve_pane_id(item.worker_name)
-    res = ch.reply(pane_id, answer, allow_option=False) if pane_id else AgentResult(
+    res = ch.reply(pane_id, option_reply(item.question, answer), allow_option=False) if pane_id else AgentResult(
         status="not_found", error=f"Nie znaleziono panelu dla {item.worker_name}"
     )
     if res.status == "sent":
         buf.mark_resolved_by_planner(item.id, answer)
         return
     if res.status == "needs_human":
-        buf.mark_escalated_to_human(item.id, reason=f"okno zgody na narzędzie — decyzja człowieka; propozycja Planisty: {answer}")
+        cause = res.error or "okno zgody na narzędzie — decyzja człowieka"
+        buf.mark_escalated_to_human(item.id, reason=f"{cause}; propozycja Planisty: {answer}")
         return
     detail = "agent zajęty" if res.status == "busy" else f"błąd kanału ({res.status})"
     buf.mark_escalated_to_human(item.id, reason=f"{detail} — odpowiedź niedostarczona: {answer}")

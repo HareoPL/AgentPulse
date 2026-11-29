@@ -12,6 +12,9 @@ Plan zapasowy (gdy brak metod `agent.read` / `agent.send_keys` oraz zapis w stan
 - odczyt: `pane.read` (Herdr Socket API v22)
 - klawisze: `pane.send_keys` (Herdr Socket API v22)
 - odpowiedź przy `blocked` (`reply`): klawisz cyfry przez `pane.send_keys` (bez Enter), tekst słowny w polu wolnego tekstu przez `pane.send_input` + `pane.send_keys ["enter"]` (bez zapasowego wpisu w `delegate`)
+- okno narzędzia pytania `agy` (`question_tool`, AGP-187): cyfra opcji przez `pane.send_keys` także od Planisty; tekst w jednej
+  linii jednym wywołaniem bez ponownego sprawdzania stanu: `pane.send_keys [<numer Write-in...>]`, `pane.send_input <tekst>`,
+  `pane.send_keys ["enter"]` (po numerze Herdr zgłasza `done`); sama cyfra `Write-in...` i tekst wieloliniowy ⇒ `needs_human`
 """
 from __future__ import annotations
 
@@ -22,10 +25,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
+from src.domain.question_windows import classify_blocked_screen as _classify_blocked_screen
+from src.domain.question_windows import write_in_option
+
 logger = logging.getLogger("agentpulse.herdr_agents")
-_OPTION_LINE_RE = re.compile(r"^\s*(?:❯\s*)?[1-9]\.\s+\S")
-_FREE_TEXT_OPTION_RE = re.compile(r"^\s*(?:❯\s*)?[1-9]\.\s+Type something\.\s*$")
-_SEPARATOR_LINE_RE = re.compile(r"^\s*─+\s*$")
 _SINGLE_DIGIT_RE = re.compile(r"^[1-9]$")
 
 
@@ -168,43 +171,6 @@ def _poll_match_status(info: AgentInfo, cursor: _PollCursor) -> str | None:
     if info.state_change_seq != cursor.initial.state_change_seq or info.status != cursor.initial.status:
         return info.status
     return None
-
-
-def _last_option_block_bounds(lines: list[str]) -> tuple[int, int] | None:
-    """Zakres `(start, end)` ostatniego na ekranie ciągłego bloku linii opcji albo None."""
-    idx = len(lines) - 1
-    while idx >= 0 and not _OPTION_LINE_RE.match(lines[idx]):
-        idx -= 1
-    if idx < 0:
-        return None
-    end = idx
-    while idx >= 0 and _OPTION_LINE_RE.match(lines[idx]):
-        idx -= 1
-    return idx + 1, end
-
-
-def _has_marker_above_separator(lines: list[str], idx: int) -> bool:
-    """Warunek (ii): bezpośrednio nad jednoelementowym blokiem stoją wyłącznie `─` i znacznik."""
-    saw_sep = False
-    while idx >= 0 and _SEPARATOR_LINE_RE.match(lines[idx]):
-        saw_sep = True
-        idx -= 1
-    return saw_sep and idx >= 0 and bool(_FREE_TEXT_OPTION_RE.match(lines[idx]))
-
-
-def _classify_blocked_screen(screen: str) -> str:
-    """Klasyfikuje okno `blocked`: `free_text` (warunek (i) lub (ii)), `options` albo `none`."""
-    lines = (screen or "").splitlines()
-    bounds = _last_option_block_bounds(lines)
-    if bounds is None:
-        return "none"
-    start, end = bounds
-    block = lines[start : end + 1]
-    if any(_FREE_TEXT_OPTION_RE.match(line) for line in block):
-        return "free_text"
-    if len(block) == 1 and _has_marker_above_separator(lines, start - 1):
-        return "free_text"
-    return "options"
 
 
 def _eval_poll_info(info: AgentInfo | None, cursor: _PollCursor) -> str | None:
@@ -355,26 +321,57 @@ class HerdrAgentChannel:
             logger.warning("Błąd w delegate: %s", e)
             return AgentResult(status="error", error=str(e), elapsed_s=self._clock() - start_time)
 
+    def _needs_human(self, error: str, start_time: float) -> AgentResult:
+        return AgentResult(status="needs_human", error=error, elapsed_s=self._clock() - start_time)
+
+    def _send_keys_step(self, target: str, keys: list[str], start_time: float) -> AgentResult | None:
+        res = self.client.send_socket_request("pane.send_keys", {"pane_id": target, "keys": keys})
+        return self._socket_err(res, "pane.send_keys failed", start_time)
+
+    def _reply_question_tool(self, target: str, text: str, write_in: str, start_time: float) -> AgentResult:
+        """Okno narzędzia pytania `agy`: cyfra opcji albo tekst przez opcję `Write-in...` (pomiar DZ-46 M3c, W2, W3)."""
+        stripped = text.strip()
+        if _SINGLE_DIGIT_RE.match(stripped):
+            if stripped == write_in:
+                return self._needs_human("okno pytania agy — opcja Write-in wymaga tekstu odpowiedzi", start_time)
+            err_key = self._send_keys_step(target, [stripped], start_time)
+            return err_key if err_key is not None else AgentResult(status="sent", elapsed_s=self._clock() - start_time)
+        if not stripped or "\n" in stripped or "\r" in stripped:
+            return self._needs_human("okno pytania agy — odpowiedź: numer opcji albo jedna linia tekstu", start_time)
+        err_pick = self._send_keys_step(target, [write_in], start_time)
+        if err_pick is not None:
+            return err_pick
+        res_in = self.client.send_socket_request("pane.send_input", {"pane_id": target, "text": stripped})
+        err_in = self._socket_err(res_in, "pane.send_input failed", start_time)
+        if err_in is not None:
+            return err_in
+        err_enter = self._send_keys_step(target, ["enter"], start_time)
+        return err_enter if err_enter is not None else AgentResult(status="sent", elapsed_s=self._clock() - start_time)
+
     def _reply_blocked(self, target: str, text: str, start_time: float, *, allow_option: bool) -> AgentResult:
         screen = self.read(target, source="visible")
         kind = _classify_blocked_screen(screen)
+        if kind == "question_tool":
+            return self._reply_question_tool(target, text, write_in_option(screen) or "", start_time)
         if kind == "none":
-            return AgentResult(status="needs_human", error="brak rozpoznanego bloku opcji na ekranie", elapsed_s=self._clock() - start_time)
+            return self._needs_human("brak rozpoznanego bloku opcji na ekranie", start_time)
+        return self._reply_option_window(target, text, kind, start_time, allow_option=allow_option)
+
+    def _reply_option_window(self, target: str, text: str, kind: str, start_time: float, *, allow_option: bool) -> AgentResult:
+        """Okno `free_text` (`AskUserQuestion` `claude`) albo `options` (zgoda na narzędzie) — zachowanie AGP-108."""
         stripped = text.strip()
         if _SINGLE_DIGIT_RE.match(stripped):
             if kind == "options" and not allow_option:
-                return AgentResult(status="needs_human", error="okno zgody na narzędzie — wymagany numer opcji od człowieka", elapsed_s=self._clock() - start_time)
-            res_key = self.client.send_socket_request("pane.send_keys", {"pane_id": target, "keys": [stripped]})
-            err_key = self._socket_err(res_key, "pane.send_keys failed", start_time)
+                return self._needs_human("okno zgody na narzędzie — wymagany numer opcji od człowieka", start_time)
+            err_key = self._send_keys_step(target, [stripped], start_time)
             return err_key if err_key is not None else AgentResult(status="sent", elapsed_s=self._clock() - start_time)
         if kind == "options":
-            return AgentResult(status="needs_human", error="okno zgody na narzędzie — wymagany numer opcji od człowieka", elapsed_s=self._clock() - start_time)
+            return self._needs_human("okno zgody na narzędzie — wymagany numer opcji od człowieka", start_time)
         res_in = self.client.send_socket_request("pane.send_input", {"pane_id": target, "text": text.rstrip("\r\n")})
         err_in = self._socket_err(res_in, "pane.send_input failed", start_time)
         if err_in is not None:
             return err_in
-        res_keys = self.client.send_socket_request("pane.send_keys", {"pane_id": target, "keys": ["enter"]})
-        err_keys = self._socket_err(res_keys, "pane.send_keys failed", start_time)
+        err_keys = self._send_keys_step(target, ["enter"], start_time)
         return err_keys if err_keys is not None else AgentResult(status="sent", elapsed_s=self._clock() - start_time)
 
     def reply(self, target: str, text: str, *, allow_option: bool = False) -> AgentResult:

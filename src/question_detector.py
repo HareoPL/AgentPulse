@@ -6,6 +6,10 @@ pytania **na dole** pozostałej treści: linii zakończonej „?”, monitu `[y/
 numerowanych z linią nagłówka. Brak dopasowania ⇒ `None` — nigdy „ostatnia linia ekranu”, bo każdy ekran
 bezczynnego CLI kończy się stopką, która nie jest pytaniem.
 
+Okno narzędzia pytania (`AskUserQuestion` `claude`, narzędzie pytania `agy`, AGP-187) rozpoznawane jest najpierw, po
+stopce nawigacji, niezależnie od `cli_tool`: wynik to linia nagłówka nad opcją `1.` i wszystkie opcje bez kursora i bez
+linii opisu. Pod stopką mogą stać wyłącznie linie interfejsu (`esc to cancel …`); inna treść ⇒ okno nieaktualne.
+
 Scraping ekranu jest rozwiązaniem zapasowym; docelowo pytania przez MCP `ask_owner` (AGP-043).
 """
 from __future__ import annotations
@@ -50,6 +54,12 @@ OPTION_LINE_RE = re.compile(rf"^\s*(?:{CURSOR}\s*)?\d+\.\s+\S")
 YES_NO_RE = re.compile(r"[\[(](?:y/n|tak/nie|t/n|yes/no)[\])]", re.IGNORECASE)
 BULLET_PREFIX_RE = re.compile(r"^[●•]\s+")
 MIN_OPTIONS = 2
+
+TOOL_WINDOW_FOOTER_RE = re.compile(r"^(?:Enter to select\b|↑/↓ Navigate · enter Select\b)")
+TOOL_WINDOW_TRAILER_RE = re.compile(r"^esc to cancel\b", re.IGNORECASE)
+TOOL_OPTION_RE = re.compile(r"^(?:[❯>]\s*)?(\d+)\.\s+\S")
+TOOL_CURSOR_RE = re.compile(r"^[❯>]\s*")
+QUESTION_PREFIX_RE = re.compile(r"^Question\s+\d+/\d+:\s+")
 
 
 def _tool_groups(cli_tool: str | None) -> list[str]:
@@ -106,11 +116,50 @@ def _option_block(lines: list[str]) -> str | None:
     return "\n".join(header + options)
 
 
+def _tool_window_footer(lines: list[str]) -> int | None:
+    """Indeks ostatniej stopki okna narzędzia pytania, pod którą stoją wyłącznie linie interfejsu; inaczej None."""
+    for idx in range(len(lines) - 1, -1, -1):
+        if TOOL_WINDOW_FOOTER_RE.match(lines[idx]):
+            return idx
+        if not TOOL_WINDOW_TRAILER_RE.match(lines[idx]):
+            return None
+    return None
+
+
+def _tool_window_options(lines: list[str], footer: int) -> tuple[int, list[str]] | None:
+    """`(indeks opcji 1., opcje bez kursora w kolejności)` nad stopką; linie opisu między opcjami pomijane."""
+    options: list[str] = []
+    for idx in range(footer - 1, -1, -1):
+        match = TOOL_OPTION_RE.match(lines[idx])
+        if match is None:
+            continue
+        options.insert(0, TOOL_CURSOR_RE.sub("", lines[idx]))
+        if match.group(1) == "1":
+            return (idx, options) if len(options) >= MIN_OPTIONS else None
+    return None
+
+
+def _question_tool_window(screen: str) -> str | None:
+    """Pytanie z okna narzędzia pytania (`claude` / `agy`): nagłówek nad opcją `1.` i opcje rozdzielone `\\n`."""
+    lines = [line for line in (_normalize(raw) for raw in (screen or "").splitlines()) if line]
+    footer = _tool_window_footer(lines)
+    found = _tool_window_options(lines, footer) if footer is not None else None
+    if found is None:
+        return None
+    first, options = found
+    header = [QUESTION_PREFIX_RE.sub("", lines[first - 1])] if first > 0 else []
+    return "\n".join(header + options)
+
+
 def detect_question(screen: str, cli_tool: str | None = None) -> str | None:
     """Pytanie workera z dołu ekranu albo `None`, gdy ekran zawiera tylko treść niebędącą pytaniem.
 
     `cli_tool` (`claude` / `agy`) zawęża wzorce linii statusu; `None` stosuje wzorce wszystkich narzędzi.
     """
+    tool_window = _question_tool_window(screen)
+    if tool_window:
+        return tool_window
+
     lines = clean_screen_lines(screen, cli_tool)
     if not lines:
         logger.debug("Ekran odrzucony: same elementy interfejsu CLI (status, ramki, linia wejścia)")

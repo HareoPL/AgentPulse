@@ -4,6 +4,17 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-29 (AGP-187, okno narzędzia pytania `claude` i `agy` w skrzynce; Core bez zmiany wersji)
+
+### Dodano
+- Pytanie, które worker `claude` zadaje narzędziem `AskUserQuestion`, i pytanie z narzędzia pytania `agy` (okno `Question 1/1` z opcjami i `Write-in...`) trafiają do centrum decyzji, do konsultacji Planisty albo do skrzynki Zarządcy jako treść pytania i lista opcji `1.`, `2.`, … bez kursora i bez linii opisu. Dotąd takie pytanie zostawiało kartę w stanie `blocked` bez śladu w AgentPulse. Okno, pod którym worker napisał już dalszą treść, nie jest uznawane za pytanie (AGP-187).
+- Odpowiedź do okna pytania `agy`: numer opcji wybiera tę opcję (także odpowiedź Planisty, bo to pytanie, nie zgoda na narzędzie); odpowiedź tekstem w jednej linii trafia przez opcję `Write-in...` — AgentPulse wybiera tę opcję, wpisuje tekst i zatwierdza go Enterem. Sam numer opcji `Write-in...`, pusty tekst i tekst w kilku liniach nie są wysyłane do karty — pytanie czeka na Właściciela z powodem w treści (AGP-187).
+
+### Zmieniono
+- Planista odpowiadający na pytanie z numerowanymi opcjami podaje w pierwszej linii sam numer opcji, a źródło w następnej; do workera trafia wtedy tylko ten numer, a w centrum decyzji zostaje pełna odpowiedź ze źródłem. Numer opcji tekstu własnego (`Write-in...`, `Type something.`, `Chat about this`) i każda inna odpowiedź idą do workera w całości jak dotąd (AGP-187).
+- Pytanie eskalowane do Właściciela po nieudanym dostarczeniu odpowiedzi Planisty pokazuje prawdziwy powód (np. „okno pytania agy — odpowiedź: numer opcji albo jedna linia tekstu”) zamiast zawsze „okno zgody na narzędzie”; bez powodu z kanału zostaje dotychczasowy napis (AGP-187).
+- Prompt workera ma nowy punkt 6: pytania do Właściciela (także z pre-flightu) zadaje się wyłącznie narzędziem pytania z opcjami (`AskUserQuestion` w `claude`, narzędzie pytania w `agy`), nigdy zwykłym tekstem na końcu odpowiedzi, bo AgentPulse odczytuje tylko okno pytania (AGP-187).
+
 ## Niewydane — 2026-11-28 (AGP-196, czat centrum decyzji nie wpisuje cytatu pytania workera do karty bez agenta — Core `0.31.0` → `0.32.0`, `pulse-api` `1.38.0` → `1.39.0`)
 
 ### Naprawiono

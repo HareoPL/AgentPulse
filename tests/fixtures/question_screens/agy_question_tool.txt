@@ -1,0 +1,12 @@
+Zadam pytanie narzędziem pytania z opcjami.
+
+? Który plik mam utworzyć?
+Question
+────────────────────────────────
+Question 1/1: Który plik mam utworzyć?
+> 1. (Recommended) A: a.txt
+  2. B: b.txt
+  3. C: c.txt
+  4. Write-in...
+  ↑/↓ Navigate · enter Select · esc Skip
+esc to cancel                                   accept-edits · Gemini 3.8 Flash · medium

@@ -1,0 +1,4 @@
+Utworzyłem plik m4.txt w katalogu roboczym.
+Czy mam kontynuowac?
+
+? for shortcuts                                 accept-edits · Gemini 3.8 Flash · medium

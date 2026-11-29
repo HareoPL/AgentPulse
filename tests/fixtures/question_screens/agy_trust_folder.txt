@@ -1,0 +1,6 @@
+Do you trust the contents of this project?
+/workspace/.apcfg/probe-tst-003
+
+> Yes, I trust this folder
+  No, exit
+↑/↓ Navigate · enter Confirm

@@ -66,7 +66,8 @@ def build_agent_prompt(
         f"5. Commit: Wykonaj commit zmian na gałęzi {target_branch} ze sprawdzalnymi stopkami:\n"
         f"   - Refs: {ticket}\n   - Wyrocznia: <kontrakt | pomiar | norma | specyfikacja>\n"
         f"   - Mutacja: <opis próby zepsucia kodu i zachowania testu> (jeśli dodano lub zmodyfikowano testy)\n"
-        f"{stage_footer}\n"
+        f"{stage_footer}"
+        f"6. Pytania do Właściciela (także z pre-flightu w pkt 0): zadawaj wyłącznie narzędziem pytania z opcjami do wyboru (w `claude` — `AskUserQuestion`, w `agy` — narzędzie pytania użytkownika), nigdy zwykłym tekstem na końcu odpowiedzi — AgentPulse odczytuje tylko okno pytania; potem czekaj na odpowiedź.\n\n"
         f"BEZWZGLĘDNE ZAKAZY DLA AGENTA WYKONAWCZEGO (STANDARD PROWADZENIA PROJEKTU, REGUŁA 8):\n"
         f"- ZAKAZ wypełniania sekcji '## Odbiór (po zmianie, pisze człowiek)' w docs/tasks/{ticket}.md — tę sekcję wypełnia WYŁĄCZNIE CZŁOWIEK w panelu GUI AgentPulse!\n"
         f"- ZAKAZ oznaczania zadania jako ZAMKNIĘTY w docs/plans/backlog.md — zamknięcia dokonuje wyłącznie Właściciel podczas odbioru technicznego w AgentPulse!\n"
@@ -242,6 +243,7 @@ Wyrocznią faktów jest repozytorium Second Brain (pliki: 01_Projects/, 02_Areas
      {TOKEN_NO_KNOWLEDGE}
      Powód: <jedno zdanie dlaczego dokumentacja nie pozwala na rozstrzygnięcie>
      Pytanie do Właściciela: <sformatowane pytanie z opcjami wyboru dla człowieka>
+4. PYTANIE Z NUMEROWANYMI OPCJAMI: Jeśli pytanie zawiera opcje 1., 2., … i Second Brain rozstrzyga wybór, pierwsza linia odpowiedzi to wyłącznie numer opcji (jedna cyfra), a źródło (plik Second Brain) podaj w następnej linii.
 """
 
 
