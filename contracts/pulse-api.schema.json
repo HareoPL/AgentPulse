@@ -862,7 +862,8 @@
               "pending_questions_count": { "type": "integer" },
               "pane_count": { "type": "integer" },
               "workspace_id": { "type": "string" },
-              "space": { "type": "string" }
+              "space": { "type": "string" },
+              "agent": { "type": ["string", "null"] }
             }
           }
         }

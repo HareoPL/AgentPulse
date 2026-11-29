@@ -1,6 +1,6 @@
 """Test parzystości kontraktu skrzynki Zarządcy i poziomu `supervisor_level` (AGP-048, Wyrocznia c).
 
-Wyrocznia: kontrakt `contracts/pulse-api.json` 1.39.0 walidowany schematem `contracts/pulse-api.schema.json`;
+Wyrocznia: kontrakt `contracts/pulse-api.json` 1.40.0 walidowany schematem `contracts/pulse-api.schema.json`;
 odpowiedzi prawdziwych handlerów (`GET /api/supervisor/inbox`, `GET /api/config` po zapisie `Z2`) walidowane
 `jsonschema` wobec `$defs` schematu; ścieżka trasy czytana ze źródła `src/api/supervisor/routes.py`.
 """
@@ -55,7 +55,7 @@ class _Handler:
 
 
 def test_c_version_endpoint_and_def(contract: dict[str, Any], schema: dict[str, Any]) -> None:
-    assert contract["version"] == "1.39.0"
+    assert contract["version"] == "1.40.0"
     inbox_ep = _endpoints(contract)[("/api/supervisor/inbox", "GET")]
     assert inbox_ep["response"]["schema_ref"] == "#/$defs/supervisor_inbox_response"
     jsonschema.validate(inbox_ep["response"]["example"], _def_schema(schema, "supervisor_inbox_response"))
@@ -115,3 +115,21 @@ def test_c_herdr_questions_description_names_new_fields(contract: dict[str, Any]
     assert "pending_supervisor" in desc and "total_pending_supervisor_count" in desc
     summary = QuestionBuffer().get_grouped_summary()
     assert "pending_supervisor" in summary and "total_pending_supervisor_count" in summary
+
+
+def test_c_terminal_agents_agent_field_agp199(contract: dict[str, Any], schema: dict[str, Any]) -> None:
+    """AGP-199: pole `agent` (`claude`, `agy` albo `null`) w pozycji listy `GET /api/terminal/agents`."""
+    assert contract["version"] == "1.40.0"
+    items = schema["$defs"]["terminal_agents_response"]["properties"]["agents"]["items"]
+    assert items["properties"]["agent"] == {"type": ["string", "null"]}
+    assert "agent" not in items["required"]
+    desc = _endpoints(contract)[("/api/terminal/agents", "GET")]["description"]
+    assert "pole agent" in desc and "AGP-199" in desc
+    item_schema = {**items, "$defs": schema["$defs"]}
+    base = {"id": "w1:t1", "name": "git·AgentPulse", "title": "Worker git·AgentPulse", "role": "worker",
+            "status": "working", "active": False, "pane_count": 1}
+    for agent in ("claude", None):
+        jsonschema.validate({**base, "agent": agent}, item_schema)
+    jsonschema.validate(base, item_schema)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({**base, "agent": 5}, item_schema)

@@ -134,6 +134,20 @@
   align-items: flex-start;
   gap: 10px;
 }
+/* AGP-199: szablony w jednej linii pod polem czatu, pełna treść w dymku (`title`). */
+.chat-quick-templates {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+}
+.chat-template-btn {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  font-size: 10px;
+  white-space: nowrap;
+}
 .agy-prompt-symbol {
   color: #38bdf8;
   font-family: Consolas, "Fira Code", monospace;

@@ -341,7 +341,7 @@
       </div>
 
       <div class="decision-modal-body">
-        <!-- LEWA KOLUMNA: Lista Pytań od Workerów + Szybkie Szablony (Kliknięcie wkleja pytanie z nową linią do czatu) -->
+        <!-- LEWA KOLUMNA: Lista Pytań od Workerów i historia odpowiedzi (Kliknięcie wkleja pytanie z nową linią do czatu); szablony pod polem czatu (AGP-199) -->
         <div class="modal-panel">
           <h3 class="modal-panel-title">
             <span>⚠️ Lista Pytań (Kliknij ➔ Wklej do Czatu)</span>
@@ -355,38 +355,7 @@
               </div>
               <div id="container-pending-human">
                 <div style="font-size: 12px; color: #94a3b8; font-style: italic; padding: 6px 0;">
-                  Brak zablokowanych pytań od workerów. Możesz kliknąć dowolne pytanie poniżej lub pisać bezpośrednio w terminalu po prawej.
-                </div>
-              </div>
-            </div>
-
-            <div style="border-top: 1px solid #1e293b; padding-top: 10px;">
-              <div style="font-size: 10px; font-weight: 700; color: #38bdf8; text-transform: uppercase; margin-bottom: 6px; letter-spacing: 0.5px;">
-                ⚡ Szybkie Pytania & Decyzje (Kliknij, aby wkleić z nową linią):
-              </div>
-              <div id="container-quick-templates">
-                <div class="question-card" style="border-left: 4px solid #38bdf8;" onclick="window.selectTemplateQuestionForChat('supervisor', 'Jakie zadania są obecnie gotowe do odbioru technicznego i jaki jest stan testów?')">
-                  <div class="question-card-header">
-                    <span class="question-ticket">👑 Zarządca — Zadania do odbioru</span>
-                    <span class="question-click-hint">👆 Wklej do czatu ↵</span>
-                  </div>
-                  <div class="question-text" style="margin-bottom: 0;">Jakie zadania są obecnie gotowe do odbioru technicznego i jaki jest stan testów?</div>
-                </div>
-
-                <div class="question-card" style="border-left: 4px solid #38bdf8;" onclick="window.selectTemplateQuestionForChat('supervisor', 'Czy wprowadzić proponowane zmiany w architekturze i zsynchronizować płot zadania?')">
-                  <div class="question-card-header">
-                    <span class="question-ticket">📐 Decyzja Architektoniczna</span>
-                    <span class="question-click-hint">👆 Wklej do czatu ↵</span>
-                  </div>
-                  <div class="question-text" style="margin-bottom: 0;">Czy wprowadzić proponowane zmiany w architekturze i zsynchronizować płot zadania?</div>
-                </div>
-
-                <div class="question-card" style="border-left: 4px solid #a855f7;" onclick="window.selectTemplateQuestionForChat('supervisor', 'Jaki jest aktualny stan gałęzi Git, worktrees oraz ostatnich commitów?')">
-                  <div class="question-card-header">
-                    <span class="question-ticket">🟣 Git & Worktrees — Raport</span>
-                    <span class="question-click-hint">👆 Wklej do czatu ↵</span>
-                  </div>
-                  <div class="question-text" style="margin-bottom: 0;">Jaki jest aktualny stan gałęzi Git, worktrees oraz ostatnich commitów?</div>
+                  Brak zablokowanych pytań od workerów. Możesz kliknąć szablon pod polem czatu lub pisać bezpośrednio w terminalu po prawej.
                 </div>
               </div>
             </div>
@@ -411,7 +380,7 @@
             </h3>
             <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
               <div id="modal-target-pills" class="context-menu-pills">
-                <button class="btn-ctx-pill active" onclick="window.switchModalChatTarget('supervisor')">👑 supervisor</button>
+                <button type="button" class="btn-ctx-pill active" data-target="supervisor">👑 supervisor</button>
               </div>
               <span style="color: #334155;">|</span>
               <div class="context-menu-pills">
@@ -441,6 +410,12 @@
                 <button id="btn-send-supervisor-chat" class="btn-question-send" style="padding: 10px 16px; font-size: 12px;">Wyślij ↵ (Enter)</button>
                 <button id="btn-send-to-supervisor-only" class="btn-ctx-pill" style="text-align: center;" onclick="window.sendChatExplicitlyToSupervisor()" title="Wyślij zawartość pola bezpośrednio do Agenta Zarządcy (supervisor)">👑 Do Zarządcy</button>
               </div>
+            </div>
+
+            <div id="chat-quick-templates" class="chat-quick-templates">
+              <button type="button" class="btn-ctx-pill chat-template-btn" data-template="Jakie zadania są obecnie gotowe do odbioru technicznego i jaki jest stan testów?" title="Jakie zadania są obecnie gotowe do odbioru technicznego i jaki jest stan testów?">📋 Do odbioru</button>
+              <button type="button" class="btn-ctx-pill chat-template-btn" data-template="Czy wprowadzić proponowane zmiany w architekturze i zsynchronizować płot zadania?" title="Czy wprowadzić proponowane zmiany w architekturze i zsynchronizować płot zadania?">📐 Decyzja</button>
+              <button type="button" class="btn-ctx-pill chat-template-btn" data-template="Jaki jest aktualny stan gałęzi Git, worktrees oraz ostatnich commitów?" title="Jaki jest aktualny stan gałęzi Git, worktrees oraz ostatnich commitów?">🟣 Git</button>
             </div>
           </div>
         </div>

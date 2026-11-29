@@ -382,6 +382,28 @@ def test_agp080_e_agents_list_skips_idle_worker_tabs(srv: ProcessHerdr, ws80: Pa
     assert "AGP-801" not in names
 
 
+# AGP-199: pole `agent` wpisu listy — nazwa narzędzia z migawki dla karty z agentem, `None` dla karty z samą powłoką
+# (karta spoza `.worktrees`, bo bezczynne karty workerów lista pomija); pozycje zgodne ze schematem kontraktu
+def test_agp199_agents_list_names_agent_of_primary_pane(srv: ProcessHerdr, ws80: Path) -> None:
+    import json
+
+    import jsonschema
+
+    schema_path = Path(__file__).resolve().parents[1] / "contracts" / "pulse-api.schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    items = schema["$defs"]["terminal_agents_response"]["properties"]["agents"]["items"]
+    item_schema = {**items, "$defs": schema["$defs"]}
+    next(p for p in srv.panes if p["pane_id"] == srv.pane_of("supervisor"))["agent"] = "claude"
+    srv.add_tab(srv.add_space(AP), "git·AgentPulse", str((ws80 / AP).resolve()))
+
+    by_name = {a["name"]: a for a in bridge.get_active_agents_list()}
+
+    assert by_name["supervisor"]["agent"] == "claude"
+    assert "agent" in by_name["git·AgentPulse"] and by_name["git·AgentPulse"]["agent"] is None
+    for item in by_name.values():
+        jsonschema.validate(item, item_schema)
+
+
 # AGP-116: przebieg startu AGP-118 — w Herdr brak przestrzeni produktu, więc karta główna nowej przestrzeni
 # ma katalog przestrzeni (korzeń workspace), a nie drzewo zadania; katalog agenta ustala `cd` w poleceniu
 def test_agp116_first_worker_in_new_space_starts_in_task_tree(srv: ProcessHerdr, ws80: Path) -> None:

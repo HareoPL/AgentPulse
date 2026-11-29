@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.39.0",
+  "version": "1.40.0",
   "updated": "2026-11-28",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -1232,7 +1232,7 @@
     {
       "path": "/api/terminal/agents",
       "method": "GET",
-      "description": "Lista aktywnych agentów i terminali Herdr/tmux ze statusem gotowości, buforem pytań oraz podsumowaniem przestrzeni Herdr Spaces (AGP-087)",
+      "description": "Lista aktywnych agentów i terminali Herdr/tmux ze statusem gotowości, buforem pytań oraz podsumowaniem przestrzeni Herdr Spaces (AGP-087); w ścieżce Herdr każdy wpis karty ma pole agent — nazwa agenta CLI panelu głównego karty (claude, agy) albo null dla karty bez agenta (AGP-199)",
       "response": {
         "status_code": 200,
         "content_type": "application/json",

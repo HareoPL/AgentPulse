@@ -2,7 +2,7 @@
 
 Wyrocznia: kształt migawki Herdr `session.snapshot` z pomiaru Planisty (płot AGP-196, „Stan obecny” pkt 3 —
 powłoka `agent: null` bez wpisu w `agents[]`, `claude` / `agy` z `agent` i wpisem w `agents[]`), kontrakt
-`contracts/pulse-api.json` 1.39.0. Atrapa Herdr dziedziczy po prawdziwym `HerdrClient` i podmienia wyłącznie I/O
+`contracts/pulse-api.json` 1.40.0. Atrapa Herdr dziedziczy po prawdziwym `HerdrClient` i podmienia wyłącznie I/O
 gniazda (`is_socket_available`, `get_snapshot`), więc `target` rozwiązuje produkcyjne `resolve_pane_id`.
 """
 from __future__ import annotations
@@ -15,7 +15,7 @@ import pytest
 
 import src.server  # noqa: F401 — `server_symbol` czyta `is_herdr_available` z załadowanej fasady
 from src.api.server import terminal_routes
-from src.domain.agent_panes import is_agent_pane
+from src.domain.agent_panes import is_agent_pane, pane_agent
 from src.herdr_client import HerdrClient
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -169,7 +169,7 @@ def test_d_without_json_true_flag_sends_to_shell_as_today(sent_keys: list[dict[s
 
 def test_e_contract_declares_quoted_question_and_409_reason() -> None:
     contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
-    assert contract["version"] == "1.39.0"
+    assert contract["version"] == "1.40.0"
     endpoint = next(ep for ep in contract["additional_endpoints"]
                     if ep.get("path") == "/api/terminal/pane/action" and ep.get("method") == "POST")
     assert "quoted_question" in endpoint["request"]["optional_fields"]
@@ -177,3 +177,24 @@ def test_e_contract_declares_quoted_question_and_409_reason() -> None:
     assert conflict["reasons"] == ["target_not_agent"]
     assert "error_schema_ref" not in conflict
     assert conflict["example"]["reason"] == "target_not_agent"
+
+
+# AGP-199: nazwa narzędzia panelu dla pola `agent` listy `GET /api/terminal/agents` (płot AGP-199, Wyrocznia (a) J).
+@pytest.mark.parametrize(("snapshot", "pane_id", "expected"), [
+    ({"panes": [{"pane_id": "w1:p1", "agent": "claude"}], "agents": []}, "w1:p1", "claude"),
+    ({"panes": [{"pane_id": "w1:p1", "agent": None}], "agents": [{"pane_id": "w1:p1", "agent": "agy"}]}, "w1:p1", "agy"),
+    ({"panes": [{"pane_id": "w1:p1", "agent": "Claude"}]}, "w1:p1", "claude"),
+    ({"panes": [{"pane_id": "w1:p1", "agent": None}], "agents": []}, "w1:p1", None),
+    ({"panes": [{"pane_id": "w1:p2", "agent": "claude"}], "agents": []}, "w1:p1", None),
+    ({"panes": [{"pane_id": "", "agent": "claude"}]}, "", None),
+    (None, "w1:p1", None),
+], ids=["claude-panes", "agy-agents", "male-litery", "agent-null", "brak-wpisu", "pusty-pane-id", "migawka-none"])
+def test_f_pane_agent_names_tool_from_snapshot(snapshot: Any, pane_id: str, expected: str | None) -> None:
+    assert pane_agent(snapshot, pane_id) == expected
+
+
+@pytest.mark.parametrize("pane_id", ["w1:p1", "w1:p2", "w1:p3", "w1:p4", "", None])
+def test_f_is_agent_pane_unchanged_on_snapshot_rows(pane_id: str | None) -> None:
+    expected = pane_id in ("w1:p2", "w1:p3")
+    assert is_agent_pane(SNAPSHOT, pane_id) is expected
+    assert (pane_agent(SNAPSHOT, pane_id) == "claude") is expected

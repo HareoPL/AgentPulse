@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from src import herdr_layout, herdr_ops, herdr_spaces, herdr_supervisor, tmux_ops
 from src.agent_command import in_task_dir
+from src.domain.agent_panes import pane_agent
 
 logger = logging.getLogger("agentpulse.terminal_bridge")  # nazwa sprzed AGP-040: te same logi
 
@@ -366,13 +367,13 @@ def get_active_agents_list(session_name: str = "herder-grid") -> list[dict[str, 
                 "id": str(t.get("id") or t_name), "name": t_name, "title": f"Nadzorca (Herder)" if t_name == "supervisor" else f"Worker {t_name}",
                 "role": "supervisor" if t_name == "supervisor" else "worker", "status": "blocked" if is_blocked else (t.get("state") or "working"),
                 "active": bool(t.get("active", False)), "has_pending_question": t_name in pending_human, "pending_questions_count": len(pending_human.get(t_name, [])),
-                "pane_count": int(t.get("pane_count", 1)), "workspace_id": ws_id, "space": space_lbl,
+                "pane_count": int(t.get("pane_count", 1)), "workspace_id": ws_id, "space": space_lbl, "agent": pane_agent(snap, t.get("pane_id")),
             })
         if not has_supervisor:
             sup_ws = (herdr_spaces.find_space(snap, herdr_spaces.SUPERVISOR_SPACE) if snap else None) or "w1"
             agents.insert(0, {
                 "id": "supervisor", "name": "supervisor", "title": "Nadzorca (Herder)", "role": "supervisor", "status": "working", "active": True,
-                "has_pending_question": False, "pending_questions_count": 0, "pane_count": 1, "workspace_id": sup_ws, "space": herdr_spaces.SUPERVISOR_SPACE,
+                "has_pending_question": False, "pending_questions_count": 0, "pane_count": 1, "workspace_id": sup_ws, "space": herdr_spaces.SUPERVISOR_SPACE, "agent": None,
             })
         else:
             agents.sort(key=lambda a: 0 if a.get("role") == "supervisor" else 1)

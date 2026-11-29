@@ -4,6 +4,19 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-11-29 (AGP-199, czat centrum decyzji po AGP-196: cytat w dowolnej linii, cel na kartę workera, karta bez agenta, szablony pod polem czatu — Core `0.32.0` → `0.33.0`, `pulse-api` `1.39.0` → `1.40.0`)
+
+### Naprawiono
+- Czat centrum decyzji rozpoznaje cytat pytania workera w **każdej** linii pola (dotąd tylko w pierwszej), także gdy przed cytatem jest pusta linia, linia ze spacjami, tabulatorem albo spacją twardą lub tekst Właściciela. Taki tekst, a także każdy tekst wysłany przy zaznaczonym pytaniu z karty lub szablonu (nawet gdy Właściciel usunął z pola linię `>`), idzie z `quoted_question: true` — do karty z samą powłoką nic nie trafia, a pole i zaznaczenie wracają jak przy odmowie z AGP-196. Dotąd tekst z pustą pierwszą linią omijał tę ochronę i powłoka wykonywała treść pytania z Enterem. Odpowiedź po cytacie i tekst przed nim trafiają do odpowiedzi; tekst bez `>` i bez zaznaczonego pytania idzie jak dotąd (AGP-199).
+- Nieudana wysyłka z czatu (zerwane połączenie z serwerem albo błąd serwera, np. 502) nie gubi już tekstu: pole, zaznaczone pytanie i baner wracają, a Właściciel widzi komunikat „Nie udało się wysłać — błąd połączenia z serwerem. Tekst wrócił do pola.”. Dotyczy także przycisku 👑 Do Zarządcy przy pytaniu oczekującym (AGP-199).
+- Linia `❯ <tekst>` pojawia się w podglądzie terminala dopiero po udanej wysyłce; po odmowie (karta bez agenta) i po nieudanej wysyłce podgląd nie pokazuje tekstu, który nie poszedł (AGP-199).
+
+### Zmieniono
+- „Odpowiedz w czacie” (i kliknięcie karty oczekującego pytania) przełącza cel czatu i podgląd na kartę workera, który zadał pytanie, gdy ta karta jest na liście celów; po wysłaniu cel zostaje na tej karcie. Gdy karty nie ma, cel się nie zmienia, a baner dostaje dopisek „(karta workera niedostępna — cel czatu bez zmian)”. Szablony nie zmieniają celu (AGP-199).
+- `GET /api/terminal/agents` w trybie Herdr podaje w każdym wpisie karty pole `agent`: nazwę agenta CLI w głównym panelu karty (`claude`, `agy`) albo `null` dla karty z samą powłoką (także zastępczy wpis `supervisor`, gdy karty Zarządcy nie ma); tryb `tmux` bez zmian. Pole jest podpowiedzią dla GUI — o odmowie cytatu nadal decyduje serwer (AGP-199).
+- Na liście celów czatu karta bez agenta ma ikonę 🐚, dopisek „bez agenta” i dymek „Karta bez agenta CLI — czat wyśle tylko Twój tekst, cytat pytania może zostać odrzucony”. Przyciski celów nie mają już nazwy karty w `onclick` — nazwa z apostrofem lub cudzysłowem ustawia dokładnie ten cel bez błędu strony (AGP-199).
+- Szybkie szablony („📋 Do odbioru”, „📐 Decyzja”, „🟣 Git”) są jednym wierszem małych przycisków pod polem czatu, z pełną treścią w dymku; lewa kolumna centrum decyzji zawiera już tylko pytania i historię odpowiedzi. Treść szablonów i to, co wklejają do pola, bez zmian (AGP-199).
+
 ## Niewydane — 2026-11-29 (AGP-187, okno narzędzia pytania `claude` i `agy` w skrzynce; Core bez zmiany wersji)
 
 ### Dodano
