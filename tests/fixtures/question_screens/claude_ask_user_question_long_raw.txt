@@ -1,0 +1,34 @@
+  linia 103
+  linia 104
+  linia 105
+  linia 106
+  linia 107
+  linia 108
+  linia 109
+  linia 110
+  linia 111
+  linia 112
+  linia 113
+  linia 114
+  linia 115
+  linia 116
+  linia 117
+  linia 118
+  linia 119
+  linia 120
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Zwierzę
+
+Jakie zwierzę wolisz?
+
+❯ 1. Kot
+     Kot
+  2. Pies
+     Pies
+  3. Ryba
+     Ryba
+  4. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

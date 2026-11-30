@@ -1,0 +1,24 @@
+
+ ▐▛███▛█   Claude Code v2.1.319
+▝▜██████▀  Haiku 5.5 · Claude Pro
+ ▝▝   ▝▝   /workspace/.apcfg/probe-tst-008
+
+
+❯ Pomiar Planisty AGP-202 C1: uzyj narzedzia AskUserQuestion i zapytaj mnie, jaki kolor wole, z opcjami: Czerwony, Niebieski, Zielony. Nie pisz pytania zwyklym
+  tekstem. Po odpowiedzi napisz tylko: Wybrano <odpowiedz>. Niczego nie tworz.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Kolor
+
+Jaki kolor wolisz?
+
+❯ 1. Czerwony
+     Kolor czerwony
+  2. Niebieski
+     Kolor niebieski
+  3. Zielony
+     Kolor zielony
+  4. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

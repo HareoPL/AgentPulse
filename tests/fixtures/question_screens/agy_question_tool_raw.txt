@@ -1,0 +1,34 @@
+🟣 TERMINAL GITA (Git Bash) — Katalog: /workspace/.apcfg/probe-tst-009 | Skróty: gs, gl, git-graph, gd, gb, gw, tig
+
+agent@agentpulse GIT-BASH /workspace/.apcfg/probe-tst-009
+$ agy --model gemini-3.8-flash-medium --mode auto -i 'Pomiar Planisty AGP-202 A1: uzyj narzedzia do zadawania pytan uzytkownikowi i zapytaj mnie, jaki owoc wole: Ja
+blko, Banan, Sliwka. Nie pisz pytania zwyklym tekstem. Po odpowiedzi napisz tylko: Wybrano <dokladny tekst odpowiedzi>. Niczego nie tworz.'
+
+
+      ▄▀▀▄        Antigravity CLI 1.5.9
+     ▀▀▀▀▀▀       <email> (Google AI Pro)
+    ▀▀▀▀▀▀▀▀      Gemini 3.8 Flash (Medium)
+   ▄▀▀    ▀▀▄     /workspace/.apcfg/probe-tst-009
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Pomiar Planisty AGP-202 A1: uzyj narzedzia do zadawania pytan uzytkownikowi i zapytaj mnie, jaki owoc wole: Jablko, Banan, Sliwka. Nie pisz pytania zwyklym
+  tekstem. Po odpowiedzi napisz tylko: Wybrano <dokladny tekst odpowiedzi>. Niczego nie tworz.
+
+▸ Thought for 8s, 693 tokens
+  Option configuration requires appending the recommended prefix to the primary choice. Divergence in expected return strings poses a risk if the harness reads...
+
+? Jaki owoc wolisz?
+
+Question
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/1: Jaki owoc wolisz?
+
+> 1. Jablko
+  2. Banan
+  3. Sliwka
+  4. Write-in...
+
+  ↑/↓ Navigate · enter Select · esc Skip
+esc to cancel                                                                                                                              Gemini 3.8 Flash · medium
