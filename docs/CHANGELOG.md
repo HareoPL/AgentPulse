@@ -4,25 +4,27 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
-## Niewydane — 2026-12-03 (AGP-202, pytanie workera z całego ekranu karty, okno `agy` z pustymi wierszami i prawdziwy powód odmowy; Core bez zmiany wersji)
+## Niewydane — 2026-12-03 (AGP-206, adekwatne zalecenia Strażnika długiej pracy bez fałszywego restartu kontenera — Core `0.33.0` → `0.34.0`, `pulse-api` `1.40.0` → `1.41.0`)
 
 ### Naprawiono
-- Pytanie, które worker `claude` zadaje w oknie `AskUserQuestion` na świeżej karcie, trafia do centrum decyzji, do konsultacji Planisty albo do skrzynki Zarządcy niezależnie od wysokości okna terminala w przeglądarce (do 200 wierszy). Dotąd przy wyższym oknie odczyt dolnych wierszy panelu obejmował puste wiersze pod oknem pytania i obcinał nagłówek oraz pierwszą opcję, więc karta stała w stanie `blocked` bez śladu w AgentPulse aż do zmiany rozmiaru terminala. Tę samą pełną wysokość ekranu czyta też ścieżka wysyłania odpowiedzi do workera (AGP-202).
-- Okno narzędzia pytania `agy` jest rozpoznawane jako okno pytania również wtedy, gdy między nagłówkiem `Question 1/1:` a pierwszą opcją stoją puste wiersze (tak jak na żywym ekranie `agy`). Dzięki temu odpowiedź Właściciela wpisana tekstem w jednej linii trafia do `agy` przez opcję `Write-in...`, a odpowiedź Planisty (numer opcji albo jedna linia tekstu) dociera do workera zamiast trafiać za każdym razem do eskalacji jak przy oknie zgody na narzędzie (AGP-202).
-- Gdy odpowiedź człowieka do workera zostanie odrzucona przed wpisaniem do terminala, komunikat zwrotny i powód widoczny przy pytaniu w grupie „Czeka na człowieka” podają rzeczywisty powód odmowy z kanału (np. że okno pytania `agy` przyjmuje numer opcji albo jedną linię tekstu) zamiast stałego napisu o oknie zgody na narzędzie; dotychczasowy napis o oknie zgody zostaje wyłącznie wtedy, gdy kanał nie podał szczegółowego powodu (AGP-202).
+- Baner „Strażnik długiej pracy” proponuje „Restart kontenera na hoście” wyłącznie wtedy, gdy problem dotyczy samego kontenera: pamięć robocza przekracza próg i sprzątanie porzuconych procesów po zadaniach nie sprowadzi jej poniżej progu ostrzeżenia, liczba procesów (PID) osiągnęła próg krytyczny albo w kontenerze są procesy zombie. Dotąd sam przekroczony szacunek kalkulatora współbieżności albo przekroczony rozmiar dysku (`/tmp`, `.apcfg`, baza danych), a także pamięć krytyczna naprawialna sprzątaniem porzuconych procesów, wyświetlały komendę restartu kontenera, mimo że restart nie zmienia limitów Demona ani zawartości `/tmp` i `.apcfg` (AGP-206).
+- Wskazówki naprawcze bez polecenia terminala nie wyświetlają już w banerze pustego pola kodu ani przycisku „Kopiuj polecenie” (AGP-206).
+
+### Zmieniono
+- Strażnik długiej pracy zgłasza dwie nowe wskazówki dopasowane do przyczyny alarmu: „Dostosuj limity współbieżności lub pamięć kontenera” (`adjust_concurrency`, gdy skonfigurowany limit równoległych zadań przekracza pojemność kontenera — z informacją o bezpiecznej liczbie zadań, limitach w Ustawieniach Demona, liście monitorowanych repozytoriów i `AGENTPULSE_MEM_LIMIT` w `docker/.env`) oraz „Zwolnij miejsce na dysku” (`cleanup_disk`, wymieniająca wyłącznie przekroczone obszary `/tmp`, `.apcfg`, `DB` wraz z rozmiarem i wskazówką `--force-recreate` dla `/tmp` albo przeglądu logów, migawek i retencji w `.apcfg`). Kontrakt `GET /api/pulse` (`1.41.0`) dopuszcza pełną listę 5 identyfikatorów zaleceń (AGP-206).
 
 ## Niewydane — 2026-11-29 (AGP-199, czat centrum decyzji po AGP-196: cytat w dowolnej linii, cel na kartę workera, karta bez agenta, szablony pod polem czatu — Core `0.32.0` → `0.33.0`, `pulse-api` `1.39.0` → `1.40.0`)
-
-### Naprawiono
-- Czat centrum decyzji rozpoznaje cytat pytania workera w **każdej** linii pola (dotąd tylko w pierwszej), także gdy przed cytatem jest pusta linia, linia ze spacjami, tabulatorem albo spacją twardą lub tekst Właściciela. Taki tekst, a także każdy tekst wysłany przy zaznaczonym pytaniu z karty lub szablonu (nawet gdy Właściciel usunął z pola linię `>`), idzie z `quoted_question: true` — do karty z samą powłoką nic nie trafia, a pole i zaznaczenie wracają jak przy odmowie z AGP-196. Dotąd tekst z pustą pierwszą linią omijał tę ochronę i powłoka wykonywała treść pytania z Enterem. Odpowiedź po cytacie i tekst przed nim trafiają do odpowiedzi; tekst bez `>` i bez zaznaczonego pytania idzie jak dotąd (AGP-199).
-- Nieudana wysyłka z czatu (zerwane połączenie z serwerem albo błąd serwera, np. 502) nie gubi już tekstu: pole, zaznaczone pytanie i baner wracają, a Właściciel widzi komunikat „Nie udało się wysłać — błąd połączenia z serwerem. Tekst wrócił do pola.”. Dotyczy także przycisku 👑 Do Zarządcy przy pytaniu oczekującym (AGP-199).
-- Linia `❯ <tekst>` pojawia się w podglądzie terminala dopiero po udanej wysyłce; po odmowie (karta bez agenta) i po nieudanej wysyłce podgląd nie pokazuje tekstu, który nie poszedł (AGP-199).
 
 ### Zmieniono
 - „Odpowiedz w czacie” (i kliknięcie karty oczekującego pytania) przełącza cel czatu i podgląd na kartę workera, który zadał pytanie, gdy ta karta jest na liście celów; po wysłaniu cel zostaje na tej karcie. Gdy karty nie ma, cel się nie zmienia, a baner dostaje dopisek „(karta workera niedostępna — cel czatu bez zmian)”. Szablony nie zmieniają celu (AGP-199).
 - `GET /api/terminal/agents` w trybie Herdr podaje w każdym wpisie karty pole `agent`: nazwę agenta CLI w głównym panelu karty (`claude`, `agy`) albo `null` dla karty z samą powłoką (także zastępczy wpis `supervisor`, gdy karty Zarządcy nie ma); tryb `tmux` bez zmian. Pole jest podpowiedzią dla GUI — o odmowie cytatu nadal decyduje serwer (AGP-199).
 - Na liście celów czatu karta bez agenta ma ikonę 🐚, dopisek „bez agenta” i dymek „Karta bez agenta CLI — czat wyśle tylko Twój tekst, cytat pytania może zostać odrzucony”. Przyciski celów nie mają już nazwy karty w `onclick` — nazwa z apostrofem lub cudzysłowem ustawia dokładnie ten cel bez błędu strony (AGP-199).
 - Szybkie szablony („📋 Do odbioru”, „📐 Decyzja”, „🟣 Git”) są jednym wierszem małych przycisków pod polem czatu, z pełną treścią w dymku; lewa kolumna centrum decyzji zawiera już tylko pytania i historię odpowiedzi. Treść szablonów i to, co wklejają do pola, bez zmian (AGP-199).
+
+### Naprawiono
+- Czat centrum decyzji rozpoznaje cytat pytania workera w **każdej** linii pola (dotąd tylko w pierwszej), także gdy przed cytatem jest pusta linia, linia ze spacjami, tabulatorem albo spacją twardą lub tekst Właściciela. Taki tekst, a także każdy tekst wysłany przy zaznaczonym pytaniu z karty lub szablonu (nawet gdy Właściciel usunął z pola linię `>`), idzie z `quoted_question: true` — do karty z samą powłoką nic nie trafia, a pole i zaznaczenie wracają jak przy odmowie z AGP-196. Dotąd tekst z pustą pierwszą linią omijał tę ochronę i powłoka wykonywała treść pytania z Enterem. Odpowiedź po cytacie i tekst przed nim trafiają do odpowiedzi; tekst bez `>` i bez zaznaczonego pytania idzie jak dotąd (AGP-199).
+- Nieudana wysyłka z czatu (zerwane połączenie z serwerem albo błąd serwera, np. 502) nie gubi już tekstu: pole, zaznaczone pytanie i baner wracają, a Właściciel widzi komunikat „Nie udało się wysłać — błąd połączenia z serwerem. Tekst wrócił do pola.”. Dotyczy także przycisku 👑 Do Zarządcy przy pytaniu oczekującym (AGP-199).
+- Linia `❯ <tekst>` pojawia się w podglądzie terminala dopiero po udanej wysyłce; po odmowie (karta bez agenta) i po nieudanej wysyłce podgląd nie pokazuje tekstu, który nie poszedł (AGP-199).
 
 ## Niewydane — 2026-11-29 (AGP-187, okno narzędzia pytania `claude` i `agy` w skrzynce; Core bez zmiany wersji)
 
@@ -37,12 +39,12 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
 ## Niewydane — 2026-11-28 (AGP-196, czat centrum decyzji nie wpisuje cytatu pytania workera do karty bez agenta — Core `0.31.0` → `0.32.0`, `pulse-api` `1.38.0` → `1.39.0`)
 
-### Naprawiono
-- Tekst z cytatem pytania workera (pierwsza linia pola czatu zaczyna się od `>`) wysłany z czatu centrum decyzji trafia wyłącznie do karty, w której działa agent CLI (`claude`, `agy`). Do karty z samą powłoką (np. `git·…`, karta workera po zakończeniu `claude`), do karty nieznanej albo bez Herdr czat odmawia: nic nie jest wpisywane ani zatwierdzane Enterem, Właściciel widzi komunikat, a pole czatu, wybrane pytanie i baner zaznaczenia wracają do stanu sprzed wysyłki. Dotąd powłoka wykonywała treść pytania napisaną przez agenta AI jako polecenie. Odmowa dotyczy każdego tekstu z `>` w pierwszej linii, także szybkich szablonów i wklejek Właściciela (AGP-196).
-
 ### Zmieniono
 - `POST /api/terminal/pane/action` z `send_keys` przyjmuje pole `quoted_question`. Przy wartości JSON `true` serwer sprawdza na żywej migawce Herdr panel, do którego rozwiązuje się `target`: z agentem — klawisze idą na ten sprawdzony panel (także gdy fokus w karcie zmieni się przed wysyłką), odpowiedź 200 jak dotąd; bez agenta — 409 z powodem `target_not_agent` i komunikatem. Bez pola, z `false` albo inną wartością (np. napisem `"true"`) `send_keys` działa jak dotąd, więc szybkie akcje i polecenia Właściciela do powłoki bez cytatu się nie zmieniają. Odpowiedź na oczekujące pytanie workera (`POST /api/herdr/questions/answer`) bez zmian (AGP-196).
 - Czat centrum decyzji czyta odpowiedź serwera po wysyłce do terminala (dotąd ignorowaną) i dołącza `quoted_question: true` tylko do tekstu z cytatem (AGP-196).
+
+### Naprawiono
+- Tekst z cytatem pytania workera (pierwsza linia pola czatu zaczyna się od `>`) wysłany z czatu centrum decyzji trafia wyłącznie do karty, w której działa agent CLI (`claude`, `agy`). Do karty z samą powłoką (np. `git·…`, karta workera po zakończeniu `claude`), do karty nieznanej albo bez Herdr czat odmawia: nic nie jest wpisywane ani zatwierdzane Enterem, Właściciel widzi komunikat, a pole czatu, wybrane pytanie i baner zaznaczenia wracają do stanu sprzed wysyłki. Dotąd powłoka wykonywała treść pytania napisaną przez agenta AI jako polecenie. Odmowa dotyczy każdego tekstu z `>` w pierwszej linii, także szybkich szablonów i wklejek Właściciela (AGP-196).
 
 ## Niewydane — 2026-11-28 (AGP-189, karty pytań w centrum decyzji bez wstrzyknięcia HTML i JS z treści pytania workera — wyłącznie `web/terminal_questions.js`; Core bez zmiany wersji)
 
@@ -1816,3 +1818,10 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
 ### Naprawiono
 - Pliki GUI (strony i skrypty z `web/`) są wysyłane z nagłówkiem `Cache-Control: no-cache`: przeglądarka sprawdza je u serwera przy każdym wczytaniu (niezmienione skrypty dalej odpowiadają 304), więc po przeładowaniu serwera nie zostaje na starych skryptach i nie zapisuje ustawień ze starego kodu bez twardego odświeżania. Odpowiedzi REST i `HEAD` bez zmian (AGP-190).
+
+## Niewydane — 2026-12-03 (AGP-202, pytanie workera z całego ekranu karty, okno `agy` z pustymi wierszami i prawdziwy powód odmowy; Core bez zmiany wersji)
+
+### Naprawiono
+- Pytanie, które worker `claude` zadaje w oknie `AskUserQuestion` na świeżej karcie, trafia do centrum decyzji, do konsultacji Planisty albo do skrzynki Zarządcy niezależnie od wysokości okna terminala w przeglądarce (do 200 wierszy). Dotąd przy wyższym oknie odczyt dolnych wierszy panelu obejmował puste wiersze pod oknem pytania i obcinał nagłówek oraz pierwszą opcję, więc karta stała w stanie `blocked` bez śladu w AgentPulse aż do zmiany rozmiaru terminala. Tę samą pełną wysokość ekranu czyta też ścieżka wysyłania odpowiedzi do workera (AGP-202).
+- Okno narzędzia pytania `agy` jest rozpoznawane jako okno pytania również wtedy, gdy między nagłówkiem `Question 1/1:` a pierwszą opcją stoją puste wiersze (tak jak na żywym ekranie `agy`). Dzięki temu odpowiedź Właściciela wpisana tekstem w jednej linii trafia do `agy` przez opcję `Write-in...`, a odpowiedź Planisty (numer opcji albo jedna linia tekstu) dociera do workera zamiast trafiać za każdym razem do eskalacji jak przy oknie zgody na narzędzie (AGP-202).
+- Gdy odpowiedź człowieka do workera zostanie odrzucona przed wpisaniem do terminala, komunikat zwrotny i powód widoczny przy pytaniu w grupie „Czeka na człowieka” podają rzeczywisty powód odmowy z kanału (np. że okno pytania `agy` przyjmuje numer opcji albo jedną linię tekstu) zamiast stałego napisu o oknie zgody na narzędzie; dotychczasowy napis o oknie zgody zostaje wyłącznie wtedy, gdy kanał nie podał szczegółowego powodu (AGP-202).

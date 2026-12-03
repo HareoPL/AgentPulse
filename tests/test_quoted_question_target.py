@@ -2,7 +2,7 @@
 
 Wyrocznia: kształt migawki Herdr `session.snapshot` z pomiaru Planisty (płot AGP-196, „Stan obecny” pkt 3 —
 powłoka `agent: null` bez wpisu w `agents[]`, `claude` / `agy` z `agent` i wpisem w `agents[]`), kontrakt
-`contracts/pulse-api.json` 1.40.0. Atrapa Herdr dziedziczy po prawdziwym `HerdrClient` i podmienia wyłącznie I/O
+`contracts/pulse-api.json` 1.41.0. Atrapa Herdr dziedziczy po prawdziwym `HerdrClient` i podmienia wyłącznie I/O
 gniazda (`is_socket_available`, `get_snapshot`), więc `target` rozwiązuje produkcyjne `resolve_pane_id`.
 """
 from __future__ import annotations
@@ -169,7 +169,7 @@ def test_d_without_json_true_flag_sends_to_shell_as_today(sent_keys: list[dict[s
 
 def test_e_contract_declares_quoted_question_and_409_reason() -> None:
     contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
-    assert contract["version"] == "1.40.0"
+    assert contract["version"] == "1.41.0"
     endpoint = next(ep for ep in contract["additional_endpoints"]
                     if ep.get("path") == "/api/terminal/pane/action" and ep.get("method") == "POST")
     assert "quoted_question" in endpoint["request"]["optional_fields"]

@@ -291,20 +291,59 @@ def _rec_reload_server(data: RuntimeHealthInput, mem_level: str, mem_pct: float 
     }
 
 
-def _rec_restart_container(data: RuntimeHealthInput, mem_level: str, overall: str) -> dict[str, Any] | None:
+def _restart_reason(zombies: int, mem_needs_restart: bool, pids_critical: bool, pids_pct: float | None) -> str:
+    if zombies > 0:
+        return f"Wykryto {zombies} procesów zombie."
+    if pids_critical and not mem_needs_restart:
+        pct_txt = f"{pids_pct:.1f} %" if pids_pct is not None else "próg krytyczny"
+        return f"Liczba procesów (PID) osiągnęła {pct_txt} limitu kontenera — wymaga restartu na hoście w oknie bez aktywnych zadań."
+    return "Stan kontenera wymaga restartu na hoście w oknie bez aktywnych zadań."
+
+
+def _rec_restart_container(data: RuntimeHealthInput, mem_level: str, pids_level: str, pids_pct: float | None = None) -> dict[str, Any] | None:
     orphans, zombies = data.process_groups["groups"]["orphaned"], int(data.process_groups["zombies_count"])
     warn_bytes = (data.cgroup.memory_limit_bytes * data.config.guard_warn_pct / 100.0) if data.cgroup.memory_limit_bytes else None
     orphans_suffice = warn_bytes is not None and orphans["count"] > 0 and (data.cgroup.memory_working_bytes - orphans["rss_bytes"]) < warn_bytes
-    if overall != "critical" and zombies <= 0 and not (mem_level in ("warning", "critical") and not orphans_suffice):
+    mem_needs_restart = mem_level in ("warning", "critical") and not orphans_suffice
+    pids_critical = pids_level == "critical"
+    if zombies <= 0 and not mem_needs_restart and not pids_critical:
         return None
     active = data.active_workers_count > 0
     return {
         "id": "restart_container", "title": "Restart kontenera na hoście",
-        "reason": f"Wykryto {zombies} procesów zombie." if zombies > 0 else "Stan kontenera wymaga restartu na hoście w oknie bez aktywnych zadań.",
+        "reason": _restart_reason(zombies, mem_needs_restart, pids_critical, pids_pct),
         "executable_in_gui": False, "available": not active,
         "blocked_reason": "Pracują aktywni agenci — wykonaj restart po zakończeniu zadań" if active else None,
         "command": RESTART_CONTAINER_CMD, "endpoint": None,
     }
+
+
+def _rec_adjust_concurrency(est: Mapping[str, Any]) -> dict[str, Any] | None:
+    if str(est.get("status", "ok")) not in ("warning", "critical"):
+        return None
+    n, safe = est.get("configured_max_tasks", 0), est.get("safe_max_tasks")
+    cap_txt = f" (bezpiecznie do {safe} zadań)" if safe is not None else ""
+    reason = f"Skonfigurowany limit {n} równoległych zadań{cap_txt} przekracza pojemność kontenera — zmniejsz limity w Ustawieniach Demona, sprawdź listę monitorowanych repozytoriów albo zwiększ AGENTPULSE_MEM_LIMIT w docker/.env."
+    return {"id": "adjust_concurrency", "title": "Dostosuj limity współbieżności lub pamięć kontenera", "reason": reason, "executable_in_gui": False, "available": True, "blocked_reason": None, "command": None, "endpoint": None}
+
+
+def _fmt_size_pl(size_bytes: int | None) -> str:
+    if size_bytes is None:
+        return "—"
+    return f"{_fmt_pl(size_bytes / GIB)} GiB" if size_bytes >= GIB else f"{size_bytes / MIB:.1f}".replace(".", ",") + " MiB"
+
+
+def _rec_cleanup_disk(disk: DiskSnapshot, tmp_lv: str, apcfg_lv: str, db_lv: str) -> dict[str, Any] | None:
+    entries = (("/tmp", tmp_lv, disk.tmp_bytes), (".apcfg", apcfg_lv, disk.apcfg_total_bytes), ("DB", db_lv, disk.db_bytes))
+    exceeded = [f"{name} ({_fmt_size_pl(size)})" for name, lv, size in entries if lv in ("warning", "critical")]
+    if not exceeded:
+        return None
+    hints: list[str] = []
+    if tmp_lv in ("warning", "critical"):
+        hints.append("usuń stare pliki w /tmp albo odtwórz kontener z --force-recreate (sam restart nie czyści /tmp)")
+    if apcfg_lv in ("warning", "critical") or db_lv in ("warning", "critical"):
+        hints.append("sprawdź logi, migawki i ustawienia retencji w .apcfg")
+    return {"id": "cleanup_disk", "title": "Zwolnij miejsce na dysku", "reason": f"Przekroczony próg rozmiaru: {', '.join(exceeded)} — {'; '.join(hints)}.", "executable_in_gui": False, "available": True, "blocked_reason": None, "command": None, "endpoint": None}
 
 
 def evaluate_runtime_health(data: RuntimeHealthInput) -> dict[str, Any]:
@@ -316,7 +355,10 @@ def evaluate_runtime_health(data: RuntimeHealthInput) -> dict[str, Any]:
     tmp_lv, apcfg_lv, db_lv = _level_bytes(disk.tmp_bytes, cfg.guard_tmp_warn_mb, cfg.guard_tmp_crit_mb), _level_bytes(disk.apcfg_total_bytes, cfg.guard_apcfg_warn_mb, cfg.guard_apcfg_crit_mb), _level_bytes(disk.db_bytes, cfg.guard_db_warn_mb, cfg.guard_db_crit_mb)
     zombies = int(data.process_groups["zombies_count"])
     overall = _max_level(mem_lv, pids_lv, "warning" if zombies > 0 else "ok", tmp_lv, apcfg_lv, db_lv, str(data.concurrency_estimate["status"]))
-    recs = [_rec_cleanup_orphans(data.process_groups["groups"]["orphaned"], data.reload_pending), _rec_reload_server(data, mem_lv, mem_pct), _rec_restart_container(data, mem_lv, overall)]
+    recs = [
+        _rec_cleanup_orphans(data.process_groups["groups"]["orphaned"], data.reload_pending), _rec_reload_server(data, mem_lv, mem_pct),
+        _rec_restart_container(data, mem_lv, pids_lv, pids_pct), _rec_adjust_concurrency(data.concurrency_estimate), _rec_cleanup_disk(disk, tmp_lv, apcfg_lv, db_lv),
+    ]
     return {
         "measured_at": data.measured_at, "level": overall, "zombies_count": zombies,
         "memory": {"available": cg.available, "cgroup_version": cg.version, "working_bytes": cg.memory_working_bytes, "cache_bytes": cg.memory_cache_bytes, "limit_bytes": cg.memory_limit_bytes, "pct": mem_pct, "level": mem_lv},

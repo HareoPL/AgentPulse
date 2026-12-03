@@ -72,16 +72,17 @@
   }
 
   function buildRecommendationHtml(rec) {
-    var blocked = rec.blocked_reason ? '<div class="guard-action-blocked">Blokada: ' + esc(rec.blocked_reason) + '</div>' : '';
+    var head = '<div><strong>' + esc(rec.title) + '</strong> — ' + esc(rec.reason) +
+      (rec.blocked_reason ? '<div class="guard-action-blocked">Blokada: ' + esc(rec.blocked_reason) + '</div>' : '') + '</div>';
     if (!rec.executable_in_gui) {
-      var cmd = esc(rec.command || '');
-      return '<div class="guard-rec-item"><div><strong>' + esc(rec.title) + '</strong> — ' + esc(rec.reason) + blocked +
-        '</div><div class="guard-rec-cmd"><code>' + cmd + '</code>' +
-        '<button type="button" class="btn btn-sm" data-guard-copy="' + cmd + '">Kopiuj polecenie</button></div></div>';
+      var hasCmd = typeof rec.command === 'string' && rec.command.length > 0;
+      var cmdHtml = hasCmd ? '<div class="guard-rec-cmd"><code>' + esc(rec.command) + '</code>' +
+        '<button type="button" class="btn btn-sm" data-guard-copy="' + esc(rec.command) + '">Kopiuj polecenie</button></div>' : '';
+      return '<div class="guard-rec-item">' + head + cmdHtml + '</div>';
     }
     var dis = rec.available ? '' : ' disabled';
-    return '<div class="guard-rec-item"><div><strong>' + esc(rec.title) + '</strong> — ' + esc(rec.reason) + blocked +
-      '</div><button type="button" class="btn btn-sm btn-guard-action" data-guard-action="' + esc(rec.id) +
+    return '<div class="guard-rec-item">' + head +
+      '<button type="button" class="btn btn-sm btn-guard-action" data-guard-action="' + esc(rec.id) +
       '" data-guard-endpoint="' + esc(rec.endpoint || '') + '"' + dis + '>' + esc(rec.title) + '</button></div>';
   }
 
