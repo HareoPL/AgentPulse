@@ -76,7 +76,7 @@ def test_agp108_reply_blocked_uses_pane_send_input_and_enter_without_prompt() ->
     assert res.status == "sent"
     assert client.calls == [
         ("agent.get", {"target": "p1"}),
-        ("agent.read", {"target": "p1", "source": "visible", "lines": 25}),
+        ("agent.read", {"target": "p1", "source": "visible", "lines": 200}),
         ("pane.send_input", {"pane_id": "p1", "text": "Green"}),
         ("pane.send_keys", {"pane_id": "p1", "keys": ["enter"]}),
     ]
@@ -133,7 +133,7 @@ def test_agp108_reply_option_digit_rules() -> None:
     assert HerdrAgentChannel(c_ok).reply("p1", " 4 ", allow_option=True).status == "sent"
     assert c_ok.calls == [
         ("agent.get", {"target": "p1"}),
-        ("agent.read", {"target": "p1", "source": "visible", "lines": 25}),
+        ("agent.read", {"target": "p1", "source": "visible", "lines": 200}),
         ("pane.send_keys", {"pane_id": "p1", "keys": ["4"]}),
     ]
 
@@ -141,6 +141,6 @@ def test_agp108_reply_option_digit_rules() -> None:
     assert HerdrAgentChannel(c_q_digit).reply("p1", "2", allow_option=False).status == "sent"
     assert c_q_digit.calls == [
         ("agent.get", {"target": "p1"}),
-        ("agent.read", {"target": "p1", "source": "visible", "lines": 25}),
+        ("agent.read", {"target": "p1", "source": "visible", "lines": 200}),
         ("pane.send_keys", {"pane_id": "p1", "keys": ["2"]}),
     ]

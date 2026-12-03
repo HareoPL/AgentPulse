@@ -66,7 +66,7 @@ def _deliver_human_answer(ticket: str, answer: str, buf: Any, q_id: str) -> dict
     if sent:
         msg = f"Odpowiedź przekazana do workera {ticket}."
     elif res.status == "needs_human":
-        msg = f"Okno zgody na narzędzie workera {ticket} przyjmuje tylko jednocyfrowy numer opcji — nic nie wpisano."
+        msg = f"Worker {ticket}: {res.error} — nic nie wpisano." if res.error else f"Okno zgody na narzędzie workera {ticket} przyjmuje tylko jednocyfrowy numer opcji — nic nie wpisano."
     else:
         msg = f"Odpowiedź zapisana w buforze, ale terminal {ticket} nie przyjął wejścia."
     if not sent and q_id:

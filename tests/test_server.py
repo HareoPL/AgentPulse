@@ -2959,7 +2959,7 @@ def test_agp108_questions_answer_busy_and_needs_human_allow_option(test_server, 
     assert st_ok == 200 and data_ok["status"] == "ok" and data_ok["sent_to_terminal"] is True
     assert calls == [
         ("agent.get", {"target": "w1:p7"}),
-        ("agent.read", {"target": "w1:p7", "source": "visible", "lines": 25}),
+        ("agent.read", {"target": "w1:p7", "source": "visible", "lines": 200}),
         ("pane.send_keys", {"pane_id": "w1:p7", "keys": ["2"]}),
     ]
 

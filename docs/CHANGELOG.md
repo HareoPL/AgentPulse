@@ -4,6 +4,13 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-03 (AGP-202, pytanie workera z całego ekranu karty, okno `agy` z pustymi wierszami i prawdziwy powód odmowy; Core bez zmiany wersji)
+
+### Naprawiono
+- Pytanie, które worker `claude` zadaje w oknie `AskUserQuestion` na świeżej karcie, trafia do centrum decyzji, do konsultacji Planisty albo do skrzynki Zarządcy niezależnie od wysokości okna terminala w przeglądarce (do 200 wierszy). Dotąd przy wyższym oknie odczyt dolnych wierszy panelu obejmował puste wiersze pod oknem pytania i obcinał nagłówek oraz pierwszą opcję, więc karta stała w stanie `blocked` bez śladu w AgentPulse aż do zmiany rozmiaru terminala. Tę samą pełną wysokość ekranu czyta też ścieżka wysyłania odpowiedzi do workera (AGP-202).
+- Okno narzędzia pytania `agy` jest rozpoznawane jako okno pytania również wtedy, gdy między nagłówkiem `Question 1/1:` a pierwszą opcją stoją puste wiersze (tak jak na żywym ekranie `agy`). Dzięki temu odpowiedź Właściciela wpisana tekstem w jednej linii trafia do `agy` przez opcję `Write-in...`, a odpowiedź Planisty (numer opcji albo jedna linia tekstu) dociera do workera zamiast trafiać za każdym razem do eskalacji jak przy oknie zgody na narzędzie (AGP-202).
+- Gdy odpowiedź człowieka do workera zostanie odrzucona przed wpisaniem do terminala, komunikat zwrotny i powód widoczny przy pytaniu w grupie „Czeka na człowieka” podają rzeczywisty powód odmowy z kanału (np. że okno pytania `agy` przyjmuje numer opcji albo jedną linię tekstu) zamiast stałego napisu o oknie zgody na narzędzie; dotychczasowy napis o oknie zgody zostaje wyłącznie wtedy, gdy kanał nie podał szczegółowego powodu (AGP-202).
+
 ## Niewydane — 2026-11-29 (AGP-199, czat centrum decyzji po AGP-196: cytat w dowolnej linii, cel na kartę workera, karta bez agenta, szablony pod polem czatu — Core `0.32.0` → `0.33.0`, `pulse-api` `1.39.0` → `1.40.0`)
 
 ### Naprawiono

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from src.cli_tool import load_ai_config, resolve_cli_tool
+from src.domain.question_windows import SCREEN_READ_LINES
 from src.herdr_agents import AgentChannel, AgentResult, HerdrAgentChannel
 from src.herdr_client import HerdrClient
 from src.question_buffer import (
@@ -251,7 +252,7 @@ def process_pending_questions_cycle(
             logger.debug("Karta %r pominięta: nie jest kartą workera", name)
             continue
 
-        raw_out = herdr_client.read_terminal_output(name, lines=25)
+        raw_out = herdr_client.read_terminal_output(name, lines=SCREEN_READ_LINES)
         question_text = herdr_client.extract_question_prompt(raw_out)
         if not question_text:
             continue

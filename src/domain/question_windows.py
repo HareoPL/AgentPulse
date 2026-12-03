@@ -1,8 +1,8 @@
-"""Klasyfikacja okna karty workera w stanie `blocked` na zrzucie ekranu (AGP-108, AGP-187; czysta logika bez I/O).
+"""Klasyfikacja okna karty workera w stanie `blocked` na zrzucie ekranu (AGP-108, AGP-187, AGP-202; czysta logika bez I/O).
 
 Rodzaje okna:
-- `question_tool` — narzędzie pytania `agy`: nad ostatnim blokiem opcji (kursor `❯` albo `>`) stoi `Question N/M: …`,
-  a blok kończy się opcją `N. Write-in...` (tekst własny, pomiar DZ-46 M3, W2);
+- `question_tool` — narzędzie pytania `agy`: nad ostatnim blokiem opcji (kursor `❯` albo `>`, z pominięciem pustych wierszy)
+  stoi `Question N/M: …`, a blok kończy się opcją `N. Write-in...` (tekst własny, pomiar DZ-46 M3, W2 i AGP-202);
 - `free_text` — okno `AskUserQuestion` `claude` z opcją `Type something.` (warunek (i)) albo z jedną opcją pod
   separatorem `─` i znacznikiem `Type something.` nad nim (warunek (ii), pomiar AGP-108 M7);
 - `options` — inne okno z numerowanymi opcjami (np. zgoda na narzędzie `claude`);
@@ -12,6 +12,10 @@ Rodzaje okna:
 from __future__ import annotations
 
 import re
+
+# Odczyt Herdr liczy wiersze od dołu panelu razem z pustymi pod oknem; 200 to wartość zmierzona (AGP-202):
+# `recent_unwrapped` daje cały ekran z historią, `visible` cały ekran; panel wyższy niż 200 wierszy poza zakresem.
+SCREEN_READ_LINES = 200
 
 _OPTION_LINE_RE = re.compile(r"^\s*(?:❯\s*)?[1-9]\.\s+\S")
 _FREE_TEXT_OPTION_RE = re.compile(r"^\s*(?:❯\s*)?[1-9]\.\s+Type something\.\s*$")
@@ -51,9 +55,12 @@ def write_in_option(screen: str) -> str | None:
         return None
     start, end = bounds
     match = _WRITE_IN_OPTION_RE.match(lines[end])
-    if match is None or start == 0 or not _QUESTION_HEADER_RE.match(lines[start - 1]):
+    if match is None:
         return None
-    return match.group(1)
+    idx = start - 1
+    while idx >= 0 and not lines[idx].strip():
+        idx -= 1
+    return match.group(1) if idx >= 0 and _QUESTION_HEADER_RE.match(lines[idx]) else None
 
 
 def classify_blocked_screen(screen: str) -> str:

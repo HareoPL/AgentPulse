@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
 from src.domain.question_windows import classify_blocked_screen as _classify_blocked_screen
-from src.domain.question_windows import write_in_option
+from src.domain.question_windows import SCREEN_READ_LINES, write_in_option
 
 logger = logging.getLogger("agentpulse.herdr_agents")
 _SINGLE_DIGIT_RE = re.compile(r"^[1-9]$")
@@ -349,7 +349,7 @@ class HerdrAgentChannel:
         return err_enter if err_enter is not None else AgentResult(status="sent", elapsed_s=self._clock() - start_time)
 
     def _reply_blocked(self, target: str, text: str, start_time: float, *, allow_option: bool) -> AgentResult:
-        screen = self.read(target, source="visible")
+        screen = self.read(target, source="visible", lines=SCREEN_READ_LINES)
         kind = _classify_blocked_screen(screen)
         if kind == "question_tool":
             return self._reply_question_tool(target, text, write_in_option(screen) or "", start_time)
