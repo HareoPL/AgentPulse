@@ -158,7 +158,7 @@ def test_a4_restart_container_preserved_for_pids_zombies_and_suppressed_when_orp
 
 def test_a5_contract_1_41_0_and_schema_enum_parity(schema: dict[str, Any]) -> None:
     contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
-    assert contract["version"] == "1.41.0"
+    assert contract["version"] == "1.42.0"
     jsonschema.validate(instance=contract, schema=schema)
     enum_vals = schema["$defs"]["runtime_health"]["properties"]["recommendations"]["items"]["properties"]["id"]["enum"]
     assert enum_vals == EXPECTED_REC_IDS

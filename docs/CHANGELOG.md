@@ -4,6 +4,14 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-04 (AGP-195, szkic pól odbioru z faktów gałęzi zadania i pola odbioru z wcięciem kontynuacji — Core `0.34.0` → `0.35.0`, `pulse-api` `1.41.0` → `1.42.0`)
+
+### Dodano
+- AgentPulse składa szkic czterech pól odbioru wyłącznie z faktów gałęzi zadania — bez modelu AI i bez zapisu do pliku płotu. Nowy endpoint `GET /api/tasks/{repo_id}/{ticket}/signoff-draft` zwraca: w „zmieniono” tematy commitów implementacji z krótkimi SHA i listę zmienionych plików z sumą dodanych i usuniętych linii; w „zmierzono” stopki `Wyrocznia:` i `Mutacja:` commitów oraz ostatni werdykt QA z informacją, czy dotyczy ostatniego commitu implementacji (`aktualny` / `nieaktualny`); w „nie uruchomiono” punkty wyroczni płotu wykonywane na żywo albo po odbiorze; w „co by to obaliło” oczekiwane wyniki (`Then:`) pozostałych punktów wyroczni i mutacje ze stopek. Płot czytany jest z gałęzi zadania. Gdy gałęzi nie ma, nie ma na niej commitów implementacji albo identyfikator zadania nie pasuje do wzorca `KLUCZ-NNN`, odpowiedź ma `available: false` z przyczyną. Szkic Właściciel czyta, poprawia i zatwierdza w GUI — przycisk „Wstaw szkic” powstanie w `AGP-212` (AGP-195).
+
+### Zmieniono
+- Zapisana sekcja Odbiór zachowuje listy i zagnieżdżenia: kolejne wiersze pola są wcięte o 2 spacje, a wartość zaczynająca się od punktu listy (`-`, `*`, `+`, `1.`, `1)`) zaczyna się od nowej linii pod `- <pole>:` i w Markdown staje się listą zagnieżdżoną. Puste pole zapisuje się jako `- <pole>:` bez spacji, a wiersze nie mają białych znaków na końcach. Przy odczycie wiersz kontynuacji traci najwyżej 2 spacje wcięcia, więc pole zapisane i odczytane wraca bez zmian. Istniejące płoty czytane są jak dotąd: stan wypełnienia i zamknięcia zadań bez zmian, okno odbioru pokazuje jedynie zachowane wcięcia list zamiast spłaszczonych (AGP-195).
+
 ## Niewydane — 2026-12-03 (AGP-206, adekwatne zalecenia Strażnika długiej pracy bez fałszywego restartu kontenera — Core `0.33.0` → `0.34.0`, `pulse-api` `1.40.0` → `1.41.0`)
 
 ### Naprawiono

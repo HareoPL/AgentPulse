@@ -643,6 +643,31 @@
         }
       }
     },
+    "signoff_draft_response": {
+      "type": "object",
+      "description": "AGP-195: Szkic pól odbioru z faktów gałęzi zadania (GET /api/tasks/{repo_id}/{ticket}/signoff-draft)",
+      "required": ["status", "ticket", "source", "available", "reason", "verdict_stale", "draft"],
+      "properties": {
+        "status": { "type": "string", "const": "ok" },
+        "ticket": { "type": "string" },
+        "source": { "type": "string", "const": "agentpulse" },
+        "available": { "type": "boolean" },
+        "reason": { "type": ["string", "null"] },
+        "verdict_stale": { "type": ["boolean", "null"] },
+        "draft": {
+          "type": ["object", "null"],
+          "required": ["zmieniono", "zmierzono", "nie_uruchomiono", "co_by_to_obaliło"],
+          "properties": {
+            "zmieniono": { "type": "string" },
+            "zmierzono": { "type": "string" },
+            "nie_uruchomiono": { "type": "string" },
+            "co_by_to_obaliło": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "launch_progress_response": {
       "type": "object",
       "description": "AGP-167: Stan postępu startu zadania (GET /api/tasks/{repo_id}/{ticket}/launch-progress)",

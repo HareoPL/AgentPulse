@@ -29,20 +29,44 @@ class TaskReceipt:
     co_by_to_obaliło: str
 
 
+CONTINUATION_INDENT = "  "
+"""Wcięcie wierszy kontynuacji pola odbioru: w Markdown kolejne wiersze zostają w punkcie listy (AGP-195)."""
+
+_LIST_MARKER_RE = re.compile(r"^(?:[-*+]|\d+[.)])(?:\s|$)")
+
+
+def _format_receipt_field(label: str, value: str) -> str:
+    """Pole `- <label>:` z wartością; wartość zaczynająca się listą — od nowej linii, cała z wcięciem."""
+    lines = [line.rstrip() for line in value.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    if not lines:
+        return f"- {label}:"
+    lines[0] = lines[0].lstrip()
+    if _LIST_MARKER_RE.match(lines[0]):
+        head, rest = f"- {label}:", lines
+    else:
+        head, rest = f"- {label}: {lines[0]}", lines[1:]
+    return "\n".join([head, *(CONTINUATION_INDENT + line if line else "" for line in rest)])
+
+
 def format_odbiór_section(
     zmieniono: str,
     zmierzono: str,
     nie_uruchomiono: str,
     co_by_to_obaliło: str,
 ) -> str:
-    """Formatuje standardową sekcję Odbiór zgodnie z wytycznymi Standardu Prowadzenia Projektu."""
-    return (
-        "## Odbiór (po zmianie, pisze człowiek)\n"
-        f"- zmieniono: {zmieniono.strip()}\n"
-        f"- zmierzono: {zmierzono.strip()}\n"
-        f"- nie uruchomiono: {nie_uruchomiono.strip()}\n"
-        f"- co by to obaliło: {co_by_to_obaliło.strip()}\n"
+    """Formatuje sekcję Odbiór; wiersze kontynuacji pól z wcięciem `CONTINUATION_INDENT` (AGP-195)."""
+    fields = (
+        ("zmieniono", zmieniono),
+        ("zmierzono", zmierzono),
+        ("nie uruchomiono", nie_uruchomiono),
+        ("co by to obaliło", co_by_to_obaliło),
     )
+    body = "\n".join(_format_receipt_field(label, value) for label, value in fields)
+    return f"## Odbiór (po zmianie, pisze człowiek)\n{body}\n"
 
 
 def find_receipt_bounds(text: str) -> tuple[int, int] | None:
@@ -66,6 +90,14 @@ def _match_receipt_field(stripped: str) -> tuple[str, str] | None:
         if m:
             return field_key, m.group(1).strip()
     return None
+
+
+def _strip_continuation_indent(line: str) -> str:
+    """Wiersz kontynuacji traci najwyżej `CONTINUATION_INDENT` spacji; głębsze wcięcie (lista) zostaje."""
+    if not line.strip():
+        return ""
+    spaces = len(line) - len(line.lstrip(" "))
+    return line[min(spaces, len(CONTINUATION_INDENT)):]
 
 
 def extract_receipt(text: str) -> dict[str, str]:
@@ -95,7 +127,7 @@ def extract_receipt(text: str) -> dict[str, str]:
             if first_val:
                 field_lines[current_field].append(first_val)
         elif current_field is not None:
-            field_lines[current_field].append(raw_line.lstrip())
+            field_lines[current_field].append(_strip_continuation_indent(raw_line))
 
     return {k: "\n".join(lines).strip() for k, lines in field_lines.items()}
 

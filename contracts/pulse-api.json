@@ -2,8 +2,8 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.41.0",
-  "updated": "2026-12-03",
+  "version": "1.42.0",
+  "updated": "2026-12-04",
   "endpoint": "/api/pulse",
   "method": "GET",
   "producer": "src/server.py",
@@ -750,6 +750,39 @@
             "example": {
               "status": "error",
               "message": "Brak zarejestrowanego postępu odbioru dla AgentPulse/AGP-099."
+            }
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/tasks/{repo_id}/{ticket}/signoff-draft",
+      "method": "GET",
+      "description": "AGP-195: Szkic czterech pól odbioru złożony przez AgentPulse wyłącznie z faktów gałęzi zadania (bez modelu AI, bez zapisu do pliku płotu; przycisk w GUI — AGP-212). Tylko odczyt gita: gałąź find_task_branch, baza detect_base_branch, git log --reverse <baza>..<gałąź>, git -c core.quotepath=off diff --numstat --no-renames <baza>...<gałąź>, git show <gałąź>:docs/tasks/<ticket>.md. ticket spoza wzorca ^[A-Z][A-Z0-9]*-\\d+$ ⇒ available false (nie czyta gita); brak gałęzi albo brak commitów implementacji ⇒ available false z przyczyną w reason. Stopki Wyrocznia:, Mutacja:, Weryfikacja:, Recenzent:, Recenzja-HEAD: bez rozróżniania wielkości liter, jedna linia; commit z linią Weryfikacja: to werdykt QA, pozostałe — implementacja. zmieniono: '- <temat> (`<sha7>`)' dla commitów implementacji i '- Pliki (<N>, +<dodane>/−<usunięte>): `<ścieżka>`, …' z numstat (najwyżej 30 ścieżek, dalej ' i <M> innych'; pliki binarne nie liczą się do sum). zmierzono: '- Wyrocznia (`<sha7>`): …', '- Mutacja (`<sha7>`): …' i '- Werdykt QA: <PASS|FAIL> (`<Recenzent>`, `Recenzja-HEAD` `<sha7>`, aktualny | nieaktualny — ostatni commit implementacji `<sha7>`)' z ostatniego werdyktu ('- Werdykt QA: brak' bez werdyktu, dopisek 'bez `Recenzja-HEAD`'); verdict_stale = Recenzja-HEAD różny od ostatniego commitu implementacji (porównanie przedrostkiem), null bez werdyktu albo bez Recenzja-HEAD. Z sekcji ## Wyrocznia płotu czytanego z gałęzi: punkty najwyższego poziomu; punkt zawierający 'na żywo' albo 'po odbiorze' ⇒ nie_uruchomiono (cały punkt w jednej linii, bez nich '- Płot nie ma punktów wyroczni na żywo.'); pozostałe ⇒ co_by_to_obaliło '- (<litera>) nie zachodzi: <tekst po Then:>' albo akapit punktu bez podpunktów (akapit kończący się ':' — punkt pominięty), dalej '- Mutacja (`<sha7>`) przestaje dawać czerwone testy: …'; pusto ⇒ '- Płot nie podaje oczekiwanych wyników w `## Wyrocznia`.'; bez tekstu płotu oba pola '- Nie odczytano płotu `docs/tasks/<ticket>.md` z gałęzi zadania.'. Szkic nie zawiera sekcji Poza zakresem ani wyników testów z raportu QA",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/signoff_draft_response",
+        "example": {
+          "status": "ok",
+          "ticket": "AGP-195",
+          "source": "agentpulse",
+          "available": true,
+          "reason": null,
+          "verdict_stale": false,
+          "draft": {
+            "zmieniono": "- feat(signoff): szkic odbioru z faktow galezi i pola odbioru z wcieciem (`1a2b3c4`)\n- Pliki (2, +120/−4): `src/domain/signoff/draft.py`, `tests/test_signoff_draft.py`",
+            "zmierzono": "- Wyrocznia (`1a2b3c4`): test-krzyżowy tests/test_signoff_draft.py\n- Mutacja (`1a2b3c4`): werdykt zawsze aktualny => czerwony test (b)\n- Werdykt QA: PASS (`qa-hil-engineer`, `Recenzja-HEAD` `1a2b3c4`, aktualny)",
+            "nie_uruchomiono": "- (f) **Na żywo po odbiorze:** przeładowanie serwera i GET …/signoff-draft",
+            "co_by_to_obaliło": "- (a) nie zachodzi: wszystkie passed, 0 skipped.\n- Mutacja (`1a2b3c4`) przestaje dawać czerwone testy: werdykt zawsze aktualny => czerwony test (b)"
+          }
+        },
+        "error_responses": {
+          "404": {
+            "description": "Nieznane repozytorium repo_id (jak w /conflicts)",
+            "example": {
+              "status": "error",
+              "message": "Repozytorium 'Nieznane' nie zostało znalezione."
             }
           }
         }

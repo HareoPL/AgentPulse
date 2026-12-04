@@ -484,7 +484,7 @@ def test_agp082_d_write_task_signoff_multiline_and_repeat(tmp_path: Path) -> Non
     )
     content1 = task_file.read_text(encoding="utf-8")
     assert content1.count("## Odbiór") == 1
-    assert "nowa zmiana 1\nnowa zmiana 2" in content1
+    assert "nowa zmiana 1\n  nowa zmiana 2" in content1
     assert "## Sekcja końcowa\nTreść końcowa nienaruszona." in content1
     assert "druga linia zmiany" not in content1
     assert "stary pomiar" not in content1
@@ -498,7 +498,7 @@ def test_agp082_d_write_task_signoff_multiline_and_repeat(tmp_path: Path) -> Non
     )
     content2 = task_file.read_text(encoding="utf-8")
     assert content2.count("## Odbiór") == 1
-    assert "kolejna zmiana linia A\nkolejna zmiana linia B" in content2
+    assert "kolejna zmiana linia A\n  kolejna zmiana linia B" in content2
     assert "nowa zmiana 1" not in content2
     assert "## Sekcja końcowa\nTreść końcowa nienaruszona." in content2
 

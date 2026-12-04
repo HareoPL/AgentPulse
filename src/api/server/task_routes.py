@@ -10,6 +10,7 @@ from typing import Any
 
 from src.api.process_cleanup import ProcessCleaningTerminalPort
 from src.api.server.config_routes import server_symbol
+from src.api.signoff.draft import handle_get_signoff_draft
 from src.conflict_api import handle_conflicts_api
 from src.cross_repo_deps import resolve_cross_repo
 from src.db import list_repository_rows, open_db
@@ -358,6 +359,9 @@ def _handle_tasks_get(handler: Any, parsed_path: str) -> bool:
         return True
     if m := re.match(r"^/api/tasks/([^/]+)/([^/]+)/conflicts(?:/([^/]+))?/?$", parsed_path):
         handle_conflicts_route(handler, m.group(1), m.group(2), m.group(3), method="GET")
+        return True
+    if m := re.match(r"^/api/tasks/([^/]+)/([^/]+)/signoff-draft/?$", parsed_path):
+        handle_get_signoff_draft(handler, m.group(1), m.group(2))
         return True
     if m := re.match(r"^/api/tasks/([^/]+)/([^/]+)/?$", parsed_path):
         handle_get_task(handler, m.group(1), m.group(2))
