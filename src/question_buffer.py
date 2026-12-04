@@ -20,7 +20,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from src.domain.supervisor_inbox import summarize_pending_supervisor
+from src.domain.supervisor_inbox import summarize_pending_supervisor, summarize_resolved_by_supervisor
 from src.io_utils import resolve_apcfg_path
 from src.question_store import (
     STATE_ACTIVE_STATES,
@@ -30,6 +30,8 @@ from src.question_store import (
     STATE_PENDING_SUPERVISOR,
     STATE_RESOLVED_BY_HUMAN,
     STATE_RESOLVED_BY_PLANNER,
+    STATE_RESOLVED_BY_SUPERVISOR,
+    STATE_SUPERVISOR_ANSWERING,
     QuestionItem,
     QuestionStore,
     QuestionStoreProtocol,
@@ -38,6 +40,8 @@ from src.question_store import (
 logger = logging.getLogger("agentpulse.question_buffer")
 
 _ACTIVE_STATES = STATE_ACTIVE_STATES
+ESCALATION_PREFIX = "[Eskalacja]: "
+INTERRUPTED_ANSWER_REASON = "dostarczenie odpowiedzi Zarządcy przerwane restartem serwera"
 
 
 class QuestionBuffer:
@@ -75,6 +79,22 @@ class QuestionBuffer:
                     self._last_question_by_worker[item.worker_name] = item.question
             except Exception as e:
                 logger.error("Błąd ładowania pytań z QuestionStore: %s", e)
+            self._recover_interrupted_answers()
+
+    def _recover_interrupted_answers(self) -> None:
+        """Pytanie w `SUPERVISOR_ANSWERING` po restarcie wraca do Właściciela (AGP-185); wywołanie pod blokadą."""
+        for item in [i for i in self._items.values() if i.state == STATE_SUPERVISOR_ANSWERING]:
+            try:
+                self._escalate_locked(item, INTERRUPTED_ANSWER_REASON)
+                logger.warning("Pytanie %s: %s — do Właściciela.", item.id, INTERRUPTED_ANSWER_REASON)
+            except Exception as e:
+                logger.error("Nie odzyskano pytania %s z SUPERVISOR_ANSWERING: %s", item.id, e)
+
+    def _escalate_locked(self, item: QuestionItem, reason: str) -> None:
+        item.state = STATE_PENDING_HUMAN
+        item.planner_answer = ESCALATION_PREFIX + reason
+        item.updated_at = time.time()
+        self._store.update_answer(item.id, reason, by="ESCALATE")
 
     def add_or_update(
         self,
@@ -212,6 +232,40 @@ class QuestionBuffer:
             logger.info("Pytanie %s rozwiązane przez człowieka: %s", question_id, answer[:80])
             return True
 
+    def record_supervisor_outcome(
+        self, question_id: str, expected: str, state: str, payload: str | None, escalation: str = "",
+    ) -> bool:
+        """Wynik Zarządcy zapisany wyłącznie ze stanu `expected` jedną sekcją pod blokadą (AGP-185).
+
+        `escalation` ⇒ powód „[Eskalacja]: …” jak w `mark_escalated_to_human`. Inny stan (np. `RESOLVED_BY_HUMAN`
+        po odpowiedzi Właściciela z GUI w trakcie dostarczania) ⇒ `False` bez zmian.
+        """
+        with self._lock:
+            item = self._items.get(question_id)
+            if item is None or item.state != expected:
+                actual = item.state if item is not None else "brak"
+                logger.info("Wynik Zarządcy dla %s pominięty: stan %s zamiast %s.", question_id, actual, expected)
+                return False
+            if escalation:
+                self._escalate_locked(item, escalation)
+            item.state = state
+            item.supervisor_payload = payload
+            item.updated_at = time.time()
+            self._store.set_supervisor_outcome(question_id, state, payload)
+            return True
+
+    def is_latest_active_question(self, question_id: str) -> bool:
+        """Czy pytanie jest najnowszym aktywnym pytaniem swojego workera (AGP-185)."""
+        with self._lock:
+            item = self._items.get(question_id)
+            if item is None:
+                return False
+            return not any(
+                other.worker_name == item.worker_name and other.state in _ACTIVE_STATES
+                and other.created_at > item.created_at
+                for other in self._items.values()
+            )
+
     def get_grouped_summary(self) -> dict[str, Any]:
         """Generuje ustrukturyzowane zestawienie pytań: rozwiązane przez Planistę vs oczekujące na Człowieka."""
         with self._lock:
@@ -234,6 +288,7 @@ class QuestionBuffer:
                 "total_pending_human_count": sum(len(qs) for qs in pending_human.values()),
                 "total_resolved_count": len(resolved_planner),
                 **summarize_pending_supervisor(sorted_items, STATE_PENDING_SUPERVISOR),
+                **summarize_resolved_by_supervisor(sorted_items, STATE_RESOLVED_BY_SUPERVISOR),
             }
 
     def clear(self) -> None:

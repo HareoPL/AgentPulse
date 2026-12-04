@@ -88,12 +88,15 @@ def test_a_prompt_z2_has_level_line_inbox_read_and_same_permissions() -> None:
     assert lines[0] == "POZIOM: Z2"
     assert f"(dozwolone odczyty: {format_read_usage()}, inbox)" in prompt
     assert "/ws/AgentPulse/scripts/ap-read inbox" in prompt
-    assert "nie odpowiadasz workerom" in prompt and "nie piszesz do ich kart" in prompt
+    assert "/ws/AgentPulse/scripts/ap-answer answer <id> <ścieżka#Nagłówek H2>" in prompt
+    assert "/ws/AgentPulse/scripts/ap-answer escalate <id> <A|B|C>" in prompt
+    assert "Nie piszesz do kart workerów" in prompt
     assert "5 minut" in prompt and "Planiście" in prompt
     assert lines[-1] == "Przedstaw się jednym zdaniem i czekaj na pytanie Właściciela."
-    assert ";" not in prompt
+    assert ";" not in prompt and "'" not in prompt
     settings = build_supervisor_settings(WS, REPOS, level="Z2")
-    assert settings == SETTINGS_BEFORE
+    expected_allow = [*SETTINGS_BEFORE["permissions"]["allow"], "Bash(/ws/AgentPulse/scripts/ap-answer:*)"]
+    assert settings == {"permissions": {**SETTINGS_BEFORE["permissions"], "allow": expected_allow}}
 
 
 @pytest.mark.parametrize(("cfg", "expected_line"), [
@@ -123,7 +126,10 @@ def test_a_resolve_supervisor_cmd_uses_level_from_config(
     assert agent_part.startswith(f"claude --agent supervisor '{expected_line}\n")
     ws_posix = ws.resolve().as_posix()
     assert len(prepared) == 1
-    assert prepared[0]["permissions"]["allow"] == [f"Bash({ws_posix}/AgentPulse/scripts/ap-read:*)"]
+    expected_allow = [f"Bash({ws_posix}/AgentPulse/scripts/ap-read:*)"]
+    if expected_line == "POZIOM: Z2":
+        expected_allow.append(f"Bash({ws_posix}/AgentPulse/scripts/ap-answer:*)")
+    assert prepared[0]["permissions"]["allow"] == expected_allow
 
 
 # --- read_supervisor_level -------------------------------------------------------------------------------------

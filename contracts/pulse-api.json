@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.42.0",
+  "version": "1.43.0",
   "updated": "2026-12-04",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -1309,7 +1309,7 @@
     {
       "path": "/api/herdr/questions",
       "method": "GET",
-      "description": "Odczyt asynchronicznego bufora pytań agentów Herdr (rozwiązane przez Planistę vs oczekujące na Człowieka). Endpoint wyłącznie czyta bufor i nie uruchamia wykrywania ani konsultacji; pytania zbiera demon w każdym cyklu poza global_pause (AGP-163). AGP-048: pole pending_supervisor — pytania w skrzynce Zarządcy (stan PENDING_SUPERVISOR, poziom Z2) pogrupowane po ticketach, elementy w kształcie elementów pending_human; total_pending_supervisor_count (integer) — ich liczba; po 5 minutach, bez karty Zarządcy albo po powrocie do Z1 pytanie idzie do konsultacji Planisty (zapas).",
+      "description": "Odczyt asynchronicznego bufora pytań agentów Herdr (rozwiązane przez Planistę vs oczekujące na Człowieka). Endpoint wyłącznie czyta bufor i nie uruchamia wykrywania ani konsultacji; pytania zbiera demon w każdym cyklu poza global_pause (AGP-163). AGP-048: pole pending_supervisor — pytania w skrzynce Zarządcy (stan PENDING_SUPERVISOR, poziom Z2) pogrupowane po ticketach, elementy w kształcie elementów pending_human; total_pending_supervisor_count (integer) — ich liczba; po 5 minutach, bez karty Zarządcy albo po powrocie do Z1 pytanie idzie do konsultacji Planisty (zapas). AGP-185: resolved_by_supervisor — ostatnie 20 pytań w stanie RESOLVED_BY_SUPERVISOR (odpowiedź Zarządcy z cytatem dostarczona do workera), total_resolved_by_supervisor_count (integer) — ich liczba; każdy element pytania (pending_human, pending_supervisor, resolved_by_planner, resolved_by_supervisor) ma cztery pola wyniku Zarządcy: citation (string albo null, cytat <plik>#<Nagłówek H2>), options (lista 2–3 opcji \"A) …\" albo null — eskalacja Zarządcy, GUI pokazuje je jako przyciski), recommended (litera A/B/C albo null), supervisor_answer (string albo null, tylko po dostarczeniu).",
       "response": {
         "status_code": 200,
         "content_type": "application/json"
@@ -1338,6 +1338,83 @@
             }
           ],
           "count": 1
+        }
+      }
+    },
+    {
+      "path": "/api/supervisor/answers",
+      "method": "POST",
+      "description": "AGP-185: odpowiedź Agenta Zarządcy (poziom Z2) na pytanie workera w stanie PENDING_SUPERVISOR, wysyłana nakładką ap-answer. Kolejność sprawdzeń, każda odmowa bez zmiany stanu pytania i bez dostarczenia: poziom Z1 ⇒ 403 supervisor_level_z1; kształt ciała ⇒ 400 (question_id wg ^q-[A-Z][A-Z0-9]*-[0-9]+-[0-9a-f]{6}$ i action answer|escalate, inaczej invalid_request; answer bez cytatu <plik>#<Nagłówek H2> ⇒ citation_missing; answer albo citation po strip() puste, ponad 4000 znaków, ze znakiem sterującym (w tym nowa linia, tabulator) albo answer zaczynający się od / ! # @ ⇒ invalid_answer; escalate bez 2–3 opcji \"A) \", \"B) \", \"C) \" po kolei albo z recommended spoza nich ⇒ invalid_options, opcja pusta, ze znakiem sterującym albo z tekstem po X) zaczynającym się od / ! # @ ⇒ invalid_answer); brak pytania w buforze ⇒ 404 question_not_found; stan ≠ PENDING_SUPERVISOR ⇒ 409 question_not_pending; cytat ⇒ 400 (ścieżka względem przestrzeni roboczej bez / na początku, bez .., bez ~, rozszerzenie .md, po resolve() — także przez dowiązanie — w monitorowanym repozytorium, inaczej citation_path_invalid; brak pliku albo ponad 2 MB ⇒ citation_file_not_found; brak linii ## <Nagłówek> ⇒ citation_heading_not_found). answer: atomowe przejęcie PENDING_SUPERVISOR ⇒ SUPERVISOR_ANSWERING (przegrane ⇒ 409 question_not_pending); pytanie musi być najnowszym aktywnym pytaniem workera, a karta workera w stanie blocked; AgentPulse wysyła jedną linię <answer> (Źródło: <cytat>) albo sam numer opcji przy pytaniu z numerowanymi opcjami; dostarczone ⇒ RESOLVED_BY_SUPERVISOR i delivered true; niedostarczone ⇒ PENDING_HUMAN z powodem i propozycją Zarządcy, status warning, delivered false; wynik zapisywany wyłącznie ze stanu SUPERVISOR_ANSWERING (odpowiedź Właściciela z GUI w trakcie dostarczania nie jest nadpisywana — wtedy message). escalate: przejęcie PENDING_SUPERVISOR ⇒ PENDING_HUMAN z opcjami i zalecaną (GUI: przyciski opcji), escalated true. Pytanie w SUPERVISOR_ANSWERING po restarcie serwera wraca do PENDING_HUMAN.",
+      "request": {
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/supervisor_answer_request",
+        "example": {
+          "action": "answer",
+          "question_id": "q-AGP-900-a1b2c3",
+          "citation": "secound-brain/01_Projects/ekosystem/README.md#Zakres",
+          "answer": "Tak, zmiana obejmuje także tryb manual."
+        }
+      },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/supervisor_answer_response",
+        "example": {
+          "status": "ok",
+          "delivered": true
+        },
+        "error_schema_ref": "#/$defs/supervisor_answer_response",
+        "error_responses": {
+          "400": {
+            "description": "Niepoprawny kształt ciała albo cytat; stan pytania bez zmian",
+            "reasons": [
+              "invalid_request",
+              "citation_missing",
+              "invalid_answer",
+              "invalid_options",
+              "citation_path_invalid",
+              "citation_file_not_found",
+              "citation_heading_not_found"
+            ],
+            "example": {
+              "status": "error",
+              "reason": "citation_heading_not_found",
+              "message": "Plik cytatu nie ma nagłówka H2 o tej treści."
+            }
+          },
+          "403": {
+            "description": "Zarządca na poziomie Z1 nie odpowiada workerom",
+            "reasons": [
+              "supervisor_level_z1"
+            ],
+            "example": {
+              "status": "error",
+              "reason": "supervisor_level_z1",
+              "message": "Zarządca na poziomie Z1 nie odpowiada workerom."
+            }
+          },
+          "404": {
+            "description": "Brak pytania w buforze AgentPulse",
+            "reasons": [
+              "question_not_found"
+            ],
+            "example": {
+              "status": "error",
+              "reason": "question_not_found",
+              "message": "Nie ma takiego pytania w buforze AgentPulse."
+            }
+          },
+          "409": {
+            "description": "Pytanie nie czeka na Zarządcę (inny stan albo przegrane przejęcie)",
+            "reasons": [
+              "question_not_pending"
+            ],
+            "example": {
+              "status": "error",
+              "reason": "question_not_pending",
+              "message": "Pytanie nie czeka już na Zarządcę."
+            }
+          }
         }
       }
     },

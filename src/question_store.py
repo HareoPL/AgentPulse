@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 from src.db import open_db
+from src.domain.supervisor_answers import unpack_payload
 from src.io_utils import resolve_apcfg_path
 
 logger = logging.getLogger("agentpulse.question_store")
@@ -29,7 +30,15 @@ STATE_RESOLVED_BY_PLANNER = "RESOLVED_BY_PLANNER"
 STATE_PENDING_HUMAN = "PENDING_HUMAN"
 STATE_RESOLVED_BY_HUMAN = "RESOLVED_BY_HUMAN"
 STATE_PENDING_SUPERVISOR = "PENDING_SUPERVISOR"  # AGP-048: pytanie czeka w skrzynce Zarządcy (poziom Z2)
-STATE_ACTIVE_STATES = (STATE_PENDING_PLANNER, STATE_CONSULTING, STATE_PENDING_HUMAN, STATE_PENDING_SUPERVISOR)
+STATE_SUPERVISOR_ANSWERING = "SUPERVISOR_ANSWERING"  # AGP-185: AgentPulse dostarcza odpowiedź Zarządcy
+STATE_RESOLVED_BY_SUPERVISOR = "RESOLVED_BY_SUPERVISOR"  # AGP-185: odpowiedź Zarządcy z cytatem dostarczona
+STATE_ACTIVE_STATES = (
+    STATE_PENDING_PLANNER, STATE_CONSULTING, STATE_PENDING_HUMAN, STATE_PENDING_SUPERVISOR, STATE_SUPERVISOR_ANSWERING,
+)
+STATE_RESOLVED_STATES = (STATE_RESOLVED_BY_HUMAN, STATE_RESOLVED_BY_PLANNER, STATE_RESOLVED_BY_SUPERVISOR)
+SUPERVISOR_PAYLOAD_COLUMN = "supervisor_payload"
+_SELECT_COLUMNS = """id, ticket, worker_name, question, raw_output,
+               state, planner_answer, human_answer, created_at, updated_at, supervisor_payload"""
 
 
 @dataclass
@@ -46,10 +55,13 @@ class QuestionItem:
     human_answer: str | None = None
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
+    supervisor_payload: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        """Konwertuje obiekt pytania do słownika."""
-        return asdict(self)
+        """Słownik pytania; kolumna `supervisor_payload` rozpakowana do czterech pól wyniku Zarządcy (AGP-185)."""
+        data = asdict(self)
+        data.update(unpack_payload(data.pop(SUPERVISOR_PAYLOAD_COLUMN)))
+        return data
 
 
 @runtime_checkable
@@ -70,6 +82,10 @@ class QuestionStoreProtocol(Protocol):
 
     def update_answer(self, question_id: str, answer: str, by: str = "HUMAN") -> bool:
         """Aktualizuje odpowiedź na pytanie i zmienia odpowiednio jego stan."""
+        ...
+
+    def set_supervisor_outcome(self, question_id: str, state: str, payload: str | None) -> bool:
+        """Zapisuje stan i kolumnę `supervisor_payload` wyniku Zarządcy (AGP-185)."""
         ...
 
     def clear(self) -> None:
@@ -132,12 +148,22 @@ class QuestionStore:
                         planner_answer TEXT,
                         human_answer TEXT,
                         created_at REAL NOT NULL,
-                        updated_at REAL NOT NULL
+                        updated_at REAL NOT NULL,
+                        supervisor_payload TEXT
                     );
                     CREATE INDEX IF NOT EXISTS idx_questions_ticket ON questions(ticket);
                     CREATE INDEX IF NOT EXISTS idx_questions_state ON questions(state);
                     """
                 )
+                self._migrate_supervisor_payload(conn)
+
+    @staticmethod
+    def _migrate_supervisor_payload(conn: sqlite3.Connection) -> None:
+        """Baza sprzed AGP-185 dostaje kolumnę `supervisor_payload` (istniejące wiersze z `NULL`)."""
+        columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(questions);").fetchall()}
+        if SUPERVISOR_PAYLOAD_COLUMN not in columns:
+            conn.execute(f"ALTER TABLE questions ADD COLUMN {SUPERVISOR_PAYLOAD_COLUMN} TEXT;")
+            logger.info("Migracja bazy pytań: dodano kolumnę %s.", SUPERVISOR_PAYLOAD_COLUMN)
 
     def _row_to_item(self, row: sqlite3.Row) -> QuestionItem:
         """Konwertuje wiersz SQLite na obiekt QuestionItem."""
@@ -152,6 +178,7 @@ class QuestionStore:
             human_answer=row["human_answer"],
             created_at=float(row["created_at"]),
             updated_at=float(row["updated_at"]),
+            supervisor_payload=row["supervisor_payload"],
         )
 
     def save_question(self, question: QuestionItem | dict[str, Any]) -> QuestionItem:
@@ -210,11 +237,7 @@ class QuestionStore:
 
     def get_question(self, question_id: str) -> QuestionItem | None:
         """Pobiera pojedyncze pytanie po identyfikatorze."""
-        sql = """
-        SELECT id, ticket, worker_name, question, raw_output,
-               state, planner_answer, human_answer, created_at, updated_at
-        FROM questions WHERE id = ?;
-        """
+        sql = f"SELECT {_SELECT_COLUMNS} FROM questions WHERE id = ?;"
         with self._connect() as conn:
             row = conn.execute(sql, (question_id,)).fetchone()
             if row is None:
@@ -224,18 +247,10 @@ class QuestionStore:
     def list_questions(self, filter_state: str | None = None) -> list[QuestionItem]:
         """Zwraca listę pytań posortowaną chronologicznie, opcjonalnie przefiltrowaną po stanie."""
         if filter_state:
-            sql = """
-            SELECT id, ticket, worker_name, question, raw_output,
-                   state, planner_answer, human_answer, created_at, updated_at
-            FROM questions WHERE state = ? ORDER BY created_at ASC;
-            """
+            sql = f"SELECT {_SELECT_COLUMNS} FROM questions WHERE state = ? ORDER BY created_at ASC;"
             params: tuple[Any, ...] = (filter_state,)
         else:
-            sql = """
-            SELECT id, ticket, worker_name, question, raw_output,
-                   state, planner_answer, human_answer, created_at, updated_at
-            FROM questions ORDER BY created_at ASC;
-            """
+            sql = f"SELECT {_SELECT_COLUMNS} FROM questions ORDER BY created_at ASC;"
             params = ()
 
         with self._connect() as conn:
@@ -265,6 +280,14 @@ class QuestionStore:
                 cur = conn.execute(sql, params)
                 return cur.rowcount > 0
 
+    def set_supervisor_outcome(self, question_id: str, state: str, payload: str | None) -> bool:
+        """Zapisuje stan i kolumnę `supervisor_payload` wyniku Zarządcy; `save_question` jej nie zmienia (AGP-185)."""
+        sql = "UPDATE questions SET state = ?, supervisor_payload = ?, updated_at = ? WHERE id = ?;"
+        with self._connect() as conn:
+            with conn:
+                cur = conn.execute(sql, (state, payload, time.time(), question_id))
+                return cur.rowcount > 0
+
     def delete_question(self, question_id: str) -> bool:
         """Usuwa pytanie o wskazanym identyfikatorze."""
         sql = "DELETE FROM questions WHERE id = ?;"
@@ -277,10 +300,11 @@ class QuestionStore:
         """Usuwa wyłącznie rozwiązane pytania (`RESOLVED_*`) starsze niż `max(1, retention_days)` dni (AGP-134)."""
         now_ts = time.time() if now is None else float(now)
         cutoff = now_ts - max(1, int(retention_days)) * 86400.0
-        sql = "DELETE FROM questions WHERE state IN (?, ?) AND updated_at < ?;"
+        placeholders = ", ".join("?" for _ in STATE_RESOLVED_STATES)
+        sql = f"DELETE FROM questions WHERE state IN ({placeholders}) AND updated_at < ?;"
         with self._connect() as conn:
             with conn:
-                cur = conn.execute(sql, (STATE_RESOLVED_BY_HUMAN, STATE_RESOLVED_BY_PLANNER, cutoff))
+                cur = conn.execute(sql, (*STATE_RESOLVED_STATES, cutoff))
                 return max(0, int(cur.rowcount))
 
     def clear(self) -> None:

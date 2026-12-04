@@ -24,6 +24,22 @@ function singleLineQuestion(text) {
   return String(text || '').replace(/\r?\n/g, ' ');
 }
 
+// AGP-185: opcje eskalacji Zarządcy „A) …”, „B) …”; klik wysyła tekst opcji bez przedrostka litery.
+const ESCALATION_OPTION_PREFIX_RE = /^[A-C]\) /;
+
+function escalationOptionText(option) {
+  return String(option || '').replace(ESCALATION_OPTION_PREFIX_RE, '');
+}
+
+function escalationOptionsHtml(q) {
+  if (!Array.isArray(q.options) || q.options.length === 0) return '';
+  return q.options.map((option, index) => {
+    const isRecommended = String(option || '').charAt(0) === q.recommended;
+    const title = isRecommended ? 'Opcja zalecana przez Zarządcę — wyślij jej tekst do workera' : 'Wyślij tekst tej opcji do workera';
+    return `<button class="btn-ctx-pill" data-action="option" data-option-index="${index}" title="${escapeHtml(title)}">${isRecommended ? '⭐ ' : ''}${escapeHtml(option)}</button>`;
+  }).join('');
+}
+
 function pendingQuestionCardHtml(ticket, q) {
   const isSel = activeSelectedQuestion && activeSelectedQuestion.id === q.id ? 'selected' : '';
   return `
@@ -34,6 +50,7 @@ function pendingQuestionCardHtml(ticket, q) {
                   </div>
                   <div class="question-text">${escapeHtml(q.question)}</div>
                   <div class="question-ctx-actions">
+                    ${escalationOptionsHtml(q)}
                     <button class="btn-ctx-pill" data-action="chat" title="Wklej pytanie do dużego czatu z nową linią na odpowiedź">✍️ Odpowiedz w czacie</button>
                     <button class="btn-ctx-pill" data-action="yes" title="Szybko zatwierdź (wyślij y)">✓ Tak (y)</button>
                     <button class="btn-ctx-pill" data-action="no" title="Szybko odrzuć (wyślij n)">✕ Nie (n)</button>
@@ -80,6 +97,52 @@ function renderPendingSupervisor(data) {
     });
     return html;
   });
+}
+
+// AGP-185: sekcja „Rozwiązane przez Zarządcę” pod odpowiedziami Planisty; bez danych sekcja znika.
+function ensureResolvedSupervisorGroup() {
+  const existing = document.getElementById('group-resolved-supervisor');
+  const anchor = containerResolvedPlanner ? containerResolvedPlanner.closest('details') : null;
+  if (existing || !anchor) return existing;
+  const group = document.createElement('div');
+  group.id = 'group-resolved-supervisor';
+  group.style.cssText = 'border-top: 1px solid #1e293b; padding-top: 8px;';
+  group.innerHTML = `
+    <div style="font-size: 11px; font-weight: 600; color: #fcd34d; margin-bottom: 6px;">
+      👑 Rozwiązane przez Zarządcę (<span id="badge-resolved-supervisor-count">0</span>)
+    </div>
+    <div id="container-resolved-supervisor"></div>`;
+  anchor.insertAdjacentElement('afterend', group);
+  return group;
+}
+
+function resolvedSupervisorCardHtml(q) {
+  return `
+              <div class="question-card question-card-supervisor-resolved">
+                <div class="question-card-header">
+                  <span class="question-ticket">🎫 ${escapeHtml(q.ticket)}</span>
+                  <span style="color: #fcd34d; font-size: 10px;">✓ Rozwiązane przez Zarządcę</span>
+                </div>
+                <div style="font-size: 11px; color: #cbd5e1; margin-bottom: 4px;"><strong>P:</strong> ${escapeHtml(q.question)}</div>
+                <div class="planner-answer-text"><strong>Odp:</strong> ${escapeHtml(q.supervisor_answer || '')}</div>
+                <div style="font-size: 10px; color: #94a3b8;">Źródło: ${escapeHtml(q.citation || '')}</div>
+              </div>
+            `;
+}
+
+function renderResolvedSupervisor(data) {
+  const recent = (data.resolved_by_supervisor || []).slice(-10).reverse();
+  if (recent.length === 0) {
+    const stale = document.getElementById('group-resolved-supervisor');
+    if (stale) stale.remove();
+    return;
+  }
+  ensureResolvedSupervisorGroup();
+  const badge = document.getElementById('badge-resolved-supervisor-count');
+  if (badge) badge.textContent = `${data.total_resolved_by_supervisor_count || recent.length}`;
+  const container = document.getElementById('container-resolved-supervisor');
+  if (!container) return;
+  renderIfChanged(container, JSON.stringify(recent), () => recent.map(resolvedSupervisorCardHtml).join(''));
 }
 
 function setQuestionBadge(badge, text, totalHuman) {
@@ -145,6 +208,7 @@ function loadHerdrQuestions() {
       });
       renderIfChanged(containerPendingHuman, pendingSignature, () => pendingHumanHtml(pending));
       renderPendingSupervisor(data);
+      renderResolvedSupervisor(data);
       renderIfChanged(containerResolvedPlanner, JSON.stringify(resolvedRecent), () => resolvedPlannerHtml(questionActionData.resolved));
     })
     .catch(err => console.warn('Nie udało się pobrać pytań Herdr:', err));
@@ -199,8 +263,15 @@ function selectPendingQuestion(entry) {
   window.selectQuestionForChat(entry.ticket, q.id, q.worker_name || entry.ticket, singleLineQuestion(q.question));
 }
 
+function sendEscalationOption(entry, button) {
+  const options = Array.isArray(entry.q.options) ? entry.q.options : [];
+  const option = options[Number(button.getAttribute('data-option-index'))];
+  if (option) window.quickQuestionReply(entry.ticket, entry.q.id, escalationOptionText(option));
+}
+
 const QUESTION_BUTTON_ACTIONS = {
   chat: entry => selectPendingQuestion(entry),
+  option: (entry, button) => sendEscalationOption(entry, button),
   yes: entry => window.quickQuestionReply(entry.ticket, entry.q.id, 'y'),
   no: entry => window.quickQuestionReply(entry.ticket, entry.q.id, 'n'),
   focus: entry => window.focusWorkerFromModal(entry.ticket),
@@ -217,7 +288,7 @@ function handlePendingCardClick(card, target) {
   }
   const button = target.closest('[data-action]');
   const run = button && actions.contains(button) ? QUESTION_BUTTON_ACTIONS[button.getAttribute('data-action')] : null;
-  if (run) run(entry);
+  if (run) run(entry, button);
 }
 
 function handleResolvedCardClick(card) {

@@ -2,8 +2,8 @@
 
 Moduł bez I/O: poziom Zarządcy, decyzja routingu nowego pytania workera, decyzja zapasu (konsultacja Planisty),
 decyzja i tekst linii budzika, zdarzenia skrzynki `GET /api/supervisor/inbox`, widok `ap-read inbox` oraz
-zestawienie pytań czekających na Zarządcę dla `GET /api/herdr/questions`. Nie importuje `supervisor_session`
-(to `supervisor_session` składa odczyt `inbox` z widoku `render_inbox`).
+zestawienia pytań czekających na Zarządcę i rozwiązanych przez Zarządcę (AGP-185) dla `GET /api/herdr/questions`.
+Nie importuje `supervisor_session` (to `supervisor_session` składa odczyt `inbox` z widoku `render_inbox`).
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ FALLBACK_TIMEOUT_S = 300.0
 WAKE_DEBOUNCE_S = 30.0
 WAKE_CARD_STATES: frozenset[str] = frozenset({"idle", "done"})
 MAX_EVENT_QUESTION_CHARS = 2000
+RESOLVED_BY_SUPERVISOR_LIMIT = 20
 WORKTREE_PATH_MARKER = "/.worktrees/"
 
 EVENT_KIND_QUESTION = "QUESTION"
@@ -168,6 +169,15 @@ def summarize_pending_supervisor(items: Iterable[InboxQuestion], state: str) -> 
     }
 
 
+def summarize_resolved_by_supervisor(items: Iterable[InboxQuestion], state: str) -> dict[str, Any]:
+    """Pola `resolved_by_supervisor` (ostatnie 20 pytań w stanie `state`) i `total_resolved_by_supervisor_count` (AGP-185)."""
+    resolved = [item.to_dict() for item in items if item.state == state]
+    return {
+        "resolved_by_supervisor": resolved[-RESOLVED_BY_SUPERVISOR_LIMIT:],
+        "total_resolved_by_supervisor_count": len(resolved),
+    }
+
+
 def render_inbox(payload: Mapping[str, Any]) -> str:
     """Widok `ap-read inbox`: poziom, liczba zdarzeń i zdarzenia najstarsze pierwsze."""
     level = str(payload.get("level") or LEVEL_Z1)
@@ -182,5 +192,8 @@ def render_inbox(payload: Mapping[str, Any]) -> str:
             f" | czeka {ev.get('waiting_s', 0)} s"
         )
         lines.append(f"  {ev.get('question', '')}")
-    lines.append("Przedstaw pytania Właścicielowi; odpowiedź do workera dostarcza AgentPulse.")
+    lines.append(
+        'Odpowiedz workerowi poleceniem ap-answer answer <id> <ścieżka#Nagłówek H2> "<odpowiedź>" '
+        'albo przekaż pytanie Właścicielowi: ap-answer escalate <id> <A|B|C> "A) …" "B) …" ["C) …"].'
+    )
     return "\n".join(lines) + "\n"

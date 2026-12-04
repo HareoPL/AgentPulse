@@ -1,4 +1,4 @@
-"""Czysta logika domenowa sesji Agenta Zarządcy w roli `supervisor` (Z1 tylko odczyt, Z2 skrzynka; AGP-123, AGP-158, AGP-048, D-26).
+"""Czysta logika domenowa sesji Agenta Zarządcy w roli `supervisor` (Z1 tylko odczyt, Z2 skrzynka i `ap-answer`; AGP-123, AGP-158, AGP-048, AGP-185, D-26).
 
 Moduł bez I/O: jedno źródło tabeli odczytów `ap-read` (ścieżki GET + funkcje widoków),
 walidacji jej argumentów, słownika uprawnień `<ws>/.apcfg/supervisor/.claude/settings.json`
@@ -27,6 +27,7 @@ SUPERVISOR_AGENT_ROLE = "supervisor"
 SUPERVISOR_REL_DIR = Path(".apcfg") / "supervisor"
 SUPERVISOR_PROFILE_REL_PATH = Path("AgentPulse") / ".claude" / "agents" / "supervisor.md"
 AP_READ_REL_PATH = "AgentPulse/scripts/ap-read"
+AP_ANSWER_REL_PATH = "AgentPulse/scripts/ap-answer"
 
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 TICKET_RE = re.compile(r"^[A-Z][A-Z0-9]+-[0-9]{1,5}$")
@@ -46,8 +47,15 @@ SUPERVISOR_PROMPT_TEMPLATE = (
 )
 SUPERVISOR_PROMPT_INBOX_NOTE = (
     "Po linii „📥 …” w polu wpisywania czytasz skrzynkę poleceniem {ap_read} inbox.\n"
-    "Pytania workerów przedstawiasz Właścicielowi z odnośnikiem do faktów, ale nie odpowiadasz workerom "
-    "i nie piszesz do ich kart (kanał odpowiedzi doda AgentPulse).\n"
+    "Na pytanie workera, na które odpowiedź jest w pliku przeczytanym narzędziem Read, odpowiadasz wyłącznie "
+    "poleceniem {ap_answer} answer <id> <ścieżka#Nagłówek H2> \"<odpowiedź>\" — cytat to ścieżka pliku .md "
+    "względem {ws} i nagłówek H2 tego pliku bez znaków ##, a przy pytaniu z numerowanymi opcjami odpowiedzią "
+    "jest sam numer opcji.\n"
+    "Gdy odpowiedzi nie ma w faktach, przekazujesz pytanie Właścicielowi poleceniem "
+    "{ap_answer} escalate <id> <A|B|C> \"A) …\" \"B) …\" [\"C) …\"] z 2 albo 3 opcjami, "
+    "gdzie litera wskazuje opcję zalecaną.\n"
+    "Wywołuj {ap_answer} samodzielnie, bez potoków, przekierowań i innych poleceń. "
+    "Nie piszesz do kart workerów, odpowiedź dostarcza AgentPulse.\n"
     "Pytanie nieobsłużone w 5 minut AgentPulse przekazuje Planiście.\n"
 )
 
@@ -180,6 +188,11 @@ def ap_read_path(ws: Path | str) -> str:
     return f"{_norm_posix(ws)}/{AP_READ_REL_PATH}"
 
 
+def ap_answer_path(ws: Path | str) -> str:
+    """Bezwzględna ścieżka POSIX nakładki odpowiedzi `<ws>/AgentPulse/scripts/ap-answer` (AGP-185)."""
+    return f"{_norm_posix(ws)}/{AP_ANSWER_REL_PATH}"
+
+
 def format_read_usage() -> str:
     """Jednowierszowa lista wszystkich dozwolonych odczytów z `READ_ENDPOINTS`."""
     return ", ".join(ep.usage for ep in READ_ENDPOINTS)
@@ -225,16 +238,16 @@ def resolve_read_command(argv: Sequence[str]) -> ResolvedRead:
 def build_supervisor_settings(
     ws: Path | str, monitored_repos: Sequence[Path | str], level: str = LEVEL_Z1,
 ) -> dict[str, Any]:
-    """Buduje słownik `<ws>/.apcfg/supervisor/.claude/settings.json` (D-26); `allow` i `deny` równe na Z1 i Z2."""
-    del level  # AGP-048: Z2 nie dodaje reguł — jedynym poleceniem karty zostaje `ap-read`
+    """Buduje słownik `<ws>/.apcfg/supervisor/.claude/settings.json` (D-26); `Z2` dokłada do `allow` `ap-answer`."""
     ws_posix = _norm_posix(ws)
     ws_no_leading = ws_posix.lstrip("/")
+    allow = [f"Bash({ws_posix}/{AP_READ_REL_PATH}:*)"]
+    if level == LEVEL_Z2:
+        allow.append(f"Bash({ap_answer_path(ws)}:*)")
     return {
         "permissions": {
             "defaultMode": "dontAsk",
-            "allow": [
-                f"Bash({ws_posix}/{AP_READ_REL_PATH}:*)",
-            ],
+            "allow": allow,
             "deny": [
                 "Bash(curl:*)",
                 "Bash(wget:*)",
@@ -260,7 +273,9 @@ def build_supervisor_prompt(
     repos_note = f" ({', '.join(repos)})" if repos else ""
     ap_read = ap_read_path(ws)
     effective = LEVEL_Z2 if level == LEVEL_Z2 else LEVEL_Z1
-    inbox_note = SUPERVISOR_PROMPT_INBOX_NOTE.format(ap_read=ap_read) if effective == LEVEL_Z2 else ""
+    inbox_note = ""
+    if effective == LEVEL_Z2:
+        inbox_note = SUPERVISOR_PROMPT_INBOX_NOTE.format(ap_read=ap_read, ap_answer=ap_answer_path(ws), ws=_norm_posix(ws))
     return SUPERVISOR_PROMPT_LEVEL_LINE.format(level=effective) + SUPERVISOR_PROMPT_TEMPLATE.format(
         ap_read=ap_read,
         reads=format_read_usage_for_level(effective),

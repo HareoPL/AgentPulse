@@ -4,6 +4,18 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-04 (AGP-185, odpowiedź Zarządcy na pytanie workera z cytatem albo eskalacja do Właściciela przez `ap-answer` — Core `0.35.0` → `0.36.0`, `pulse-api` `1.42.0` → `1.43.0`)
+
+### Dodano
+- Przy poziomie Z2 Zarządca sam odpowiada workerowi na pytanie ze skrzynki, gdy odpowiedź jest w pliku monitorowanego repozytorium. Robi to nową nakładką `ap-answer answer <id> <ścieżka#Nagłówek H2> "<odpowiedź>"`. Przed dostarczeniem AgentPulse sprawdza cytat: plik `.md` o ścieżce względnej wobec przestrzeni roboczej, bez `..` i `~`, po rozwiązaniu dowiązań wewnątrz monitorowanego repozytorium, do 2 MB i z linią `## <Nagłówek>`. Worker dostaje jedną linię „<odpowiedź> (Źródło: <cytat>)”, a przy pytaniu z numerowanymi opcjami sam numer opcji. Pytanie przechodzi do nowej sekcji „Rozwiązane przez Zarządcę” w centrum decyzji, z odpowiedzią i źródłem (AGP-185).
+- Gdy odpowiedzi nie ma w faktach, Zarządca przekazuje pytanie Właścicielowi poleceniem `ap-answer escalate <id> <A|B|C> "A) …" "B) …" ["C) …"]`. Karta pytania w „Czeka na człowieka” ma wtedy przyciski opcji (zalecana oznaczona „⭐”), a klik wysyła workerowi tekst opcji bez litery (AGP-185).
+- Nowy endpoint `POST /api/supervisor/answers`, z którego korzysta `ap-answer`. Odmawia bez zmiany stanu pytania i bez wpisywania czegokolwiek do karty workera, gdy: poziom to Z1, ciało ma zły kształt, pytania nie ma albo nie czeka już na Zarządcę, cytat jest niepoprawny, odpowiedź lub opcja jest pusta, ma ponad 4000 znaków, zawiera znak sterujący (nowa linia, tabulator, sekwencja ESC) albo zaczyna się od `/`, `!`, `#` lub `@` (polecenie, tryb powłoki, skrót pamięci, dołączenie pliku w karcie agenta). Odpowiedź trafia do workera tylko wtedy, gdy jego karta czeka na wejście i nie zadał w międzyczasie nowszego pytania. Inaczej pytanie idzie do Właściciela z powodem i propozycją Zarządcy (AGP-185).
+
+### Zmieniono
+- Przy Z2 Zarządca dostaje w prompcie instrukcję odpowiadania przez `ap-answer` i uprawnienie do uruchamiania wyłącznie tej nakładki (obok `ap-read`). Przy Z1 prompt i uprawnienia są jak dotąd. Widok `ap-read inbox` kończy się wskazówką `ap-answer answer` / `escalate` (AGP-185).
+- Baza pytań ma kolumnę wyniku Zarządcy (cytat, opcje, zalecana, dostarczona odpowiedź). Istniejąca baza dostaje ją automatycznie przy starcie serwera, bez utraty pytań. `GET /api/herdr/questions` podaje w każdym pytaniu pola `citation`, `options`, `recommended`, `supervisor_answer` oraz listę `resolved_by_supervisor` z licznikiem `total_resolved_by_supervisor_count`. Retencja usuwa także stare pytania rozwiązane przez Zarządcę (AGP-185).
+- Odpowiedź Właściciela z GUI udzielona w trakcie dostarczania odpowiedzi Zarządcy nie jest nadpisywana. Pytanie, którego dostarczenie przerwał restart serwera, po starcie wraca do Właściciela z powodem „dostarczenie odpowiedzi Zarządcy przerwane restartem serwera” (AGP-185).
+
 ## Niewydane — 2026-12-04 (AGP-195, szkic pól odbioru z faktów gałęzi zadania i pola odbioru z wcięciem kontynuacji — Core `0.34.0` → `0.35.0`, `pulse-api` `1.41.0` → `1.42.0`)
 
 ### Dodano

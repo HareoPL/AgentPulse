@@ -746,6 +746,120 @@
       },
       "additionalProperties": false
     },
+    "supervisor_answer_request": {
+      "description": "AGP-185: ciało POST /api/supervisor/answers — odpowiedź Zarządcy z cytatem albo eskalacja do Właściciela z opcjami",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "action",
+            "question_id",
+            "citation",
+            "answer"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "answer"
+            },
+            "question_id": {
+              "type": "string",
+              "pattern": "^q-[A-Z][A-Z0-9]*-[0-9]+-[0-9a-f]{6}$"
+            },
+            "citation": {
+              "type": "string",
+              "pattern": "^[^#]+#.+$",
+              "maxLength": 4000
+            },
+            "answer": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "action",
+            "question_id",
+            "recommended",
+            "options"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "escalate"
+            },
+            "question_id": {
+              "type": "string",
+              "pattern": "^q-[A-Z][A-Z0-9]*-[0-9]+-[0-9a-f]{6}$"
+            },
+            "recommended": {
+              "type": "string",
+              "enum": [
+                "A",
+                "B",
+                "C"
+              ]
+            },
+            "options": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 3,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-C]\\) .+$"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "supervisor_answer_response": {
+      "type": "object",
+      "description": "AGP-185: odpowiedź POST /api/supervisor/answers — ok (delivered albo escalated), warning (delivered false, pytanie u Właściciela) albo error z powodem",
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "warning",
+            "error"
+          ]
+        },
+        "delivered": {
+          "type": "boolean"
+        },
+        "escalated": {
+          "type": "boolean"
+        },
+        "message": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "invalid_request",
+            "citation_missing",
+            "invalid_answer",
+            "invalid_options",
+            "supervisor_level_z1",
+            "question_not_found",
+            "question_not_pending",
+            "citation_path_invalid",
+            "citation_file_not_found",
+            "citation_heading_not_found"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "ai_switch_status_response": {
       "type": "object",
       "description": "AGP-035: stan globalnego przełączenia AI (.apcfg/ai_runtime.json)",

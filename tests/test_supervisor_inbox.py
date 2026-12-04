@@ -171,7 +171,6 @@ def test_b_handle_supervisor_dispatches_only_get_inbox(tmp_path: Path, monkeypat
     assert routes.handle_supervisor(handler, "GET", "/api/supervisor/inbox") is True
     assert routes.handle_supervisor(handler, "GET", "/api/supervisor/inbox/") is True
     assert routes.handle_supervisor(handler, "POST", "/api/supervisor/inbox") is False
-    assert routes.handle_supervisor(handler, "POST", "/api/supervisor/answers") is False
     assert routes.handle_supervisor(handler, "GET", "/api/supervisor/other") is False
     assert routes.handle_supervisor(handler, "GET", "/api/herdr/questions") is False
 
