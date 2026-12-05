@@ -1279,6 +1279,7 @@ APP_JS = (
     "app_task_preview.js",
     "app_task_modal.js",
     "app_signoff.js",
+    "app_signoff_draft.js",
     "app_settings_general.js",
     "app_settings_daemon.js",
     "app_models.js",

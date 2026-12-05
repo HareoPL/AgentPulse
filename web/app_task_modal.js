@@ -119,6 +119,7 @@ async function openTaskModal(repoName, ticket) {
   setText('modal-repo-name', repoName);
   showTaskModalPlaceholder(TaskModalView.LOADING_TEXT);
   Object.keys(SIGNOFF_FIELD_KEYS).forEach(id => setVal(id, ''));
+  resetSignoffDraft();
   const feedback = document.getElementById('signoff-feedback');
   if (feedback) feedback.className = 'feedback-msg hidden';
   const conflictBox = document.getElementById('signoff-conflict-box');
@@ -179,6 +180,7 @@ async function openTaskModal(repoName, ticket) {
   if (currentTask.status === 'READY_FOR_REVIEW') await refreshGitIdentity();
   if (!isTaskModalOpenCurrent(openSeq)) return;
   updateModalViewByStatus(currentTask.status);
+  loadSignoffDraft(openSeq);
   if (typeof startLaunchProgressPolling === 'function') startLaunchProgressPolling(repoName, ticket);
 }
 
@@ -197,6 +199,7 @@ function applySignoffSectionView(signoff) {
     el.placeholder = isReadonly ? '' : el.dataset.placeholder;
     if (isReadonly && !el.value.trim()) el.value = TaskModalView.EMPTY_ANSWER;
   });
+  applySignoffDraftView(signoff);
 }
 
 /** Noty stanu w `#modal-state-note` nad paskiem akcji (`#signoff-feedback` niesie tylko wynik zapisu odbioru). */
@@ -308,6 +311,7 @@ function closeTaskModal() {
   if (typeof stopLaunchProgressPolling === 'function') stopLaunchProgressPolling();
   const modal = document.getElementById('task-modal');
   if (modal) modal.classList.add('hidden');
+  resetSignoffDraft();
   const progressBox = document.getElementById('signoff-progress-box');
   if (progressBox) progressBox.classList.add('hidden');
   const sbWarning = document.getElementById('signoff-sb-warning');

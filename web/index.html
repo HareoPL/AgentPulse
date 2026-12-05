@@ -249,21 +249,53 @@
           <div id="signoff-section" class="signoff-section">
             <div class="section-subtitle" id="signoff-section-title">Odbiór Techniczny Właściciela (4 Pytania)</div>
             <form id="signoff-form" novalidate onsubmit="submitSignoff(event)">
+              <!-- AGP-212: szkic odbioru z faktów gałęzi — wstawia go wyłącznie Właściciel przyciskiem -->
+              <div id="signoff-draft-bar" class="signoff-draft-bar hidden">
+                <div class="signoff-draft-actions">
+                  <button type="button" id="btn-signoff-draft-insert" class="btn btn-sm btn-secondary" onclick="insertSignoffDraft()" disabled>📝 Wstaw szkic</button>
+                  <span id="signoff-draft-status" class="signoff-draft-status" role="status">Sprawdzam szkic odbioru…</span>
+                </div>
+                <div id="signoff-draft-stale-note" class="signoff-draft-note hidden" role="status"></div>
+                <div id="signoff-draft-overwrite" class="signoff-draft-note hidden" role="status">
+                  <span id="signoff-draft-overwrite-text"></span>
+                  <button type="button" id="btn-signoff-draft-undo" class="btn btn-sm btn-secondary" onclick="undoSignoffDraft()">↶ Cofnij</button>
+                </div>
+              </div>
+              <div class="signoff-mode-toggle" role="group" aria-label="Widok pól odbioru">
+                <button type="button" id="btn-signoff-mode-edit" class="btn btn-sm btn-secondary" aria-pressed="true" onclick="setSignoffMode('edit')">✏️ Edycja</button>
+                <button type="button" id="btn-signoff-mode-preview" class="btn btn-sm btn-secondary" aria-pressed="false" onclick="setSignoffMode('preview')">👁 Podgląd</button>
+              </div>
               <div class="form-group">
-                <label for="signoff-zmieniono">1. Co zmieniono <span class="required">*</span></label>
+                <div class="signoff-field-head">
+                  <label for="signoff-zmieniono">1. Co zmieniono <span class="required">*</span></label>
+                  <span id="signoff-draft-label-zmieniono" class="signoff-draft-label hidden"></span>
+                </div>
                 <textarea id="signoff-zmieniono" required rows="4" placeholder="Opisz wprowadzone modyfikacje i nowe komponenty..."></textarea>
+                <div id="signoff-preview-zmieniono" class="markdown-body signoff-preview hidden"></div>
               </div>
               <div class="form-group">
-                <label for="signoff-zmierzono">2. Co zmierzono (dowód / wyrocznia) <span class="required">*</span></label>
+                <div class="signoff-field-head">
+                  <label for="signoff-zmierzono">2. Co zmierzono (dowód / wyrocznia) <span class="required">*</span></label>
+                  <span id="signoff-draft-label-zmierzono" class="signoff-draft-label hidden"></span>
+                </div>
                 <textarea id="signoff-zmierzono" required rows="4" placeholder="Podaj wynik testów, pomiar, stopkę wyroczni..."></textarea>
+                <div id="signoff-preview-zmierzono" class="markdown-body signoff-preview hidden"></div>
               </div>
               <div class="form-group">
-                <label for="signoff-nie-uruchomiono">3. Czego nie uruchomiono <span class="required">*</span></label>
+                <div class="signoff-field-head">
+                  <label for="signoff-nie-uruchomiono">3. Czego nie uruchomiono <span class="required">*</span></label>
+                  <span id="signoff-draft-label-nie-uruchomiono" class="signoff-draft-label hidden"></span>
+                </div>
                 <textarea id="signoff-nie-uruchomiono" required rows="4" placeholder="Czego świadomie nie uruchomiono i dlaczego..."></textarea>
+                <div id="signoff-preview-nie-uruchomiono" class="markdown-body signoff-preview hidden"></div>
               </div>
               <div class="form-group">
-                <label for="signoff-co-by-to-obalilo">4. Co by to obaliło <span class="required">*</span></label>
+                <div class="signoff-field-head">
+                  <label for="signoff-co-by-to-obalilo">4. Co by to obaliło <span class="required">*</span></label>
+                  <span id="signoff-draft-label-co-by-to-obalilo" class="signoff-draft-label hidden"></span>
+                </div>
                 <textarea id="signoff-co-by-to-obalilo" required rows="4" placeholder="Co mogłoby obalić lub sfalsyfikować to rozwiązanie..."></textarea>
+                <div id="signoff-preview-co-by-to-obalilo" class="markdown-body signoff-preview hidden"></div>
               </div>
               <div id="signoff-feedback" class="feedback-msg hidden" role="status"></div>
               <!-- AGP-056 (D2): brak tożsamości gita blokuje „Zapisz odbiór” z podanym powodem -->
@@ -852,6 +884,7 @@
   <script src="scrum_board.js"></script>
   <script src="conflict_resolver.js"></script>
   <script src="task_modal_view.js"></script>
+  <script src="signoff_draft.js"></script>
   <script src="runtime_guard.js"></script>
   <script src="server_reload.js"></script>
   <script src="qa_pipeline.js"></script>
@@ -861,6 +894,7 @@
   <script src="app_task_preview.js"></script>
   <script src="app_task_modal.js"></script>
   <script src="app_signoff.js"></script>
+  <script src="app_signoff_draft.js"></script>
   <script src="app_settings_general.js"></script>
   <script src="app_settings_daemon.js"></script>
   <script src="app_models.js"></script>

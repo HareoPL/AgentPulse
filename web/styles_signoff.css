@@ -226,3 +226,82 @@
   border-color: #ef4444;
   background: rgba(239, 68, 68, 0.08);
 }
+
+/* AGP-212: szkic odbioru, większe okno i pola, przełącznik „Edycja / Podgląd” */
+.modal-card.modal-card-signoff {
+  max-width: min(1100px, 96vw);
+}
+
+#signoff-form textarea {
+  min-height: 160px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8125rem;
+}
+
+.signoff-draft-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.signoff-draft-actions,
+.signoff-mode-toggle,
+.signoff-field-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.signoff-mode-toggle {
+  margin-bottom: 0.75rem;
+}
+
+.signoff-mode-toggle button[aria-pressed="true"] {
+  background-color: var(--accent-blue);
+  border-color: var(--accent-blue);
+  color: #fff;
+}
+
+.signoff-draft-status {
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+}
+
+.signoff-draft-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.8125rem;
+  background-color: rgba(245, 158, 11, 0.12);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.signoff-field-head label {
+  margin-bottom: 0;
+}
+
+.signoff-field-head {
+  margin-bottom: 0.3rem;
+}
+
+.signoff-draft-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--accent-blue);
+}
+
+.signoff-preview {
+  min-height: 3rem;
+  padding: 0.65rem 0.85rem;
+  background-color: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  max-height: 60vh;
+  overflow-y: auto;
+}

@@ -4,6 +4,16 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-05 (AGP-212, szkic odbioru w oknie odbioru GUI — wyłącznie `web/`; Core bez zmiany wersji `0.37.0`, `pulse-api` bez zmian)
+
+### Dodano
+- W oknie zadania w stanie „Gotowe do odbioru” przycisk „📝 Wstaw szkic”. Przy otwarciu okna GUI raz pyta `GET /api/tasks/{repo}/{ticket}/signoff-draft` (z `AGP-195`); do odpowiedzi przycisk jest nieaktywny z napisem „Sprawdzam szkic odbioru…”, potem aktywny albo nieaktywny z powodem („Brak szkicu: …” albo „Nie udało się pobrać szkicu: …”). Szkic trafia do czterech pól odbioru wyłącznie po kliknięciu Właściciela — pola puste (także z samymi spacjami) są uzupełniane, pola z innym tekstem nadpisywane bez pytania (AGP-212).
+- Przy każdym polu wstawionym ze szkicu etykieta „Szkic — AgentPulse (fakty gałęzi), przejrzyj” poza polem tekstu, więc nie trafia do zapisu odbioru; ręczna zmiana pola zdejmuje etykietę tego pola. Gdy szkic nadpisał pola, nad polami pojawia się ostrzeżenie z ich nazwami i przycisk „↶ Cofnij”, który przywraca poprzedni tekst wyłącznie nadpisanych pól (pola uzupełnione z pustych zostają ze szkicem). Gdy werdykt QA w szkicu jest nieaktualny (`verdict_stale`), nad polami widać notę o tym (AGP-212).
+- Przełącznik „Edycja / Podgląd” nad polami odbioru (także przy zamkniętym zadaniu): „Podgląd” pokazuje każde pole jako sformatowany Markdown (listy zagnieżdżone, kod, tabele z wyrównaniem, pola listy zadań). Treść podglądu przechodzi przez listę dozwolonych znaczników i atrybutów — nie może podmienić pól okna, przekazać kliknięcia do przycisku zapisu, przykryć okna ani załadować obrazka z sieci (obrazek staje się tekstem `alt`, linki otwierają się w nowej karcie, `javascript:` jest odrzucane). Zapis odbioru działa w obu trybach i wysyła tekst pól bez zmian (AGP-212).
+
+### Zmieniono
+- Okno z sekcją odbioru jest szersze (do 1100 px, nie więcej niż 96% szerokości przeglądarki; inne stany okna zostają przy 760 px), a pola odbioru mają min. 160 px wysokości, czcionkę o stałej szerokości i rosną z treścią do 60% wysokości okna przeglądarki. Zapis odbioru i commit odbioru bez zmian — bez znacznika ani stopki o szkicu (AGP-212).
+
 ## Niewydane — 2026-12-05 (AGP-201, pomiar `/tmp` Strażnika w wolnym rytmie i izolacja domyślnego katalogu w testach — Core `0.36.0` → `0.37.0`, `pulse-api` `1.43.0` → `1.44.0`)
 
 ### Naprawiono
