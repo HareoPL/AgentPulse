@@ -49,7 +49,7 @@ logger = logging.getLogger("agentpulse.launcher")
 
 ROLE_ALIASES: dict[str, str] = {
     "studio-backend-developer": "fw-core-developer", "backend-developer": "fw-core-developer",
-    "studio-ui-developer": "studio-ui-developer", "frontend-developer": "ui-developer",
+    "studio-ui-developer": "ui-developer", "frontend-developer": "ui-developer",
     "embedded-developer": "fw-core-developer", "bsp-developer": "fw-bsp-developer",
     "qa-engineer": "qa-hil-engineer", "hil-engineer": "qa-hil-engineer",
     "planner": "architect-planner", "reviewer": "contract-fence-reviewer",
@@ -141,8 +141,6 @@ def resolve_agent_file(repo: Path, role: str, second_brain_dir: Path | str | Non
     repo_dir = repo / ".claude" / "agents"
     sb_dir = resolve_second_brain_dir(second_brain_dir) / ".claude" / "agents"
     candidates = [(clean_role, repo_dir / f"{clean_role}.md"), (alias_role, repo_dir / f"{alias_role}.md"), (clean_role, sb_dir / f"{clean_role}.md"), (alias_role, sb_dir / f"{alias_role}.md")]
-    if clean_role == "studio-ui-developer":
-        candidates.extend([("ui-developer", repo_dir / "ui-developer.md"), ("ui-developer", sb_dir / "ui-developer.md")])
 
     for eff, p in candidates:
         if p.is_file():

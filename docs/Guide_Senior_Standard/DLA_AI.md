@@ -190,6 +190,10 @@ Kolejność jest celowa: najpierw zabezpieczenia (bramki), potem porządek, na k
      tekstowych** do kwarantanny `docs/skills-import/<nazwa>/` (nieładowanej), skan wstrzyknięć instrukcji /
      pobierania kodu / eksfiltracji, raport `IMPORT.md`; potem redakcja pod stos (usuń to, co obce: inny RTOS,
      inny framework), frontmatter z `metadata.source = repo@sha`, wpis w `_INVENTORY.md`, commit z D-NN;
+     od 1.9.2 import uruchamia też walidator `scripts/hooks/validate_skill.py` (specyfikacja agentskills.io, budżety
+     opisu i `SKILL.md`, niecytowane daty w `metadata`, niewidzialny Unicode, sekrety, ścieżki osobowe, placeholdery,
+     linki względne, audyt `scripts/`, Zip Slip, `--public`, `--check-ssot`); na żądanie bez importu:
+     `bash scripts/hooks/import-skill.sh --validate <katalog-lub-zip> [--public] [--check-ssot <korzeń>]`;
   3. w trakcie zadania agent **nie dociąga** wiedzy — gdy jej brakuje, mówi to i proponuje import do kolejki
      (powtarzalność i audytowalność: recenzent widzi w repo dokładnie to, czym agent pracował).
 - **Specjalistyczny subagent** `.claude/agents/<nazwa>.md`: `tools: Read, Grep, Glob` (tylko odczyt), `skills:`

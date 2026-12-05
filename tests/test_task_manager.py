@@ -747,6 +747,20 @@ def test_resolve_agent_file_local_and_alias(tmp_path: Path):
     assert path_custom == ".claude/agents/custom-tester.md"
 
 
+def test_resolve_agent_file_studio_ui_alias_to_ui_developer(tmp_path: Path):
+    """Stary płot z rolą `studio-ui-developer` rozwiązuje się do profilu `ui-developer` (AGP-213, usunięty duplikat)."""
+    from src.task_manager import resolve_agent_file
+
+    agents_dir = tmp_path / ".claude" / "agents"
+    agents_dir.mkdir(parents=True)
+    (agents_dir / "ui-developer.md").write_text("# UI Dev", encoding="utf-8")
+    empty_sb = tmp_path / "sb"
+    empty_sb.mkdir()
+
+    for role in ("studio-ui-developer", "Studio-UI-Developer", "`studio-ui-developer`"):
+        assert resolve_agent_file(tmp_path, role, empty_sb) == ("ui-developer", ".claude/agents/ui-developer.md")
+
+
 def test_launch_agent_cli_hardened_prompt_and_guardrails(tmp_path: Path):
     """Weryfikuje, że launch_agent_cli generuje pancerny prompt ze ścieżkami i bezwzględnymi zakazami."""
     from src.task_manager import launch_agent_cli

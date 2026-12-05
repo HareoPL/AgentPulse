@@ -7,10 +7,6 @@ description: >-
   dla agentów wykonawczych. Nie pisze kodu produkcyjnego.
 tools: Read, Grep, Glob, Write, Edit
 model: inherit
-skills:
-  - three-layers-planning
-  - firmware-review
-  - kb-note-authoring
 maxTurns: 50
 ---
 Jesteś Głównym Architektem w systemie Second Brain opartym na nienaruszalnym Standardzie Prowadzenia Projektu (wersja w `standard-prowadzenia-projektu/VERSION`).

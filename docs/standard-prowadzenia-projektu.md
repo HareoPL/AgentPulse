@@ -251,6 +251,12 @@ z Twoimi uprawnieniami** — ściągnięty z sieci bez przeglądu jest łańcuch
 z różnie dociągniętą wiedzą dają różne wyniki, których recenzent nie odtworzy. Import odbywa się przy budowie
 i adaptacji projektu; w trakcie zadania agent mówi „brakuje mi wiedzy o X — proponuję import” i czeka.
 
+Od wersji 1.9.2 każdy skill sprawdza też walidator `scripts/hooks/validate_skill.py` (samotest dla całego
+inwentarza, `import-skill.sh` na kwarantannie, ręcznie `bash scripts/hooks/import-skill.sh --validate <katalog-lub-zip>`):
+zgodność ze specyfikacją agentskills.io, budżet opisu i długości `SKILL.md`, daty w cudzysłowie, brak ukrytych znaków
+Unicode, sekretów, ścieżek z nazwą użytkownika i niewypełnionych placeholderów, działające linki względne. `BLOCK`
+zatrzymuje, `WARN` tylko informuje.
+
 ## 10. Jak poznać, że standard działa
 
 - Nowa osoba klonuje repo i jedną komendą uruchamia komplet testów — zielony.

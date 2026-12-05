@@ -8,9 +8,11 @@ description: >-
   NIE aktywuj gdy: prowadzisz wywiad architektoniczny w 3 warstwach (użyj three-layers-planning), piszesz profil
   projektu PROJECT_PROFILE.md ani płoty zadań docs/tasks/.
 metadata:
-  version: "1.0.0"
-  last-reviewed: 2026-11-09
-  source: Second Brain (00_System/KB_Note_Standard.md, Standard 1.8.5)
+  version: "1.0.1"
+  last-reviewed: "2026-12-04"
+  ssot: "00_System/KB_Note_Standard.md"
+  ssot-sha256: "86cd84a7c7c6656d060f68f282526c2354c4f19bc2aacc013d34ae049aa60e6a"
+  source: Second Brain (00_System/KB_Note_Standard.md)
   triggers: kb, note, bazy wiedzy, ai-ready, notatka, frontmatter, taksonomia, kb_read_section
   role: planner
   scope: documentation
@@ -117,4 +119,4 @@ W dokumencie Markdown przekłada się to na nagłówek H1 (tożsamy z polem `tit
 - Notatka musi być czytelnym, samowystarczalnym dokumentem Markdown, poprawnie interpretowanym zarówno przez Claude, jak i narzędzie CLI `agy` (Google Gemini / Antigravity).
 - Stosuj standardowe bloki kodu z oznaczeniem języka (np. `c`, `python`, `yaml`).
 - Diagramy twórz w czystym Mermaid (`flowchart`, `sequenceDiagram`, `stateDiagram-v2`).
-- Zgodnie z regułą 10 Standardu 1.8.5 każdy plik kończy się dokładnie jednym znakiem nowej linii (`\n`) bez spacji na końcach linii.
+- Zgodnie z regułą 10 kanonu Second Brain (`CLAUDE.md` ↔ `GEMINI.md`) każdy plik kończy się dokładnie jednym znakiem nowej linii (`\n`) bez spacji na końcach linii.

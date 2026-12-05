@@ -2,7 +2,8 @@
 
 Agent wykonawczy (`build_agent_prompt`), Planer Second Brain (`build_planner_*`, wydzielone z `launch_planner_cli`),
 skrzynka pomysłów (`build_idea_prompt`) i konsultacja Planisty (`build_planner_consultation_prompt`). Treść promptów
-Planera i pomysłów jest bajt w bajt ta sama co przed przeniesieniem, a zdjęcia `agent_*` pochodzą z AGP-081 — pilnują tego migawki `tests/snapshots/prompts/`.
+Planera i pomysłów jest bajt w bajt ta sama co przed przeniesieniem, a zdjęcia `agent_*` pochodzą z AGP-213 (prompt workera
+odchudzony; reguły stoją w kanonie i profilu roli) — pilnują tego migawki `tests/snapshots/prompts/`.
 """
 from __future__ import annotations
 
@@ -28,7 +29,7 @@ def build_agent_prompt(
     verifier_role: str | None = None,
 ) -> str:
     """Buduje ustrukturyzowany prompt dla agenta wykonawczego zgodny ze Standardem Prowadzenia Projektu."""
-    paths_str = ", ".join(f"`{p}`" for p in allowed_paths) if allowed_paths else f"zadeklarowanych w docs/tasks/{ticket}.md"
+    paths_str = ", ".join(f"`{p}`" for p in allowed_paths) if allowed_paths else f"wg płotu docs/tasks/{ticket}.md"
 
     sprint_section = ""
     if sprint_context:
@@ -55,24 +56,24 @@ def build_agent_prompt(
         )
 
     return (
-        f"Zrealizuj zadanie zdefiniowane w płocie docs/tasks/{ticket}.md zgodnie ze Standardem Prowadzenia Projektu.\n\n"
+        f"Zrealizuj zadanie z płotu docs/tasks/{ticket}.md.\n\n"
         f"{sprint_section}"
         f"INSTRUKCJE ROLI I ZASADY:\n"
-        f"0. PRE-FLIGHT PŁOTU (przed pierwszą zmianą pliku): przeczytaj cały `docs/tasks/{ticket}.md` i porównaj z kodem gałęzi; gdy (a) wymaganie potrzebuje pliku spoza „Dozwolonych ścieżek”, (b) „Decyzje, których asystent nie podejmuje” zabraniają tego, czego wymaga „Zachowanie po zmianie” albo „Wyrocznia”, (c) „Stan obecny” opisuje inne zachowanie niż kod (inne numery linii to nie rozbieżność), (d) zadanie z „Wymaga” nie jest zamknięte — zatrzymaj się bez zmian w plikach, opisz rozbieżność i zapytaj Właściciela; płot zmienia tylko człowiek. Brak rozbieżności ⇒ jedno zdanie „Pre-flight: płot spójny” i praca jak dziś.\n"
-        f"1. Twoja rola to '{effective_role}'. Bezwzględnie załaduj i stosuj instrukcje z pliku profilu agenta: {agent_file_path} oraz nadrzędne zasady z pliku kanonu: {canon_file}.\n"
-        f"2. Płot zadania: Realizuj wyłącznie zadanie techniczne w ramach dozwolonych ścieżek: {paths_str}. Zmiany poza płotem zostaną odrzucone przez bramkę git!\n"
-        f"3. Wyrocznia i testy: Upewnij się, że wszystkie testy jednostkowe/kontraktowe są w 100% zielone ('Wyrocznia').\n"
-        f"4. Dokumentacja i Changelog: Przed wykonaniem commita bezwzględnie zaktualizuj `docs/CHANGELOG.md`, opisując wprowadzone zmiany wraz z identyfikatorem ticketu ({ticket}).\n"
-        f"5. Commit: Wykonaj commit zmian na gałęzi {target_branch} ze sprawdzalnymi stopkami:\n"
+        f"0. PRE-FLIGHT PŁOTU (przed pierwszą zmianą pliku): przeczytaj cały płot i porównaj z kodem gałęzi. Gdy (a) wymaganie potrzebuje pliku spoza „Dozwolonych ścieżek”, (b) „Decyzje, których asystent nie podejmuje” zabraniają tego, czego wymaga „Zachowanie po zmianie” albo „Wyrocznia”, (c) „Stan obecny” opisuje inne zachowanie niż kod (inne numery linii to nie rozbieżność), (d) zadanie z „Wymaga” nie jest zamknięte — zatrzymaj się bez zmian w plikach, opisz rozbieżność i zapytaj Właściciela. Inaczej napisz „Pre-flight: płot spójny” i pracuj.\n"
+        f"1. Twoja rola to '{effective_role}': stosuj {agent_file_path} i kanon {canon_file}.\n"
+        f"2. Zmieniaj tylko dozwolone ścieżki: {paths_str}.\n"
+        f"3. Testy w 100% zielone (Wyrocznia płotu).\n"
+        f"4. Przed commitem wpis w `docs/CHANGELOG.md` ({ticket}).\n"
+        f"5. Commit na gałęzi {target_branch} ze stopkami:\n"
         f"   - Refs: {ticket}\n   - Wyrocznia: <kontrakt | pomiar | norma | specyfikacja>\n"
-        f"   - Mutacja: <opis próby zepsucia kodu i zachowania testu> (jeśli dodano lub zmodyfikowano testy)\n"
+        f"   - Mutacja: <co zepsuto, które testy padły> (gdy zmieniono testy)\n"
         f"{stage_footer}"
-        f"6. Pytania do Właściciela (także z pre-flightu w pkt 0): zadawaj wyłącznie narzędziem pytania z opcjami do wyboru (w `claude` — `AskUserQuestion`, w `agy` — narzędzie pytania użytkownika), nigdy zwykłym tekstem na końcu odpowiedzi — AgentPulse odczytuje tylko okno pytania; potem czekaj na odpowiedź.\n\n"
-        f"BEZWZGLĘDNE ZAKAZY DLA AGENTA WYKONAWCZEGO (STANDARD PROWADZENIA PROJEKTU, REGUŁA 8):\n"
-        f"- ZAKAZ wypełniania sekcji '## Odbiór (po zmianie, pisze człowiek)' w docs/tasks/{ticket}.md — tę sekcję wypełnia WYŁĄCZNIE CZŁOWIEK w panelu GUI AgentPulse!\n"
-        f"- ZAKAZ oznaczania zadania jako ZAMKNIĘTY w docs/plans/backlog.md — zamknięcia dokonuje wyłącznie Właściciel podczas odbioru technicznego w AgentPulse!\n"
-        f"- ZAKAZ wykonywania commita ze stopką 'Wyrocznia: odbiór właściciela' — to prawo przysługuje wyłącznie człowiekowi.\n"
-        f"- ZAKAZ wychodzenia poza dozwolone ścieżki płotu zadania."
+        f"6. Pytania do Właściciela (także z pkt 0): wyłącznie narzędziem pytania z opcjami (`AskUserQuestion` w `claude`, pytanie użytkownika w `agy`), nigdy zwykłym tekstem — AgentPulse czyta tylko okno pytania.\n\n"
+        f"BEZWZGLĘDNE ZAKAZY DLA AGENTA WYKONAWCZEGO:\n"
+        f"- ZAKAZ wypełniania sekcji '## Odbiór (po zmianie, pisze człowiek)'.\n"
+        f"- ZAKAZ oznaczania zadania jako ZAMKNIĘTY w docs/plans/backlog.md.\n"
+        f"- ZAKAZ wykonywania commita ze stopką 'Wyrocznia: odbiór właściciela'.\n"
+        f"- ZAKAZ wychodzenia poza dozwolone ścieżki."
     )
 
 

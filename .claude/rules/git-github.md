@@ -1,22 +1,48 @@
 ---
-description: Reguły Git, gałęzi, commitów i stopek decyzji w projekcie AgentPulse
+description: Gałęzie, tagi i commity AgentPulse; operacje git asystenta AI; ustawienia GitHub
 metadata:
-  version: "1.1.1"
-  last-reviewed: 2026-11-25
+  version: "1.2.0"
+  last-reviewed: "2026-12-04"
 ---
-# Reguły Git i GitHub (AgentPulse)
 
-1. **Nazwy gałęzi roboczych:** `<typ>/AGP-<NNN>-<opis>`, gdzie dozwolone typy to:
-   `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci`, `chore` (oraz `revert` w tematach commitów).
-2. **Historia liniowa:** Zakaz merge commitów; aktualizacja gałęzi przez `git rebase main` i `git push --force-with-lease`.
-3. **Stopki decyzji wymuszane przez bramki (`commit-msg`):**
-   - `Bez-testu`: zmiana kodu produkcyjnego bez dodanego/zmienionego testu (wymaga przyczyny ≥ 10 znaków),
-   - `Bez-wersji`: zmiana w ścieżce `VERSION@@` lub regule bez podbicia wersji komponentu (ścieżki wyłącznie w `PROD_PATHS` nie wymagają podbicia wersji ani wpisu w CHANGELOG),
-   - `Mutacja`: nowy plik testowy lub test z ubytkiem asercji (opis kontroli mutacyjnej),
-   - `Test-usunięty`: usunięcie pliku testowego (wskazanie, co pokrywa logikę teraz),
-   - `Wyrocznia`: sprawdzalne źródło prawdy (`pomiar`, `tag`, `kontrakt`, `norma`, `dokument`, `specyfikacja`, `test-krzyżowy`),
-   - `Na-stanowisku` / `Nie-na-urządzeniu`: status weryfikacji na sprzęcie dla ścieżek `BENCH_PATHS`,
-   - `Baza`: zachowanie wersji bazowej dla poprawek `fix`,
-   - `Wyjątek-jakości`: (`QUALITY_GATE` = `warn` / `block` w `gates.conf`; `commit-msg`, `pre-push`, `check-range.sh`): `Wyjątek-jakości: <ścieżka>[::<nazwa_kwalifikowana>] — <powód>` — jedna linia na pozycję ponad progiem blokady normy jakości kodu, razem z dopisaniem tej pozycji do listy startowej (`QUALITY_BASELINE`) w tym samym commicie; pozycja dopisana do listy bez stopki = ✗. Wyjątek to decyzja człowieka, nie sposób na przejście bramki,
-   - `Refs`: odwołanie do zadania `AGP-NNN`.
-4. **Archiwizacja gałęzi:** Gałęzie utrzymaniowe `maint/X.Y` po zakończeniu wsparcia archiwizujemy tagiem `archive/maint/X.Y`.
+# Git i GitHub
+
+## Gałęzie
+- `main` — jedyna długotrwała, zielona, liniowa (PR przez rebase merge; squash tylko decyzją z profilu, wtedy stopki
+  commitów idą do opisu PR). Push na `main` i `maint/*` blokuje `BLOCK_DIRECT_PUSH=1` (`gates.conf`); hotfix bez PR tylko jako D-NN.
+  Bez `develop`, `staging`, gałęzi osobistych. Metoda scalania: rebase.
+- `maint/X.Y` tylko dla wersji w terenie: D-NN z datą końca, z tagu `vX.Y.Z`, poprawka na `main`, potem
+  `git cherry-pick -x`. Koniec → tag `archive/maint/X.Y` i usunięcie gałęzi. Aktualne: brak.
+- Robocza `<typ>/AGP-<nr>-<opis-kebab>`, typ: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci`,
+  `chore` (`revert` tylko w commitach); inne odrzuca `pre-push`. Od świeżego `origin/main`, jedno zadanie, dni życia
+  (14 dni bez commita → przegląd, 90 → `scripts/git/inventory.sh`). Usunięcie niescalonej wyłącznie przez
+  `scripts/git/archive-branches.sh` (tag `archive/<gałąź>`).
+
+## Tagi
+Adnotowane i niezmienne (`pre-push`, ruleset): wydanie `vX.Y.Z` (monorepo `<komponent>/vX.Y.Z`) na commicie z `main`
+lub `maint/X.Y` z wpisem w `RELEASES.md`; `archive/<gałąź>` z powodem i datą.
+
+## Commity
+- `typ(zakres): opis` (≤ 100 znaków), pusta linia, przyczyna i dowód, `Refs: AGP-NNN`
+  (bramka przy `REQUIRE_REFS=1`: włączona; przy `FENCE_REQUIRED=1` także plik `docs/tasks/AGP-NNN.md`).
+- Stopki (`commit-msg`, `check-range.sh`; przyczyna ≥ 10 znaków): `Bez-testu:` — kod produkcyjny bez zmiany testu;
+  `Bez-wersji:` — `VERSION@@` albo reguła bez podbicia wersji (jedyna droga); `Test-usunięty:` — usunięty test;
+  `Mutacja:` — nowy test albo ubytek asercji; `Wyrocznia: <źródło> <odwołanie>` — feat/fix/perf z kodem produkcyjnym;
+  `Baza: <tag> <wynik>` albo `Baza: nieustalona — <powód>` — fix; `Na-stanowisku:` / `Nie-na-urządzeniu:` — `BENCH_PATHS`;
+  `Wyjątek-jakości: <ścieżka> — <powód>` — pozycja ponad progiem `QUALITY_GATE`, dopisana w tym commicie do `QUALITY_BASELINE`.
+  `fixup!`/`squash!`/`Revert` zwalniają tylko z formatu tematu, nie ze stopek.
+- Commit atomowy (kod + test + wersja + changelog), `git mv` osobno. Merge commity odrzucane (`pull.rebase=true`).
+  Bez stopek narzędzi (`Co-Authored-By`; `NO_TOOL_TRAILERS=1`).
+- Nigdy: `--no-verify`, `git add -A` / `git add .`, pliki `.env*`, klucze, `credentials.*`, artefakty build.
+
+## Zakazane bez decyzji właściciela
+`push --force` poza własną gałęzią (na `main`/`maint/*` zawsze; po rebase własnej — `--force-with-lease`), `reset --hard`,
+`clean -f` bez `-n`, przepisywanie historii współdzielonej, usuwanie tagów, zmiany rulesetów GitHub.
+
+## Asystent AI a git
+**Wariant A (profil H).** AI commituje lokalnie po zielonych bramkach; push, PR, scalenie, tagi, usuwanie gałęzi — każda
+operacja po zgodzie właściciela. Remote: `origin` (`github.com/HareoPL/AgentPulse`).
+
+## GitHub
+`docs/publikacja/github-ustawienia.md`: ruleset `main` (PR, check `tests`, liniowo, bez force-push), ochrona tagów
+`v*`, `*/v*`, `archive/*`, auto-usuwanie gałęzi, `CODEOWNERS`, CI = `sh docker/run-tests.sh`.

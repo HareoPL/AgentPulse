@@ -1,44 +1,26 @@
 ---
-description: Minimum bezpieczeństwa wspólne dla wszystkich komponentów AgentPulse — sekrety, wejście, transport, logi, zależności, urządzenia
+description: Minimum bezpieczeństwa AgentPulse — sekrety, wejście, transport, logi, zależności, urządzenia
 metadata:
-  version: "1.0.0"
-  last-reviewed: 2026-10-29
+  version: "1.1.0"
+  last-reviewed: "2026-12-04"
 ---
 
 # Bezpieczeństwo — minimum
 
-Reguła ogólna (bez `paths`): ładowana zawsze. Komponent może zaostrzać, nie łagodzić.
+Ładowana zawsze; komponent może zaostrzać, nie łagodzić.
 
-## Sekrety
-- Nigdy w kodzie, konfiguracji w repo ani w komunikatach commitów: hasła, klucze API, tokeny, PIN-y urządzeń,
-  łańcuchy połączeń. Źródło: zmienne środowiskowe, magazyn sekretów, plik poza repo (`.env*` w `.gitignore`).
-- Bramka pre-commit skanuje dodawane linie i blokuje pliki `.env*`, `*.pem`, `*.key`, `credentials.*`, `secrets.*`.
-- Wykryty wyciek = pełna kompromitacja: rotacja natychmiast (decyzja i działanie właściciela), potem usunięcie
-  z historii (`filter-repo`) jako osobna, uzgodniona operacja.
-- Identyfikatory urządzeń, numery seryjne, IMEI w testach i dokumentach: wyłącznie fikcyjne, jawnie oznaczone.
-
-## Wejście i granice
-- Każde wejście z zewnątrz (sieć, port szeregowy, plik, CAN, komenda zdalna) jest walidowane na granicy
-  systemu: długość, zakres, typ, format — zanim trafi do logiki. Dla ramek binarnych: długość i suma kontrolna
-  przed parsowaniem, limity rozmiaru buforów są częścią kontraktu.
-- Zapytania do baz wyłącznie parametryzowane; wyjście do HTML/UI kodowane.
-- Komendy zdalne zmieniające stan urządzenia lub systemu: uwierzytelnienie, deduplikacja, TTL — wg kontraktu komend.
-
-## Transport
-- Szyfrowany transport w produkcji (TLS/HTTPS/MQTTS) — wyjątek wymaga decyzji D-NN z uzasadnieniem i terminem.
-- Brak danych wrażliwych w URL, w nazwach tematów i w identyfikatorach widocznych w logach pośredników.
-
-## Logi i telemetria
-- Zero danych osobowych w logach (adresy e-mail, hasła, tokeny, położenie przypisane do osoby); pola wrażliwe
-  maskowane; zdarzenia bezpieczeństwa (odrzucone uwierzytelnienie, odrzucona komenda, przekroczony limit) logowane.
-- Logi diagnostyczne z urządzeń trafiają do magazynu z retencją, nie do repozytorium.
-
-## Zależności i narzędzia
-- Wersje przypięte (lockfile / digest obrazu / SHA akcji CI); aktualizacja = osobny commit z przeglądem zmian.
-- Obcy kod wykonywalny (skrypty, pluginy, „skille” AI) wchodzi do repozytorium wyłącznie po przeczytaniu,
-  z przypiętym SHA i decyzją D-NN; preferujemy przepisanie potrzebnej wiedzy własnym kodem.
-- Narzędzia build/test w kontenerach z przypiętymi wersjami; brak pobierania przenośnych toolchainów bez zgody.
-
-## Urządzenia i środowiska
-- Operacje nieodwracalne na urządzeniach (OTA, flash, zmiana konfiguracji sieci) wymagają potwierdzenia
-  właściciela, wersji przed/po i planu wycofania; urządzenia u klientów są poza zasięgiem AI (profil, sekcja H).
+- **Sekrety** (hasła, klucze API, tokeny, PIN-y, łańcuchy połączeń) nigdy w kodzie, konfiguracji w repo ani w commitach —
+  tylko zmienne środowiskowe, magazyn sekretów, plik poza repo (`.env*` w `.gitignore`). Pre-commit skanuje dodawane linie
+  i blokuje `.env*`, `*.pem`, `*.key`, `credentials.*`, `secrets.*`. Wyciek = rotacja natychmiast (decyzja właściciela),
+  potem `filter-repo` jako osobna, uzgodniona operacja. Numery seryjne, IMEI w testach i dokumentach — fikcyjne, oznaczone.
+- **Wejście z zewnątrz** (sieć, port szeregowy, plik, CAN, komenda zdalna) walidowane na granicy: długość, zakres, typ,
+  format; ramki binarne — długość i suma kontrolna przed parsowaniem, limity buforów w kontrakcie. Zapytania do baz
+  parametryzowane, wyjście do HTML/UI kodowane; komendy zmieniające stan — uwierzytelnienie, deduplikacja, TTL.
+- **Transport** w produkcji szyfrowany (TLS/HTTPS/MQTTS); wyjątek — D-NN z terminem. Bez danych wrażliwych w URL i tematach.
+- **Logi**: zero danych osobowych (e-mail, hasła, tokeny, położenie osoby), pola wrażliwe maskowane, zdarzenia
+  bezpieczeństwa logowane; logi z urządzeń do magazynu z retencją, nie do repo.
+- **Zależności** przypięte (lockfile, digest obrazu, SHA akcji CI); aktualizacja = osobny commit z przeglądem. Obcy kod
+  wykonywalny (skrypty, pluginy, skille AI) tylko po przeczytaniu, z przypiętym SHA i D-NN. Bez pobierania przenośnych
+  toolchainów bez zgody.
+- **Urządzenia**: operacje nieodwracalne (OTA, flash, konfiguracja sieci) — potwierdzenie właściciela, wersja przed i po,
+  plan wycofania; urządzenia u klientów są poza zasięgiem AI (profil, sekcja H).

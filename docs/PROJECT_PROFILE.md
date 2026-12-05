@@ -10,8 +10,8 @@
 | Zespół (osoby, role) | Właściciel + Zespół Agentów AI | Właściciel |
 | ⛔ Repozytoria (lista; monorepo czy wiele repo; które są w zakresie) | Monorepo `AgentPulse` | Właściciel |
 | ⛔ Remote i gospodarz | Lokalne repozytorium Git (opcjonalny remote GitHub) | Właściciel |
-| Tracker zadań | `docs/plans/backlog.md` + Płoty zadań `docs/tasks/AGP-NNN.md` | Standard 1.8.5 |
-| Język dokumentacji i komentarzy | Polski (kod i identyfikatory techniczne po angielsku) | Standard 1.8.5 |
+| Tracker zadań | `docs/plans/backlog.md` + Płoty zadań `docs/tasks/AGP-NNN.md` | Standard (`scripts/hooks/STANDARD_VERSION`) |
+| Język dokumentacji i komentarzy | Polski (kod i identyfikatory techniczne po angielsku) | Standard (`scripts/hooks/STANDARD_VERSION`) |
 
 ## B. Komponenty
 
@@ -63,6 +63,17 @@
 | Stopki narzędzi w commitach | **zakazane** (czysta historia autora) |
 | Stopka `Refs: KLUCZ-NNN` w commitach | **wymagana** (`REQUIRE_REFS=1`) |
 | Cztery nawyki seniora | `REQUIRE_ORACLE=1`, `REQUIRE_BASE=1`, `FENCE_REQUIRED=1` |
+
+## J. Biblioteki wiedzy (skille)
+
+Warstwa wiedzy dobrana do stosu z sekcji B (Python + Web, bez sprzętu). Synchronizację skilli i ról z Second Brain
+wykonuje `sync_canon.py` wg profilu kanonu; import nowych skilli wyłącznie przez `scripts/hooks/import-skill.sh`.
+
+| Pole | Wartość |
+|---|---|
+| Dozwolone biblioteki zewnętrzne (`SET@@SKILL_SOURCES@@owner/repo@<sha> …`) | `secondbrain/skills` (pełny SHA w `scripts/hooks/gates.conf`) |
+| Skille projektu | `kb-note-authoring`, `three-layers-planning` (`.claude/skills/_INVENTORY.md`) |
+| Profil kanonu (`full` domyślnie · `python-web` · `embedded` · `kicad`, lista po przecinku) | python-web |
 
 ## I. Rejestr decyzji właściciela
 

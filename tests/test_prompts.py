@@ -1,7 +1,7 @@
 """Migawki promptów (AGP-040): każdy builder promptu daje tekst identyczny bajt w bajt z `tests/snapshots/prompts/`.
 
 Wyrocznia: migawki Planera i pomysłów zapisane na kodzie sprzed dekompozycji (`main` po AGP-058, 2026-11-07),
-zdjęcia `agent_*` pochodzą z AGP-081 (pre-flight płotu); przez `render_cases` wywołane przez fasady
+zdjęcia `agent_*` pochodzą z AGP-213 (odchudzony prompt workera); przez `render_cases` wywołane przez fasady
 (`src.launcher`, `src.ideas`, `src.planner_consultant`). Ścieżki tymczasowe w promptach Planera zastępuje
 znacznik `<TMP>`, więc migawki nie zależą od maszyny. Plik migawki kończy się dokładnie jednym `\n` (higiena EOF,
 CLAUDE.md reguła 10): prompt bez końcowego `\n` ma go dopisanego w pliku.
@@ -103,6 +103,22 @@ def test_c_facades_reexport_prompt_builders_from_prompts_module() -> None:
     assert build_idea_prompt is prompts.build_idea_prompt
     assert build_planner_consultation_prompt is prompts.build_planner_consultation_prompt
     assert build_sprint_planning_prompt is prompts.build_sprint_planning_prompt
+
+
+# Długość (znaki) promptów workera zmierzona na migawkach sprzed AGP-213 (zdjęcia AGP-081/AGP-088, `main` d07571a).
+AGENT_PROMPT_BASELINE_CHARS = {
+    "agent_with_paths": 2557,
+    "agent_without_paths": 2513,
+    "agent_with_sprint_context": 2699,
+    "agent_with_verifier": 2921,
+}
+AGENT_PROMPT_MAX_SHARE = 0.70  # AGP-213: prompt workera krótszy o ≥ 30 % — reguły stoją w kanonie i profilu roli
+
+
+@pytest.mark.parametrize("name", sorted(AGENT_PROMPT_BASELINE_CHARS))
+def test_c_agent_prompt_within_size_budget(tmp_path: Path, name: str) -> None:
+    text = render_cases(tmp_path)[name]
+    assert len(_as_snapshot(text)) <= AGENT_PROMPT_MAX_SHARE * AGENT_PROMPT_BASELINE_CHARS[name], name
 
 
 @pytest.mark.parametrize("allowed_paths", [["src/launcher\\.py", "docs/CHANGELOG\\.md"], None])

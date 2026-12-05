@@ -2,12 +2,13 @@
 description: Reguły dokumentacji AgentPulse — repo jako źródło prawdy, CHANGELOG, RELEASES, backlog, decyzje, README, publikacja w Confluence
 paths:
   - "docs/**"
+  - "!docs/tasks/**"
   - "**/README.md"
   - "RELEASES.md"
   - "contracts/**"
 metadata:
-  version: "1.0.0"
-  last-reviewed: 2026-10-29
+  version: "1.1.0"
+  last-reviewed: "2026-12-04"
 ---
 
 # Dokumentacja — reguły
@@ -37,7 +38,7 @@ metadata:
    poprawiamy albo usuwamy.
 4. **Jedno miejsce na jedną wiedzę.** Zamiast kopiować — linkujemy. Duplikat, który się rozjedzie, jest gorszy
    niż brak dokumentu.
-5. **CHANGELOG** w formacie: `## <komponent> X.Y.Z — 2026-10-29` + punkty `Dodano / Zmieniono / Naprawiono /
+5. **CHANGELOG** w formacie: `## <komponent> X.Y.Z — RRRR-MM-DD` + punkty `Dodano / Zmieniono / Naprawiono /
    Usunięto`, każdy z ticketem. Pisany dla czytelnika, który nie widział kodu: *co się zmieniło w zachowaniu*.
 6. **Język**: polski, poprawna ortografia; identyfikatory, komendy, nazwy protokołów w oryginale.
 7. **Materiał procesowy** (plany robocze, raporty z wdrożeń, notatki ze spotkań) nie trafia do repo, dopóki

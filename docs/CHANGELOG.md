@@ -4,6 +4,23 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-05 (AGP-213, mniejszy kontekst startowy workera, standard `v1.9.3`, profil kanonu `python-web` i bramka `TEST@@skills` — Core bez zmiany wersji `0.36.0`, `pulse-api` bez zmian)
+
+### Zmieniono
+- Zlecenie startowe workera (`build_agent_prompt`) jest krótsze o 32–38 % (np. z recenzentem z 2 921 do 1 979 znaków): zostały te same kroki `0`–`6`, pre-flight płotu z przypadkami (a)–(d), stopki commita, dwuwierszowa stopka `Etap: implementacja-gotowa` bez zmian treści, nakaz pytań narzędziem z opcjami (`AskUserQuestion`) i 4 zakazy; usunięte są powtórzenia reguł, które worker i tak dostaje z `CLAUDE.md`/`GEMINI.md` i profilu roli. Gdy płot nie ma listy ścieżek, krok 2 odsyła do płotu (AGP-213).
+- Płot z rolą `studio-ui-developer` uruchamia workera z profilem `.claude/agents/ui-developer.md` (rola efektywna `ui-developer`) przez alias, bo zduplikowany profil `studio-ui-developer.md` został usunięty (AGP-213).
+- Standard Prowadzenia Projektu `v1.9.1` → `v1.9.3`: walidator skilli `scripts/hooks/validate_skill.py` z pakietem `skill_validator/`, poprawki bezpieczeństwa `import-skill.sh`, samotest sprawdza każdy skill walidatorem; kopie `DLA_AI.md` i `STANDARD_README.md` z tagu, przewodnik dla człowieka uzupełniony o akapit walidatora (AGP-213).
+- Reguły `.claude/rules/` (`code-quality`, `cross-cutting`, `docs`, `git-github`, `security-baseline`) w wersji z `v1.9.3` z parametrami AgentPulse; `docs.md` nie ładuje się przy czytaniu płotów `docs/tasks/` (AGP-213).
+- `CLAUDE.md` ↔ `GEMINI.md`: jedna lista ról (8 ról profilu `python-web` w bloku kanonu), wersja standardu wskazana przez `scripts/hooks/STANDARD_VERSION`, ścieżki do standardów Second Brain względne (`../secound-brain/...`) z normą jakości kodu `02_Areas/Code_Quality/`, a zamiast pełnego indeksu pamięci asystentów — lekki widok `00_System/Pamiec_Asystentow/widoki/AgentPulse.md` (AGP-213).
+
+### Dodano
+- `docs/PROJECT_PROFILE.md` — sekcja J z `Profil kanonu: python-web`; `sync_canon.py` synchronizuje tylko skille i role tego profilu (AGP-213).
+- Bramka `TEST@@skills` w `scripts/hooks/gates.conf`: zmiana w `.claude/skills/` uruchamia `validate_skill.py` na każdym istniejącym katalogu skilla w eksporcie indeksu; usunięcie katalogów skilli w commicie nie blokuje (AGP-213).
+
+### Usunięto
+- Skille spoza stosu Python/Web z `.claude/skills/` i `.agents/skills/`: `bsp-driver-rules`, `firmware-review`, `hil-testing-rules`, `hw-pinout-rules`, `review-firmware`, `stm32cube-cli`; zostają `kb-note-authoring` i `three-layers-planning` (AGP-213).
+- Profile agentów `firmware-reviewer`, `fw-bsp-developer`, `hw-kicad-engineer`, `studio-ui-developer` z `.claude/agents/` — zostaje 8 profili (AGP-213).
+
 ## Niewydane — 2026-12-04 (AGP-185, odpowiedź Zarządcy na pytanie workera z cytatem albo eskalacja do Właściciela przez `ap-answer` — Core `0.35.0` → `0.36.0`, `pulse-api` `1.42.0` → `1.43.0`)
 
 ### Dodano

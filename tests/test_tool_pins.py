@@ -222,8 +222,8 @@ def test_appliance_env_disables_agent_self_update():
     assert env.get("DISABLE_AUTOUPDATER") == "1"
 
 
-def test_standard_1_9_1_hooks_and_selftest_dockerfile():
-    assert (REPO_ROOT / "scripts" / "hooks" / "STANDARD_VERSION").read_text(encoding="utf-8") == "v1.9.1\n"
+def test_standard_hooks_and_selftest_dockerfile():
+    assert (REPO_ROOT / "scripts" / "hooks" / "STANDARD_VERSION").read_text(encoding="utf-8") == "v1.9.3\n"
     gates_lines = (REPO_ROOT / "scripts" / "hooks" / "gates.conf").read_text(encoding="utf-8").splitlines()
     for name, directive in (
         ("PROD_PATHS", "SET@@PROD_PATHS@@^(src/|web/)"),
