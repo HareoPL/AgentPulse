@@ -2,8 +2,8 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.43.0",
-  "updated": "2026-12-04",
+  "version": "1.44.0",
+  "updated": "2026-12-05",
   "endpoint": "/api/pulse",
   "method": "GET",
   "producer": "src/server.py",
@@ -213,7 +213,7 @@
           "unassigned": { "count": 0, "rss_bytes": 0 }
         },
         "disk": {
-          "tmp": { "bytes": 16777216, "warn_mb": 512, "crit_mb": 1536, "level": "ok" },
+          "tmp": { "bytes": 16777216, "measured_at": "2026-11-25T09:50:00Z", "warn_mb": 512, "crit_mb": 1536, "level": "ok" },
           "db": { "bytes": 208896, "warn_mb": 50, "crit_mb": 200, "level": "ok" },
           "apcfg": {
             "total_bytes": 721850368,
@@ -253,7 +253,7 @@
       "id": "runtime_health",
       "name": "runtime_health",
       "type": "object",
-      "description": "Migawka strażnika długiej pracy kontenera (AGP-134, AGP-206): pamięć robocza cgroup bez page cache, PID-y, zombie, grupy procesów, dysk /tmp/.apcfg/DB, szacunek współbieżności, zalecane akcje z powodami blokady (id: cleanup_orphans, reload_server, restart_container, adjust_concurrency, cleanup_disk) i ostatnia retencja (null gdy brak strażnika)",
+      "description": "Migawka strażnika długiej pracy kontenera (AGP-134, AGP-206, AGP-201): pamięć robocza cgroup bez page cache, PID-y, zombie, grupy procesów, dysk /tmp/.apcfg/DB (/tmp i .apcfg z wolnego skanu dyskowego z measured_at, null przed pierwszym skanem), szacunek współbieżności, zalecane akcje z powodami blokady (id: cleanup_orphans, reload_server, restart_container, adjust_concurrency, cleanup_disk) i ostatnia retencja (null gdy brak strażnika)",
       "producer_key": "runtime_health",
       "consumer_property": "runtime_health"
     },

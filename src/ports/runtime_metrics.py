@@ -38,13 +38,14 @@ class ApcfgBreakdown:
 
 @dataclass(frozen=True)
 class DiskSnapshot:
-    """Migawka użycia dysku: szybki pomiar `/tmp` i bazy SQLite oraz rzadki skan `.apcfg`."""
+    """Migawka użycia dysku: szybki pomiar bazy SQLite oraz rzadki skan `/tmp` i `.apcfg`."""
 
-    tmp_bytes: int
+    tmp_bytes: int | None
     db_bytes: int
     apcfg_total_bytes: int | None = None
     apcfg_breakdown: ApcfgBreakdown | None = None
     apcfg_measured_at: str | None = None
+    tmp_measured_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -79,9 +80,11 @@ class CgroupReader(Protocol):
 
 
 class DiskUsageReader(Protocol):
-    """Port pomiaru dysku w dwóch rytmach: szybkim (`/tmp`, DB) i wolnym (`.apcfg`)."""
+    """Port pomiaru dysku w dwóch rytmach: szybkim (DB) i wolnym (`/tmp` oraz `.apcfg`)."""
 
-    def read_fast(self, tmp_dir: Path, db_path: Path) -> tuple[int, int]: ...
+    def read_db(self, db_path: Path) -> int: ...
+
+    def read_tmp(self, tmp_dir: Path) -> int: ...
 
     def read_apcfg(self, apcfg_dir: Path) -> tuple[int, ApcfgBreakdown]: ...
 

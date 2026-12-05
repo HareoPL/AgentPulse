@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import shutil
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -52,8 +53,13 @@ def _dir_size_bytes(root: Path) -> int:
         return 0
 
 
-def read_fast_disk(tmp_dir: Path, db_path: Path) -> tuple[int, int]:
-    """Mierzy rozmiar `/tmp` oraz bazy SQLite (`db`, `-wal`, `-shm`) z `follow_symlinks=False`."""
+def default_tmp_dir() -> Path:
+    """Domyślny katalog tymczasowy Strażnika: `tempfile.gettempdir()` (w kontenerze bez `TMPDIR` to `/tmp`)."""
+    return Path(tempfile.gettempdir())
+
+
+def read_db_disk(db_path: Path) -> int:
+    """Mierzy rozmiar bazy SQLite (`db`, `-wal`, `-shm`) z `follow_symlinks=False`."""
     db_bytes = 0
     base = str(db_path)
     for suffix in ("", "-wal", "-shm"):
@@ -63,7 +69,12 @@ def read_fast_disk(tmp_dir: Path, db_path: Path) -> tuple[int, int]:
                 db_bytes += candidate.stat(follow_symlinks=False).st_size
         except OSError:
             continue
-    return _dir_size_bytes(Path(tmp_dir)), db_bytes
+    return db_bytes
+
+
+def read_tmp_disk(tmp_dir: Path) -> int:
+    """Mierzy rozmiar katalogu tymczasowego przez przejście całego drzewa (wolny rytm Strażnika)."""
+    return _dir_size_bytes(Path(tmp_dir))
 
 
 def _record_apcfg_file(
@@ -243,7 +254,8 @@ def rotate_herdr_server_log(
 class FilesystemDiskUsageReader:
     """Produkcyjna implementacja portu `DiskUsageReader`."""
 
-    read_fast = staticmethod(read_fast_disk)
+    read_db = staticmethod(read_db_disk)
+    read_tmp = staticmethod(read_tmp_disk)
     read_apcfg = staticmethod(read_apcfg_disk)
 
 

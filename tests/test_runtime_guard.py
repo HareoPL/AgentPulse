@@ -302,8 +302,11 @@ class _FakeProcTable:
 
 
 class _FakeDiskReader:
-    def read_fast(self, tmp_dir: Path, db_path: Path) -> tuple[int, int]:
-        return 12 * MIB, 2 * MIB
+    def read_db(self, db_path: Path) -> int:
+        return 2 * MIB
+
+    def read_tmp(self, tmp_dir: Path) -> int:
+        return 12 * MIB
 
     def read_apcfg(self, apcfg_dir: Path) -> tuple[int, ApcfgBreakdown]:
         return 100 * MIB, ApcfgBreakdown(gemini_logs_bytes=5 * MIB)

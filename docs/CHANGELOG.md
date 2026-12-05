@@ -4,6 +4,18 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-05 (AGP-201, pomiar `/tmp` Strażnika w wolnym rytmie i izolacja domyślnego katalogu w testach — Core `0.36.0` → `0.37.0`, `pulse-api` `1.43.0` → `1.44.0`)
+
+### Naprawiono
+- Pierwsze `GET /api/pulse` serwera (produkcyjnego po restarcie i testowego z `create_server`) nie czeka już na przejście całego `/tmp`: szybki pomiar Strażnika mierzy tylko bazę, a `/tmp` wraca z wolnego skanu dyskowego. Przy 120 401 wpisach w `/tmp` pierwsze żądanie spadło z 2,84 s do 0,06 s (AGP-201).
+- Testy nie skanują ani nie sprzątają żywego `/tmp` kontenera: domyślny katalog Strażnika wskazuje w nich katalog izolacji sesji `pytest`. Dzięki temu `tests/test_server.py` (`test_j`, `test_k`, `test_l`, `test_agp137_…`) i `tests/test_cross_repo_deps.py::test_f` nie czerwienieją pod obciążeniem (AGP-201).
+
+### Zmieniono
+- `runtime_health.disk.tmp` ma nowe pole `measured_at` (czas wolnego skanu, ten sam co `disk.apcfg.measured_at`), a `bytes` jest `null` do pierwszego skanu; poziom wtedy `ok`, a zalecenie `cleanup_disk` nie bierze `/tmp` pod uwagę. Wolny skan (`guard_disk_interval_sec`, domyślnie 1800 s) mierzy teraz `/tmp` i `.apcfg`. Po retencji (start i co 6 h) `disk.tmp` pokazuje pomiar sprzed retencji do następnego skanu; `cleanup_orphans()` też nie mierzy `/tmp` (AGP-201).
+- Kontrakt `pulse-api` `1.43.0` → `1.44.0`: schemat `disk.tmp` wymaga `measured_at`, `bytes` dopuszcza `null`; GUI bez zmian (`fmtBytes(null)` pokazuje „pomiar w toku…”) (AGP-201).
+- Domyślny katalog tymczasowy Strażnika to `tempfile.gettempdir()` zamiast sztywnego `/tmp`, więc respektuje `TMPDIR`; w kontenerze bez `TMPDIR` nadal `/tmp`. Jawne `RuntimeGuardDeps.tmp_dir` wygrywa (AGP-177, scalone z AGP-201).
+- Port `DiskUsageReader`: `read_fast` zastąpione przez `read_db` (szybki rytm) i `read_tmp` (wolny rytm); `DiskSnapshot.tmp_bytes` może być `None`, nowe pole `tmp_measured_at` (AGP-201).
+
 ## Niewydane — 2026-12-05 (AGP-213, mniejszy kontekst startowy workera, standard `v1.9.3`, profil kanonu `python-web` i bramka `TEST@@skills` — Core bez zmiany wersji `0.36.0`, `pulse-api` bez zmian)
 
 ### Zmieniono

@@ -224,6 +224,20 @@ def _isolate_runtime_env(
 
 
 @pytest.fixture(autouse=True)
+def _isolate_runtime_guard_tmp(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """AGP-201: domyślny katalog Strażnika wskazuje katalog izolacji, nie żywy `/tmp` kontenera.
+
+    Jeden katalog na sesję, poza `tmp_path` testu; jawne `RuntimeGuardDeps.tmp_dir` nadal wygrywa.
+    """
+    import src.api.runtime_guard as runtime_guard
+
+    iso = tmp_path_factory.getbasetemp() / "guard-tmp-iso"
+    iso.mkdir(exist_ok=True)
+    monkeypatch.setattr(runtime_guard, "default_tmp_dir", lambda: iso)
+    return iso
+
+
+@pytest.fixture(autouse=True)
 def _clear_workspace_repos_cache() -> Generator[None, None, None]:
     """AGP-120: czyści 5-sekundową pamięć `workspace_repos._cache` przed i po każdym teście."""
     import src.workspace_repos as workspace_repos

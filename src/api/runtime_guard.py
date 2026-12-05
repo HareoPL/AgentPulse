@@ -20,7 +20,7 @@ from typing import Any
 from src import herdr_layout
 from src.adapters.cgroup_reader import CgroupReader as SysCgroupReader
 from src.adapters.proc_table import ProcTable
-from src.adapters.runtime_retention import FilesystemDiskUsageReader, FilesystemRetentionCleaner
+from src.adapters.runtime_retention import FilesystemDiskUsageReader, FilesystemRetentionCleaner, default_tmp_dir
 from src.api import process_cleanup
 from src.api.server_control import JsonResponder, collect_busy_items
 from src.db import open_db
@@ -140,13 +140,15 @@ class RuntimeGuardService:
         self._config_path = Path(config_path) if config_path else resolve_apcfg_path(repo_root, "agentpulse.json")
         self._control_path = resolve_apcfg_path(repo_root, "daemon_control.json")
         self._db_path = Path(db_path) if db_path else resolve_apcfg_path(repo_root, "agentpulse.db")
-        self._tmp_dir, self._apcfg_dir = Path(self._deps.tmp_dir or "/tmp"), Path(self._deps.apcfg_dir or (self._ws / ".apcfg"))
+        self._tmp_dir = Path(self._deps.tmp_dir) if self._deps.tmp_dir else default_tmp_dir()
+        self._apcfg_dir = Path(self._deps.apcfg_dir or (self._ws / ".apcfg"))
         self._cgroup, self._procs, self._disk, self._cleaner = _resolve_adapters(self._deps)
         self._clock, self._now = self._deps.clock or time.monotonic, self._deps.now_fn or time.time
         self._lock, self._stop_event = threading.Lock(), threading.Event()
         self._thread: threading.Thread | None = None
         self._snapshot: dict[str, Any] | None = None
         self._apcfg_state: tuple[int | None, ApcfgBreakdown | None, str | None] = (None, None, None)
+        self._tmp_state: tuple[int | None, str | None] = (None, None)
         self._last_retention: RetentionReport | None = None
         self._last_active_workers = 0
 
@@ -193,9 +195,9 @@ class RuntimeGuardService:
             return None
 
     def refresh_fast(self) -> dict[str, Any]:
-        """Wykonuje szybki pomiar (< 50 ms): cgroup, `/proc`, `/tmp`, DB i szacunek współbieżności."""
+        """Wykonuje szybki pomiar: cgroup, `/proc`, DB i szacunek współbieżności (bez przejścia `/tmp`)."""
         cfg, cg = self._load_config(), self._cgroup.read()
-        tmp_bytes, db_bytes = self._disk.read_fast(self._tmp_dir, self._db_path)
+        db_bytes = self._disk.read_db(self._db_path)
         repos, procs = self._load_repos(), self._procs.list_processes()
         live_panes, live_worker_panes, worker_tabs = _extract_herdr_panes(self._herdr_snapshot())
         wt_roots = tuple(sorted({str(r.parent / ".worktrees") for r in repos}))
@@ -209,17 +211,20 @@ class RuntimeGuardService:
         concurrency = estimate_concurrency_usage(self._load_daemon_control(), self._load_products(), [r.name for r in repos], cg, cfg)
         busy, pending = self._busy_and_reload()
         with self._lock:
-            disk, retention = DiskSnapshot(tmp_bytes, db_bytes, *self._apcfg_state), self._last_retention
+            disk, retention = DiskSnapshot(self._tmp_state[0], db_bytes, *self._apcfg_state, self._tmp_state[1]), self._last_retention
         health = evaluate_runtime_health(RuntimeHealthInput(_utc_iso(self._now()), cg, disk, proc_groups, concurrency, cfg, busy, pending, active_workers, retention))
         with self._lock:
             self._snapshot, self._last_active_workers = health, active_workers
         return health
 
     def refresh_apcfg_disk(self) -> None:
-        """Wykonuje wolny skan `.apcfg` w tle i aktualizuje ostatnią migawkę."""
+        """Wykonuje wolny skan `/tmp` i `.apcfg` w tle i aktualizuje ostatnią migawkę."""
+        tmp_bytes = self._disk.read_tmp(self._tmp_dir)
         total, breakdown = self._disk.read_apcfg(self._apcfg_dir)
+        measured_at = _utc_iso(self._now())
         with self._lock:
-            self._apcfg_state = (total, breakdown, _utc_iso(self._now()))
+            self._tmp_state = (tmp_bytes, measured_at)
+            self._apcfg_state = (total, breakdown, measured_at)
         self.refresh_fast()
 
     def run_retention(self) -> RetentionReport | None:
@@ -282,7 +287,7 @@ class RuntimeGuardService:
     def _run_loop(self) -> None:
         self._safe_call("pomiar początkowy", self.refresh_fast)
         gates = [self._clock(), self._clock(), self._clock()]
-        for idx, (label, fn) in enumerate((("skan .apcfg", self.refresh_apcfg_disk), ("retencja początkowa", self.run_retention)), start=1):
+        for idx, (label, fn) in enumerate((("skan /tmp i .apcfg", self.refresh_apcfg_disk), ("retencja początkowa", self.run_retention)), start=1):
             if not self._stop_event.is_set():
                 self._safe_call(label, fn)
                 gates[idx] = self._clock()
@@ -296,7 +301,7 @@ class RuntimeGuardService:
 
     def _tick_gates(self, gates: list[float]) -> None:
         cfg, now_m = self._load_config(), self._clock()
-        for idx, iv, label, fn in ((0, cfg.guard_interval_sec, "szybki pomiar", self.refresh_fast), (1, cfg.guard_disk_interval_sec, "skan .apcfg", self.refresh_apcfg_disk), (2, GUARD_RETENTION_INTERVAL_SEC, "okresowa retencja", self.run_retention)):
+        for idx, iv, label, fn in ((0, cfg.guard_interval_sec, "szybki pomiar", self.refresh_fast), (1, cfg.guard_disk_interval_sec, "skan /tmp i .apcfg", self.refresh_apcfg_disk), (2, GUARD_RETENTION_INTERVAL_SEC, "okresowa retencja", self.run_retention)):
             if not self._stop_event.is_set() and now_m - gates[idx] >= iv:
                 self._safe_call(label, fn)
                 gates[idx] = self._clock()

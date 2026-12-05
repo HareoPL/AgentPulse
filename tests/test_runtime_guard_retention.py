@@ -13,7 +13,8 @@ from src.adapters.runtime_retention import (
     cleanup_tmp_artifacts,
     cleanup_tool_logs,
     read_apcfg_disk,
-    read_fast_disk,
+    read_db_disk,
+    read_tmp_disk,
     rotate_herdr_server_log,
 )
 from src.domain.runtime_guard import MIB
@@ -113,7 +114,7 @@ def test_d_rotate_herdr_server_log_and_spawn_integration(tmp_path: Path, monkeyp
     assert seen_before_popen == [True]
 
 
-def test_d_read_fast_disk_measures_tmp_and_sqlite_wal(tmp_path: Path) -> None:
+def test_d_read_tmp_and_db_disk_measure_tmp_and_sqlite_wal(tmp_path: Path) -> None:
     tmp_dir = tmp_path / "tmp"
     (tmp_dir / "sub").mkdir(parents=True)
     (tmp_dir / "sub" / "f.bin").write_bytes(b"0" * 512)
@@ -121,5 +122,5 @@ def test_d_read_fast_disk_measures_tmp_and_sqlite_wal(tmp_path: Path) -> None:
     db.write_bytes(b"1" * 1000)
     Path(f"{db}-wal").write_bytes(b"2" * 400)
     Path(f"{db}-shm").write_bytes(b"3" * 100)
-    tmp_b, db_b = read_fast_disk(tmp_dir, db)
-    assert tmp_b == 512 and db_b == 1500
+    assert read_tmp_disk(tmp_dir) == 512
+    assert read_db_disk(db) == 1500

@@ -365,7 +365,7 @@ def evaluate_runtime_health(data: RuntimeHealthInput) -> dict[str, Any]:
         "pids": {"available": cg.available, "current": cg.pids_current, "limit": cg.pids_limit, "pct": pids_pct, "level": pids_lv},
         "groups": data.process_groups["groups"],
         "disk": {
-            "tmp": {"bytes": disk.tmp_bytes, "warn_mb": cfg.guard_tmp_warn_mb, "crit_mb": cfg.guard_tmp_crit_mb, "level": tmp_lv},
+            "tmp": {"bytes": disk.tmp_bytes, "measured_at": disk.tmp_measured_at, "warn_mb": cfg.guard_tmp_warn_mb, "crit_mb": cfg.guard_tmp_crit_mb, "level": tmp_lv},
             "db": {"bytes": disk.db_bytes, "warn_mb": cfg.guard_db_warn_mb, "crit_mb": cfg.guard_db_crit_mb, "level": db_lv},
             "apcfg": {"total_bytes": disk.apcfg_total_bytes, "measured_at": disk.apcfg_measured_at, "warn_mb": cfg.guard_apcfg_warn_mb, "crit_mb": cfg.guard_apcfg_crit_mb, "level": apcfg_lv, "breakdown": None if disk.apcfg_breakdown is None else asdict(disk.apcfg_breakdown)},
         },

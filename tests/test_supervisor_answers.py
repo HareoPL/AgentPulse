@@ -356,7 +356,7 @@ def _answers_endpoint() -> dict[str, Any]:
 
 
 def test_a_contract_examples_and_request_schema() -> None:
-    assert CONTRACT["version"] == "1.43.0"
+    assert CONTRACT["version"] == "1.44.0"
     ep = _answers_endpoint()
     jsonschema.validate(ep["request"]["example"], _def("supervisor_answer_request"))
     jsonschema.validate(ep["response"]["example"], _def("supervisor_answer_response"))

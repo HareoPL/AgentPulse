@@ -1588,9 +1588,10 @@
           "properties": {
             "tmp": {
               "type": "object",
-              "required": ["bytes", "warn_mb", "crit_mb", "level"],
+              "required": ["bytes", "measured_at", "warn_mb", "crit_mb", "level"],
               "properties": {
-                "bytes": { "type": "integer", "minimum": 0 },
+                "bytes": { "type": ["integer", "null"], "minimum": 0 },
+                "measured_at": { "type": ["string", "null"] },
                 "warn_mb": { "type": "integer", "minimum": 1 },
                 "crit_mb": { "type": "integer", "minimum": 2 },
                 "level": { "type": "string", "enum": ["ok", "warning", "critical"] }
