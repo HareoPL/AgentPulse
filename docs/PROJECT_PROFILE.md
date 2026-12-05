@@ -52,13 +52,13 @@
 | Nazwa gałęzi głównej | `main` |
 | Docelowa metoda scalania PR | **rebase** (zachowuje commity ze stopkami `Wyrocznia:`, `Mutacja:`) |
 | Progi życia gałęzi | 14 dni przegląd, 90 dni archiwizacja |
-| Ochrona gałęzi | `BLOCK_DIRECT_PUSH=1` w bramce Git hook |
+| Ochrona gałęzi | `BLOCK_DIRECT_PUSH=0` w `scripts/hooks/gates.conf` (od inicjalizacji): admin pracujący sam integruje `ff-only` na `main`; PR i ochrona `main` po przejściu na Gitea w S-17 (D-22 mapy drogi `ekosystem`) |
 
 ## H. Polityka pracy AI
 
 | Pole | Wybór |
 |---|---|
-| ⛔ Integracja wyłącznie przez PR | **tak** (`BLOCK_DIRECT_PUSH=1`) |
+| ⛔ Integracja wyłącznie przez PR | **nie (dziś)** — `BLOCK_DIRECT_PUSH=0`, `ff-only` admina; PR dla pozostałych użytkowników po S-17 (D-22 mapy drogi `ekosystem`) |
 | ⛔ Operacje git wykonywane przez AI | **A**: AI commituje lokalnie na gałęzi roboczej; push i merge po decyzji właściciela |
 | Stopki narzędzi w commitach | **zakazane** (czysta historia autora) |
 | Stopka `Refs: KLUCZ-NNN` w commitach | **wymagana** (`REQUIRE_REFS=1`) |
@@ -82,5 +82,4 @@ wykonuje `sync_canon.py` wg profilu kanonu; import nowych skilli wyłącznie prz
 | D-01 | Jaki stos technologiczny dla interfejsu? | Zero zewnętrznych zależności frontendowych (Vanilla JS/CSS, serwowane z Pythona). | 2026-10-29 |
 | D-02 | Jak zarządzać współbieżnością SQLite? | Wymuszony tryb WAL (`PRAGMA journal_mode=WAL;`) i `busy_timeout=5000;` wg wzorca z Second Brain. | 2026-10-29 |
 | D-03 | Jak zabezpieczyć granice API? | Maszynowy kontrakt JSON Schema `contracts/pulse-api.schema.json` walidowany w testach `pytest`. | 2026-10-29 |
-| D-04 | Poziom rygoru bramek Git? | Pełne uzbrojenie Standardu 1.8.5 (`BLOCK_DIRECT_PUSH=1`, `FENCE_REQUIRED=1`, `REQUIRE_ORACLE=1`, `REQUIRE_REFS=1`). | 2026-10-29 |
-
+| D-04 | Poziom rygoru bramek Git? | Pełne uzbrojenie Standardu 1.8.5 (`BLOCK_DIRECT_PUSH=1`, `FENCE_REQUIRED=1`, `REQUIRE_ORACLE=1`, `REQUIRE_REFS=1`). Adnotacja 2026-12-05: `gates.conf` od inicjalizacji ma `BLOCK_DIRECT_PUSH=0` (`ff-only` admina, D-22 mapy drogi `ekosystem`); wersja standardu w `scripts/hooks/STANDARD_VERSION`. | 2026-10-29 |
