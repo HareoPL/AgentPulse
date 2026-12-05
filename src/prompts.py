@@ -2,8 +2,8 @@
 
 Agent wykonawczy (`build_agent_prompt`), Planer Second Brain (`build_planner_*`, wydzielone z `launch_planner_cli`),
 skrzynka pomysłów (`build_idea_prompt`) i konsultacja Planisty (`build_planner_consultation_prompt`). Treść promptów
-Planera i pomysłów jest bajt w bajt ta sama co przed przeniesieniem, a zdjęcia `agent_*` pochodzą z AGP-213 (prompt workera
-odchudzony; reguły stoją w kanonie i profilu roli) — pilnują tego migawki `tests/snapshots/prompts/`.
+Planera i pomysłów jest bajt w bajt ta sama co przed przeniesieniem, a prompt workera (`agent_*`) zawiera
+tylko kroki i zakazy — pełne reguły stoją w kanonie i profilu roli; pilnują tego migawki `tests/snapshots/prompts/`.
 """
 from __future__ import annotations
 
