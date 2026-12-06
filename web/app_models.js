@@ -15,6 +15,10 @@ function settingsTool() {
   return getVal('global-tool-select') || globalConfig.default_ai_tool || 'agy';
 }
 
+function qaSettingsTool() {
+  return getVal('global-qa-tool-select') || globalConfig.qa_reviewer_tool || 'claude';
+}
+
 function plannerTool() {
   return globalConfig.default_ai_tool || 'agy';
 }
@@ -25,10 +29,16 @@ async function fetchAvailableModels(tool, updateStatus = true) {
   latestModelsSeqByTool[selectedTool] = seq;
   const statusEl = document.getElementById('models-fetch-status');
   const btnFetch = document.getElementById('btn-fetch-models');
+  const btnFetchQa = document.getElementById('btn-fetch-qa-models');
 
   if (btnFetch) btnFetch.disabled = true;
+  if (btnFetchQa) btnFetchQa.disabled = true;
   if (selectedTool === settingsTool()) {
     setModelSelectLoading(document.getElementById('global-model-select'), selectedTool);
+    syncSettingsSaveLock();
+  }
+  if (selectedTool === qaSettingsTool()) {
+    setModelSelectLoading(document.getElementById('global-qa-model-select'), selectedTool);
     syncSettingsSaveLock();
   }
   if (statusEl && updateStatus) {
@@ -70,6 +80,7 @@ async function fetchAvailableModels(tool, updateStatus = true) {
     }
   } finally {
     if (btnFetch && seq === modelsRequestSeq) btnFetch.disabled = false;
+    if (btnFetchQa && seq === modelsRequestSeq) btnFetchQa.disabled = false;
     syncSettingsSaveLock();
   }
 }
@@ -124,10 +135,46 @@ function fillModelSelect(selectEl, tool, preferred) {
   selectEl.disabled = false;
 }
 
+// AGP-225: lista modeli recenzenta QA z zachowaniem pustej opcji domyślnej (bez --model).
+function fillQaModelSelect(selectEl, tool, preferred) {
+  if (!selectEl) return;
+  const models = modelsByTool[tool];
+  if (!models) {
+    setModelSelectLoading(selectEl, tool);
+    return;
+  }
+  const appendOption = (id, label) => {
+    const opt = document.createElement('option');
+    opt.value = id;
+    opt.textContent = label;
+    selectEl.appendChild(opt);
+  };
+  const items = models
+    .map(m => (typeof m === 'string' ? { id: m, name: '' } : { id: m && m.id ? m.id : '', name: (m && m.name) || '' }))
+    .filter(m => m.id);
+  selectEl.innerHTML = '';
+  appendOption('', 'Domyślny model narzędzia (bez --model)');
+  items.forEach(m => appendOption(m.id, m.name ? `${m.name} (${m.id})` : m.id));
+  const savedTool = globalConfig.qa_reviewer_tool || 'claude';
+  const savedVal = tool === savedTool ? (globalConfig.qa_reviewer_model || '') : '';
+  const desired = preferred !== undefined ? preferred : savedVal;
+  if (!desired) {
+    selectEl.value = '';
+  } else if (items.some(m => m.id === desired)) {
+    selectEl.value = desired;
+  } else {
+    appendOption(desired, `${desired} (zapisany, niezweryfikowany)`);
+    selectEl.value = desired;
+  }
+  selectEl.disabled = false;
+}
+
 function populateModelDropdowns() {
   const globalSelect = document.getElementById('global-model-select');
+  const qaSelect = document.getElementById('global-qa-model-select');
   const plannerSelect = document.getElementById('planner-model-select');
   fillModelSelect(globalSelect, settingsTool(), globalSelect && !globalSelect.disabled ? globalSelect.value : '');
+  fillQaModelSelect(qaSelect, qaSettingsTool(), qaSelect && !qaSelect.disabled ? qaSelect.value : undefined);
   fillModelSelect(plannerSelect, plannerTool(), plannerSelect && !plannerSelect.disabled ? plannerSelect.value : '');
   updateEffortState('global');
   updateEffortState('planner');
@@ -137,10 +184,13 @@ function populateModelDropdowns() {
 function syncSettingsSaveLock() {
   const saveBtn = document.getElementById('btn-save-settings');
   const modelSelect = document.getElementById('global-model-select');
+  const qaModelSelect = document.getElementById('global-qa-model-select');
   if (!saveBtn || saveBtn.textContent === 'Zapisywanie...') return;
-  const loading = Boolean(modelSelect && modelSelect.disabled);
+  const mainLoading = Boolean(modelSelect && modelSelect.disabled);
+  const qaLoading = Boolean(qaModelSelect && qaModelSelect.disabled);
+  const loading = mainLoading || qaLoading;
   saveBtn.disabled = loading;
-  saveBtn.title = loading ? `Poczekaj na wczytanie modeli dla ${settingsTool()}` : '';
+  saveBtn.title = loading ? `Poczekaj na wczytanie modeli dla ${mainLoading ? settingsTool() : qaSettingsTool()}` : '';
 }
 
 function rebuildOptions(selectEl, items, value) {
@@ -221,6 +271,8 @@ async function saveGlobalSettings(event) {
     skip_permissions: isChecked('global-skip-permissions-checkbox'),
     scan_interval_seconds: parseInt(getVal('global-scan-interval'), 10) || 60,
     supervisor_level: getVal('global-supervisor-level-select') === 'Z2' ? 'Z2' : 'Z1',
+    qa_reviewer_tool: getVal('global-qa-tool-select') || 'claude',
+    qa_reviewer_model: getVal('global-qa-model-select') || '',
   };
 
   if (saveBtn) {

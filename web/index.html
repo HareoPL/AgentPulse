@@ -705,6 +705,33 @@
             </div>
 
             <div class="settings-section">
+              <div class="section-subtitle">Recenzent QA (tylko do odczytu)</div>
+
+              <div class="form-group">
+                <label for="global-qa-tool-select">
+                  Narzędzie CLI recenzenta QA
+                  <span class="tooltip-icon" data-tooltip="Wybór narzędzia CLI dla niezależnego recenzenta QA w kartach <TICKET>-qa (claude albo agy z egzekwowanym trybem tylko-do-odczytu; AGP-225)">ℹ️</span>
+                </label>
+                <select id="global-qa-tool-select" class="form-control" onchange="onQaToolChanged()" data-tooltip="Wybierz narzędzie CLI recenzenta QA (claude lub agy)">
+                  <option value="claude">Anthropic Claude Code (claude)</option>
+                  <option value="agy">Google Antigravity (agy / Gemini)</option>
+                </select>
+                <div id="global-qa-tool-hint" class="effort-hint">Tryb tylko-do-odczytu egzekwowany przez narzędzie: <code>claude --agent</code> (lista <code>tools:</code> profilu) albo <code>agy --settings</code> (osobny plik sesji z blokadą zapisu, powłoki, sieci i MCP). Zmiana działa od następnej próby QA — bez restartu Zarządcy i bez blokowania kart workerów.</div>
+              </div>
+
+              <div class="form-group">
+                <div class="label-with-action">
+                  <label for="global-qa-model-select">
+                    Model recenzenta QA
+                    <span class="tooltip-icon" data-tooltip="Opcjonalny model dla recenzenta QA (przekazywany przez --model); pusta wartość używa domyślnego modelu wybranego narzędzia">ℹ️</span>
+                  </label>
+                  <button type="button" id="btn-fetch-qa-models" class="btn btn-sm btn-action-launch" onclick="fetchAvailableModels(qaSettingsTool(), true)" data-tooltip="Pobierz dostępne modele dla wybranego narzędzia recenzenta QA">🔄 Pobierz modele QA</button>
+                </div>
+                <select id="global-qa-model-select" class="form-control" data-tooltip="Wybierz domyślny model narzędzia albo konkretny model dla recenzenta QA"></select>
+              </div>
+            </div>
+
+            <div class="settings-section">
               <div class="section-subtitle">Tryb Pracy i Poziom Myślenia Agenta</div>
 
               <div class="form-group">

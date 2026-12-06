@@ -4,6 +4,16 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-06 (AGP-225, wybór narzędzia AI `claude` / `agy` i modelu recenzenta QA z egzekwowanym trybem tylko-do-odczytu; Core bez zmiany wersji, `pulse-api` `1.44.3` → `1.45.0`)
+
+### Dodano
+- W Ustawieniach AgentPulse („Agenci i Narzędzia”) dodano sekcję „Recenzent QA (tylko do odczytu)” umożliwiającą wybór narzędzia CLI (`claude` albo `agy`) oraz opcjonalnego modelu recenzenta QA bez restartu Agenta Zarządcy i bez blokowania kart workerów (AGP-225).
+- Dodano moduł domenowy `src/domain/qa_reviewer.py` (`QAConfig`, normalizacja i walidacja `qa_reviewer_tool` / `qa_reviewer_model`, `strip_profile_frontmatter`) oraz osobny plik sesji tylko-do-odczytu `<repo>-<TICKET>-qa.json` (`src/agy_trust.py`, `src/agent_trust.py::trust_qa_dir`) egzekwujący 5 reguł `permissions.deny` (`write_file(*)`, `command(*)`, `read_url(*)`, `execute_url(*)`, `mcp(*)`) bez nadpisywania pliku sesji wykonawcy i bez modyfikacji trwałego `settings.json` (AGP-225, aneks D-16).
+
+### Zmieniono
+- `ReviewRun` (`src/qa_handoff.py`) obsługuje recenzenta `claude` i `agy`, przekazuje `--model` dla obu narzędzi, dla `agy` wymusza plik sesji `--settings <plik-qa>` (twarda blokada `missing_qa_settings` przy jego braku, bez `--agent` i `--mode`) oraz osadza treść profilu roli `.claude/agents/<rola>.md` (bez frontmattera YAML) w prompcie recenzji (`src/prompts.py`) z rozwiązaniem aliasów ról (AGP-225).
+- `GET /api/config` i `POST /api/config` (`src/api/server/config_routes.py`) oraz kontrakt `pulse-api` `1.44.3` → `1.45.0` i schemat `config_object` rozszerzono o pola `qa_reviewer_tool` (domyślnie `claude`) i `qa_reviewer_model` (domyślnie `""`) z walidacją 400 i normalizacją zapisu (AGP-225).
+
 ## Niewydane — 2026-12-06 (AGP-221, przyciski numerów opcji z listy serwera, przyciski y/n tylko dla pytań tak/nie, licznik skrzynki w `ap-read questions` i poziom w banerze Zarządcy; Core bez zmiany wersji, `pulse-api` `1.44.2` → `1.44.3`)
 
 ### Dodano

@@ -139,13 +139,23 @@ async function loadGlobalConfig() {
   await fetchAvailableModels(globalConfig.default_ai_tool, false);
 }
 
+async function onQaToolChanged() {
+  const tool = getVal('global-qa-tool-select') || 'claude';
+  delete modelsByTool[tool];
+  setModelSelectLoading(document.getElementById('global-qa-model-select'), tool);
+  syncSettingsSaveLock();
+  await fetchAvailableModels(tool, true);
+}
+
 function openSettingsModal(initialTab = 'daemon') {
   fetchAiSwitchStatus();
   const modal = document.getElementById('settings-modal');
   if (!modal) return;
 
   const savedTool = globalConfig.default_ai_tool || 'agy';
+  const savedQaTool = globalConfig.qa_reviewer_tool || 'claude';
   setVal('global-tool-select', savedTool);
+  setVal('global-qa-tool-select', savedQaTool);
   setVal('global-mode-select', globalConfig.agent_mode || 'accept-edits');
   setVal('global-effort-select', globalConfig.effort || 'high');
   setChecked('global-interactive-checkbox', globalConfig.interactive !== false);
@@ -158,6 +168,11 @@ function openSettingsModal(initialTab = 'daemon') {
   // AGP-037: pola trybu/effort/piaskownicy wg możliwości zapisanego narzędzia; lista modeli tylko tego narzędzia.
   const modelSelect = document.getElementById('global-model-select');
   if (modelSelect) modelSelect.innerHTML = '';
+  const qaModelSelect = document.getElementById('global-qa-model-select');
+  if (qaModelSelect) {
+    qaModelSelect.innerHTML = '';
+    qaModelSelect.disabled = true;
+  }
   settingsDesired = { mode: globalConfig.agent_mode, effort: globalConfig.effort };
   if (toolCapabilities[savedTool]) {
     applyToolCapabilities('global', savedTool, settingsDesired.mode, settingsDesired.effort);
@@ -165,6 +180,7 @@ function openSettingsModal(initialTab = 'daemon') {
   }
   populateModelDropdowns();
   if (!modelsByTool[savedTool]) fetchAvailableModels(savedTool, true);
+  if (savedQaTool !== savedTool && !modelsByTool[savedQaTool]) fetchAvailableModels(savedQaTool, true);
   populateDaemonSettingsForm();
   switchSettingsTab(initialTab);
 
