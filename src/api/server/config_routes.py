@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 import sys
 import urllib.parse
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -45,7 +47,7 @@ INSTANCE_TOKEN_FILE = "instance_token"
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "repositories": ["."],
-    "discover_directories": ["../"],
+    "discover_directories": [],
     "scan_interval_seconds": DEFAULT_INTERVAL_SECONDS,
     "default_ai_tool": "agy",
     "default_model": "gemini-3.8-flash-high",
@@ -85,9 +87,22 @@ def load_config(config_path: str | Path | None = None) -> dict[str, Any]:
     return {}
 
 
+def default_discover_directories(environ: Mapping[str, str] | None = None) -> list[str]:
+    """Domyślne `discover_directories`: katalog z `AGENTPULSE_WORKSPACE_ROOT`, gdy istnieje; inaczej `[]` (AGP-192)."""
+    root = (environ if environ is not None else os.environ).get("AGENTPULSE_WORKSPACE_ROOT", "")
+    try:
+        return [root] if root and Path(root).is_dir() else []
+    except OSError:
+        return []
+
+
+def _config_defaults() -> dict[str, Any]:
+    return {**DEFAULT_CONFIG, "discover_directories": default_discover_directories()}
+
+
 def get_merged_config(config_path: str | Path | None = None) -> dict[str, Any]:
     """Wczytuje konfigurację z pliku złączoną z wartościami domyślnymi."""
-    merged = dict(DEFAULT_CONFIG)
+    merged = _config_defaults()
     merged.update(load_config(config_path))
     return merged
 
@@ -98,7 +113,7 @@ def save_config(config_data: dict[str, Any], config_path: str | Path | None = No
     stored = dict(load_config(target_file))
     stored.update(config_data)
     atomic_write_json(target_file, stored)
-    merged = dict(DEFAULT_CONFIG)
+    merged = _config_defaults()
     merged.update(stored)
     return merged
 

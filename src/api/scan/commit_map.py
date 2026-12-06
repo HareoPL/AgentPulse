@@ -65,15 +65,18 @@ def scan_commit_ticket_map(
     AGP-182: commit z kodem bez `Etap:` daje `impl`, zostawiane tylko po wcześniejszym `pass`.
     """
     ticket_map: dict[str, dict[str, Any]] = {}
-    for body, files in read_commit_log_entries(repo_path, max_commits=max_commits):
-        commit_tickets = _extract_commit_tickets(body)
-        if not commit_tickets:
-            continue
-        is_impl = any(not is_fence_or_backlog_path(f) for f in files)
-        events = extract_verification_events(body)
-        if is_impl and EVENT_READY not in events:
-            events.append(EVENT_IMPL)
-        _record_commit_for_tickets(ticket_map, commit_tickets, is_impl, events)
+    try:
+        for body, files in read_commit_log_entries(repo_path, max_commits=max_commits):
+            commit_tickets = _extract_commit_tickets(body)
+            if not commit_tickets:
+                continue
+            is_impl = any(not is_fence_or_backlog_path(f) for f in files)
+            events = extract_verification_events(body)
+            if is_impl and EVENT_READY not in events:
+                events.append(EVENT_IMPL)
+            _record_commit_for_tickets(ticket_map, commit_tickets, is_impl, events)
+    except Exception:
+        logger.debug("Przerwano budowę mapy ticketów dla %s — zwracam wynik częściowy", repo_path, exc_info=True)
     for slot in ticket_map.values():
         slot["verification_events"] = keep_impl_after_pass(slot["verification_events"])
     return ticket_map
@@ -87,7 +90,10 @@ def scan_implementation_tickets(repo_path: Path, max_commits: int = 200) -> set[
 def has_implementation_commits(repo_path: Path, ticket: str, max_commits: int = 200) -> bool:
     """Sprawdza, czy w historii Git istnieją commity dla ticketu modyfikujące pliki poza płotem i backlogiem."""
     ticket_re = re.compile(rf"Refs:\s*{re.escape(ticket)}\b", re.IGNORECASE)
-    for body, files in read_ticket_commit_log_entries(repo_path, ticket, max_commits=max_commits):
-        if ticket_re.search(body) and any(not is_fence_or_backlog_path(f) for f in files):
-            return True
+    try:
+        for body, files in read_ticket_commit_log_entries(repo_path, ticket, max_commits=max_commits):
+            if ticket_re.search(body) and any(not is_fence_or_backlog_path(f) for f in files):
+                return True
+    except Exception:
+        logger.debug("Nie sprawdzono commitów implementacji %s w %s", ticket, repo_path, exc_info=True)
     return False

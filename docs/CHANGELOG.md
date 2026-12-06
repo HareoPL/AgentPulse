@@ -4,6 +4,18 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-06 (AGP-192, wykrywanie repozytoriów bez przerwania startu, bez skanu `/` i bez nadpisania wiersza przez drugi katalog o tej samej nazwie projektu; Core bez zmiany wersji `0.37.0`, `pulse-api` bez zmian)
+
+### Naprawiono
+- Wadliwy wpis konfiguracji wykrywania (katalog bez praw, pętla symlinków, nieczytelny `docs/` repozytorium) jest pomijany, a nie przerywa startu serwera ani całej listy repozytoriów. Dotyczy `--repos`, `repositories`, `--discover` i `discover_directories`; `discover_repositories` zwraca `[]` dla ścieżki, której nie da się rozwiązać (AGP-192).
+- Wpis wykrywania wskazujący katalog główny systemu plików (np. `"../"` przy katalogu bieżącym `/workspace`) nie skanuje już `/` — wcześniej skan wciągał tymczasowe klony z `/tmp` i podbijał limit agentów. Zamiast tego jedno ostrzeżenie „katalogu głównym” (AGP-192).
+- Ostrzeżenia o pominiętym wpisie (także „katalog nie jest repozytorium Git” dla `repositories`) trafiają do logu raz na proces, a nie przy każdym przeliczeniu listy co 5 s (AGP-192).
+- Klon repozytorium w innym katalogu (np. `/tmp/ap201v`) z tą samą „⛔ Nazwą projektu” nie przejmuje już wiersza `repositories` monitorowanego projektu: skan nowej ścieżki nie jest zapisywany, a w logu jest jedno ostrzeżenie z obiema ścieżkami. Wiersz przechodzi na nową ścieżkę, gdy zarejestrowana nie jest już repozytorium Git (projekt przeniesiony) albo gdy tylko nowa ścieżka ma nazwę katalogu równą nazwie projektu. Skutek świadomy: dwa repozytoria Git o tej samej nazwie katalogu i projektu ⇒ wiersz zostaje przy ścieżce zarejestrowanej; obejście — usunąć `.git` albo katalog starej ścieżki (AGP-192).
+- Błąd przetwarzania historii commitów w `scan_commit_ticket_map` daje mapę zebraną do chwili błędu, a w `has_implementation_commits` — `False` (zachowanie sprzed `AGP-174`), zamiast wyjątku (AGP-192).
+
+### Zmieniono
+- Domyślne `discover_directories` to `[]`; gdy klucza brak w `agentpulse.json`, konfiguracja scalona (`GET /api/config`, lista repozytoriów przy starcie zadania) bierze katalog z `AGENTPULSE_WORKSPACE_ROOT`, o ile istnieje. `agentpulse.example.json` i przykład w `README.md` wskazują `/workspace` zamiast `"../"`. `POST /api/config` nadal zapisuje wyłącznie klucze jawne (AGP-192).
+
 ## Niewydane — 2026-12-05 (AGP-212, szkic odbioru w oknie odbioru GUI — wyłącznie `web/`; Core bez zmiany wersji `0.37.0`, `pulse-api` bez zmian)
 
 ### Dodano

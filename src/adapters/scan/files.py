@@ -60,6 +60,14 @@ def _has_git_dir(path: Path) -> bool:
         return False
 
 
+def git_repository_state(path: Path) -> bool | None:
+    """True: katalog z wpisem `.git`; False: brak katalogu albo `.git`; None: `OSError` przy sprawdzeniu (stan nieznany)."""
+    try:
+        return path.is_dir() and (path / ".git").exists()
+    except OSError:
+        return None
+
+
 def _iter_visible_dirs(current: Path) -> list[Path]:
     """Zwraca widoczne podkatalogi bez ukrytych (`.`), pomijając wpisy z błędem `OSError`."""
     try:
@@ -90,8 +98,11 @@ def discover_repositories(search_dir: str | Path, max_depth: int = 2) -> list[Pa
     Returns:
         Posortowana lista unikalnych ścieżek do wykrytych repozytoriów.
     """
-    root = Path(search_dir).resolve()
-    if not _is_dir_safe(root):
+    try:
+        root = Path(search_dir).resolve()
+    except (OSError, RuntimeError):
+        return []
+    if root == root.parent or not _is_dir_safe(root):
         return []
 
     if _has_git_dir(root):

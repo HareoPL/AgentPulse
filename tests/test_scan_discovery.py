@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from src.adapters.scan.files import discover_repositories
+from src.adapters.scan.files import discover_repositories, git_repository_state
 from src.workspace_repos import monitored_repos
 
 
@@ -100,3 +100,43 @@ def test_d_chmod_000_sibling_dir_is_skipped_by_discover_and_monitored_repos(tmp_
         assert monitored_repos(discover=[str(tmp_path)], config={}, max_age_s=0) == expected
     finally:
         locked.chmod(0o700)
+
+
+def _make_symlink_loop(base: Path) -> Path:
+    """Dwa symlinki wskazujące na siebie; `resolve()` rzuca `RuntimeError` (Python 3.12)."""
+    a, b = base / "loop_a", base / "loop_b"
+    a.symlink_to(b)
+    b.symlink_to(a)
+    return a
+
+
+def test_e_symlink_loop_as_search_dir_returns_empty(tmp_path: Path) -> None:
+    """AGP-192 (a): pętla symlinków jako `search_dir` daje `[]` bez wyjątku."""
+    assert discover_repositories(_make_symlink_loop(tmp_path)) == []
+
+
+def test_f_filesystem_root_is_not_walked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """AGP-192 (b): `discover_repositories("/")` zwraca `[]` bez przeglądania katalogów."""
+    from src.adapters.scan import files
+
+    calls: list[Path] = []
+    monkeypatch.setattr(files, "_iter_visible_dirs", lambda current: calls.append(current) or [])
+    monkeypatch.setattr(files, "_walk_repositories", lambda *a, **k: calls.append(a[0]))
+
+    assert discover_repositories("/") == []
+    assert calls == []
+
+
+def test_g_git_repository_state_true_false_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """AGP-192 (c): `True` dla `.git`, `False` dla braku katalogu albo `.git`, `None` przy `PermissionError`."""
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+
+    assert git_repository_state(repo) is True
+    assert git_repository_state(plain) is False
+    assert git_repository_state(tmp_path / "brak") is False
+
+    _patch_path_permission_error(monkeypatch, "exists", repo / ".git")
+    assert git_repository_state(repo) is None

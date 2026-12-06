@@ -114,7 +114,6 @@ src/tmux_ops.py::tmux_close_worker_pane
 src/tmux_ops.py::tmux_select_next_pane
 src/tmux_ops.py::tmux_select_pane
 src/tmux_ops.py::tmux_send_keys
-src/workspace_repos.py::_resolve_sources
 src/workspace_repos.py::prune_unmonitored_repositories
 tests/contract/test_pulse_contract.py
 tests/test_agent_limits.py

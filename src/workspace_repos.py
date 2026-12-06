@@ -54,12 +54,74 @@ def _cached(key: tuple[Any, ...], max_age_s: float, compute: Callable[[], list[P
 
 
 def _is_repo(path: Path) -> bool:
-    return path.is_dir() and (path / ".git").exists()
+    try:
+        return path.is_dir() and (path / ".git").exists()
+    except OSError:
+        return False
 
 
 def _is_ignored_path(path: Path) -> bool:
     """True dla katalogów .archive, które nigdy nie są monitorowane (AGP-077)."""
     return any(part == ".archive" for part in path.parts)
+
+
+def _resolve_entry(entry: str, source: str) -> Path | None:
+    """`Path(entry).resolve()` albo None z jednym ostrzeżeniem na proces, gdy wpis jest wadliwy (pętla symlinków, brak dostępu)."""
+    try:
+        return Path(entry).resolve()
+    except (OSError, RuntimeError) as e:
+        _warn_once(f"Pominięto wpis {source} '{entry}': nie da się rozwiązać ścieżki ({e}).")
+        return None
+
+
+def _is_dir_or_false(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
+def _from_repos_option(repos: Iterable[str] | None) -> set[Path]:
+    found: set[Path] = set()
+    for r in repos or []:
+        p = _resolve_entry(r, "--repos")
+        if p is not None and _is_dir_or_false(p) and not _is_ignored_path(p):
+            found.add(p)
+    return found
+
+
+def _from_config_repositories(config: dict[str, Any]) -> set[Path]:
+    found: set[Path] = set()
+    for r in config.get("repositories", []):
+        p = _resolve_entry(r, "repositories")
+        if p is None:
+            continue
+        if _is_repo(p) and not _is_ignored_path(p):
+            found.add(p)
+        elif _is_dir_or_false(p):
+            _warn_once(f"Pominięto wpis repositories '{r}' ({p}): katalog nie jest repozytorium Git (brak .git).")
+    return found
+
+
+def _from_discovery(discover: Iterable[str] | None, config: dict[str, Any]) -> set[Path]:
+    found: set[Path] = set()
+    for d in list(discover or []) + list(config.get("discover_directories", [])):
+        p = _resolve_entry(d, "discover_directories")
+        if p is None:
+            continue
+        if p == p.parent:
+            _warn_once(f"Pominięto wpis discover_directories '{d}': skanowanie w katalogu głównym systemu plików ({p}) jest pomijane.")
+            continue
+        found.update(discover_repositories(p))
+    return found
+
+
+def _fallback_repo(default_root: Path | None) -> set[Path]:
+    fallback = (default_root or Path.cwd()).resolve()
+    if _is_repo(fallback) and not _is_ignored_path(fallback):
+        return {fallback}
+    logger.warning("Brak repozytoriów do monitorowania: katalog bieżący %s nie jest repozytorium Git.", fallback)
+    return set()
 
 
 def _resolve_sources(
@@ -68,26 +130,13 @@ def _resolve_sources(
     config: dict[str, Any],
     default_root: Path | None,
 ) -> list[Path]:
-    """Reguły AGP-036 w kolejności: `--repos`, `repositories` (tylko z `.git`), `--discover`, `discover_directories`, fallback."""
-    resolved: set[Path] = set()
-    for r in repos or []:
-        p = Path(r).resolve()
-        if p.is_dir() and not _is_ignored_path(p):
-            resolved.add(p)
-    for r in config.get("repositories", []):
-        p = Path(r).resolve()
-        if _is_repo(p) and not _is_ignored_path(p):
-            resolved.add(p)
-        elif p.is_dir():
-            logger.warning("Pominięto wpis repositories '%s' (%s): katalog nie jest repozytorium Git (brak .git).", r, p)
-    for d in list(discover or []) + list(config.get("discover_directories", [])):
-        resolved.update(discover_repositories(d))
+    """Reguły AGP-036 w kolejności: `--repos`, `repositories` (tylko z `.git`), `--discover`, `discover_directories`, fallback.
+
+    Wadliwy wpis jest pomijany z jednym ostrzeżeniem na proces (AGP-192) i nie przerywa listy.
+    """
+    resolved = _from_repos_option(repos) | _from_config_repositories(config) | _from_discovery(discover, config)
     if not resolved:
-        fallback = (default_root or Path.cwd()).resolve()
-        if _is_repo(fallback) and not _is_ignored_path(fallback):
-            resolved.add(fallback)
-        else:
-            logger.warning("Brak repozytoriów do monitorowania: katalog bieżący %s nie jest repozytorium Git.", fallback)
+        resolved = _fallback_repo(default_root)
     result = sorted(p for p in resolved if not _is_ignored_path(p))
     log_workspace_warnings(result)
     return result
@@ -161,9 +210,9 @@ def find_repo(name: str, workspace: Path | str, max_age_s: float = DEFAULT_MAX_A
 def profile_project_name(repo: Path) -> str | None:
     """Wartość „⛔ Nazwa projektu” z `docs/PROJECT_PROFILE.md` albo None (brak pliku/pola/błąd odczytu)."""
     profile = repo / PROFILE_RELATIVE_PATH
-    if not profile.is_file():
-        return None
     try:
+        if not profile.is_file():
+            return None
         match = _PROFILE_NAME_RE.search(profile.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError) as e:
         logger.warning("Nie odczytano profilu projektu %s: %s", profile, e)

@@ -98,7 +98,7 @@ Główny plik konfiguracyjny aplikacji w katalogu głównym projektu:
 ```json
 {
   "repositories": ["."],
-  "discover_directories": ["../"],
+  "discover_directories": ["/workspace"],
   "scan_interval_seconds": 60,
   "default_ai_tool": "agy",
   "default_model": "gemini-3.8-flash-high",
@@ -113,7 +113,7 @@ Główny plik konfiguracyjny aplikacji w katalogu głównym projektu:
 ```
 
 - `repositories`: lista jawnych ścieżek do monitorowanych repozytoriów Git.
-- `discover_directories`: katalogi nadrzędne przeszukiwane automatycznie w poszukiwaniu projektów z folderem `.git`.
+- `discover_directories`: katalogi nadrzędne przeszukiwane automatycznie w poszukiwaniu projektów z folderem `.git`. Brak klucza ⇒ katalog z `AGENTPULSE_WORKSPACE_ROOT`, a katalog główny systemu plików jest pomijany.
 - `default_ai_tool`: preferowane narzędzie CLI (`agy` – Google Antigravity, `claude` – Claude Code).
 - `default_model`: domyślny model AI przekazywany flagą `--model`.
 - `effort`: poziom myślenia modelu (`low`, `medium`, `high`, `xhigh`, `max`).
