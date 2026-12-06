@@ -34,6 +34,8 @@ logger = logging.getLogger("agentpulse.agy_trust")
 TRUSTED_KEY = "trustedWorkspaces"
 SESSION_SUBDIR = Path(".apcfg") / "agent_trust" / "agy"
 SESSION_SUFFIX = ".json"
+QA_SESSION_SUFFIX = "-qa.json"
+QA_READONLY_DENY: tuple[str, ...] = ("write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "mcp(*)")
 # Ścieżka idzie do linii poleceń powłoki bez cytowania (AGP-020): tylko znaki bezpieczne dla `sh`.
 SAFE_PATH = re.compile(r"^[A-Za-z0-9_./:+-]+$")
 
@@ -81,6 +83,38 @@ def session_file_for(worktree: Path | str, session_dir: Path | None = None) -> P
     return (session_dir or session_settings_dir()) / f"{Path(worktree).name}{SESSION_SUFFIX}"
 
 
+def qa_session_file_for(worktree: Path | str, session_dir: Path | None = None) -> Path:
+    """Plik sesji tylko-do-odczytu recenzenta QA → `<katalog sesji>/<repo>-<TICKET>-qa.json` (AGP-225)."""
+    return (session_dir or session_settings_dir()) / f"{Path(worktree).name}{QA_SESSION_SUFFIX}"
+
+
+def _validate_session_target(
+    wt: Path, repo: Path | str, ticket: str, target: Path, settings: Path | None,
+) -> bool:
+    refusal = task_worktree_refusal(wt, repo, ticket)
+    if refusal:
+        logger.warning("Odmowa zaufania agy dla %s: %s", wt, refusal)
+        return False
+    if not is_root_trusted(repo, settings):
+        logger.warning("Korzeń %s nie jest zaufany w agy — worktree %s bez pliku sesji.", Path(repo).resolve(), wt)
+        return False
+    if not is_safe_cli_path(target) or not is_safe_cli_path(wt):
+        logger.warning("Odmowa zaufania agy dla %s: ścieżka %s ma znaki niedozwolone w poleceniu.", wt, target)
+        return False
+    return True
+
+
+def _write_session_payload(target: Path, wt: Path, payload: dict[str, Any]) -> Path | None:
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(target, payload)
+    except OSError as e:
+        logger.warning("Nie udało się zapisać pliku sesji agy %s: %s", target, e)
+        return None
+    logger.info("Plik sesji agy %s zapisany dla worktree %s.", target, wt)
+    return target
+
+
 def write_session_settings(
     worktree: Path | str, repo: Path | str, ticket: str,
     settings: Path | None = None, session_dir: Path | None = None,
@@ -91,38 +125,43 @@ def write_session_settings(
     i korzeń `repo` zaufany w zapisanych ustawieniach `agy`.
     """
     wt = Path(worktree).resolve()
-    refusal = task_worktree_refusal(wt, repo, ticket)
-    if refusal:
-        logger.warning("Odmowa zaufania agy dla %s: %s", wt, refusal)
-        return None
-    if not is_root_trusted(repo, settings):
-        logger.warning("Korzeń %s nie jest zaufany w agy — worktree %s bez pliku sesji.", Path(repo).resolve(), wt)
-        return None
     target = session_file_for(wt, session_dir)
-    if not is_safe_cli_path(target) or not is_safe_cli_path(wt):
-        logger.warning("Odmowa zaufania agy dla %s: ścieżka %s ma znaki niedozwolone w poleceniu.", wt, target)
+    if not _validate_session_target(wt, repo, ticket, target, settings):
         return None
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_json(target, {TRUSTED_KEY: [_norm(wt)]})
-    except OSError as e:
-        logger.warning("Nie udało się zapisać pliku sesji agy %s: %s", target, e)
+    return _write_session_payload(target, wt, {TRUSTED_KEY: [_norm(wt)]})
+
+
+def write_qa_session_settings(
+    worktree: Path | str, repo: Path | str, ticket: str,
+    settings: Path | None = None, session_dir: Path | None = None,
+) -> Path | None:
+    """Zapisuje osobny plik sesji tylko-do-odczytu (`-qa.json`) dla recenzenta `agy` (AGP-225, P4–P7)."""
+    wt = Path(worktree).resolve()
+    target = qa_session_file_for(wt, session_dir)
+    if not _validate_session_target(wt, repo, ticket, target, settings):
         return None
-    logger.info("Plik sesji agy %s zapisany dla worktree %s.", target, wt)
-    return target
+    payload: dict[str, Any] = {
+        TRUSTED_KEY: [_norm(wt)],
+        "toolPermission": "request-review",
+        "allowNonWorkspaceAccess": False,
+        "permissions": {"deny": list(QA_READONLY_DENY)},
+    }
+    return _write_session_payload(target, wt, payload)
 
 
 def remove_session_settings(worktree: Path | str, session_dir: Path | None = None) -> bool:
-    """Usuwa plik sesji worktree zadania; True, gdy plik istniał i został usunięty."""
+    """Usuwa pliki sesji wykonawcy i recenzenta QA worktree zadania; True, gdy usunięto co najmniej jeden."""
     if not is_task_worktree_path(Path(worktree).resolve()):
         return False
-    target = session_file_for(worktree, session_dir)
-    try:
-        target.unlink()
-    except FileNotFoundError:
-        return False
-    logger.info("Usunięto plik sesji agy %s.", target)
-    return True
+    removed = False
+    for target in (session_file_for(worktree, session_dir), qa_session_file_for(worktree, session_dir)):
+        try:
+            target.unlink()
+        except FileNotFoundError:
+            continue
+        logger.info("Usunięto plik sesji agy %s.", target)
+        removed = True
+    return removed
 
 
 def _session_worktrees(path: Path) -> list[str]:

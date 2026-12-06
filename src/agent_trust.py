@@ -85,6 +85,28 @@ def trust_task_dir(tool: str, worktree: Path | str | None, repo: Path | str, tic
     return TrustResult(tool=name, trusted=True, settings_file=settings_file)
 
 
+def trust_qa_dir(tool: str, worktree: Path | str | None, repo: Path | str, ticket: str) -> TrustResult:
+    """Przygotowuje zaufanie worktree dla recenzenta QA (`agy` dostaje osobny plik `-qa.json` z `permissions.deny`)."""
+    name = (tool or "").strip().lower()
+    if name != TOOL_AGY:
+        return trust_task_dir(tool, worktree, repo, ticket)
+    if not agy_trust.is_root_trusted(repo):
+        return _warn(TrustResult(tool=name, warning=untrusted_root_warning(name, repo)))
+    if worktree is None:
+        return _warn(TrustResult(
+            tool=name, warning="Brak katalogu worktree zadania — nie zapisano pliku ustawień tylko-do-odczytu QA.",
+        ))
+    refusal = claude_trust.task_worktree_refusal(worktree, repo, ticket)
+    if refusal:
+        return _warn(TrustResult(tool=name, warning=refused_worktree_warning(name, worktree, refusal)))
+    settings_file = agy_trust.write_qa_session_settings(worktree, repo, ticket)
+    if settings_file is None:
+        return _warn(TrustResult(
+            tool=name, warning=refused_worktree_warning(name, worktree, "nie zapisano pliku ustawień tylko-do-odczytu QA."),
+        ))
+    return TrustResult(tool=name, trusted=True, settings_file=settings_file)
+
+
 def release_task_dir(worktree: Path | str) -> dict[str, bool]:
     """Usuwa ślady zaufania worktree zadania obu narzędzi (odbiór, sprzątanie, wycofanie startu)."""
     return {
