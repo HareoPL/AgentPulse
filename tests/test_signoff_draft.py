@@ -240,7 +240,7 @@ def test_d_route_responses_match_contract(tmp_path: Path, draft_schema: dict[str
 
 def test_d_contract_endpoint_example_and_version(draft_schema: dict[str, Any]) -> None:
     contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
-    assert contract["version"] == "1.44.1"
+    assert contract["version"] == "1.44.2"
     endpoint = next(e for e in contract["additional_endpoints"] if (e["path"], e["method"]) == (DRAFT_PATH, "GET"))
     assert endpoint["response"]["schema_ref"] == "#/$defs/signoff_draft_response"
     jsonschema.validate(endpoint["response"]["example"], draft_schema)

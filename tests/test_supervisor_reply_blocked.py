@@ -1,4 +1,4 @@
-"""Testy AGP-217 (Wyrocznia a, pkt 6 f–h): `reply(require_blocked=True)` i dostarczenie odpowiedzi Zarządcy."""
+"""Testy AGP-217 (Wyrocznia a, pkt 6 f–h) i AGP-223 (Wyrocznia a, pkt 4 i): `reply(require_blocked=True)` i odpowiedź Zarządcy."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -66,3 +66,28 @@ def test_h_answer_service_digit_without_option_list_sends_source(ws: Path) -> No
     code, payload = service.handle({"action": "answer", "question_id": QID, "citation": CIT, "answer": "2"})
     assert (code, payload) == (200, {"status": "ok", "delivered": True})
     assert channel.calls == [("pane-AGP-900", f"2 (Źródło: {CIT})", False, True)]
+
+
+OPT_QUESTION = "Który moduł?\n1. alfa\n2. beta\n3. gamma\n4. delta\n5. Type something.\n6. Chat about this"
+
+
+@pytest.mark.parametrize("answer", ["7", "5", " 9 "])
+def test_i_answer_service_rejects_option_digit_outside_question_list(ws: Path, answer: str) -> None:
+    channel = _StubChannel(AgentResult(status="sent"))
+    service, buf = _svc(ws, OPT_QUESTION, channel)
+    code, payload = service.handle({"action": "answer", "question_id": QID, "citation": CIT, "answer": answer})
+    assert code == 200 and payload["status"] == "warning" and payload["delivered"] is False
+    assert "spoza listy" in payload["message"] and channel.calls == []
+    item = buf.get_item(QID)
+    assert item is not None and item.state == STATE_PENDING_HUMAN and "spoza listy" in (item.planner_answer or "")
+
+
+@pytest.mark.parametrize(("answer", "expected"), [("2", "2"), ("7 sztuk", f"7 sztuk (Źródło: {CIT})")])
+def test_i_answer_service_delivers_valid_option_digit_and_text_starting_with_digit(
+    ws: Path, answer: str, expected: str,
+) -> None:
+    channel = _StubChannel(AgentResult(status="sent"))
+    service, _buf = _svc(ws, OPT_QUESTION, channel)
+    code, payload = service.handle({"action": "answer", "question_id": QID, "citation": CIT, "answer": answer})
+    assert (code, payload) == (200, {"status": "ok", "delivered": True})
+    assert channel.calls == [("pane-AGP-900", expected, False, True)]

@@ -4,6 +4,14 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-06 (AGP-223, odpowiedź Zarządcy będąca numerem spoza listy opcji pytania nie trafia do karty; Core bez zmiany wersji, `pulse-api` `1.44.1` → `1.44.2`)
+
+### Naprawiono
+- Odpowiedź Agenta Zarządcy będąca samą cyfrą `1–9` spoza listy numerowanych opcji pytania (gdy pytanie ma taką listę, bez opcji tekstu własnego `Write-in...`, `Type something.`, `Chat about this`) nie jest już wysyłana do karty workera jako tekst ze źródłem — przed wywołaniem kanału zwraca status `warning` (`delivered: false`) z powodem „numer opcji N jest spoza listy opcji pytania (…)”, a pytanie wraca do Właściciela (`PENDING_HUMAN`) z propozycją Zarządcy. Koryguje to zachowanie opisane we wpisie `AGP-217` („albo dla numeru spoza niej”); pojedyncza cyfra na pytanie bez listy opcji nadal trafia do karty jako tekst ze źródłem, podobnie jak odpowiedź dłuższa niż jedna cyfra (AGP-223).
+
+### Zmieniono
+- Kontrakt `pulse-api` `1.44.1` → `1.44.2`: doprecyzowano opis `POST /api/supervisor/answers` o niedostarczenie bez zapisu do karty dla odpowiedzi będącej samą cyfrą `1–9` spoza listy numerowanych opcji pytania, bez nowych pól ani kodów odmowy (AGP-223).
+
 ## Niewydane — 2026-12-06 (AGP-217, odpowiedź Zarządcy tylko do karty `blocked`, numer opcji sprawdzany z ekranem i przedrostki `#`/`@`; Core bez zmiany wersji, `pulse-api` `1.44.0` → `1.44.1`)
 
 ### Zmieniono

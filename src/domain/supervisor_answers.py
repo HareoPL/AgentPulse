@@ -161,6 +161,13 @@ def delivery_text(answer: str, citation: str, option_text: str, option_numbers: 
     return answer + SOURCE_SUFFIX.format(citation=citation)
 
 
+def option_number_error(answer: str, option_numbers: Collection[str]) -> str | None:
+    """Powód niedostarczenia, gdy `answer` (już po `strip()` z `_parse_answer`) to cyfra spoza niepustej listy opcji."""
+    if not option_numbers or not _OPTION_DIGIT_RE.match(answer) or answer in option_numbers:
+        return None
+    return f"numer opcji {answer} jest spoza listy opcji pytania ({', '.join(sorted(option_numbers))})"
+
+
 def answer_payload(citation: str, supervisor_answer: str | None = None) -> str:
     """JSON kolumny `supervisor_payload` dla odpowiedzi; `supervisor_answer` tylko po dostarczeniu."""
     data: dict[str, Any] = {"citation": citation}

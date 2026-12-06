@@ -2,9 +2,10 @@
 
 Kolejność sprawdzeń, każda odmowa bez zmiany stanu pytania i bez dostarczenia: poziom `Z1` ⇒ 403, kształt ciała
 ⇒ 400, brak pytania ⇒ 404, stan ≠ `PENDING_SUPERVISOR` ⇒ 409, cytat ⇒ 400. Odpowiedź: atomowe przejęcie
-`PENDING_SUPERVISOR` ⇒ `SUPERVISOR_ANSWERING`, sprawdzenie najnowszego pytania workera i karty `blocked`, jedno
-`reply(allow_option=False, require_blocked=True)`; wynik zapisywany wyłącznie ze stanu `SUPERVISOR_ANSWERING` (odpowiedź Właściciela z GUI
-w trakcie dostarczania nie jest nadpisywana). Eskalacja: przejęcie `PENDING_SUPERVISOR` ⇒ `PENDING_HUMAN` z opcjami.
+`PENDING_SUPERVISOR` ⇒ `SUPERVISOR_ANSWERING`, sprawdzenie najnowszego pytania workera, numeru opcji z listą opcji
+pytania (AGP-223) i karty `blocked`, jedno `reply(allow_option=False, require_blocked=True)`; wynik zapisywany
+wyłącznie ze stanu `SUPERVISOR_ANSWERING` (odpowiedź Właściciela z GUI w trakcie dostarczania nie jest nadpisywana).
+Eskalacja: przejęcie `PENDING_SUPERVISOR` ⇒ `PENDING_HUMAN` z opcjami.
 """
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ from src.domain.supervisor_answers import (
     answer_payload,
     delivery_text,
     escalation_payload,
+    option_number_error,
     parse_answer_request,
 )
 from src.domain.supervisor_inbox import LEVEL_Z2, WORKER_NOT_WAITING_REASON
@@ -139,8 +141,10 @@ class AnswerService:
             return _refusal(REASON_QUESTION_NOT_PENDING)
         if self.buf.is_latest_active_question(req.question_id):
             opt_nums = question_option_numbers(item.question)
-            text = delivery_text(req.answer, req.citation, self.option_reply(item.question, req.answer), opt_nums)
-            failure = self.deliver_to_worker(item, text)
+            failure = option_number_error(req.answer, opt_nums)
+            if failure is None:
+                text = delivery_text(req.answer, req.citation, self.option_reply(item.question, req.answer), opt_nums)
+                failure = self.deliver_to_worker(item, text)
         else:
             failure = NEWER_QUESTION_REASON
         if failure is None:
