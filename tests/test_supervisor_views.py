@@ -11,12 +11,12 @@ from typing import Any
 
 import pytest
 
+from src.domain.supervisor_question_views import render_questions
 from src.domain.supervisor_views import (
     MAX_OUTPUT_CHARS,
     TASK_STATUSES,
     ViewLookupError,
     render_overview,
-    render_questions,
     render_sprint,
     render_task,
     render_tasks,
@@ -228,7 +228,7 @@ def test_b_questions_view_omits_raw_output_and_answers() -> None:
     assert out == (
         "PYTANIA (1)\n"
         "  AGP-106 q-42 2026-11-24T11:08Z — Czy zostawić opcję A?\n"
-        "rozwiązane przez Planistę: 4 · herdr: dostępny\n"
+        "rozwiązane przez Planistę: 4 · czeka na Zarządcę: 0 · herdr: dostępny\n"
     )
     for forbidden in ("RAW_SECRET_DUMP_", "PLANNER_HIDDEN_TEXT", "HUMAN_HIDDEN_TEXT"):
         assert forbidden not in out
@@ -275,7 +275,7 @@ def test_b_row_limits_questions_and_sprint() -> None:
     q_items = [{"id": f"q-{i}", "ticket": "AGP-1", "created_at": 1795518539, "question": f"Pyt {i}"} for i in range(16)]
     qs = render_questions({"total_pending_human_count": 16, "total_resolved_count": 0, "herdr_available": False, "pending_human": {"AGP-1": q_items}})
     q_lines = qs.splitlines()
-    assert q_lines[-2] == "  … +1" and q_lines[-1] == "rozwiązane przez Planistę: 0 · herdr: niedostępny" and len(q_lines) == 18
+    assert q_lines[-2] == "  … +1" and q_lines[-1] == "rozwiązane przez Planistę: 0 · czeka na Zarządcę: 0 · herdr: niedostępny" and len(q_lines) == 18
 
     sp_items = [{"ticket": f"AGP-{j}", "status": "FENCED", "blocked_by": [], "title": f"P {j}"} for j in range(31)]
     sprints = [{"id": f"S-{i:02d}", "state": "active" if i == 1 else "planned", "done": 0, "total": 31, "goal": "G", "items": sp_items} for i in range(1, 17)]

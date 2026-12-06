@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 from src.db import open_db
+from src.domain.question_windows import is_yes_no_question, question_choices
 from src.domain.supervisor_answers import unpack_payload
 from src.io_utils import resolve_apcfg_path
 
@@ -58,9 +59,11 @@ class QuestionItem:
     supervisor_payload: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        """Słownik pytania; kolumna `supervisor_payload` rozpakowana do czterech pól wyniku Zarządcy (AGP-185)."""
+        """Słownik pytania: cztery pola wyniku Zarządcy (AGP-185) oraz wyliczone `choices` i `yes_no` (AGP-221)."""
         data = asdict(self)
         data.update(unpack_payload(data.pop(SUPERVISOR_PAYLOAD_COLUMN)))
+        data["choices"] = [{"number": num, "label": label} for num, label in question_choices(self.question)]
+        data["yes_no"] = is_yes_no_question(self.question)
         return data
 
 

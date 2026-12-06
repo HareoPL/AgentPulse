@@ -40,6 +40,23 @@ function escalationOptionsHtml(q) {
   }).join('');
 }
 
+// AGP-221: numerowane opcje z listy serwera (`choices`); klik wysyła numer z `questionActionData`.
+function optionChoicesHtml(q) {
+  if (!Array.isArray(q.choices) || q.choices.length === 0) return '';
+  return q.choices.map((choice, index) => {
+    const num = choice && choice.number !== undefined && choice.number !== null ? String(choice.number) : '';
+    const label = choice && choice.label !== undefined && choice.label !== null ? String(choice.label) : '';
+    if (!num) return '';
+    return `<button class="btn-ctx-pill" data-action="choice" data-choice-index="${index}" title="${escapeHtml(`Wyślij numer opcji ${num} do workera`)}">${escapeHtml(`${num}. ${label}`)}</button>`;
+  }).join('');
+}
+
+function yesNoButtonsHtml(q) {
+  if (q.yes_no !== true) return '';
+  return '<button class="btn-ctx-pill" data-action="yes" title="Szybko zatwierdź (wyślij y)">✓ Tak (y)</button>'
+    + '<button class="btn-ctx-pill" data-action="no" title="Szybko odrzuć (wyślij n)">✕ Nie (n)</button>';
+}
+
 function pendingQuestionCardHtml(ticket, q) {
   const isSel = activeSelectedQuestion && activeSelectedQuestion.id === q.id ? 'selected' : '';
   return `
@@ -51,9 +68,9 @@ function pendingQuestionCardHtml(ticket, q) {
                   <div class="question-text">${escapeHtml(q.question)}</div>
                   <div class="question-ctx-actions">
                     ${escalationOptionsHtml(q)}
+                    ${optionChoicesHtml(q)}
                     <button class="btn-ctx-pill" data-action="chat" title="Wklej pytanie do dużego czatu z nową linią na odpowiedź">✍️ Odpowiedz w czacie</button>
-                    <button class="btn-ctx-pill" data-action="yes" title="Szybko zatwierdź (wyślij y)">✓ Tak (y)</button>
-                    <button class="btn-ctx-pill" data-action="no" title="Szybko odrzuć (wyślij n)">✕ Nie (n)</button>
+                    ${yesNoButtonsHtml(q)}
                     <button class="btn-ctx-pill" data-action="focus" title="Przełącz fokus na terminal tego workera">🎯 Terminal Workera</button>
                   </div>
                 </div>
@@ -269,9 +286,18 @@ function sendEscalationOption(entry, button) {
   if (option) window.quickQuestionReply(entry.ticket, entry.q.id, escalationOptionText(option));
 }
 
+function sendChoiceOption(entry, button) {
+  const choices = Array.isArray(entry.q.choices) ? entry.q.choices : [];
+  const choice = choices[Number(button.getAttribute('data-choice-index'))];
+  if (choice && choice.number !== undefined && choice.number !== null && String(choice.number) !== '') {
+    window.quickQuestionReply(entry.ticket, entry.q.id, String(choice.number));
+  }
+}
+
 const QUESTION_BUTTON_ACTIONS = {
   chat: entry => selectPendingQuestion(entry),
   option: (entry, button) => sendEscalationOption(entry, button),
+  choice: (entry, button) => sendChoiceOption(entry, button),
   yes: entry => window.quickQuestionReply(entry.ticket, entry.q.id, 'y'),
   no: entry => window.quickQuestionReply(entry.ticket, entry.q.id, 'n'),
   focus: entry => window.focusWorkerFromModal(entry.ticket),

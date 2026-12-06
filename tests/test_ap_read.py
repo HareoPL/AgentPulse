@@ -126,7 +126,7 @@ def _prepare_ws_with_bearer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, val
         (["tasks", "AgentPulse"], ["/api/pulse", "/api/daemon/status"], "AgentPulse · 1 zadań\nAGP-1 READY_FOR_REVIEW — Zadanie jeden\n"),
         (["tasks", "AgentPulse", "CLOSED"], ["/api/pulse", "/api/daemon/status"], "AgentPulse · 1 zadań (CLOSED)\nAGP-2 CLOSED — Zamknięte\n"),
         (["task", "AgentPulse", "AGP-1"], ["/api/pulse"], "ticket: AGP-1\ntitle: Zadanie jeden\nstatus: READY_FOR_REVIEW\nallowed_paths: src/x.py\n"),
-        (["questions"], ["/api/herdr/questions"], "PYTANIA (0)\nrozwiązane przez Planistę: 1 · herdr: dostępny\n"),
+        (["questions"], ["/api/herdr/questions"], "PYTANIA (0)\nrozwiązane przez Planistę: 1 · czeka na Zarządcę: 0 · herdr: dostępny\n"),
         (["sprint", "ekosystem"], ["/api/products/ekosystem"], "S-07 active 1/2 — Cel\n\nS-07 (active)\nAGP-1 READY_FOR_REVIEW — Zadanie jeden\npoza Sprintem: 0\n"),
         (["sprint", "ekosystem", "S-07"], ["/api/products/ekosystem"], "S-07 (active)\n"),
         (["daemon"], ["/api/daemon/status"], '"mode": "manual"'),

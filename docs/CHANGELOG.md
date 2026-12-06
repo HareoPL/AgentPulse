@@ -4,6 +4,19 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-06 (AGP-221, przyciski numerów opcji z listy serwera, przyciski y/n tylko dla pytań tak/nie, licznik skrzynki w `ap-read questions` i poziom w banerze Zarządcy; Core bez zmiany wersji, `pulse-api` `1.44.2` → `1.44.3`)
+
+### Dodano
+- Każdy element pytania w odpowiedzi `GET /api/herdr/questions` zawiera wyliczane przy odczycie pola `choices` (lista `{"number", "label"}` numerowanych opcji w kolejności numerów wg reguły `question_option_numbers`, bez opcji tekstu własnego `Write-in...`, `Type something.`, `Chat about this`) oraz `yes_no` (czy tekst pytania zawiera monit tak/nie typu `[y/n]`, `(tak/nie)`, `(t/n)`, `(yes/no)`), bez nowych kolumn w SQLite (AGP-221).
+- Karty pytań w GUI centrum decyzji pokazują przyciski numerowanych opcji (`<numer>. <etykieta>`) na podstawie listy `choices` z serwera; kliknięcie wysyła sam numer opcji do workera bez wstrzykiwania treści do atrybutów HTML (AGP-221).
+
+### Zmieniono
+- Przyciski „✓ Tak (y)” i „✕ Nie (n)” na kartach pytań w GUI pojawiają się wyłącznie wtedy, gdy serwer oznaczy pytanie jako `yes_no: true`, zamiast na każdej karcie pytania (AGP-221).
+- Jedno źródło reguł `YES_NO_RE`, `question_choices` i `is_yes_no_question` znajduje się w `src/domain/question_windows.py` (`src/question_detector.py` importuje `YES_NO_RE` bez własnej kopii) (AGP-221).
+- Widok `ap-read questions` został przeniesiony do osobnego modułu `src/domain/supervisor_question_views.py` i w wierszu podsumowania pokazuje liczbę pytań czekających w skrzynce Zarządcy: `rozwiązane przez Planistę: N · czeka na Zarządcę: M · herdr: …` (AGP-221).
+- Baner powitalny karty Zarządcy oraz ostrzeżenie o zignorowanej zmiennej `AGENTPULSE_SUPERVISOR_AGENT` wyświetlają bieżący poziom z konfiguracji (`Z1` albo `Z2`) zamiast wpisanego na sztywno `Z1` (AGP-221).
+- Kontrakt `pulse-api` `1.44.2` → `1.44.3`: doprecyzowano opis `GET /api/herdr/questions` o wyliczane pola `choices` i `yes_no` oraz zachowanie przycisków w GUI (AGP-221).
+
 ## Niewydane — 2026-12-06 (AGP-223, odpowiedź Zarządcy będąca numerem spoza listy opcji pytania nie trafia do karty; Core bez zmiany wersji, `pulse-api` `1.44.1` → `1.44.2`)
 
 ### Naprawiono

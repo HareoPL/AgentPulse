@@ -335,25 +335,6 @@ def render_task(pulse: Mapping[str, Any], repo: str, ticket: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render_questions(questions: Mapping[str, Any]) -> str:
-    """Renderuje zwięzły widok oczekujących pytań bez `raw_output`, `planner_answer` i `human_answer`."""
-    pending = questions.get("pending_human")
-    rows: list[str] = []
-    if isinstance(pending, Mapping):
-        for ticket_key, items in pending.items():
-            rows.extend(
-                f"{_shorten(_text(it, 'ticket', str(ticket_key)), ID_MAX_LEN)} "
-                f"{_shorten(_text(it, 'id', '-'), ID_MAX_LEN)} "
-                f"{_format_created_at(it.get('created_at'))} — {_shorten(it.get('question'), QUESTION_MAX_LEN)}"
-                for it in _mappings(items)
-            )
-    total_pending = _int(questions, "total_pending_human_count", len(rows))
-    herdr_lbl = "dostępny" if questions.get("herdr_available") else "niedostępny"
-    lines = [f"PYTANIA ({total_pending})", *_limit_rows(rows, QUESTIONS_ROW_LIMIT, indent="  ")]
-    lines.append(f"rozwiązane przez Planistę: {_int(questions, 'total_resolved_count')} · herdr: {herdr_lbl}")
-    return "\n".join(lines) + "\n"
-
-
 def _select_sprint(sprints: Sequence[Mapping[str, Any]], sprint_id: str | None) -> Mapping[str, Any] | None:
     if sprint_id is not None:
         for sprint in sprints:

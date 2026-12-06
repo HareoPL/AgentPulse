@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.44.2",
+  "version": "1.44.3",
   "updated": "2026-12-06",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -1309,7 +1309,7 @@
     {
       "path": "/api/herdr/questions",
       "method": "GET",
-      "description": "Odczyt asynchronicznego bufora pytań agentów Herdr (rozwiązane przez Planistę vs oczekujące na Człowieka). Endpoint wyłącznie czyta bufor i nie uruchamia wykrywania ani konsultacji; pytania zbiera demon w każdym cyklu poza global_pause (AGP-163). AGP-048: pole pending_supervisor — pytania w skrzynce Zarządcy (stan PENDING_SUPERVISOR, poziom Z2) pogrupowane po ticketach, elementy w kształcie elementów pending_human; total_pending_supervisor_count (integer) — ich liczba; po 5 minutach, bez karty Zarządcy albo po powrocie do Z1 pytanie idzie do konsultacji Planisty (zapas). AGP-185: resolved_by_supervisor — ostatnie 20 pytań w stanie RESOLVED_BY_SUPERVISOR (odpowiedź Zarządcy z cytatem dostarczona do workera), total_resolved_by_supervisor_count (integer) — ich liczba; każdy element pytania (pending_human, pending_supervisor, resolved_by_planner, resolved_by_supervisor) ma cztery pola wyniku Zarządcy: citation (string albo null, cytat <plik>#<Nagłówek H2>), options (lista 2–3 opcji \"A) …\" albo null — eskalacja Zarządcy, GUI pokazuje je jako przyciski), recommended (litera A/B/C albo null), supervisor_answer (string albo null, tylko po dostarczeniu).",
+      "description": "Odczyt asynchronicznego bufora pytań agentów Herdr (rozwiązane przez Planistę vs oczekujące na Człowieka). Endpoint wyłącznie czyta bufor i nie uruchamia wykrywania ani konsultacji; pytania zbiera demon w każdym cyklu poza global_pause (AGP-163). AGP-048: pole pending_supervisor — pytania w skrzynce Zarządcy (stan PENDING_SUPERVISOR, poziom Z2) pogrupowane po ticketach, elementy w kształcie elementów pending_human; total_pending_supervisor_count (integer) — ich liczba; po 5 minutach, bez karty Zarządcy albo po powrocie do Z1 pytanie idzie do konsultacji Planisty (zapas). AGP-185: resolved_by_supervisor — ostatnie 20 pytań w stanie RESOLVED_BY_SUPERVISOR (odpowiedź Zarządcy z cytatem dostarczona do workera), total_resolved_by_supervisor_count (integer) — ich liczba; każdy element pytania (pending_human, pending_supervisor, resolved_by_planner, resolved_by_supervisor) ma cztery pola wyniku Zarządcy: citation (string albo null, cytat <plik>#<Nagłówek H2>), options (lista 2–3 opcji \"A) …\" albo null — eskalacja Zarządcy, GUI pokazuje je jako przyciski), recommended (litera A/B/C albo null), supervisor_answer (string albo null, tylko po dostarczeniu). AGP-221: każdy element pytania ma też pola wyliczone z tekstu pytania: choices (lista {number, label} — numerowane opcje do wyboru w kolejności numerów, reguła question_option_numbers: co najmniej 2 linie \"N. …\", bez opcji tekstu własnego Write-in…, Type something., Chat about this; brak listy ⇒ []) i yes_no (boolean — monit tak/nie, np. [y/n], (tak/nie)); GUI pokazuje przyciski numerów z choices i przyciski y/n wyłącznie przy yes_no true.",
       "response": {
         "status_code": 200,
         "content_type": "application/json"

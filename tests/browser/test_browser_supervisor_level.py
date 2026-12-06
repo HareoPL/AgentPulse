@@ -26,6 +26,7 @@ SUP_QUESTION = {
     "id": "q-AGP-900-abc123", "ticket": "AGP-900", "worker_name": "AGP-900",
     "question": "Czy zmiana ma dotyczyć także trybu manual?", "raw_output": "", "state": "PENDING_SUPERVISOR",
     "planner_answer": None, "human_answer": None, "created_at": 1796025600.0, "updated_at": 1796025600.0,
+    "choices": [], "yes_no": True,
 }
 
 

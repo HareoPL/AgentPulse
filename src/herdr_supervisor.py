@@ -49,17 +49,17 @@ def _shell_single_quote(text: str) -> str:
     return "'" + text.replace("'", "'\\''") + "'"
 
 
-def _supervisor_banner(ws: Path) -> str:
-    """Nagłówek powitalny karty Zarządcy (bez średnika i bez nazwy `agy`; AGP-123)."""
+def _supervisor_banner(ws: Path, level: str) -> str:
+    """Nagłówek powitalny karty Zarządcy (bez średnika i bez nazwy `agy`; AGP-123, AGP-221)."""
     safe_ws = ws.as_posix().replace("\\", "\\\\").replace("%", "%%")
     return (
         f"\\033[1m\\033[36m👑 AGENT ZARZĄDCA (SUPERVISOR) — Czat Orkiestracji ({SUPERVISOR_TOOL})\\033[0m\\n"
-        f"\\033[90mPrzestrzeń: {safe_ws} | Rola: {SUPERVISOR_AGENT_ROLE} (Z1)\\033[0m\\n\\n"
+        f"\\033[90mPrzestrzeń: {safe_ws} | Rola: {SUPERVISOR_AGENT_ROLE} ({level})\\033[0m\\n\\n"
     )
 
 
 def _resolve_supervisor_agent_cmd(ws: Path) -> str:
-    """Zwraca komendę startową Agenta Zarządcy w roli `supervisor` (Z1, tylko odczyt; AGP-123, D-26).
+    """Zwraca komendę startową Agenta Zarządcy w roli `supervisor` (poziom z `supervisor_level`; AGP-123, AGP-221, D-26).
 
     Narzędzie jest zawsze `claude` niezależnie od `default_ai_tool`, przełączenia AI i zmiennej
     `AGENTPULSE_SUPERVISOR_AGENT`. Brak `claude` w PATH lub błąd przygotowania `<ws>/.apcfg/supervisor/`
@@ -67,11 +67,12 @@ def _resolve_supervisor_agent_cmd(ws: Path) -> str:
     """
     ws_root = Path(ws).resolve()
     herder_fallback = f'"{sys.executable}" -m src.terminal_bridge --herder'
+    level = read_supervisor_level(ws_root)
     env_tool = os.environ.get("AGENTPULSE_SUPERVISOR_AGENT", "").strip()
     if env_tool and env_tool.lower() != SUPERVISOR_TOOL:
         logger.warning(
-            "Agent Zarządca (Z1): AGENTPULSE_SUPERVISOR_AGENT=%r zignorowane — Zarządca zawsze używa '%s'.",
-            env_tool,
+            "Agent Zarządca (%s): AGENTPULSE_SUPERVISOR_AGENT=%r zignorowane — Zarządca zawsze używa '%s'.",
+            level, env_tool,
             SUPERVISOR_TOOL,
         )
     if not shutil.which(SUPERVISOR_TOOL):
@@ -79,7 +80,6 @@ def _resolve_supervisor_agent_cmd(ws: Path) -> str:
         return herder_fallback
     sup_dir = supervisor_dir(ws_root)
     monitored = workspace_monitored_repos(ws_root)
-    level = read_supervisor_level(ws_root)
     settings = build_supervisor_settings(ws_root, monitored, level=level)
     if not prepare_supervisor_workspace(sup_dir, supervisor_profile_source(ws_root), settings):
         logger.warning(
@@ -97,7 +97,7 @@ def _resolve_supervisor_agent_cmd(ws: Path) -> str:
     )
     return (
         f"cd {_shell_single_quote(sup_dir.as_posix())} && clear && "
-        f"printf {_shell_single_quote(_supervisor_banner(ws_root))} && {agent_cmd}"
+        f"printf {_shell_single_quote(_supervisor_banner(ws_root, level))} && {agent_cmd}"
     )
 
 

@@ -1,4 +1,4 @@
-"""Klasyfikacja okna karty workera w stanie `blocked` na zrzucie ekranu (AGP-108, AGP-187, AGP-202; czysta logika bez I/O).
+"""Klasyfikacja okna karty workera w stanie `blocked` i wyodrębnianie opcji pytania (AGP-108, AGP-187, AGP-202, AGP-221; czysta logika bez I/O).
 
 Rodzaje okna:
 - `question_tool` — narzędzie pytania `agy`: nad ostatnim blokiem opcji (kursor `❯` albo `>`, z pominięciem pustych wierszy)
@@ -8,6 +8,9 @@ Rodzaje okna:
 - `options` — inne okno z numerowanymi opcjami (np. zgoda na narzędzie `claude`);
 - `none` — brak numerowanych opcji na ekranie.
 `Question N/M` dla M > 1 jest niezmierzone i traktowane jak bieżące pytanie `Question 1/1`.
+
+Reguły tekstu pytania (AGP-221): `question_choices` zwraca pary `(numer, etykieta)` w kolejności numerów,
+`question_option_numbers` zbiór ich numerów, a `is_yes_no_question` rozpoznaje monit tak/nie (`YES_NO_RE`).
 """
 from __future__ import annotations
 
@@ -25,6 +28,7 @@ _WRITE_IN_OPTION_RE = re.compile(r"^\s*(?:[❯>]\s*)?([1-9])\.\s+Write-in\.\.\.\
 _QUESTION_HEADER_RE = re.compile(r"^\s*Question\s+\d+/\d+:\s+\S")
 _QUESTION_OPTION_RE = re.compile(r"^([1-9])\. (.*)$")
 _OWN_TEXT_OPTIONS = frozenset({"Write-in...", "Type something.", "Chat about this"})
+YES_NO_RE = re.compile(r"[\[(](?:y/n|tak/nie|t/n|yes/no)[\])]", re.IGNORECASE)
 
 
 def _last_block_bounds(lines: list[str], option_re: re.Pattern[str]) -> tuple[int, int] | None:
@@ -91,13 +95,27 @@ def max_option_number(screen: str) -> int | None:
     return None
 
 
-def question_option_numbers(question: str) -> frozenset[str]:
-    """Numery opcji do wyboru w tekście pytania (reguła `option_reply`: ≥ 2 linie `N. …`, bez opcji tekstu własnego)."""
+def question_choices(question: str) -> list[tuple[str, str]]:
+    """Pary `(numer, etykieta)` opcji w kolejności numerów (≥ 2 linie `N. …`, bez opcji tekstu własnego; AGP-221)."""
     options: dict[str, str] = {}
     for line in (question or "").splitlines():
         match = _QUESTION_OPTION_RE.match(line.strip())
         if match is not None:
             options[match.group(1)] = match.group(2).strip()
     if len(options) < 2:
-        return frozenset()
-    return frozenset(num for num, label in options.items() if label not in _OWN_TEXT_OPTIONS)
+        return []
+    return [
+        (num, label)
+        for num, label in sorted(options.items(), key=lambda item: int(item[0]))
+        if label not in _OWN_TEXT_OPTIONS
+    ]
+
+
+def question_option_numbers(question: str) -> frozenset[str]:
+    """Numery opcji do wyboru w tekście pytania (reguła `option_reply`: ≥ 2 linie `N. …`, bez opcji tekstu własnego)."""
+    return frozenset(num for num, _label in question_choices(question))
+
+
+def is_yes_no_question(question: str) -> bool:
+    """Czy tekst pytania zawiera monit tak/nie (`YES_NO_RE`; AGP-221)."""
+    return bool(YES_NO_RE.search(question or ""))

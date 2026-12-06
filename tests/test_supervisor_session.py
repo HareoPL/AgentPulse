@@ -24,10 +24,10 @@ from src.domain.supervisor_session import (
     build_supervisor_settings,
     resolve_read_command,
 )
+from src.domain.supervisor_question_views import render_questions
 from src.domain.supervisor_views import (
     TASK_STATUSES,
     render_overview,
-    render_questions,
     render_sprint,
     render_task,
     render_tasks,

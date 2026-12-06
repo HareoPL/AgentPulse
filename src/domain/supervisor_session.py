@@ -13,10 +13,10 @@ from pathlib import Path
 from typing import Any
 
 from src.domain.supervisor_inbox import LEVEL_Z1, LEVEL_Z2, render_inbox
+from src.domain.supervisor_question_views import render_questions
 from src.domain.supervisor_views import (
     TASK_STATUSES,
     render_overview,
-    render_questions,
     render_sprint,
     render_task,
     render_tasks,

@@ -32,7 +32,7 @@ RESOLVED_QUESTION_ROW = ".question-card-resolved > div:nth-child(2)"
 def _question(ticket: str, index: int, text: str, worker: str | None = None) -> dict[str, Any]:
     return {"id": f"q-{ticket}-{index}", "ticket": ticket, "worker_name": worker or ticket, "question": text,
             "raw_output": "", "state": "PENDING_HUMAN", "planner_answer": None, "human_answer": None,
-            "created_at": 1796025600.0, "updated_at": 1796025600.0}
+            "created_at": 1796025600.0, "updated_at": 1796025600.0, "choices": [], "yes_no": True}
 
 
 def _payload(texts: list[str], worker: str | None = None) -> dict[str, Any]:
@@ -182,5 +182,43 @@ def test_d_worker_name_with_quotes_is_attribute_value_and_header_text(
 
     assert card.get_attribute("data-worker") == WORKER_WITH_QUOTES
     assert card.locator(".question-ticket").text_content() == f"🎫 {HUMAN_TICKET} ({WORKER_WITH_QUOTES})"
+    assert server_counter.count == 0, server_counter.intercepted_calls
+    assert errors == []
+
+
+def test_f_option_choice_buttons_and_conditional_yes_no_buttons(
+    browser_context: Any, browser_server: tuple[str, ServerCallCounter],
+) -> None:
+    base_url, server_counter = browser_server
+    q_choices = {
+        **_question(HUMAN_TICKET, 0, f"Który moduł?\n1. {MALICIOUS[2]}\n2. beta"),
+        "choices": [{"number": "1", "label": MALICIOUS[2]}, {"number": "2", "label": "beta"}],
+        "yes_no": False,
+    }
+    q_plain = {**_question(HUMAN_TICKET, 1, "Podaj nazwę pliku:"), "choices": [], "yes_no": False}
+    payload = {
+        "status": "ok", "pending_human": {HUMAN_TICKET: [q_choices, q_plain]}, "pending_supervisor": {},
+        "resolved_by_planner": [], "total_pending_human_count": 2, "total_pending_supervisor_count": 0,
+        "total_resolved_count": 0, "herdr_available": True,
+    }
+    page, errors, answers = _open_terminal(browser_context, base_url, payload)
+
+    card_choices = _pending_card(page, "container-pending-human", HUMAN_TICKET, 0)
+    choice_buttons = card_choices.locator("button[data-action='choice']")
+    assert choice_buttons.all_text_contents() == [f"1. {MALICIOUS[2]}", "2. beta"]
+    assert card_choices.locator("button[data-action='yes'], button[data-action='no']").count() == 0
+    assert card_choices.locator("img").count() == 0
+
+    card_plain = _pending_card(page, "container-pending-human", HUMAN_TICKET, 1)
+    assert card_plain.locator("button[data-action='choice']").count() == 0
+    assert card_plain.locator("button[data-action='yes'], button[data-action='no']").count() == 0
+
+    with page.expect_request(re.compile(r".*/api/herdr/questions/answer$")) as request_info:
+        choice_buttons.nth(1).evaluate("el => el.click()")
+    assert json.loads(request_info.value.post_data or "{}") == {
+        "ticket": HUMAN_TICKET, "question_id": f"q-{HUMAN_TICKET}-0", "answer": "2",
+    }
+    assert len(answers) == 1
+    assert page.evaluate("() => typeof window.__xss") == "undefined"
     assert server_counter.count == 0, server_counter.intercepted_calls
     assert errors == []

@@ -17,6 +17,8 @@ from __future__ import annotations
 import logging
 import re
 
+from src.domain.question_windows import YES_NO_RE
+
 logger = logging.getLogger("agentpulse.question_detector")
 
 ANSI_ESCAPE_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
@@ -51,7 +53,6 @@ FRAME_LINE_RE = re.compile(r"^[\s─━│┃═║╭╮╰╯┌┐└┘├�
 FRAME_EDGE_RE = re.compile(r"^[│┃║]\s?|\s?[│┃║]$")
 CURSOR = "❯"
 OPTION_LINE_RE = re.compile(rf"^\s*(?:{CURSOR}\s*)?\d+\.\s+\S")
-YES_NO_RE = re.compile(r"[\[(](?:y/n|tak/nie|t/n|yes/no)[\])]", re.IGNORECASE)
 BULLET_PREFIX_RE = re.compile(r"^[●•]\s+")
 MIN_OPTIONS = 2
 
