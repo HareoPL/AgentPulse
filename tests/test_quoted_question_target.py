@@ -169,7 +169,7 @@ def test_d_without_json_true_flag_sends_to_shell_as_today(sent_keys: list[dict[s
 
 def test_e_contract_declares_quoted_question_and_409_reason() -> None:
     contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
-    assert contract["version"] == "1.44.0"
+    assert contract["version"] == "1.44.1"
     endpoint = next(ep for ep in contract["additional_endpoints"]
                     if ep.get("path") == "/api/terminal/pane/action" and ep.get("method") == "POST")
     assert "quoted_question" in endpoint["request"]["optional_fields"]

@@ -4,16 +4,16 @@ Moduł bez I/O: walidacja ciała `POST /api/supervisor/answers` (odpowiedź z cy
 eskalacja do Właściciela z opcjami A/B/C), kształt argumentów nakładki `ap-answer`, tekst dostarczany do karty
 workera oraz zapis i odczyt kolumny `supervisor_payload` magazynu pytań. Nie importuje modułów `src`.
 
-Tekst trafia do karty agenta workera jako wejście z Enterem, więc odmawiamy znaków sterujących (kategoria `Cc`,
-w tym nowej linii i tabulatora) oraz przedrostków, które karta agenta interpretuje: `/` (polecenie), `!` (tryb
-powłoki), `#` (skrót pamięci) i `@` (dołączenie pliku).
+Tekst trafia do okna pytania karty workera (`blocked`), więc odmawiamy znaków sterujących (`Cc`, w tym nowej linii
+i tabulatora). W odpowiedzi Zarządcy `#` i `@` są zwykłym tekstem w oknach pytań (pomiar `DZ-59`), a `/` i `!`
+zostają odrzucane (ryzyko szczątkowe przy zamknięciu okna przed zapisem). Opcje eskalacji nadal odrzucają `/ ! # @`.
 """
 from __future__ import annotations
 
 import json
 import re
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -31,6 +31,7 @@ REQUEST_REASONS: tuple[str, ...] = (
 QUESTION_ID_RE = re.compile(r"^q-[A-Z][A-Z0-9]*-[0-9]+-[0-9a-f]{6}$")
 MAX_TEXT_CHARS = 4000
 FORBIDDEN_PREFIXES: tuple[str, ...] = ("/", "!", "#", "@")
+ANSWER_FORBIDDEN_PREFIXES: tuple[str, ...] = ("/", "!")
 OPTION_LETTERS: tuple[str, ...] = ("A", "B", "C")
 MIN_OPTIONS = 2
 CITATION_SEPARATOR = "#"
@@ -83,14 +84,9 @@ def _has_control_char(text: str) -> bool:
     return any(unicodedata.category(ch) == "Cc" for ch in text)
 
 
-def is_safe_line(text: str) -> bool:
-    """Niepusty tekst jednej linii do karty agenta: bez znaków `Cc`, bez `/ ! # @` na początku, do 4000 znaków."""
-    return (
-        bool(text)
-        and len(text) <= MAX_TEXT_CHARS
-        and not _has_control_char(text)
-        and not text.startswith(FORBIDDEN_PREFIXES)
-    )
+def is_safe_line(text: str, *, forbidden: tuple[str, ...] = FORBIDDEN_PREFIXES) -> bool:
+    """Niepusty tekst jednej linii: bez znaków `Cc`, bez zakazanych przedrostków na początku, do 4000 znaków."""
+    return bool(text) and len(text) <= MAX_TEXT_CHARS and not _has_control_char(text) and not text.startswith(forbidden)
 
 
 def _parse_answer(question_id: str, body: Mapping[str, Any]) -> ParsedRequest:
@@ -105,7 +101,7 @@ def _parse_answer(question_id: str, body: Mapping[str, Any]) -> ParsedRequest:
         return REASON_INVALID_ANSWER
     raw_answer = body.get("answer")
     answer = raw_answer.strip() if isinstance(raw_answer, str) else ""
-    if not is_safe_line(answer):
+    if not is_safe_line(answer, forbidden=ANSWER_FORBIDDEN_PREFIXES):
         return REASON_INVALID_ANSWER
     return SupervisorAnswer(question_id, path.strip(), heading.strip(), answer)
 
@@ -158,9 +154,9 @@ def request_from_argv(argv: Sequence[str]) -> dict[str, Any] | None:
     return None
 
 
-def delivery_text(answer: str, citation: str, option_text: str) -> str:
-    """Tekst do karty workera: sam numer opcji (wynik `option_reply`) albo `<answer> (Źródło: <citation>)`."""
-    if _OPTION_DIGIT_RE.match(option_text) and answer.startswith(option_text):
+def delivery_text(answer: str, citation: str, option_text: str, option_numbers: Collection[str]) -> str:
+    """Tekst do karty workera: sam numer opcji (z `option_numbers`) albo `<answer> (Źródło: <citation>)`."""
+    if _OPTION_DIGIT_RE.match(option_text) and option_text in option_numbers and answer.startswith(option_text):
         return option_text
     return answer + SOURCE_SUFFIX.format(citation=citation)
 

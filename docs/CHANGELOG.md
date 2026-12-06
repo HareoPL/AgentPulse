@@ -4,6 +4,15 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-06 (AGP-217, odpowiedź Zarządcy tylko do karty `blocked`, numer opcji sprawdzany z ekranem i przedrostki `#`/`@`; Core bez zmiany wersji, `pulse-api` `1.44.0` → `1.44.1`)
+
+### Zmieniono
+- Odpowiedź Agenta Zarządcy trafia wyłącznie do karty workera w stanie `blocked` także tuż przed zapisem (`reply(..., require_blocked=True)`): gdy między sprawdzeniem listy kart a zapisem karta przejdzie w `idle` albo `done`, nic nie jest wpisywane (`status="not_blocked"`), a pytanie wraca do Właściciela z powodem „karta nie czeka”. Błąd gniazda `not_ready` nadal raportuje „błąd kanału (not_ready)”. Planista i odpowiedzi Właściciela z GUI zachowują dotychczasowe działanie (AGP-217).
+- Pojedyncza cyfra opcji `1–9` w stanie `blocked` jest porównywana z listą opcji widoczną na ekranie karty (`max_option_number`); numer spoza listy (albo brak opcji na ekranie) zwraca `needs_human` z powodem „spoza listy” bez naciskania klawiszy. Logika planowania kroków odpowiedzi w stanie `blocked` została wydzielona z `src/herdr_agents.py` do czystego modułu domenowego `src/domain/blocked_reply.py` (AGP-217).
+- Sama cyfra w odpowiedzi Zarządcy trafia jako sam numer opcji wyłącznie wtedy, gdy pochodzi z listy numerowanych opcji pytania (bez opcji tekstu własnego `Write-in...`, `Type something.`, `Chat about this`); na pytanie bez listy opcji (albo dla numeru spoza niej) karta dostaje pełny tekst ze źródłem `<odpowiedź> (Źródło: <cytat>)` (AGP-217).
+- Odpowiedzi Zarządcy zaczynające się od `#` albo `@` są przyjmowane (w oknach pytań oba znaki są zwykłym tekstem — pomiar `DZ-59`); nadal odrzucane są odpowiedzi od `/` i `!` oraz opcje eskalacji od `/`, `!`, `#` i `@` (`invalid_answer`) (AGP-217).
+- Kontrakt `pulse-api` `1.44.0` → `1.44.1`: zaktualizowano opis `POST /api/supervisor/answers` o warunek stanu `blocked` tuż przed zapisem, walidację numeru opcji na ekranie i z listy opcji pytania oraz dopuszczenie `#` i `@` w polu `answer`, bez nowych pól ani kodów odmowy (AGP-217).
+
 ## Niewydane — 2026-12-06 (AGP-192, wykrywanie repozytoriów bez przerwania startu, bez skanu `/` i bez nadpisania wiersza przez drugi katalog o tej samej nazwie projektu; Core bez zmiany wersji `0.37.0`, `pulse-api` bez zmian)
 
 ### Naprawiono

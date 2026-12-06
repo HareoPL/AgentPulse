@@ -20,6 +20,7 @@ from src.adapters.citation_files import MAX_CITATION_FILE_BYTES, check_citation
 from src.api.supervisor import answers, routes
 from src.api.supervisor.answers import ANSWER_REASONS, AnswerService
 from src.domain import supervisor_answers as dom
+from src.domain.question_windows import question_option_numbers
 from src.domain.supervisor_inbox import render_inbox
 from src.planner_consultant import option_reply
 from src.question_buffer import QuestionBuffer
@@ -59,7 +60,6 @@ def _esc(**kw: Any) -> dict[str, Any]:
     (_ans(answer="a\nb"), "invalid_answer"), (_ans(answer="a\tb"), "invalid_answer"),
     (_ans(answer="a\x1b[2Jb"), "invalid_answer"), (_ans(citation="p.md#Za\x07kres"), "invalid_answer"),
     (_ans(answer="/clear"), "invalid_answer"), (_ans(answer="!ls"), "invalid_answer"),
-    (_ans(answer="#zapamiętaj"), "invalid_answer"), (_ans(answer="@plik"), "invalid_answer"),
     (_esc(options=["A) Tak"]), "invalid_options"), (_esc(options=["A) a", "B) b", "C) c", "D) d"]), "invalid_options"),
     (_esc(options=["B) Tak", "A) Nie"]), "invalid_options"), (_esc(options=["A) Tak", "Nie"]), "invalid_options"),
     (_esc(recommended="C"), "invalid_options"), (_esc(options=["A) Tak", "B) /clear"]), "invalid_answer"),
@@ -73,6 +73,8 @@ def test_a_parse_rejects_with_reason(body: Any, reason: str) -> None:
 def test_a_parse_accepts_answer_and_escalation() -> None:
     parsed = dom.parse_answer_request(_ans(answer="  Tak  ", citation=" repo/a.md#Nagłówek z # "))
     assert parsed == dom.SupervisorAnswer(QID, "repo/a.md", "Nagłówek z #", "Tak")
+    assert dom.parse_answer_request(_ans(answer="#zapamiętaj")) == dom.SupervisorAnswer(QID, DOC, "Zakres", "#zapamiętaj")
+    assert dom.parse_answer_request(_ans(answer="@plik")) == dom.SupervisorAnswer(QID, DOC, "Zakres", "@plik")
     esc = dom.parse_answer_request(_esc(options=["A) Tak", "B) Nie", "C) Później"], recommended="C"))
     assert esc == dom.SupervisorEscalation(QID, "C", ("A) Tak", "B) Nie", "C) Później"))
 
@@ -87,9 +89,10 @@ def test_a_request_from_argv_shapes() -> None:
 
 def test_a_delivery_text_option_number_or_source() -> None:
     question = "Który tryb?\n1. Auto\n2. Manual"
-    assert dom.delivery_text("2", CIT, option_reply(question, "2")) == "2"
-    assert dom.delivery_text("Manual", CIT, option_reply(question, "Manual")) == f"Manual (Źródło: {CIT})"
-    assert dom.delivery_text("2 sztuki", CIT, option_reply(question, "2 sztuki")) == f"2 sztuki (Źródło: {CIT})"
+    nums = question_option_numbers(question)
+    assert dom.delivery_text("2", CIT, option_reply(question, "2"), nums) == "2"
+    assert dom.delivery_text("Manual", CIT, option_reply(question, "Manual"), nums) == f"Manual (Źródło: {CIT})"
+    assert dom.delivery_text("2 sztuki", CIT, option_reply(question, "2 sztuki"), nums) == f"2 sztuki (Źródło: {CIT})"
 
 
 def test_a_payload_round_trip_and_corrupted() -> None:
@@ -213,11 +216,11 @@ class _Result:
 
 class _Channel:
     def __init__(self, on_reply: Any = None) -> None:
-        self.calls: list[tuple[str, str, bool]] = []
+        self.calls: list[tuple[str, str, bool, bool]] = []
         self.on_reply = on_reply
 
-    def reply(self, target: str, text: str, *, allow_option: bool = False) -> _Result:
-        self.calls.append((target, text, allow_option))
+    def reply(self, target: str, text: str, *, allow_option: bool = False, require_blocked: bool = False) -> _Result:
+        self.calls.append((target, text, allow_option, require_blocked))
         if self.on_reply:
             self.on_reply()
         return _Result("sent")
@@ -269,7 +272,7 @@ def test_a_answer_delivered_to_blocked_card_with_source(ws: Path) -> None:
     channel = _Channel()
     status, payload = _service(ws, buf, channel=channel).handle(_ans())
     assert (status, payload) == (200, {"status": "ok", "delivered": True})
-    assert channel.calls == [("pane-AGP-900", f"Tak, także manual. (Źródło: {CIT})", False)]
+    assert channel.calls == [("pane-AGP-900", f"Tak, także manual. (Źródło: {CIT})", False, True)]
     data = buf.get_item(QID).to_dict()  # type: ignore[union-attr]
     assert data["state"] == STATE_RESOLVED_BY_SUPERVISOR and data["citation"] == CIT
     assert data["supervisor_answer"] == "Tak, także manual."
@@ -281,7 +284,7 @@ def test_a_option_number_delivered_alone(ws: Path) -> None:
     buf, _ = _buf_with("Który tryb?\n1. Auto\n2. Manual")
     channel = _Channel()
     _service(ws, buf, channel=channel).handle(_ans(answer="2"))
-    assert channel.calls == [("pane-AGP-900", "2", False)]
+    assert channel.calls == [("pane-AGP-900", "2", False, True)]
 
 
 @pytest.mark.parametrize("case", ["not_blocked", "newer_question"])
@@ -356,7 +359,7 @@ def _answers_endpoint() -> dict[str, Any]:
 
 
 def test_a_contract_examples_and_request_schema() -> None:
-    assert CONTRACT["version"] == "1.44.0"
+    assert CONTRACT["version"] == "1.44.1"
     ep = _answers_endpoint()
     jsonschema.validate(ep["request"]["example"], _def("supervisor_answer_request"))
     jsonschema.validate(ep["response"]["example"], _def("supervisor_answer_response"))

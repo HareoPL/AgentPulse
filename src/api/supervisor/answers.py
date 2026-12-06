@@ -3,7 +3,7 @@
 Kolejność sprawdzeń, każda odmowa bez zmiany stanu pytania i bez dostarczenia: poziom `Z1` ⇒ 403, kształt ciała
 ⇒ 400, brak pytania ⇒ 404, stan ≠ `PENDING_SUPERVISOR` ⇒ 409, cytat ⇒ 400. Odpowiedź: atomowe przejęcie
 `PENDING_SUPERVISOR` ⇒ `SUPERVISOR_ANSWERING`, sprawdzenie najnowszego pytania workera i karty `blocked`, jedno
-`reply(allow_option=False)`; wynik zapisywany wyłącznie ze stanu `SUPERVISOR_ANSWERING` (odpowiedź Właściciela z GUI
+`reply(allow_option=False, require_blocked=True)`; wynik zapisywany wyłącznie ze stanu `SUPERVISOR_ANSWERING` (odpowiedź Właściciela z GUI
 w trakcie dostarczania nie jest nadpisywana). Eskalacja: przejęcie `PENDING_SUPERVISOR` ⇒ `PENDING_HUMAN` z opcjami.
 """
 from __future__ import annotations
@@ -17,6 +17,7 @@ from typing import Any, Protocol
 from src import herdr_ops, planner_consultant
 from src.adapters.citation_files import CITATION_REASONS, check_citation
 from src.adapters.supervisor_config import read_supervisor_level
+from src.domain.question_windows import question_option_numbers
 from src.domain.supervisor_answers import (
     REQUEST_REASONS,
     SupervisorAnswer,
@@ -56,7 +57,7 @@ REASON_HTTP_STATUS: dict[str, int] = {
 REASON_MESSAGES: dict[str, str] = {
     "invalid_request": "Wymagane: question_id (q-<TICKET>-<hex>) i action answer albo escalate.",
     "citation_missing": "Odpowiedź wymaga cytatu <ścieżka pliku .md>#<Nagłówek H2>.",
-    "invalid_answer": "Tekst pusty, za długi, ze znakiem sterującym albo zaczynający się od / ! # @.",
+    "invalid_answer": "Tekst pusty, za długi, ze znakiem sterującym albo zaczynający się od / lub ! (opcje eskalacji także od # i @).",
     "invalid_options": "Eskalacja wymaga 2–3 opcji \"A) …\", \"B) …\", \"C) …\" po kolei i litery zalecanej spośród nich.",
     REASON_LEVEL_Z1: "Zarządca na poziomie Z1 nie odpowiada workerom.",
     REASON_QUESTION_NOT_FOUND: "Nie ma takiego pytania w buforze AgentPulse.",
@@ -88,7 +89,7 @@ class ReplyResult(Protocol):
 class ReplyChannel(Protocol):
     """Kanał odpowiedzi do karty agenta (strukturalnie `src.herdr_agents.HerdrAgentChannel`)."""
 
-    def reply(self, target: str, text: str, *, allow_option: bool = False) -> ReplyResult: ...
+    def reply(self, target: str, text: str, *, allow_option: bool = False, require_blocked: bool = False) -> ReplyResult: ...
 
 
 @dataclass
@@ -137,7 +138,8 @@ class AnswerService:
         ):
             return _refusal(REASON_QUESTION_NOT_PENDING)
         if self.buf.is_latest_active_question(req.question_id):
-            text = delivery_text(req.answer, req.citation, self.option_reply(item.question, req.answer))
+            opt_nums = question_option_numbers(item.question)
+            text = delivery_text(req.answer, req.citation, self.option_reply(item.question, req.answer), opt_nums)
             failure = self.deliver_to_worker(item, text)
         else:
             failure = NEWER_QUESTION_REASON
@@ -154,12 +156,14 @@ class AnswerService:
             pane_id = self.herdr.resolve_pane_id(item.worker_name)
             if not pane_id:
                 return f"nie znaleziono panelu karty {item.worker_name}"
-            res = self.channel.reply(pane_id, text, allow_option=False)
+            res = self.channel.reply(pane_id, text, allow_option=False, require_blocked=True)
         except Exception as exc:
             logger.warning("Dostarczenie odpowiedzi Zarządcy na %s przerwane: %s", item.id, exc)
             return f"błąd kanału ({type(exc).__name__})"
         if res.status == "sent":
             return None
+        if res.status == "not_blocked":
+            return WORKER_NOT_WAITING_REASON
         if res.status == "needs_human":
             return res.error or "okno wymaga decyzji człowieka"
         return "agent zajęty" if res.status == "busy" else f"błąd kanału ({res.status})"

@@ -20,9 +20,11 @@ SCREEN_READ_LINES = 200
 _OPTION_LINE_RE = re.compile(r"^\s*(?:❯\s*)?[1-9]\.\s+\S")
 _FREE_TEXT_OPTION_RE = re.compile(r"^\s*(?:❯\s*)?[1-9]\.\s+Type something\.\s*$")
 _SEPARATOR_LINE_RE = re.compile(r"^\s*─+\s*$")
-_TOOL_OPTION_LINE_RE = re.compile(r"^\s*(?:[❯>]\s*)?[1-9]\.\s+\S")
+_TOOL_OPTION_LINE_RE = re.compile(r"^\s*(?:[❯>]\s*)?([1-9])\.\s+\S")
 _WRITE_IN_OPTION_RE = re.compile(r"^\s*(?:[❯>]\s*)?([1-9])\.\s+Write-in\.\.\.\s*$")
 _QUESTION_HEADER_RE = re.compile(r"^\s*Question\s+\d+/\d+:\s+\S")
+_QUESTION_OPTION_RE = re.compile(r"^([1-9])\. (.*)$")
+_OWN_TEXT_OPTIONS = frozenset({"Write-in...", "Type something.", "Chat about this"})
 
 
 def _last_block_bounds(lines: list[str], option_re: re.Pattern[str]) -> tuple[int, int] | None:
@@ -78,3 +80,24 @@ def classify_blocked_screen(screen: str) -> str:
     if len(block) == 1 and _has_marker_above_separator(lines, start - 1):
         return "free_text"
     return "options"
+
+
+def max_option_number(screen: str) -> int | None:
+    """Numer opcji z ostatniej linii ekranu pasującej do `_TOOL_OPTION_LINE_RE` albo `None`."""
+    for line in reversed((screen or "").splitlines()):
+        match = _TOOL_OPTION_LINE_RE.match(line)
+        if match is not None:
+            return int(match.group(1))
+    return None
+
+
+def question_option_numbers(question: str) -> frozenset[str]:
+    """Numery opcji do wyboru w tekście pytania (reguła `option_reply`: ≥ 2 linie `N. …`, bez opcji tekstu własnego)."""
+    options: dict[str, str] = {}
+    for line in (question or "").splitlines():
+        match = _QUESTION_OPTION_RE.match(line.strip())
+        if match is not None:
+            options[match.group(1)] = match.group(2).strip()
+    if len(options) < 2:
+        return frozenset()
+    return frozenset(num for num, label in options.items() if label not in _OWN_TEXT_OPTIONS)

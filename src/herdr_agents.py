@@ -11,32 +11,29 @@ Plan zapasowy (gdy brak metod `agent.read` / `agent.send_keys` oraz zapis w stan
 - oczekiwanie: pętla `agent.get` z regułą `completion_seq` (także `idle` przy karcie z fokusem) i `agent_session`
 - odczyt: `pane.read` (Herdr Socket API v22)
 - klawisze: `pane.send_keys` (Herdr Socket API v22)
-- odpowiedź przy `blocked` (`reply`): klawisz cyfry przez `pane.send_keys` (bez Enter), tekst słowny w polu wolnego tekstu przez `pane.send_input` + `pane.send_keys ["enter"]` (bez zapasowego wpisu w `delegate`)
-- okno narzędzia pytania `agy` (`question_tool`, AGP-187): cyfra opcji przez `pane.send_keys` także od Planisty; tekst w jednej
-  linii jednym wywołaniem bez ponownego sprawdzania stanu: `pane.send_keys [<numer Write-in...>]`, `pane.send_input <tekst>`,
-  `pane.send_keys ["enter"]` (po numerze Herdr zgłasza `done`); sama cyfra `Write-in...` i tekst wieloliniowy ⇒ `needs_human`
+- odpowiedź przy `blocked` (`reply`): decyzje kroków (`pane.send_keys` / `pane.send_input` albo `needs_human`) i
+  weryfikacja numeru opcji z ekranu są w `src/domain/blocked_reply.py` (AGP-108, AGP-187, AGP-217)
 """
 from __future__ import annotations
 
 import logging
-import re
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
+from src.domain.blocked_reply import plan_blocked_reply
 from src.domain.question_windows import classify_blocked_screen as _classify_blocked_screen
-from src.domain.question_windows import SCREEN_READ_LINES, write_in_option
+from src.domain.question_windows import SCREEN_READ_LINES
 
 logger = logging.getLogger("agentpulse.herdr_agents")
-_SINGLE_DIGIT_RE = re.compile(r"^[1-9]$")
 
 
 @dataclass(frozen=True)
 class AgentResult:
     """Niemutowalny wynik operacji na kanale agenta."""
 
-    status: str  # done | idle | blocked | working | unknown | busy | replaced | needs_human | sent | timeout | not_found | not_ready | error
+    status: str  # done | idle | blocked | working | unknown | busy | replaced | needs_human | not_blocked | sent | timeout | not_found | not_ready | error
     output: str = ""
     error: str | None = None
     elapsed_s: float = 0.0
@@ -94,7 +91,7 @@ class AgentChannel(Protocol):
     def await_state(self, target: str, *, until: Sequence[str] = ("done", "idle", "blocked"), timeout_s: float = 60.0) -> AgentResult: ...
     def read(self, target: str, *, lines: int = 25, source: str = "recent") -> str: ...
     def answer(self, target: str, keys: Sequence[str]) -> bool: ...
-    def reply(self, target: str, text: str, *, allow_option: bool = False) -> AgentResult: ...
+    def reply(self, target: str, text: str, *, allow_option: bool = False, require_blocked: bool = False) -> AgentResult: ...
     def list_agents(self) -> list[AgentInfo]: ...
     def get(self, target: str) -> AgentInfo | None: ...
 
@@ -328,53 +325,22 @@ class HerdrAgentChannel:
         res = self.client.send_socket_request("pane.send_keys", {"pane_id": target, "keys": keys})
         return self._socket_err(res, "pane.send_keys failed", start_time)
 
-    def _reply_question_tool(self, target: str, text: str, write_in: str, start_time: float) -> AgentResult:
-        """Okno narzędzia pytania `agy`: cyfra opcji albo tekst przez opcję `Write-in...` (pomiar DZ-46 M3c, W2, W3)."""
-        stripped = text.strip()
-        if _SINGLE_DIGIT_RE.match(stripped):
-            if stripped == write_in:
-                return self._needs_human("okno pytania agy — opcja Write-in wymaga tekstu odpowiedzi", start_time)
-            err_key = self._send_keys_step(target, [stripped], start_time)
-            return err_key if err_key is not None else AgentResult(status="sent", elapsed_s=self._clock() - start_time)
-        if not stripped or "\n" in stripped or "\r" in stripped:
-            return self._needs_human("okno pytania agy — odpowiedź: numer opcji albo jedna linia tekstu", start_time)
-        err_pick = self._send_keys_step(target, [write_in], start_time)
-        if err_pick is not None:
-            return err_pick
-        res_in = self.client.send_socket_request("pane.send_input", {"pane_id": target, "text": stripped})
-        err_in = self._socket_err(res_in, "pane.send_input failed", start_time)
-        if err_in is not None:
-            return err_in
-        err_enter = self._send_keys_step(target, ["enter"], start_time)
-        return err_enter if err_enter is not None else AgentResult(status="sent", elapsed_s=self._clock() - start_time)
-
     def _reply_blocked(self, target: str, text: str, start_time: float, *, allow_option: bool) -> AgentResult:
         screen = self.read(target, source="visible", lines=SCREEN_READ_LINES)
-        kind = _classify_blocked_screen(screen)
-        if kind == "question_tool":
-            return self._reply_question_tool(target, text, write_in_option(screen) or "", start_time)
-        if kind == "none":
-            return self._needs_human("brak rozpoznanego bloku opcji na ekranie", start_time)
-        return self._reply_option_window(target, text, kind, start_time, allow_option=allow_option)
+        plan = plan_blocked_reply(screen, text, allow_option=allow_option)
+        if plan.needs_human is not None:
+            return self._needs_human(plan.needs_human, start_time)
+        for step in plan.steps:
+            if step.kind == "keys":
+                err = self._send_keys_step(target, [step.value], start_time)
+            else:
+                res = self.client.send_socket_request("pane.send_input", {"pane_id": target, "text": step.value})
+                err = self._socket_err(res, "pane.send_input failed", start_time)
+            if err is not None:
+                return err
+        return AgentResult(status="sent", elapsed_s=self._clock() - start_time)
 
-    def _reply_option_window(self, target: str, text: str, kind: str, start_time: float, *, allow_option: bool) -> AgentResult:
-        """Okno `free_text` (`AskUserQuestion` `claude`) albo `options` (zgoda na narzędzie) — zachowanie AGP-108."""
-        stripped = text.strip()
-        if _SINGLE_DIGIT_RE.match(stripped):
-            if kind == "options" and not allow_option:
-                return self._needs_human("okno zgody na narzędzie — wymagany numer opcji od człowieka", start_time)
-            err_key = self._send_keys_step(target, [stripped], start_time)
-            return err_key if err_key is not None else AgentResult(status="sent", elapsed_s=self._clock() - start_time)
-        if kind == "options":
-            return self._needs_human("okno zgody na narzędzie — wymagany numer opcji od człowieka", start_time)
-        res_in = self.client.send_socket_request("pane.send_input", {"pane_id": target, "text": text.rstrip("\r\n")})
-        err_in = self._socket_err(res_in, "pane.send_input failed", start_time)
-        if err_in is not None:
-            return err_in
-        err_keys = self._send_keys_step(target, ["enter"], start_time)
-        return err_keys if err_keys is not None else AgentResult(status="sent", elapsed_s=self._clock() - start_time)
-
-    def reply(self, target: str, text: str, *, allow_option: bool = False) -> AgentResult:
+    def reply(self, target: str, text: str, *, allow_option: bool = False, require_blocked: bool = False) -> AgentResult:
         """Dostarcza odpowiedź do agenta po sprawdzeniu stanu tuż przed zapisem i klasyfikacji okna w `blocked`."""
         start_time = self._clock()
         try:
@@ -384,6 +350,8 @@ class HerdrAgentChannel:
                 return err_res
             status = info.status if info is not None else "unknown"
             if status in ("idle", "done"):
+                if require_blocked:
+                    return AgentResult(status="not_blocked", error=f"Agent is {status}", elapsed_s=self._clock() - start_time)
                 res = self.client.send_socket_request("agent.prompt", {"target": target, "text": text})
                 err = self._socket_err(res, "No response from socket", start_time)
                 return err if err is not None else AgentResult(status="sent", elapsed_s=self._clock() - start_time)
