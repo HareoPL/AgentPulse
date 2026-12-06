@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.44.3",
+  "version": "1.45.0",
   "updated": "2026-12-06",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -1129,7 +1129,9 @@
           "tool_logs_retention_days",
           "herdr_snapshots_max_keep",
           "questions_retention_days",
-          "supervisor_level"
+          "supervisor_level",
+          "qa_reviewer_tool",
+          "qa_reviewer_model"
         ]
       },
       "response": {
@@ -1143,7 +1145,7 @@
         },
         "error_responses": {
           "400": {
-            "description": "AGP-037: tryb lub effort nieobsługiwany przez wybrane narzędzie CLI — plik konfiguracji bez zmian; AGP-048: supervisor_level spoza Z1, Z2 — message bez pola reason, plik konfiguracji bez zmian; AGP-104 (D-19): invalid_config_key — klucz spoza optional_fields żądania (np. host, port, public_origin, trusted_hosts), message wymienia klucze, plik konfiguracji bez zmian",
+            "description": "AGP-037: tryb lub effort nieobsługiwany przez wybrane narzędzie CLI — plik konfiguracji bez zmian; AGP-048: supervisor_level spoza Z1, Z2 — message bez pola reason, plik konfiguracji bez zmian; AGP-225: qa_reviewer_tool spoza niepustych wartości claude, agy lub niepoprawny qa_reviewer_model (długość > 128 albo niedozwolone znaki) — message bez pola reason, plik konfiguracji bez zmian; AGP-104 (D-19): invalid_config_key — klucz spoza optional_fields żądania (np. host, port, public_origin, trusted_hosts), message wymienia klucze, plik konfiguracji bez zmian",
             "reasons": ["invalid_config_key"],
             "example": { "status": "error", "message": "Narzędzie agy nie obsługuje trybu 'dontAsk' (dozwolone: accept-edits, auto, plan)." }
           }

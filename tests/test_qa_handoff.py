@@ -389,7 +389,7 @@ def test_delegate_not_found_is_reviewer_missing(repo: Path) -> None:
 
 def test_n_other_reviewer_tool_is_config_error_without_card(repo: Path) -> None:
     tabs = FakeTabs()
-    run, _d, _b = make_run(repo, FakeChannel(), tabs, cfg=QAConfig.from_mapping({"qa_reviewer_tool": "agy"}))
+    run, _d, _b = make_run(repo, FakeChannel(), tabs, cfg=QAConfig.from_mapping({"qa_reviewer_tool": "codex"}))
     outcome = run.start()
     assert outcome.status == "config_error" and "nieobsługiwane narzędzie recenzenta" in outcome.error
     assert tabs.opened == []

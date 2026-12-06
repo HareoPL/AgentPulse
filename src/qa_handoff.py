@@ -19,22 +19,26 @@ from typing import Any, Protocol
 
 from src import herdr_layout, herdr_spaces
 from src.agent_command import AgentCommandBuilder, in_task_dir
-from src.agent_trust import trust_task_dir
+from src.agent_trust import trust_qa_dir
 from src.domain.qa_head import HEAD_CHANGED, WORKTREE_DIRTY, with_reviewed_head
+from src.domain.qa_reviewer import (
+    DEFAULT_QA_REVIEWER_TOOL,
+    QAConfig,
+    SUPPORTED_QA_REVIEWER_TOOLS,
+    strip_profile_frontmatter,
+)
 from src.git_ops import detect_base_branch, head_short_sha
 from src.git_runner import git_output, repo_write_lock, run_git_read, run_git_write
 from src.herdr_agents import AgentChannel, AgentResult, HerdrAgentChannel
 from src.io_utils import atomic_write_text
 from src.launcher import resolve_agent_file
-from src.prompts import (
-    DEFAULT_DIFF_MAX_CHARS, REVIEW_END_MARKER, build_reviewer_prompt, new_verdict_nonce, parse_verdict,
-)
+from src.prompts import REVIEW_END_MARKER, build_reviewer_prompt, new_verdict_nonce, parse_verdict
 from src.scan_cache import invalidate as invalidate_scan_cache
 from src.scanner import scan_tasks
 
 logger = logging.getLogger("agentpulse.qa_handoff")
 
-SUPPORTED_REVIEWER_TOOL = "claude"
+SUPPORTED_REVIEWER_TOOL = DEFAULT_QA_REVIEWER_TOOL
 SCREEN_LINES = 200
 START_POLL_S = 1.0
 BLOCKED_POLL_S = 5.0
@@ -92,39 +96,6 @@ class HerdrTabPort:
         return bool((self._client.send_socket_request(method, params) or {}).get("result"))
 
 
-def _number(cfg: Mapping[str, Any], key: str, default: float, cast: type) -> Any:
-    try:
-        value = cast(cfg.get(key, default))
-    except (TypeError, ValueError):
-        logger.warning("Niepoprawna wartość %s=%r w agentpulse.json — przyjęto %s.", key, cfg.get(key), default)
-        return cast(default)
-    return value if value > 0 else cast(default)
-
-
-@dataclass(frozen=True)
-class QAConfig:
-    """Parametry recenzji z opcjonalnych kluczy `qa_*` w `agentpulse.json` (stałe domyślne, AGP-092)."""
-
-    tool: str = SUPPORTED_REVIEWER_TOOL
-    max_attempts: int = 3
-    retry_cooldown_s: float = 300.0
-    start_timeout_s: float = 120.0
-    review_timeout_s: float = 1800.0
-    diff_max_chars: int = DEFAULT_DIFF_MAX_CHARS
-
-    @classmethod
-    def from_mapping(cls, cfg: Mapping[str, Any] | None) -> QAConfig:
-        cfg = cfg or {}
-        return cls(
-            tool=str(cfg.get("qa_reviewer_tool") or SUPPORTED_REVIEWER_TOOL).strip().lower(),
-            max_attempts=_number(cfg, "qa_max_attempts", 3, int),
-            retry_cooldown_s=_number(cfg, "qa_retry_cooldown_s", 300.0, float),
-            start_timeout_s=_number(cfg, "qa_start_timeout_s", 120.0, float),
-            review_timeout_s=_number(cfg, "qa_review_timeout_s", 1800.0, float),
-            diff_max_chars=_number(cfg, "qa_diff_max_chars", DEFAULT_DIFF_MAX_CHARS, int),
-        )
-
-
 @dataclass(frozen=True)
 class AttemptOutcome:
     """Wynik jednej próby: `pass`/`fail` (werdykt zapisany), `failed`, `config_error`, `running` albo `limit` (AGP-137)."""
@@ -176,7 +147,7 @@ class ReviewDeps:
     question_store: QuestionStorePort | None = None
     commit_fn: Callable[[Path, str], str] = default_git_commit
     commit_msg_fn: Callable[[str, str, str, str, str | None], str] = default_verdict_commit_msg
-    trust_fn: Callable[[str, Path, Path, str], Any] = trust_task_dir
+    trust_fn: Callable[[str, Path, Path, str], Any] = trust_qa_dir
     profile_fn: Callable[[Path, str], tuple[str, str]] = resolve_agent_file
     scan_fn: Callable[[Path], list[dict[str, Any]]] = scan_tasks
     clock: Callable[[], float] = time.monotonic
@@ -242,7 +213,7 @@ def _prepare_review_order(worktree: Path, ticket: str, role: str, full_prompt: s
     atomic_write_text(worktree / rel_path, content)
     return (
         f"Weryfikujesz zadanie {ticket} jako niezależny Recenzent ({role}) w trybie TYLKO DO ODCZYTU.\n"
-        f"Przeczytaj narzędziem Read plik `{rel_path}` w bieżącym katalogu roboczym "
+        f"Przeczytaj plik `{rel_path}` w bieżącym katalogu roboczym "
         f"i wykonaj dokładnie wszystkie zawarte w nim instrukcje oraz kryteria weryfikacji "
         f"(ostatnia linia odpowiedzi: słowo WERDYKT, łącznik, kod próby `{nonce}`, dwukropek, spacja i jedno ze słów PASS albo FAIL).\n"
         f"{REVIEW_END_MARKER}"
@@ -269,46 +240,67 @@ class ReviewRun:
     def _branch_ok(self, worktree: Path) -> bool:
         return bool(re.fullmatch(rf"(?:{BRANCH_TYPES})/{re.escape(self.ticket)}(?:-.*)?", _git_text(worktree, ["rev-parse", "--abbrev-ref", "HEAD"])))
 
-    def _preconditions(self) -> tuple[AttemptOutcome | None, str]:
-        if self.cfg.tool != SUPPORTED_REVIEWER_TOOL:
-            return _config_error("unsupported_tool", f"nieobsługiwane narzędzie recenzenta: {self.cfg.tool}"), ""
+    def _prepare_trust(self, wt: Path) -> tuple[AttemptOutcome | None, Path | None]:
+        trust = self.deps.trust_fn(self.cfg.tool, wt, self.repo, self.ticket)
+        if getattr(trust, "warning", None):
+            return _config_error("trust_warning", str(trust.warning)), None
+        settings_file = getattr(trust, "settings_file", None)
+        if self.cfg.tool == "agy" and not settings_file:
+            return _config_error("missing_qa_settings", "brak pliku ustawień tylko-do-odczytu dla recenzenta agy"), None
+        return None, Path(settings_file) if settings_file else None
+
+    def _preconditions(self) -> tuple[AttemptOutcome | None, str, Path | None]:
+        if self.cfg.tool not in SUPPORTED_QA_REVIEWER_TOOLS:
+            return _config_error("unsupported_tool", f"nieobsługiwane narzędzie recenzenta: {self.cfg.tool}"), "", None
         wt = self.worktree
         if wt is None or not wt.is_dir():
-            return _config_error("no_worktree", "zadanie nie ma katalogu worktree (worktree_path)"), ""
+            return _config_error("no_worktree", "zadanie nie ma katalogu worktree (worktree_path)"), "", None
         if not self._branch_ok(wt):
-            return _config_error("branch_mismatch", f"HEAD to {_git_text(wt, ["rev-parse", "--abbrev-ref", "HEAD"])!r}, a nie gałąź zadania {self.ticket}"), ""
+            return _config_error("branch_mismatch", f"HEAD to {_git_text(wt, ["rev-parse", "--abbrev-ref", "HEAD"])!r}, a nie gałąź zadania {self.ticket}"), "", None
         role, _rel = self.deps.profile_fn(self.repo, self.role)
         profile = wt / ".claude" / "agents" / f"{role}.md"
         if not profile.is_file():
-            return _config_error("missing_profile", f"brak profilu recenzenta w worktree: {profile}"), ""
-        trust = self.deps.trust_fn(self.cfg.tool, wt, self.repo, self.ticket)
-        if getattr(trust, "warning", None):
-            return _config_error("trust_warning", str(trust.warning)), ""
+            return _config_error("missing_profile", f"brak profilu recenzenta w worktree: {profile}"), "", None
+        trust_err, settings_file = self._prepare_trust(wt)
+        if trust_err is not None:
+            return trust_err, "", None
         _ensure_agentpulse_exclude(wt)
         if _git_text(wt, ["status", "--porcelain"]):
-            return _config_error(WORKTREE_DIRTY, "worktree ma niezatwierdzone zmiany — recenzja wstrzymana"), ""
-        return None, role
+            return _config_error(WORKTREE_DIRTY, "worktree ma niezatwierdzone zmiany — recenzja wstrzymana"), "", None
+        return None, role, settings_file
 
-    def _prompt(self, wt: Path, nonce: str) -> str:
+    def _prompt(self, wt: Path, nonce: str, role: str) -> str:
         base = detect_base_branch(wt)
         diff = _git_text(wt, ["diff", f"{base}...HEAD"]) or _git_text(wt, ["diff", "HEAD~1"])
+        role_instructions = ""
+        if self.cfg.tool == "agy":
+            profile_text = (wt / ".claude" / "agents" / f"{role}.md").read_text(encoding="utf-8")
+            role_instructions = strip_profile_frontmatter(profile_text)
         return build_reviewer_prompt(
-            _read_task_fence(self.repo, wt, self.ticket), self.ticket, diff, self.role,
+            _read_task_fence(self.repo, wt, self.ticket), self.ticket, diff, role,
             commit_log=_git_text(wt, ["log", "--reverse", "--format=commit %h%n%B", f"{base}..HEAD"]),
             diff_stat=_git_text(wt, ["diff", "--stat", f"{base}...HEAD"]), diff_max_chars=self.cfg.diff_max_chars,
-            nonce=nonce,
+            nonce=nonce, role_instructions=role_instructions,
         )
 
+    def _build_command(self, role: str, settings_file: Path | None) -> str:
+        builder = AgentCommandBuilder(self.cfg.tool).with_model(self.cfg.model or None)
+        if self.cfg.tool == "agy":
+            builder.with_settings_file(settings_file)
+        else:
+            builder.with_agent_profile(role)
+        return in_task_dir(builder.build_worker_cli_command(), self.worktree or self.repo)
+
     def start(self) -> AttemptOutcome:
-        """Nowy recenzent: karta `<TICKET>-qa`, `claude --agent`, okno startowe, zlecenie i czuwanie."""
-        err, role = self._preconditions()
+        """Nowy recenzent: karta `<TICKET>-qa`, `claude --agent` albo `agy --settings`, okno startowe, zlecenie i czuwanie."""
+        err, role, settings_file = self._preconditions()
         if err is not None or self.worktree is None:
             return err or _config_error("no_worktree", "brak worktree")
         nonce = new_verdict_nonce()
         self.nonce = nonce
         self.reviewed_head = _git_text(self.worktree, ["rev-parse", "HEAD"]) or None
-        prompt = self._prompt(self.worktree, nonce)
-        command = in_task_dir(AgentCommandBuilder(self.cfg.tool).with_agent_profile(role).build_worker_cli_command(), self.worktree)
+        prompt = self._prompt(self.worktree, nonce, role)
+        command = self._build_command(role, settings_file)
         label = f"{self.ticket}{herdr_layout.QA_LABEL_SUFFIX}"
         self.report(state="starting", last_error=None, nonce=nonce, reviewed_head=self.reviewed_head)
         opened = self.deps.tabs.open_tab(label, self.worktree)

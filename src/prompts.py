@@ -311,12 +311,18 @@ def build_reviewer_prompt(
     diff_stat: str = "",
     diff_max_chars: int = DEFAULT_DIFF_MAX_CHARS,
     nonce: str | None = None,
+    role_instructions: str = "",
 ) -> str:
     """Buduje ustrukturyzowany prompt dla recenzenta w trybie tylko do odczytu (AGP-051, AGP-092, AGP-109, D-09, D-15)."""
     fence_clean = _defang(task_fence.strip()) if task_fence else f"(brak treści płotu docs/tasks/{ticket}.md)"
     diff_clean = _defang(_truncate_diff(diff_text.strip(), diff_max_chars)) if diff_text else "(brak zmian w diff)"
     log_clean = _defang(commit_log.strip()) if commit_log and commit_log.strip() else "(brak commitów gałęzi)"
     stat_clean = _defang(diff_stat.strip()) if diff_stat and diff_stat.strip() else "(brak statystyki diffu)"
+    profile_section = (
+        f"INSTRUKCJE PROFILU RECENZENTA (.claude/agents/{role}.md):\n{_defang(role_instructions.strip())}\n\n"
+        if role_instructions and role_instructions.strip()
+        else ""
+    )
     format_rule = (
         f"Ostatnia linia odpowiedzi: słowo WERDYKT, łącznik, kod próby `{nonce}`, dwukropek, spacja "
         if nonce is not None
@@ -328,6 +334,7 @@ def build_reviewer_prompt(
         f"1. Działasz wyłącznie w trybie odczytu — NIE modyfikujesz ani NIE zatwierdzasz (commit) żadnego kodu produkcyjnego.\n"
         f"2. Twój werdykt zostanie utrwalony deterministycznie przez kod AgentPulse.\n"
         f"3. NIE uruchamiasz testów i nie czytasz plików poza bieżącym katalogiem; całą potrzebną treść masz poniżej.\n\n"
+        f"{profile_section}"
         f"KRYTERIA WERYFIKACJI:\n"
         f"1. Płot zadania: Czy zmiany w diffie mieszczą się ściśle w dozwolonych ścieżkach zadania {ticket}?\n"
         f"2. Wyrocznia: Oceń dowody pomiaru ze stopek 'Wyrocznia:' / 'Mutacja:' w commitach i treść testów w diffie — nie uruchamiasz testów.\n"

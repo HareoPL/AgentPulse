@@ -55,7 +55,7 @@ class _Handler:
 
 
 def test_c_version_endpoint_and_def(contract: dict[str, Any], schema: dict[str, Any]) -> None:
-    assert contract["version"] == "1.44.3"
+    assert contract["version"] == "1.45.0"
     inbox_ep = _endpoints(contract)[("/api/supervisor/inbox", "GET")]
     assert inbox_ep["response"]["schema_ref"] == "#/$defs/supervisor_inbox_response"
     jsonschema.validate(inbox_ep["response"]["example"], _def_schema(schema, "supervisor_inbox_response"))
@@ -119,7 +119,7 @@ def test_c_herdr_questions_description_names_new_fields(contract: dict[str, Any]
 
 def test_c_terminal_agents_agent_field_agp199(contract: dict[str, Any], schema: dict[str, Any]) -> None:
     """AGP-199: pole `agent` (`claude`, `agy` albo `null`) w pozycji listy `GET /api/terminal/agents`."""
-    assert contract["version"] == "1.44.3"
+    assert contract["version"] == "1.45.0"
     items = schema["$defs"]["terminal_agents_response"]["properties"]["agents"]["items"]
     assert items["properties"]["agent"] == {"type": ["string", "null"]}
     assert "agent" not in items["required"]

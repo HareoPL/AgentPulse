@@ -18,6 +18,15 @@ from typing import Any
 from src.api.session_api import log_refusal
 from src.cli_tool import SUPPORTED_TOOLS, tool_capabilities, validate_tool_settings
 from src.db import open_db
+from src.domain.qa_reviewer import (
+    DEFAULT_QA_REVIEWER_TOOL,
+    QA_REVIEWER_CONFIG_KEYS,
+    QA_REVIEWER_MODEL_KEY,
+    QA_REVIEWER_TOOL_KEY,
+    normalize_qa_reviewer_model,
+    normalize_qa_reviewer_tool,
+    validate_qa_reviewer_config,
+)
 from src.domain.request_guard import is_valid_repo_id
 from src.domain.runtime_guard import GUARD_CONFIG_DEFAULTS, GUARD_CONFIG_KEYS, validate_guard_config
 from src.domain.supervisor_inbox import SUPERVISOR_LEVEL_KEY, normalize_level, validate_level_update
@@ -40,7 +49,7 @@ DEFAULT_INTERVAL_SECONDS = 60
 CONFIG_WRITABLE_KEYS: frozenset[str] = frozenset({
     "default_ai_tool", "default_model", "agent_mode", "effort", "interactive", "sandbox", "skip_permissions",
     "scan_interval_seconds", "git_user_name", "git_user_email", SUPERVISOR_LEVEL_KEY,
-}) | GUARD_CONFIG_KEYS
+}) | GUARD_CONFIG_KEYS | QA_REVIEWER_CONFIG_KEYS
 
 REASON_INVALID_CONFIG_KEY = "invalid_config_key"
 INSTANCE_TOKEN_FILE = "instance_token"
@@ -58,6 +67,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "skip_permissions": False,
     "host": DEFAULT_HOST,
     "port": DEFAULT_PORT,
+    QA_REVIEWER_TOOL_KEY: DEFAULT_QA_REVIEWER_TOOL,
+    QA_REVIEWER_MODEL_KEY: "",
     **GUARD_CONFIG_DEFAULTS,
 }
 
@@ -235,8 +246,22 @@ def _validate_config_update(body: dict[str, Any], previous: dict[str, Any]) -> s
         str(effective.get("default_ai_tool") or ""), effective.get("agent_mode"), effective.get("effort"),
     )
     return (
-        tool_err or validate_git_identity(body) or validate_guard_config(body, previous) or validate_level_update(body)
+        tool_err
+        or validate_git_identity(body)
+        or validate_guard_config(body, previous)
+        or validate_level_update(body)
+        or validate_qa_reviewer_config(body)
     )
+
+
+def _clean_config_value(key: str, value: Any) -> Any:
+    if key == QA_REVIEWER_TOOL_KEY:
+        return normalize_qa_reviewer_tool(value)
+    if key == QA_REVIEWER_MODEL_KEY:
+        return normalize_qa_reviewer_model(value)
+    if key in GIT_IDENTITY_KEYS and isinstance(value, str):
+        return value.strip()
+    return value
 
 
 def _switch_restarted_supervisor(before: dict[str, Any], after: dict[str, Any]) -> bool:
@@ -283,7 +308,7 @@ def handle_save_config(handler: Any) -> None:
         if invalid:
             handler._send_json(400, {"status": "error", "message": invalid})
             return
-        cleaned = {k: (v.strip() if k in GIT_IDENTITY_KEYS and isinstance(v, str) else v) for k, v in body.items()}
+        cleaned = {k: _clean_config_value(k, v) for k, v in body.items()}
         switch_before = handler._ai_switch_service().status()
         saved = save_config(cleaned, config_path=config_file)
         switch = handler._ai_switch_service().on_config_saved(previous, saved)

@@ -430,6 +430,17 @@
           "type": "string",
           "enum": ["Z1", "Z2"],
           "description": "AGP-048: poziom Agenta Zarządcy — Z1 tylko odczyt, Z2 skrzynka pytań workerów; brak klucza ⇒ Z1; zmiana restartuje sesję Zarządcy"
+        },
+        "qa_reviewer_tool": {
+          "type": "string",
+          "enum": ["claude", "agy"],
+          "description": "AGP-225: narzędzie CLI recenzenta QA (domyślnie claude)"
+        },
+        "qa_reviewer_model": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._:/-]*$",
+          "description": "AGP-225: opcjonalny model recenzenta QA; pusty ciąg = model domyślny wybranego narzędzia"
         }
       }
     },
