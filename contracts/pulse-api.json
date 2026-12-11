@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.46.0",
+  "version": "1.47.0",
   "updated": "2026-12-11",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -1322,7 +1322,7 @@
     {
       "path": "/api/supervisor/inbox",
       "method": "GET",
-      "description": "AGP-048: skrzynka zdarzeń Agenta Zarządcy (Z2) czytana nakładką ap-read inbox — wyłącznie pytania workerów w stanie PENDING_SUPERVISOR, najstarsze pierwsze, question obcięte do 2000 znaków, waiting_s = sekundy od created_at; level = poziom z supervisor_level (brak klucza ⇒ Z1); endpoint tylko czyta bufor pytań, bez Herdr i bez konsultacji; sesja jak przy innych GET",
+      "description": "AGP-048, AGP-180: skrzynka zdarzeń Agenta Zarządcy (Z2) czytana nakładką ap-read inbox — zdarzenia QUESTION (pytania workerów w stanie PENDING_SUPERVISOR, question obcięte do 2000 znaków) i READY_FOR_REVIEW (zadanie po QA PASS czeka na szkic odbioru Zarządcy: id wg ^r-[A-Z][A-Z0-9]*-[0-9]+-[0-9a-f]{6}$, repo, ticket, head = SHA commitu werdyktu QA; zdarzenie znika ze skrzynki po szkicu ap-answer review albo po odbiorze) jedną listą według created_at, najstarsze pierwsze, count = suma; waiting_s = sekundy od created_at; level = poziom z supervisor_level (brak klucza ⇒ Z1); endpoint tylko czyta bufor pytań i magazyn zdarzeń supervisor_reviews, bez Herdr i bez konsultacji; sesja jak przy innych GET",
       "response": {
         "status_code": 200,
         "content_type": "application/json",
@@ -1417,6 +1417,74 @@
               "status": "error",
               "reason": "question_not_pending",
               "message": "Pytanie nie czeka już na Zarządcę."
+            }
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/supervisor/reviews",
+      "method": "POST",
+      "description": "AGP-180: szkic czterech pól odbioru od Agenta Zarządcy (poziom Z2) dla zdarzenia READY_FOR_REVIEW skrzynki, wysyłany nakładką ap-answer review <event_id> '<zmieniono>' '<zmierzono>' '<nie uruchomiono>' '<co by to obaliło>'. Kolejność sprawdzeń, każda odmowa bez zmiany magazynu: poziom Z1 ⇒ 403 supervisor_level_z1; kształt ciała ⇒ 400 (event_id wg ^r-[A-Z][A-Z0-9]*-[0-9]+-[0-9a-f]{6}$ i obiekt fields z dokładnie 4 kluczami, inaczej invalid_request; pole nie-tekstowe, ponad 4000 znaków, puste po dekodowaniu albo ze znakiem sterującym innym niż nowa linia ⇒ invalid_review); brak zdarzenia ⇒ 404 review_not_found (także stary event_id zastąpiony przez zdarzenie nowszego commitu po kolejnym QA PASS); zdarzenie zamknięte odbiorem ⇒ 409 review_closed. Pola to Markdown: serwer zamienia sekwencję \\n na nową linię i \\\\ na \\, inne sekwencje bez zmian, potem strip(). Sukces zapisuje jeden aktualny szkic ticketu (ponowne review nadpisuje), oznacza go draft_head = head zdarzenia i usuwa zdarzenie ze skrzynki; szkic nie trafia do pliku płotu — Właściciel wstawia go w oknie odbioru GUI (GET /api/tasks/{repo_id}/{ticket}/signoff-draft, source supervisor). Retencja: do odbioru ticketu + 30 dni.",
+      "request": {
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/supervisor_review_request",
+        "example": {
+          "event_id": "r-AGP-900-a1b2c3",
+          "fields": {
+            "zmieniono": "- feat(supervisor): skrzynka READY_FOR_REVIEW (`1a2b3c4`)",
+            "zmierzono": "- Wyrocznia (`1a2b3c4`): pytest tests/test_supervisor_review.py 40 passed\\n- Werdykt QA: PASS",
+            "nie_uruchomiono": "- (h) **Na żywo po odbiorze:** karta próbna TST-NNN",
+            "co_by_to_obaliło": "- (a) nie zachodzi: wszystkie passed, 0 skipped"
+          }
+        }
+      },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/supervisor_review_response",
+        "example": {
+          "status": "ok",
+          "event_id": "r-AGP-900-a1b2c3",
+          "ticket": "AGP-900",
+          "draft_head": "1a2b3c4"
+        },
+        "error_schema_ref": "#/$defs/supervisor_review_response",
+        "error_responses": {
+          "400": {
+            "description": "Niepoprawny kształt ciała albo pole szkicu; magazyn bez zmian",
+            "reasons": ["invalid_request", "invalid_review"],
+            "example": {
+              "status": "error",
+              "reason": "invalid_review",
+              "message": "Pole szkicu puste, nie-tekstowe, ponad 4000 znaków albo ze znakiem sterującym innym niż nowa linia."
+            }
+          },
+          "403": {
+            "description": "Zarządca na poziomie Z1 nie przygotowuje szkiców odbioru",
+            "reasons": ["supervisor_level_z1"],
+            "example": {
+              "status": "error",
+              "reason": "supervisor_level_z1",
+              "message": "Zarządca na poziomie Z1 nie przygotowuje szkiców odbioru."
+            }
+          },
+          "404": {
+            "description": "Brak zdarzenia READY_FOR_REVIEW o tym event_id (albo zastąpiło je zdarzenie nowszego commitu)",
+            "reasons": ["review_not_found"],
+            "example": {
+              "status": "error",
+              "reason": "review_not_found",
+              "message": "Nie ma takiego zdarzenia READY_FOR_REVIEW (albo zastąpiło je zdarzenie nowszego commitu)."
+            }
+          },
+          "409": {
+            "description": "Zdarzenie zamknięte odbiorem zadania",
+            "reasons": ["review_closed"],
+            "example": {
+              "status": "error",
+              "reason": "review_closed",
+              "message": "Zadanie zostało już odebrane — szkic nie jest potrzebny."
             }
           }
         }

@@ -1,10 +1,12 @@
 """Nakładka CLI odpowiedzi Agenta Zarządcy na pytanie workera (`scripts/ap-answer`; AGP-185, D-26).
 
 `ap-answer answer <id> <ścieżka#Nagłówek H2> "<odpowiedź>"` albo `ap-answer escalate <id> <A|B|C> "A) …" "B) …"
-["C) …"]` wykonuje dokładnie jedno `POST /api/supervisor/answers` na lokalny serwer AgentPulse (adres jak `ap-read`,
+["C) …"]` wykonuje dokładnie jedno `POST /api/supervisor/answers`, a `ap-answer review <id> <4 pola>` (AGP-180) —
+jedno `POST /api/supervisor/reviews` na lokalny serwer AgentPulse (adres jak `ap-read`,
 `src.api.ap_read._parse_endpoint`) z `Authorization: Bearer` z `<ws>/.apcfg/instance_token`. Wynik jednym wierszem:
-`stdout` przy `status: ok` (kod 0), inaczej `stderr` (kod 1); zły kształt argumentów albo `question_id` ⇒ kod 2 i
-linia użycia. Sekret nigdy nie trafia na `stdout`, `stderr` ani do logu.
+`stdout` przy `status: ok` (kod 0), inaczej `stderr` (kod 1); zły kształt argumentów albo identyfikatora
+(`question_id`, dla `review` — `event_id`) ⇒ kod 2 i linia użycia. Sekret nigdy nie trafia na `stdout`, `stderr` ani do
+logu.
 """
 from __future__ import annotations
 
@@ -19,24 +21,28 @@ from src import herdr_ops
 from src.adapters.instance_token import read_token
 from src.api.ap_read import DEFAULT_TIMEOUT_S, _parse_endpoint
 from src.domain.supervisor_answers import USAGE, is_valid_question_id, request_from_argv
+from src.domain.supervisor_review import is_valid_review_id
 
 logger = logging.getLogger("agentpulse.ap_answer")
 
 ANSWERS_PATH = "/api/supervisor/answers"
+REVIEWS_PATH = "/api/supervisor/reviews"
 EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_USAGE = 2
 DELIVERED_LINE = "Odpowiedź dostarczona do workera."
 ESCALATED_LINE = "Pytanie przekazane Właścicielowi z opcjami."
+REVIEW_SAVED_LINE = "Szkic odbioru zapisany dla {ticket}."
 
 
-def _post_json(host: str, port: int, body: dict[str, Any], token: str) -> tuple[int, bytes]:
-    """Jedno żądanie `POST` bez globalnego openera `urllib`, proxy ani przekierowań."""
+def _post_json(host: str, port: int, request: tuple[str, dict[str, Any]], token: str) -> tuple[int, bytes]:
+    """Jedno żądanie `POST` `(ścieżka, ciało)` bez globalnego openera `urllib`, proxy ani przekierowań."""
+    path, body = request
     conn = http.client.HTTPConnection(host, port, timeout=DEFAULT_TIMEOUT_S)
     try:
         conn.request(
             "POST",
-            ANSWERS_PATH,
+            path,
             body=json.dumps(body, ensure_ascii=False).encode("utf-8"),
             headers={
                 "Authorization": f"Bearer {token}",
@@ -65,6 +71,13 @@ def _parse_payload(status_code: int, raw: bytes) -> tuple[dict[str, Any] | None,
     return payload, ""
 
 
+def _ok_line(payload: dict[str, Any], message: str) -> str:
+    """Wiersz sukcesu: zapis szkicu (`review`, pole `event_id`), eskalacja albo dostarczenie odpowiedzi."""
+    if "event_id" in payload:
+        return REVIEW_SAVED_LINE.format(ticket=_one_line(str(payload.get("ticket") or "")))
+    return _one_line(message or (ESCALATED_LINE if payload.get("escalated") else DELIVERED_LINE))
+
+
 def _result_line(status_code: int, raw: bytes) -> tuple[bool, str]:
     """`(ok, wiersz)` z odpowiedzi serwera; `ok` wyłącznie przy `status: ok`."""
     payload, error_line = _parse_payload(status_code, raw)
@@ -73,17 +86,26 @@ def _result_line(status_code: int, raw: bytes) -> tuple[bool, str]:
     status = str(payload.get("status", ""))
     message = str(payload.get("message") or "")
     if status == "ok":
-        default = ESCALATED_LINE if payload.get("escalated") else DELIVERED_LINE
-        return True, _one_line(message or default)
+        return True, _ok_line(payload, message)
     reason = str(payload.get("reason") or status or f"HTTP {status_code}")
     return False, _one_line(f"{reason}: {message}" if message else reason)
+
+
+def _request(args: list[str]) -> tuple[str, dict[str, Any]] | None:
+    """`(ścieżka POST, ciało)` dla argumentów; identyfikator sprawdzany wg akcji (`event_id` dla `review`)."""
+    body = request_from_argv(args)
+    if body is None:
+        return None
+    if "event_id" in body:
+        return (REVIEWS_PATH, body) if is_valid_review_id(body["event_id"]) else None
+    return (ANSWERS_PATH, body) if is_valid_question_id(body["question_id"]) else None
 
 
 def main(argv: Sequence[str] | None = None, *, base_url: str | None = None) -> int:
     """Punkt wejścia CLI `ap-answer`: 0 = `status: ok`, 1 = odmowa / błąd API, 2 = użycie."""
     args = list(sys.argv[1:] if argv is None else argv)
-    body = request_from_argv(args)
-    if body is None or not is_valid_question_id(body["question_id"]):
+    request = _request(args)
+    if request is None:
         sys.stderr.write(f"Użycie: {USAGE}\n")
         return EXIT_USAGE
     try:
@@ -96,7 +118,7 @@ def main(argv: Sequence[str] | None = None, *, base_url: str | None = None) -> i
         sys.stderr.write("Brak sekretu instancji AgentPulse — nie można wysłać odpowiedzi.\n")
         return EXIT_ERROR
     try:
-        status_code, raw = _post_json(host, port, body, token)
+        status_code, raw = _post_json(host, port, request, token)
     except (OSError, http.client.HTTPException) as exc:
         sys.stderr.write(f"Błąd połączenia z serwerem AgentPulse: {type(exc).__name__}\n")
         return EXIT_ERROR

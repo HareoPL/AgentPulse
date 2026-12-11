@@ -1,7 +1,8 @@
 """Czysta logika skrzynki zdarzeń Agenta Zarządcy (etap Z2, część 1; AGP-048, D-26).
 
 Moduł bez I/O: poziom Zarządcy, decyzja routingu nowego pytania workera, decyzja zapasu (konsultacja Planisty),
-decyzja i tekst linii budzika, zdarzenia skrzynki `GET /api/supervisor/inbox`, widok `ap-read inbox` oraz
+decyzja i tekst linii budzika, zdarzenia skrzynki `GET /api/supervisor/inbox` (pytania `QUESTION` i zdarzenia
+`READY_FOR_REVIEW` z `supervisor_review`, AGP-180), widok `ap-read inbox` z liniami obu rodzajów zdarzeń oraz
 zestawienia pytań czekających na Zarządcę i rozwiązanych przez Zarządcę (AGP-185) dla `GET /api/herdr/questions`.
 Nie importuje `supervisor_session` (to `supervisor_session` składa odczyt `inbox` z widoku `render_inbox`).
 """
@@ -23,6 +24,17 @@ RESOLVED_BY_SUPERVISOR_LIMIT = 20
 WORKTREE_PATH_MARKER = "/.worktrees/"
 
 EVENT_KIND_QUESTION = "QUESTION"
+EVENT_KIND_READY_FOR_REVIEW = "READY_FOR_REVIEW"
+SHORT_HEAD_LEN = 7
+REVIEW_COMMAND = "ap-answer review <id> '<zmieniono>' '<zmierzono>' '<nie uruchomiono>' '<co by to obaliło>'"
+REVIEW_QUOTING_RULE = (
+    "każdy argument w apostrofach, apostrof w tekście jako '\\'', nowa linia jako \\n, bez cudzysłowów podwójnych "
+    "(backticki i $ w Markdownie zostają dosłowne), wyłącznie fakty, w „nie uruchomiono” punkty wyroczni na żywo."
+)
+REVIEW_INSTRUCTION_LINE = (
+    f"Szkic odbioru po zdarzeniu {EVENT_KIND_READY_FOR_REVIEW} wysyłasz poleceniem {REVIEW_COMMAND} — "
+    f"{REVIEW_QUOTING_RULE}"
+)
 
 REASON_TIMEOUT = "timeout"
 REASON_NO_SUPERVISOR = "no_supervisor"
@@ -151,9 +163,13 @@ def build_inbox_events(items: Iterable[InboxQuestion], now: float) -> list[dict[
     ]
 
 
-def build_inbox_payload(level: str, items: Iterable[InboxQuestion], now: float) -> dict[str, Any]:
-    """Odpowiedź `GET /api/supervisor/inbox` (`$defs/supervisor_inbox_response`)."""
-    events = build_inbox_events(items, now)
+def build_inbox_payload(
+    level: str, items: Iterable[InboxQuestion], now: float, review_events: Iterable[Mapping[str, Any]] = (),
+) -> dict[str, Any]:
+    """Odpowiedź `GET /api/supervisor/inbox` (`$defs/supervisor_inbox_response`): pytania i zdarzenia
+    `READY_FOR_REVIEW` (`supervisor_review.build_review_events`) jedną listą według `created_at`, najstarsze pierwsze."""
+    merged = [*build_inbox_events(items, now), *(dict(event) for event in review_events)]
+    events = sorted(merged, key=lambda event: float(event["created_at"]))
     return {"status": "ok", "level": normalize_level(level), "events": events, "count": len(events)}
 
 
@@ -178,6 +194,27 @@ def summarize_resolved_by_supervisor(items: Iterable[InboxQuestion], state: str)
     }
 
 
+def render_review_lines(event: Mapping[str, Any]) -> list[str]:
+    """Linia zdarzenia `READY_FOR_REVIEW` widoku `ap-read inbox` i linia instrukcji dla Zarządcy (AGP-180)."""
+    event_id, repo, ticket = event.get("id", ""), event.get("repo", ""), event.get("ticket", "")
+    head = str(event.get("head", ""))[:SHORT_HEAD_LEN]
+    command = REVIEW_COMMAND.replace("<id>", str(event_id))
+    return [
+        f"- [{EVENT_KIND_READY_FOR_REVIEW}] {event_id} | {repo}/{ticket} @ {head} | czeka {event.get('waiting_s', 0)} s",
+        f"  Przeczytaj ap-read draft {repo} {ticket} (fakty: commity ze stopkami, numstat, szkic z faktów) i płot "
+        f"docs/tasks/{ticket}.md, napisz Właścicielowi podsumowanie zmiany w 3 zdaniach w karcie, potem {command} — "
+        f"{REVIEW_QUOTING_RULE}",
+    ]
+
+
+def _question_lines(ev: Mapping[str, Any]) -> list[str]:
+    return [
+        f"- [{ev.get('kind', '')}] {ev.get('id', '')} | {ev.get('ticket', '')} ({ev.get('worker_name', '')})"
+        f" | czeka {ev.get('waiting_s', 0)} s",
+        f"  {ev.get('question', '')}",
+    ]
+
+
 def render_inbox(payload: Mapping[str, Any]) -> str:
     """Widok `ap-read inbox`: poziom, liczba zdarzeń i zdarzenia najstarsze pierwsze."""
     level = str(payload.get("level") or LEVEL_Z1)
@@ -187,11 +224,9 @@ def render_inbox(payload: Mapping[str, Any]) -> str:
         return f"Skrzynka Zarządcy (poziom {level}): brak zdarzeń.\n"
     lines = [f"Skrzynka Zarządcy (poziom {level}): {len(events_list)} zdarzeń, najstarsze pierwsze."]
     for ev in events_list:
-        lines.append(
-            f"- [{ev.get('kind', '')}] {ev.get('id', '')} | {ev.get('ticket', '')} ({ev.get('worker_name', '')})"
-            f" | czeka {ev.get('waiting_s', 0)} s"
-        )
-        lines.append(f"  {ev.get('question', '')}")
+        lines.extend(render_review_lines(ev) if ev.get("kind") == EVENT_KIND_READY_FOR_REVIEW else _question_lines(ev))
+    if any(ev.get("kind") == EVENT_KIND_READY_FOR_REVIEW for ev in events_list):
+        lines.append(REVIEW_INSTRUCTION_LINE)
     lines.append(
         'Odpowiedz workerowi poleceniem ap-answer answer <id> <ścieżka#Nagłówek H2> "<odpowiedź>" '
         'albo przekaż pytanie Właścicielowi: ap-answer escalate <id> <A|B|C> "A) …" "B) …" ["C) …"].'

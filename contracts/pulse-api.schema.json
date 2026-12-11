@@ -742,7 +742,7 @@
     },
     "supervisor_inbox_response": {
       "type": "object",
-      "description": "AGP-048: odpowiedź GET /api/supervisor/inbox — zdarzenia skrzynki Zarządcy (tylko PENDING_SUPERVISOR, najstarsze pierwsze)",
+      "description": "AGP-048, AGP-180: odpowiedź GET /api/supervisor/inbox — zdarzenia skrzynki Zarządcy QUESTION i READY_FOR_REVIEW (tylko PENDING_SUPERVISOR, najstarsze pierwsze)",
       "required": ["status", "level", "events", "count"],
       "properties": {
         "status": { "type": "string", "const": "ok" },
@@ -750,23 +750,90 @@
         "events": {
           "type": "array",
           "items": {
-            "type": "object",
-            "required": ["id", "kind", "ticket", "worker_name", "question", "created_at", "waiting_s"],
-            "properties": {
-              "id": { "type": "string" },
-              "kind": { "type": "string", "enum": ["QUESTION"], "description": "AGP-180 / AGP-181 dopiszą kolejne rodzaje zdarzeń" },
-              "ticket": { "type": "string" },
-              "worker_name": { "type": "string" },
-              "question": { "type": "string", "maxLength": 2000 },
-              "created_at": { "type": "number" },
-              "waiting_s": { "type": "integer", "minimum": 0 }
-            },
-            "additionalProperties": false
+            "oneOf": [
+              {
+                "type": "object",
+                "required": ["id", "kind", "ticket", "worker_name", "question", "created_at", "waiting_s"],
+                "properties": {
+                  "id": { "type": "string" },
+                  "kind": { "type": "string", "const": "QUESTION" },
+                  "ticket": { "type": "string" },
+                  "worker_name": { "type": "string" },
+                  "question": { "type": "string", "maxLength": 2000 },
+                  "created_at": { "type": "number" },
+                  "waiting_s": { "type": "integer", "minimum": 0 }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": ["id", "kind", "ticket", "repo", "head", "created_at", "waiting_s"],
+                "properties": {
+                  "id": { "type": "string", "pattern": "^r-[A-Z][A-Z0-9]*-[0-9]+-[0-9a-f]{6}$" },
+                  "kind": { "type": "string", "const": "READY_FOR_REVIEW" },
+                  "ticket": { "type": "string" },
+                  "repo": { "type": "string" },
+                  "head": { "type": "string" },
+                  "created_at": { "type": "number" },
+                  "waiting_s": { "type": "integer", "minimum": 0 }
+                },
+                "additionalProperties": false
+              }
+            ]
           }
         },
         "count": { "type": "integer", "minimum": 0 }
       },
       "additionalProperties": false
+    },
+    "supervisor_review_request": {
+      "type": "object",
+      "description": "AGP-180: ciało POST /api/supervisor/reviews — szkic czterech pól odbioru Zarządcy dla zdarzenia READY_FOR_REVIEW (Markdown, nowa linia jako \\n)",
+      "required": ["event_id", "fields"],
+      "properties": {
+        "event_id": { "type": "string", "pattern": "^r-[A-Z][A-Z0-9]*-[0-9]+-[0-9a-f]{6}$" },
+        "fields": {
+          "type": "object",
+          "required": ["zmieniono", "zmierzono", "nie_uruchomiono", "co_by_to_obaliło"],
+          "properties": {
+            "zmieniono": { "type": "string", "maxLength": 4000 },
+            "zmierzono": { "type": "string", "maxLength": 4000 },
+            "nie_uruchomiono": { "type": "string", "maxLength": 4000 },
+            "co_by_to_obaliło": { "type": "string", "maxLength": 4000 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "supervisor_review_response": {
+      "description": "AGP-180: odpowiedź POST /api/supervisor/reviews — ok z HEAD-em szkicu albo error z powodem",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["status", "event_id", "ticket", "draft_head"],
+          "properties": {
+            "status": { "type": "string", "const": "ok" },
+            "event_id": { "type": "string" },
+            "ticket": { "type": "string" },
+            "draft_head": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["status", "reason", "message"],
+          "properties": {
+            "status": { "type": "string", "const": "error" },
+            "reason": {
+              "type": "string",
+              "enum": ["invalid_request", "invalid_review", "supervisor_level_z1", "review_not_found", "review_closed"]
+            },
+            "message": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      ]
     },
     "supervisor_answer_request": {
       "description": "AGP-185: ciało POST /api/supervisor/answers — odpowiedź Zarządcy z cytatem albo eskalacja do Właściciela z opcjami",

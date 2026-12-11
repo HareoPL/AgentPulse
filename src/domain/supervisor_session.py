@@ -2,7 +2,8 @@
 
 Moduł bez I/O: jedno źródło tabeli odczytów `ap-read` (ścieżki GET + funkcje widoków),
 walidacji jej argumentów, słownika uprawnień `<ws>/.apcfg/supervisor/.claude/settings.json`
-oraz promptu sesji Zarządcy. Odczyt `inbox` (Z2) leży poza `READ_ENDPOINTS` w `INBOX_READ_ENDPOINTS` (AGP-048).
+oraz promptu sesji Zarządcy. Odczyty `inbox` (Z2, AGP-048) i `draft` (szkic odbioru z faktów dla zdarzenia
+`READY_FOR_REVIEW`, AGP-180) leżą poza `READ_ENDPOINTS` w `INBOX_READ_ENDPOINTS`.
 """
 from __future__ import annotations
 
@@ -63,6 +64,9 @@ SUPERVISOR_PROMPT_INBOX_NOTE = (
     "Wywołuj {ap_answer} samodzielnie, bez potoków, przekierowań i innych poleceń. "
     "Nie piszesz do kart workerów, odpowiedź dostarcza AgentPulse.\n"
     "Pytanie nieobsłużone w 5 minut AgentPulse przekazuje Planiście.\n"
+    "Po zdarzeniu READY_FOR_REVIEW czytasz {ap_read} draft <repo> <TICKET> i płot docs/tasks/<TICKET>.md, piszesz "
+    "Właścicielowi podsumowanie zmiany w 3 zdaniach i wysyłasz szkic czterech pól odbioru poleceniem "
+    "{ap_answer} review wyłącznie z faktów, bez wypełniania pliku płotu.\n"
 )
 
 
@@ -170,6 +174,14 @@ READ_ENDPOINTS: tuple[ReadEndpoint, ...] = (
 
 INBOX_READ_ENDPOINTS: tuple[ReadEndpoint, ...] = (
     ReadEndpoint("inbox", (), ("/api/supervisor/inbox",), render_inbox),
+    ReadEndpoint(
+        "draft",
+        (
+            ReadArg("repo", "repo_id", SAFE_ID_RE, optional=False, for_view=False),
+            ReadArg("TICKET", "ticket", TICKET_RE, optional=False, for_view=False),
+        ),
+        ("/api/tasks/{repo_id}/{ticket}/signoff-draft?source=agentpulse",),
+    ),
 )
 
 _ENDPOINTS_BY_NAME: dict[str, ReadEndpoint] = {ep.name: ep for ep in (*READ_ENDPOINTS, *INBOX_READ_ENDPOINTS)}
@@ -205,7 +217,7 @@ def format_read_usage() -> str:
 
 
 def format_read_usage_for_level(level: str) -> str:
-    """Lista odczytów w prompcie: `Z1` jak `format_read_usage()`, `Z2` z dopisanym `inbox`."""
+    """Lista odczytów w prompcie: `Z1` jak `format_read_usage()`, `Z2` z dopisanymi `inbox` i `draft`."""
     if level != LEVEL_Z2:
         return format_read_usage()
     return ", ".join([format_read_usage(), *(ep.usage for ep in INBOX_READ_ENDPOINTS)])

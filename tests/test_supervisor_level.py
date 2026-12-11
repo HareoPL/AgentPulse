@@ -86,7 +86,7 @@ def test_a_prompt_z2_has_level_line_inbox_read_and_same_permissions() -> None:
     prompt = build_supervisor_prompt(WS, REPOS, level="Z2")
     lines = prompt.split("\n")
     assert lines[0] == "POZIOM: Z2"
-    assert f"(dozwolone odczyty: {format_read_usage()}, inbox)" in prompt
+    assert f"(dozwolone odczyty: {format_read_usage()}, inbox, draft <repo> <TICKET>)" in prompt
     assert "/ws/AgentPulse/scripts/ap-read inbox" in prompt
     assert "/ws/AgentPulse/scripts/ap-answer answer <id> <ścieżka#Nagłówek H2>" in prompt
     assert "/ws/AgentPulse/scripts/ap-answer escalate <id> <A|B|C>" in prompt

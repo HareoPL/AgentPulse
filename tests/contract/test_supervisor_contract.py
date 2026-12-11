@@ -15,6 +15,7 @@ import pytest
 
 from src.api.server import config_routes
 from src.api.supervisor import routes
+from src.domain.supervisor_review import MAX_REVIEW_FIELD_CHARS, REVIEW_FIELD_KEYS, REVIEW_ID_RE, REVIEW_REASONS
 from src.question_buffer import QuestionBuffer
 from src.question_store import STATE_PENDING_HUMAN, STATE_PENDING_SUPERVISOR
 
@@ -55,12 +56,14 @@ class _Handler:
 
 
 def test_c_version_endpoint_and_def(contract: dict[str, Any], schema: dict[str, Any]) -> None:
-    assert contract["version"] == "1.46.0"
+    assert contract["version"] == "1.47.0"
     inbox_ep = _endpoints(contract)[("/api/supervisor/inbox", "GET")]
     assert inbox_ep["response"]["schema_ref"] == "#/$defs/supervisor_inbox_response"
     jsonschema.validate(inbox_ep["response"]["example"], _def_schema(schema, "supervisor_inbox_response"))
-    kind = schema["$defs"]["supervisor_inbox_response"]["properties"]["events"]["items"]["properties"]["kind"]
-    assert kind["enum"] == ["QUESTION"] and "const" not in kind
+    variants = schema["$defs"]["supervisor_inbox_response"]["properties"]["events"]["items"]["oneOf"]
+    assert [v["properties"]["kind"]["const"] for v in variants] == ["QUESTION", "READY_FOR_REVIEW"]
+    assert all(v["additionalProperties"] is False for v in variants)
+    assert variants[1]["properties"]["id"]["pattern"] == REVIEW_ID_RE.pattern
     assert routes.SUPERVISOR_INBOX_PATH == "/api/supervisor/inbox"
     assert '"/api/supervisor/inbox"' in ROUTES_PATH.read_text(encoding="utf-8")
 
@@ -119,7 +122,7 @@ def test_c_herdr_questions_description_names_new_fields(contract: dict[str, Any]
 
 def test_c_terminal_agents_agent_field_agp199(contract: dict[str, Any], schema: dict[str, Any]) -> None:
     """AGP-199: pole `agent` (`claude`, `agy` albo `null`) w pozycji listy `GET /api/terminal/agents`."""
-    assert contract["version"] == "1.46.0"
+    assert contract["version"] == "1.47.0"
     items = schema["$defs"]["terminal_agents_response"]["properties"]["agents"]["items"]
     assert items["properties"]["agent"] == {"type": ["string", "null"]}
     assert "agent" not in items["required"]
@@ -133,3 +136,25 @@ def test_c_terminal_agents_agent_field_agp199(contract: dict[str, Any], schema: 
     jsonschema.validate(base, item_schema)
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate({**base, "agent": 5}, item_schema)
+
+
+def test_c_supervisor_reviews_endpoint_and_defs(contract: dict[str, Any], schema: dict[str, Any]) -> None:
+    """AGP-180: `POST /api/supervisor/reviews`, `$defs.supervisor_review_request` i `supervisor_review_response`."""
+    ep = _endpoints(contract)[("/api/supervisor/reviews", "POST")]
+    assert ep["request"]["schema_ref"] == "#/$defs/supervisor_review_request"
+    assert ep["response"]["schema_ref"] == ep["response"]["error_schema_ref"] == "#/$defs/supervisor_review_response"
+    assert sorted(ep["response"]["error_responses"]) == ["400", "403", "404", "409"]
+    errors = [r for e in ep["response"]["error_responses"].values() for r in e["reasons"]]
+    assert sorted(errors) == sorted(REVIEW_REASONS)
+    jsonschema.validate(ep["request"]["example"], _def_schema(schema, "supervisor_review_request"))
+    jsonschema.validate(ep["response"]["example"], _def_schema(schema, "supervisor_review_response"))
+    for err in ep["response"]["error_responses"].values():
+        jsonschema.validate(err["example"], _def_schema(schema, "supervisor_review_response"))
+    request = schema["$defs"]["supervisor_review_request"]
+    fields = request["properties"]["fields"]
+    assert tuple(fields["required"]) == REVIEW_FIELD_KEYS and fields["additionalProperties"] is False
+    assert {p["maxLength"] for p in fields["properties"].values()} == {MAX_REVIEW_FIELD_CHARS}
+    assert request["properties"]["event_id"]["pattern"] == REVIEW_ID_RE.pattern
+    error_variant = schema["$defs"]["supervisor_review_response"]["oneOf"][1]
+    assert tuple(error_variant["properties"]["reason"]["enum"]) == REVIEW_REASONS
+    assert routes.SUPERVISOR_REVIEWS_PATH == "/api/supervisor/reviews"

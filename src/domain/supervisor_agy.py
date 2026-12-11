@@ -39,7 +39,13 @@ AP_GATE_REL_PATH = "AgentPulse/scripts/ap-gate"
 AGY_HOOK_NAME = "agentpulse-supervisor-gate"
 AGY_HOOK_MATCHER = "run_command"
 AGY_HOOK_TIMEOUT_S = 10
-SHELL_META_CHARS: frozenset[str] = frozenset(";&|`$<>\n\r")
+# AGP-180: argument polecenia w bramce — gołe słowo (`#` nie na początku), ciąg segmentów w apostrofach z jedyną
+# ucieczką `'\''` między segmentami albo jeden segment w cudzysłowie podwójnym bez znaków interpretowanych przez powłokę.
+GATE_ARG_RE = re.compile(
+    r"[\w.:/@+=,%-][\w.:/@+=,%#-]*"
+    r"|'[^'\n\r]*'(?:\\''[^'\n\r]*')*"
+    r'|"[^"$`\\!\n\r]*"'
+)
 SAFE_CLI_PATH_RE = re.compile(r"^[A-Za-z0-9._/:@+-]+$")
 
 # Reguły `deny` niezależne od przestrzeni: zapis, sieć, MCP i narzędzia sieciowe powłoki (pomiar S1–S6d).
@@ -248,12 +254,18 @@ def _program_decision(program: str, ws: Path | str, level: str) -> dict[str, str
 
 
 def gate_decision(payload: Mapping[str, Any], ws: Path | str, level: str) -> dict[str, str]:
-    """Decyzja hooka `PreToolUse`: `allow` wyłącznie dla samodzielnego `ap-read` (i `ap-answer` w `Z2`)."""
+    """Decyzja hooka `PreToolUse`: `allow` wyłącznie dla samodzielnego `ap-read` (i `ap-answer` w `Z2`).
+
+    Całe polecenie musi pasować do gramatyki `<ścieżka ap-read|ap-answer>( +<GATE_ARG_RE>)*` (`re.fullmatch`):
+    `` ` `` i `$` wyłącznie w apostrofach, `; | & < >` w apostrofach albo cudzysłowie podwójnym, bez globów, tyld,
+    nawiasów, komentarzy, tabulatora i nowej linii poza cytowaniem (AGP-180).
+    """
     command = _command_line(payload)
     if command is None:
         return _deny("Bramka Zarządcy przepuszcza wyłącznie polecenia run_command z napisem polecenia.")
-    if any(char in SHELL_META_CHARS for char in command):
-        return _deny("Łańcuchy, potoki, przekierowania i podstawienia są zabronione.")
+    programs = f"(?:{re.escape(ap_read_path(ws))}|{re.escape(ap_answer_path(ws))})"
+    if re.fullmatch(f"{programs}(?: +(?:{GATE_ARG_RE.pattern}))*", command) is None:
+        return _deny("Łańcuchy, potoki, przekierowania, podstawienia i cytowanie spoza gramatyki bramki są zabronione.")
     try:
         argv = shlex.split(command)
     except ValueError:

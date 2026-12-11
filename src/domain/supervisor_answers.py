@@ -2,7 +2,8 @@
 
 Moduł bez I/O: walidacja ciała `POST /api/supervisor/answers` (odpowiedź z cytatem `<plik>#<Nagłówek H2>` albo
 eskalacja do Właściciela z opcjami A/B/C), kształt argumentów nakładki `ap-answer`, tekst dostarczany do karty
-workera oraz zapis i odczyt kolumny `supervisor_payload` magazynu pytań. Nie importuje modułów `src`.
+workera oraz zapis i odczyt kolumny `supervisor_payload` magazynu pytań. Z `src` importuje wyłącznie
+`src.domain.supervisor_review` (postać `ap-answer review` szkicu odbioru, AGP-180).
 
 Tekst trafia do okna pytania karty workera (`blocked`), więc odmawiamy znaków sterujących (`Cc`, w tym nowej linii
 i tabulatora). W odpowiedzi Zarządcy `#` i `@` są zwykłym tekstem w oknach pytań (pomiar `DZ-59`), a `/` i `!`
@@ -16,6 +17,8 @@ import unicodedata
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
+
+from src.domain.supervisor_review import ACTION_REVIEW, REVIEW_COMMAND, review_request_from_argv
 
 ACTION_ANSWER = "answer"
 ACTION_ESCALATE = "escalate"
@@ -43,7 +46,8 @@ ESCALATE_MIN_ARGC = 3 + MIN_OPTIONS
 ESCALATE_MAX_ARGC = 3 + len(OPTION_LETTERS)
 USAGE = (
     'ap-answer answer <id> <ścieżka#Nagłówek H2> "<odpowiedź>" | '
-    'ap-answer escalate <id> <A|B|C> "A) …" "B) …" ["C) …"]'
+    'ap-answer escalate <id> <A|B|C> "A) …" "B) …" ["C) …"] | '
+    f"{REVIEW_COMMAND}"
 )
 
 PAYLOAD_FIELDS: tuple[str, ...] = ("citation", "options", "recommended", "supervisor_answer")
@@ -143,8 +147,13 @@ def parse_answer_request(body: Any) -> ParsedRequest:
 
 
 def request_from_argv(argv: Sequence[str]) -> dict[str, Any] | None:
-    """Ciało żądania z argumentów `ap-answer`; zły kształt (liczba argumentów, litera) ⇒ `None`."""
+    """Ciało żądania z argumentów `ap-answer`; zły kształt (liczba argumentów, litera) ⇒ `None`.
+
+    `review` daje ciało `POST /api/supervisor/reviews` (`event_id`, `fields`), pozostałe akcje — `/answers`.
+    """
     args = list(argv)
+    if args and args[0] == ACTION_REVIEW:
+        return review_request_from_argv(args)
     if len(args) == ANSWER_ARGC and args[0] == ACTION_ANSWER:
         return {"action": ACTION_ANSWER, "question_id": args[1], "citation": args[2], "answer": args[3]}
     if args and args[0] == ACTION_ESCALATE and ESCALATE_MIN_ARGC <= len(args) <= ESCALATE_MAX_ARGC:

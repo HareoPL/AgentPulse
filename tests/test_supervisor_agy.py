@@ -200,6 +200,45 @@ def test_d_gate_decision_table(payload: dict[str, Any], level: str, decision: st
     assert ("reason" in result) is (decision == "deny")
 
 
+# --- (e3) gramatyka bramki: cytowanie pól ap-answer review (AGP-180) -----------------------------------------
+
+REVIEW = f"{AP_ANSWER} review r-AGP-900-a1b2c3"
+
+
+@pytest.mark.parametrize(("command", "level", "decision"), [
+    (f"{REVIEW} '`kod` $HOME' 'a; b | c' 'x' 'y'", "Z2", "allow"),
+    (f"{REVIEW} 'a'\\''b' 'x' 'y' 'z'", "Z2", "allow"),
+    (f"{REVIEW} 'a'\\';id;'b' 'x' 'y' 'z'", "Z2", "deny"),
+    (f"{REVIEW} $'x' 'x' 'y' 'z'", "Z2", "deny"),
+    (f"{REVIEW} 'x' # y", "Z2", "deny"),
+    (f"{REVIEW} a* 'x' 'y' 'z'", "Z2", "deny"),
+    (f'{AP_ANSWER} answer q1 "docs/a.md#B" "a; b | c"', "Z2", "allow"),
+    (f'{AP_ANSWER} answer q1 "docs/a.md#B" "$x"', "Z2", "deny"),
+    (f'{AP_ANSWER} answer q1 "docs/a.md#B" "`id`"', "Z2", "deny"),
+    (f'{AP_ANSWER} answer q1 "docs/a.md#B" "a\\"b"', "Z2", "deny"),
+    (f'{AP_ANSWER} answer q1 "docs/a.md#B" "a!b"', "Z2", "deny"),
+    (f'{AP_ANSWER} answer q1 "docs/a.md#B" "x"y', "Z2", "deny"),
+    (f"{AP_ANSWER} answer q1 docs/a.md#B 'x'id", "Z2", "deny"),
+    (f"{AP_ANSWER} answer q1 docs/a.md#B 'x'; id", "Z2", "deny"),
+    (f"{REVIEW} 'a\nb' 'x' 'y' 'z'", "Z2", "deny"),
+    (f"{AP_READ} overview\n", "Z1", "deny"),
+    (f"{AP_READ} tasks AgentPulse IN_VERIFICATION", "Z1", "allow"),
+    (f"{AP_ANSWER} answer q1 docs/a.md#B '1'", "Z2", "allow"),
+    (f"{AP_ANSWER} answer q1 docs/a.md#Odbiór '1'", "Z2", "allow"),
+    (f"{AP_READ} overview #x", "Z1", "deny"),
+    (f"{AP_READ} overview ", "Z1", "deny"),
+    (f"{AP_READ} overview ~", "Z1", "deny"),
+    (f"{AP_READ} overview {{a,b}}", "Z1", "deny"),
+    (f"{AP_READ} overview a*", "Z1", "deny"),
+    (f"{AP_READ} tasks\tAgentPulse", "Z1", "deny"),
+    (f"{AP_READ} overview 'a'\\';id;' '\\'", "Z1", "deny"),
+    (f"{AP_READ} overview `id`", "Z1", "deny"),
+    (f"{REVIEW} 'a' 'b' 'c' 'd'", "Z1", "deny"),
+])
+def test_e3_gate_grammar_quoting(command: str, level: str, decision: str) -> None:
+    assert gate_decision(_call(command), WS, level)["decision"] == decision
+
+
 # --- (e) nakładka scripts/ap-gate -----------------------------------------------------------------------------
 
 def _run_gate(script: Path, stdin: str, cwd: Path) -> subprocess.CompletedProcess[str]:
