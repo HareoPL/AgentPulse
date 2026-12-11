@@ -35,6 +35,12 @@ SPRINT_RE = re.compile(r"^S-[0-9]{1,3}$")
 STATUS_RE = re.compile(r"^(?:" + "|".join(re.escape(status) for status in TASK_STATUSES) + r")$")
 
 SUPERVISOR_PROMPT_LEVEL_LINE = "POZIOM: {level}\n"
+# AGP-226: `agy` nie ma `--agent`, więc karta `agy` czyta profil roli z pliku (odczyt spoza workspace, pomiar S10).
+SUPERVISOR_PROMPT_PROFILE_LINE = (
+    "Najpierw przeczytaj plik {profile} — to Twój profil roli; stosuj go w całej rozmowie.\n"
+)
+CLAUDE_READ_TOOL_PHRASE = "narzędziem Read"
+AGY_READ_TOOL_PHRASE = "narzędziem odczytu plików"
 SUPERVISOR_PROMPT_TEMPLATE = (
     "Stan AgentPulse czytasz wyłącznie poleceniem {ap_read} <odczyt> "
     "(dozwolone odczyty: {reads}), "
@@ -266,9 +272,12 @@ def build_supervisor_settings(
 
 
 def build_supervisor_prompt(
-    ws: Path | str, monitored_repos: Sequence[Path | str] = (), level: str = LEVEL_Z1,
+    ws: Path | str, monitored_repos: Sequence[Path | str] = (), level: str = LEVEL_Z1, tool: str = SUPERVISOR_TOOL,
 ) -> str:
-    """Buduje prompt sesji Zarządcy ze wspólnej tabeli odczytów bez URL-i ani sekretów; `Z2` dodaje skrzynkę."""
+    """Prompt sesji Zarządcy ze wspólnej tabeli odczytów bez URL-i ani sekretów; `Z2` dodaje skrzynkę.
+
+    Dla `agy` (AGP-226) prompt zaczyna się linią odczytu profilu roli, a „narzędziem Read” zastępuje nazwa ogólna.
+    """
     repos = [_norm_posix(repo) for repo in monitored_repos]
     repos_note = f" ({', '.join(repos)})" if repos else ""
     ap_read = ap_read_path(ws)
@@ -276,9 +285,14 @@ def build_supervisor_prompt(
     inbox_note = ""
     if effective == LEVEL_Z2:
         inbox_note = SUPERVISOR_PROMPT_INBOX_NOTE.format(ap_read=ap_read, ap_answer=ap_answer_path(ws), ws=_norm_posix(ws))
-    return SUPERVISOR_PROMPT_LEVEL_LINE.format(level=effective) + SUPERVISOR_PROMPT_TEMPLATE.format(
+    body = SUPERVISOR_PROMPT_TEMPLATE.format(
         ap_read=ap_read,
         reads=format_read_usage_for_level(effective),
         repos_note=repos_note,
         inbox_note=inbox_note,
     )
+    head = SUPERVISOR_PROMPT_LEVEL_LINE.format(level=effective)
+    if tool == SUPERVISOR_TOOL:
+        return head + body
+    profile = SUPERVISOR_PROMPT_PROFILE_LINE.format(profile=supervisor_profile_source(ws).as_posix())
+    return head + profile + body.replace(CLAUDE_READ_TOOL_PHRASE, AGY_READ_TOOL_PHRASE)

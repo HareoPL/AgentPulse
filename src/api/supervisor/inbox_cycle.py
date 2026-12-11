@@ -31,7 +31,8 @@ from src.domain.supervisor_inbox import (
     unannounced_ids,
     wake_line,
 )
-from src.domain.supervisor_session import SUPERVISOR_TOOL, ap_read_path
+from src.domain.supervisor_agy import SUPPORTED_SUPERVISOR_TOOLS
+from src.domain.supervisor_session import ap_read_path
 from src.herdr_client import supervisor_tab_id
 from src.question_buffer import QuestionBuffer, QuestionItem
 from src.question_store import STATE_PENDING_PLANNER, STATE_PENDING_SUPERVISOR
@@ -82,7 +83,7 @@ class CycleDeps:
 
 
 class SupervisorPane:
-    """Leniwe, jednorazowe w cyklu wyszukanie panelu karty Zarządcy z `claude` (snapshot + `agent.get`)."""
+    """Leniwe, jednorazowe w cyklu wyszukanie panelu karty Zarządcy z `claude` albo `agy` (snapshot + `agent.get`)."""
 
     def __init__(self, hc: HerdrInboxPort) -> None:
         self._hc = hc
@@ -97,7 +98,7 @@ class SupervisorPane:
 
 
 def find_supervisor_pane(hc: HerdrInboxPort) -> str | None:
-    """Panel karty Zarządcy: dokładnie jeden panel karty `supervisor_tab_id`, którego `agent.get` daje `claude`."""
+    """Panel karty Zarządcy: jeden panel karty `supervisor_tab_id`, którego `agent.get` daje `claude` albo `agy` (AGP-226)."""
     snap = hc.get_snapshot()
     if not isinstance(snap, dict):
         return None
@@ -105,7 +106,7 @@ def find_supervisor_pane(hc: HerdrInboxPort) -> str | None:
     if pane_id is None:
         return None
     agent, _status = parse_agent_info(hc.agent_get(pane_id))
-    return pane_id if agent == SUPERVISOR_TOOL else None
+    return pane_id if agent in SUPPORTED_SUPERVISOR_TOOLS else None
 
 
 def make_route(level: str, pane: SupervisorPane) -> Callable[[QuestionItem], str]:
