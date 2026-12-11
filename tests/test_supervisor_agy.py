@@ -8,6 +8,7 @@ Testy nie uruchamiają `agy` ani `claude` i pracują wyłącznie na `tmp_path`.
 from __future__ import annotations
 
 import json
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -116,11 +117,27 @@ def test_h_agy_command_with_model_and_settings_without_add_dir() -> None:
     cmd = agy.build_agy_supervisor_command(SUP, f"{SUP}/agy-settings.json", "gemini-4-neon-high", 'P "x" it\'s', "B")
     assert cmd == (
         f"cd '{SUP}' && clear && printf 'B' && agy --model gemini-4-neon-high "
-        f"--settings {SUP}/agy-settings.json 'P '\\''x'\\'' it'\\''s'"
+        f"--settings {SUP}/agy-settings.json -i 'P '\\''x'\\'' it'\\''s'"
     )
     default = agy.build_agy_supervisor_command(SUP, f"{SUP}/agy-settings.json", "", "P", "B")
-    assert default is not None and "--model" not in default and f"agy --settings {SUP}/agy-settings.json 'P'" in default
-    assert not {"--add-dir", "--agent", "--mode", "--sandbox", "--effort"} & set(cmd.split())
+    assert default is not None and "--model" not in default
+    assert default.endswith(f"&& agy --settings {SUP}/agy-settings.json -i 'P'")
+    assert not {"--add-dir", "--agent", "--mode", "--sandbox", "--effort", "-p"} & set(cmd.split())
+
+
+@pytest.mark.parametrize(("model", "head"), [
+    ("gemini-4-neon-high", ["agy", "--model", "gemini-4-neon-high", "--settings", f"{SUP}/agy-settings.json"]),
+    ("", ["agy", "--settings", f"{SUP}/agy-settings.json"]),
+])
+def test_h_agy_command_prompt_after_single_i_flag_last(model: str, head: list[str]) -> None:
+    prompt = 'POZIOM: Z2\nZarządca "agy" it\'s -i'
+    cmd = agy.build_agy_supervisor_command(SUP, f"{SUP}/agy-settings.json", model, prompt, "B")
+    assert cmd is not None
+    argv = shlex.split(cmd.rsplit("&& ", 1)[1])
+    assert argv[-1] == prompt.replace('"', "'")
+    assert argv[:-1] == [*head, "-i"]
+    assert argv[:-1].count("-i") == 1 and "-p" not in argv[:-1]
+    assert argv.index("--settings") < argv.index("-i") == len(argv) - 2
 
 
 @pytest.mark.parametrize(("sup_dir", "settings", "model"), [

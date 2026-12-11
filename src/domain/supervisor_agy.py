@@ -195,14 +195,19 @@ def supervisor_banner(ws: Path | str, level: str, tool: str = DEFAULT_SUPERVISOR
 def build_agy_supervisor_command(
     sup_dir: Path | str, settings_file: Path | str, model: str, prompt: str, banner: str,
 ) -> str | None:
-    """Linia startowa karty `agy`; `None` (fail-closed), gdy ścieżka albo model nie nadają się do powłoki."""
+    """Linia startowa karty `agy`; `None` (fail-closed), gdy ścieżka albo model nie nadają się do powłoki.
+
+    Prompt idzie po `-i` jako ostatni argument: `agy` 1.5.9 odrzuca prompt pozycyjny (`unexpected argument`) i czyta
+    go tylko z `-p`/`-i`/stdin; `-i` uruchamia prompt i zostawia sesję interaktywną (AGP-228).
+    """
     sup_posix, settings_posix = _posix(sup_dir), _posix(settings_file)
     if not (SAFE_CLI_PATH_RE.match(sup_posix) and SAFE_CLI_PATH_RE.match(settings_posix)):
         return None
     if not isinstance(model, str) or not SUPERVISOR_MODEL_RE.fullmatch(model):
         return None
     model_flags = f"--model {model} " if model else ""
-    agy_cmd = f"agy {model_flags}--settings {settings_posix} {shell_single_quote(prompt.replace(chr(34), chr(39)))}"
+    quoted_prompt = shell_single_quote(prompt.replace(chr(34), chr(39)))
+    agy_cmd = f"agy {model_flags}--settings {settings_posix} -i {quoted_prompt}"
     return f"cd {shell_single_quote(sup_posix)} && clear && printf {shell_single_quote(banner)} && {agy_cmd}"
 
 

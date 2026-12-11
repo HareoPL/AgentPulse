@@ -62,7 +62,7 @@ def test_h_agy_start_command_writes_settings_and_hooks(tmp_path: Path, start_env
     cmd = start_env._resolve_supervisor_agent_cmd(ws)
     sup = (ws / ".apcfg" / "supervisor").resolve()
     agent_part = cmd.rsplit("&& ", 1)[1]
-    assert agent_part.startswith(f"agy --model gemini-4-neon-high --settings {sup.as_posix()}/agy-settings.json 'POZIOM: Z2\n")
+    assert agent_part.startswith(f"agy --model gemini-4-neon-high --settings {sup.as_posix()}/agy-settings.json -i 'POZIOM: Z2\n")
     assert not {"--add-dir", "--agent", "--mode"} & set(cmd.split())
     assert f"printf {agy.shell_single_quote(agy.supervisor_banner(ws.resolve(), 'Z2', 'agy'))} && agy " in cmd
     settings = json.loads((sup / "agy-settings.json").read_text(encoding="utf-8"))

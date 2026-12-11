@@ -4,6 +4,11 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-11 (AGP-228, start Zarządcy na `agy` z promptem po fladze `-i`; Core bez zmiany wersji, kontrakt bez zmian)
+
+### Naprawiono
+- Zarządca ustawiony na `agy` (`supervisor_tool = agy`) startuje w karcie `supervisor` i wykonuje prompt startowy: linia startowa ma postać `agy [--model <m>] --settings <plik> -i '<prompt>'` zamiast promptu pozycyjnego, który `agy` 1.5.9 odrzucał błędem `unexpected argument`, zostawiając w karcie gołą powłokę; pozostałe flagi, walidacja ścieżek i modelu oraz polecenie `claude` bez zmian (AGP-228).
+
 ## Niewydane — 2026-12-11 (AGP-226, wybór narzędzia AI `claude` / `agy` i modelu Zarządcy z egzekwowanymi poziomami Z1/Z2 także na `agy`; Core bez zmiany wersji, `pulse-api` `1.45.0` → `1.46.0`)
 
 ### Dodano
