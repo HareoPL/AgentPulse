@@ -1,9 +1,10 @@
-"""Adapter I/O przygotowania katalogu karty Agenta Zarządcy `<ws>/.apcfg/supervisor/` (AGP-123, D-26).
+"""Adapter I/O przygotowania katalogu karty Agenta Zarządcy `<ws>/.apcfg/supervisor/` (AGP-123, AGP-226, D-26).
 
-Zapisuje atomowo `.claude/settings.json` i `.claude/agents/supervisor.md` (kopia bajt w bajt),
+Dla `claude` zapisuje atomowo `.claude/settings.json` i `.claude/agents/supervisor.md` (kopia bajt w bajt),
 zapewnia wpis zaufania folderu w konfiguracji `claude` (`src/claude_trust.py`) i ostrzega w logu,
-gdy ustawienia użytkownika (`$HOME/.claude/settings.json`) zawierają `permissions.allow`.
-Moduł nie importuje `src/domain/` — dostaje gotowy słownik ustawień i ścieżki.
+gdy ustawienia użytkownika (`$HOME/.claude/settings.json`) zawierają `permissions.allow`. Dla `agy` zapisuje
+atomowo `agy-settings.json` i `.agents/hooks.json` bez zmiany trwałych ustawień `agy` oraz listuje wpisy
+najwyższego poziomu przestrzeni (lista `deny`). Moduł nie importuje `src/domain/` — dostaje gotowe słowniki i ścieżki.
 """
 from __future__ import annotations
 
@@ -16,6 +17,9 @@ from typing import Any
 from src import claude_trust
 
 logger = logging.getLogger("agentpulse.supervisor_workspace")
+
+AGY_SETTINGS_FILENAME = "agy-settings.json"
+AGY_HOOKS_REL_PATH = Path(".agents") / "hooks.json"
 
 
 def _write_bytes_atomic(target: Path, data: bytes) -> None:
@@ -31,6 +35,10 @@ def _write_bytes_atomic(target: Path, data: bytes) -> None:
     except OSError:
         tmp_path.unlink(missing_ok=True)
         raise
+
+
+def _json_bytes(data: dict[str, Any]) -> bytes:
+    return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
 def _warn_if_user_allow(user_settings_path: Path) -> None:
@@ -72,8 +80,7 @@ def prepare_supervisor_workspace(
         return False
     try:
         profile_bytes = src_profile.read_bytes()
-        settings_bytes = (json.dumps(settings, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-        _write_bytes_atomic(sup_dir / ".claude" / "settings.json", settings_bytes)
+        _write_bytes_atomic(sup_dir / ".claude" / "settings.json", _json_bytes(settings))
         _write_bytes_atomic(sup_dir / ".claude" / "agents" / "supervisor.md", profile_bytes)
     except (OSError, TypeError, ValueError) as exc:
         logger.warning("Nie udało się zapisać plików katalogu Zarządcy %s: %s", sup_dir, exc)
@@ -91,3 +98,27 @@ def prepare_supervisor_workspace(
     u_settings = user_settings_path if user_settings_path is not None else cfg_path.parent / ".claude" / "settings.json"
     _warn_if_user_allow(u_settings)
     return True
+
+
+def prepare_supervisor_agy_workspace(
+    supervisor_dir: Path, agy_settings: dict[str, Any], hooks: dict[str, Any],
+) -> Path | None:
+    """Zapisuje atomowo `<sup>/agy-settings.json` i `<sup>/.agents/hooks.json`; błąd ⇒ ostrzeżenie i `None`."""
+    sup_dir = Path(supervisor_dir)
+    settings_path = sup_dir / AGY_SETTINGS_FILENAME
+    try:
+        _write_bytes_atomic(settings_path, _json_bytes(agy_settings))
+        _write_bytes_atomic(sup_dir / AGY_HOOKS_REL_PATH, _json_bytes(hooks))
+    except (OSError, TypeError, ValueError) as exc:
+        logger.warning("Nie udało się zapisać plików agy katalogu Zarządcy %s: %s", sup_dir, exc)
+        return None
+    return settings_path
+
+
+def list_workspace_entries(ws: Path | str) -> list[str] | None:
+    """Posortowane nazwy wpisów najwyższego poziomu `ws` (także ukrytych); błąd odczytu ⇒ ostrzeżenie i `None`."""
+    try:
+        return sorted(entry.name for entry in Path(ws).iterdir())
+    except OSError as exc:
+        logger.warning("Nie odczytano wpisów przestrzeni roboczej %s: %s", ws, exc)
+        return None

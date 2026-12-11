@@ -1,0 +1,22 @@
+#!/bin/sh
+# Bramka hooka PreToolUse karty Zarządcy na agy (AGP-226, D-26). Pusty wynik hooka agy traktuje jako brak
+# decyzji i pyta o zgodę (pomiar S8b), więc nakładka zamienia kod != 0 i pusty wynik modułu na deny z kodem 0.
+set -eu
+
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+REPO_ROOT=$(CDPATH='' cd -- "${SCRIPT_DIR}/.." && pwd)
+
+if [ -n "${PYTHONPATH:-}" ]; then
+  PYTHONPATH="${REPO_ROOT}:${PYTHONPATH}"
+else
+  PYTHONPATH="${REPO_ROOT}"
+fi
+export PYTHONPATH
+
+rc=0
+out=$(python3 -m src.api.ap_gate "$@") || rc=$?
+if [ "$rc" -ne 0 ] || [ -z "$(printf '%s' "$out" | tr -d ' \t\r\n')" ]; then
+  printf '%s\n' '{"decision": "deny", "reason": "bramka bez decyzji"}'
+  exit 0
+fi
+printf '%s\n' "$out"

@@ -15,8 +15,9 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from src.domain.supervisor_inbox import LEVEL_Z1, LEVEL_Z2
+from src.domain.supervisor_inbox import LEVEL_Z1, LEVEL_Z2, SUPERVISOR_LEVEL_KEY, normalize_level
 from src.domain.supervisor_session import (
+    SUPERVISOR_AGENT_ROLE,
     SUPERVISOR_PROFILE_REL_PATH,
     SUPERVISOR_REL_DIR,
     ap_answer_path,
@@ -39,6 +40,7 @@ AGY_HOOK_NAME = "agentpulse-supervisor-gate"
 AGY_HOOK_MATCHER = "run_command"
 AGY_HOOK_TIMEOUT_S = 10
 SHELL_META_CHARS: frozenset[str] = frozenset(";&|`$<>\n\r")
+SAFE_CLI_PATH_RE = re.compile(r"^[A-Za-z0-9._/:@+-]+$")
 
 # Reguły `deny` niezależne od przestrzeni: zapis, sieć, MCP i narzędzia sieciowe powłoki (pomiar S1–S6d).
 AGY_STATIC_DENY: tuple[str, ...] = (
@@ -47,6 +49,8 @@ AGY_STATIC_DENY: tuple[str, ...] = (
 AGY_PROC_DENY = "read_file(/proc)"
 WORKTREES_DIRNAME = ".worktrees"
 _ALWAYS_ALLOWED_ENTRIES: frozenset[str] = frozenset({SUPERVISOR_REL_DIR.parts[0], SUPERVISOR_PROFILE_REL_PATH.parts[0]})
+
+_BANNER_TOOL_LABELS: dict[str, str] = {"claude": "claude", "agy": "Antigravity"}
 
 
 def _posix(path: Path | str) -> str:
@@ -171,6 +175,47 @@ def build_supervisor_agy_hooks(ws: Path | str, level: str) -> dict[str, Any]:
     )
     hook = {"type": "command", "command": command, "timeout": AGY_HOOK_TIMEOUT_S}
     return {AGY_HOOK_NAME: {"PreToolUse": [{"matcher": AGY_HOOK_MATCHER, "hooks": [hook]}]}}
+
+
+def shell_single_quote(text: str) -> str:
+    """Cytuje napis pojedynczymi apostrofami bezpiecznymi dla powłoki POSIX."""
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
+def supervisor_banner(ws: Path | str, level: str, tool: str = DEFAULT_SUPERVISOR_TOOL) -> str:
+    """Nagłówek powitalny karty Zarządcy (bez średnika i bez nazwy `agy`; AGP-123, AGP-221)."""
+    safe_ws = Path(ws).as_posix().replace("\\", "\\\\").replace("%", "%%")
+    label = _BANNER_TOOL_LABELS.get(tool, DEFAULT_SUPERVISOR_TOOL)
+    return (
+        f"\\033[1m\\033[36m👑 AGENT ZARZĄDCA (SUPERVISOR) — Czat Orkiestracji ({label})\\033[0m\\n"
+        f"\\033[90mPrzestrzeń: {safe_ws} | Rola: {SUPERVISOR_AGENT_ROLE} ({level})\\033[0m\\n\\n"
+    )
+
+
+def build_agy_supervisor_command(
+    sup_dir: Path | str, settings_file: Path | str, model: str, prompt: str, banner: str,
+) -> str | None:
+    """Linia startowa karty `agy`; `None` (fail-closed), gdy ścieżka albo model nie nadają się do powłoki."""
+    sup_posix, settings_posix = _posix(sup_dir), _posix(settings_file)
+    if not (SAFE_CLI_PATH_RE.match(sup_posix) and SAFE_CLI_PATH_RE.match(settings_posix)):
+        return None
+    if not isinstance(model, str) or not SUPERVISOR_MODEL_RE.fullmatch(model):
+        return None
+    model_flags = f"--model {model} " if model else ""
+    agy_cmd = f"agy {model_flags}--settings {settings_posix} {shell_single_quote(prompt.replace(chr(34), chr(39)))}"
+    return f"cd {shell_single_quote(sup_posix)} && clear && printf {shell_single_quote(banner)} && {agy_cmd}"
+
+
+def supervisor_restart_change(previous: Mapping[str, Any], saved: Mapping[str, Any]) -> tuple[bool, str | None]:
+    """`(restart, opis_narzędzia)`: zmiana narzędzia albo modelu ⇒ opis `<narzędzie> / <model>`, sam poziom ⇒ `None`."""
+    tool = normalize_supervisor_tool(saved.get(SUPERVISOR_TOOL_KEY))
+    model = normalize_supervisor_model(saved.get(SUPERVISOR_MODEL_KEY))
+    tool_changed = tool != normalize_supervisor_tool(previous.get(SUPERVISOR_TOOL_KEY))
+    model_changed = model != normalize_supervisor_model(previous.get(SUPERVISOR_MODEL_KEY))
+    if tool_changed or model_changed:
+        return True, f"{tool} / {model or 'model domyślny'}"
+    level_changed = normalize_level(saved.get(SUPERVISOR_LEVEL_KEY)) != normalize_level(previous.get(SUPERVISOR_LEVEL_KEY))
+    return level_changed, None
 
 
 def _deny(reason: str) -> dict[str, str]:
