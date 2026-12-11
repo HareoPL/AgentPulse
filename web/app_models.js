@@ -28,19 +28,15 @@ async function fetchAvailableModels(tool, updateStatus = true) {
   const seq = ++modelsRequestSeq;
   latestModelsSeqByTool[selectedTool] = seq;
   const statusEl = document.getElementById('models-fetch-status');
-  const btnFetch = document.getElementById('btn-fetch-models');
-  const btnFetchQa = document.getElementById('btn-fetch-qa-models');
-
-  if (btnFetch) btnFetch.disabled = true;
-  if (btnFetchQa) btnFetchQa.disabled = true;
-  if (selectedTool === settingsTool()) {
-    setModelSelectLoading(document.getElementById('global-model-select'), selectedTool);
-    syncSettingsSaveLock();
-  }
-  if (selectedTool === qaSettingsTool()) {
-    setModelSelectLoading(document.getElementById('global-qa-model-select'), selectedTool);
-    syncSettingsSaveLock();
-  }
+  // AGP-225 / AGP-226: przyciski i listy modeli selektora głównego, recenzenta QA i Zarządcy.
+  const fetchButtons = ['btn-fetch-models', 'btn-fetch-qa-models', 'btn-fetch-supervisor-models']
+    .map(id => document.getElementById(id)).filter(Boolean);
+  fetchButtons.forEach(btn => { btn.disabled = true; });
+  [[settingsTool(), 'global-model-select'], [qaSettingsTool(), 'global-qa-model-select'],
+    [supervisorSettingsTool(), 'global-supervisor-model-select']].forEach(([tool, id]) => {
+    if (selectedTool === tool) setModelSelectLoading(document.getElementById(id), selectedTool);
+  });
+  syncSettingsSaveLock();
   if (statusEl && updateStatus) {
     statusEl.textContent = `Wczytywanie modeli dla ${selectedTool}…`;
     statusEl.style.color = 'var(--text-muted)';
@@ -79,8 +75,7 @@ async function fetchAvailableModels(tool, updateStatus = true) {
       statusEl.style.color = 'var(--accent-red)';
     }
   } finally {
-    if (btnFetch && seq === modelsRequestSeq) btnFetch.disabled = false;
-    if (btnFetchQa && seq === modelsRequestSeq) btnFetchQa.disabled = false;
+    if (seq === modelsRequestSeq) fetchButtons.forEach(btn => { btn.disabled = false; });
     syncSettingsSaveLock();
   }
 }
@@ -135,8 +130,9 @@ function fillModelSelect(selectEl, tool, preferred) {
   selectEl.disabled = false;
 }
 
-// AGP-225: lista modeli recenzenta QA z zachowaniem pustej opcji domyślnej (bez --model).
-function fillQaModelSelect(selectEl, tool, preferred) {
+// AGP-225 / AGP-226: lista modeli recenzenta QA albo Zarządcy z pustą opcją domyślną (bez --model).
+function fillQaModelSelect(selectEl, tool, preferred, savedTool = globalConfig.qa_reviewer_tool || 'claude',
+  savedModel = globalConfig.qa_reviewer_model || '') {
   if (!selectEl) return;
   const models = modelsByTool[tool];
   if (!models) {
@@ -155,8 +151,7 @@ function fillQaModelSelect(selectEl, tool, preferred) {
   selectEl.innerHTML = '';
   appendOption('', 'Domyślny model narzędzia (bez --model)');
   items.forEach(m => appendOption(m.id, m.name ? `${m.name} (${m.id})` : m.id));
-  const savedTool = globalConfig.qa_reviewer_tool || 'claude';
-  const savedVal = tool === savedTool ? (globalConfig.qa_reviewer_model || '') : '';
+  const savedVal = tool === savedTool ? savedModel : '';
   const desired = preferred !== undefined ? preferred : savedVal;
   if (!desired) {
     selectEl.value = '';
@@ -172,9 +167,12 @@ function fillQaModelSelect(selectEl, tool, preferred) {
 function populateModelDropdowns() {
   const globalSelect = document.getElementById('global-model-select');
   const qaSelect = document.getElementById('global-qa-model-select');
+  const supSelect = document.getElementById('global-supervisor-model-select');
   const plannerSelect = document.getElementById('planner-model-select');
   fillModelSelect(globalSelect, settingsTool(), globalSelect && !globalSelect.disabled ? globalSelect.value : '');
   fillQaModelSelect(qaSelect, qaSettingsTool(), qaSelect && !qaSelect.disabled ? qaSelect.value : undefined);
+  fillQaModelSelect(supSelect, supervisorSettingsTool(), supSelect && !supSelect.disabled ? supSelect.value : undefined,
+    globalConfig.supervisor_tool || 'claude', globalConfig.supervisor_model || '');
   fillModelSelect(plannerSelect, plannerTool(), plannerSelect && !plannerSelect.disabled ? plannerSelect.value : '');
   updateEffortState('global');
   updateEffortState('planner');
@@ -185,12 +183,15 @@ function syncSettingsSaveLock() {
   const saveBtn = document.getElementById('btn-save-settings');
   const modelSelect = document.getElementById('global-model-select');
   const qaModelSelect = document.getElementById('global-qa-model-select');
+  const supModelSelect = document.getElementById('global-supervisor-model-select');
   if (!saveBtn || saveBtn.textContent === 'Zapisywanie...') return;
   const mainLoading = Boolean(modelSelect && modelSelect.disabled);
   const qaLoading = Boolean(qaModelSelect && qaModelSelect.disabled);
-  const loading = mainLoading || qaLoading;
+  const supLoading = Boolean(supModelSelect && supModelSelect.disabled);
+  const loading = mainLoading || qaLoading || supLoading;
   saveBtn.disabled = loading;
-  saveBtn.title = loading ? `Poczekaj na wczytanie modeli dla ${mainLoading ? settingsTool() : qaSettingsTool()}` : '';
+  const waitTool = mainLoading ? settingsTool() : (qaLoading ? qaSettingsTool() : supervisorSettingsTool());
+  saveBtn.title = loading ? `Poczekaj na wczytanie modeli dla ${waitTool}` : '';
 }
 
 function rebuildOptions(selectEl, items, value) {
@@ -273,6 +274,8 @@ async function saveGlobalSettings(event) {
     supervisor_level: getVal('global-supervisor-level-select') === 'Z2' ? 'Z2' : 'Z1',
     qa_reviewer_tool: getVal('global-qa-tool-select') || 'claude',
     qa_reviewer_model: getVal('global-qa-model-select') || '',
+    supervisor_tool: getVal('global-supervisor-tool-select') || 'claude',
+    supervisor_model: getVal('global-supervisor-model-select') || '',
   };
 
   if (saveBtn) {
@@ -297,7 +300,7 @@ async function saveGlobalSettings(event) {
     populateModelDropdowns();
     if (data.ai_switch) renderAiSwitch(data.ai_switch);
     const switchState = data.ai_switch ? data.ai_switch.state : 'idle';
-    const restart = data.supervisor_restart || null;  // AGP-048: tylko przy zmianie poziomu Zarządcy
+    const restart = data.supervisor_restart || null;  // AGP-048 / AGP-226: zmiana poziomu, narzędzia albo modelu Zarządcy
 
     if (feedback) {
       const failed = switchState === 'failed' || (restart && restart.ok === false);

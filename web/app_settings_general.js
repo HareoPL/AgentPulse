@@ -147,6 +147,19 @@ async function onQaToolChanged() {
   await fetchAvailableModels(tool, true);
 }
 
+// AGP-226: narzędzie Zarządcy z selektora Ustawień (przed otwarciem okna — z zapisanej konfiguracji).
+function supervisorSettingsTool() {
+  return getVal('global-supervisor-tool-select') || globalConfig.supervisor_tool || 'claude';
+}
+
+async function onSupervisorToolChanged() {
+  const tool = supervisorSettingsTool();
+  delete modelsByTool[tool];
+  setModelSelectLoading(document.getElementById('global-supervisor-model-select'), tool);
+  syncSettingsSaveLock();
+  await fetchAvailableModels(tool, true);
+}
+
 function openSettingsModal(initialTab = 'daemon') {
   fetchAiSwitchStatus();
   const modal = document.getElementById('settings-modal');
@@ -154,8 +167,10 @@ function openSettingsModal(initialTab = 'daemon') {
 
   const savedTool = globalConfig.default_ai_tool || 'agy';
   const savedQaTool = globalConfig.qa_reviewer_tool || 'claude';
+  const savedSupTool = globalConfig.supervisor_tool || 'claude';
   setVal('global-tool-select', savedTool);
   setVal('global-qa-tool-select', savedQaTool);
+  setVal('global-supervisor-tool-select', savedSupTool);
   setVal('global-mode-select', globalConfig.agent_mode || 'accept-edits');
   setVal('global-effort-select', globalConfig.effort || 'high');
   setChecked('global-interactive-checkbox', globalConfig.interactive !== false);
@@ -168,11 +183,8 @@ function openSettingsModal(initialTab = 'daemon') {
   // AGP-037: pola trybu/effort/piaskownicy wg możliwości zapisanego narzędzia; lista modeli tylko tego narzędzia.
   const modelSelect = document.getElementById('global-model-select');
   if (modelSelect) modelSelect.innerHTML = '';
-  const qaModelSelect = document.getElementById('global-qa-model-select');
-  if (qaModelSelect) {
-    qaModelSelect.innerHTML = '';
-    qaModelSelect.disabled = true;
-  }
+  ['global-qa-model-select', 'global-supervisor-model-select'].map(id => document.getElementById(id)).filter(Boolean)
+    .forEach(sel => { sel.innerHTML = ''; sel.disabled = true; });
   settingsDesired = { mode: globalConfig.agent_mode, effort: globalConfig.effort };
   if (toolCapabilities[savedTool]) {
     applyToolCapabilities('global', savedTool, settingsDesired.mode, settingsDesired.effort);
@@ -181,6 +193,7 @@ function openSettingsModal(initialTab = 'daemon') {
   populateModelDropdowns();
   if (!modelsByTool[savedTool]) fetchAvailableModels(savedTool, true);
   if (savedQaTool !== savedTool && !modelsByTool[savedQaTool]) fetchAvailableModels(savedQaTool, true);
+  if (![savedTool, savedQaTool].includes(savedSupTool) && !modelsByTool[savedSupTool]) fetchAvailableModels(savedSupTool, true);
   populateDaemonSettingsForm();
   switchSettingsTab(initialTab);
 

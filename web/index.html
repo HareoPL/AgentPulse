@@ -702,6 +702,29 @@
                 </select>
                 <div id="global-supervisor-level-hint" class="effort-hint">Zmiana poziomu restartuje sesję Zarządcy — historia rozmowy z Zarządcą przepada.</div>
               </div>
+
+              <div class="form-group">
+                <label for="global-supervisor-tool-select">
+                  Zarządca: narzędzie CLI
+                  <span class="tooltip-icon" data-tooltip="Narzędzie CLI karty Zarządcy: claude albo agy z egzekwowanymi poziomami Z1/Z2 (AGP-226)">ℹ️</span>
+                </label>
+                <select id="global-supervisor-tool-select" class="form-control" onchange="onSupervisorToolChanged()" data-tooltip="Wybierz narzędzie CLI Zarządcy (claude lub agy)">
+                  <option value="claude">Anthropic Claude Code (claude)</option>
+                  <option value="agy">Google Antigravity (agy / Gemini)</option>
+                </select>
+                <div id="global-supervisor-tool-hint" class="effort-hint">Zmiana narzędzia albo modelu restartuje sesję Zarządcy — historia rozmowy przepada. Poziomy Z1/Z2 egzekwuje narzędzie: claude — ustawienia projektu, agy — --settings i bramka poleceń; inne narzędzia agy mogą poprosić o zgodę.</div>
+              </div>
+
+              <div class="form-group">
+                <div class="label-with-action">
+                  <label for="global-supervisor-model-select">
+                    Zarządca: model
+                    <span class="tooltip-icon" data-tooltip="Opcjonalny model Zarządcy (przekazywany przez --model); pusta wartość używa domyślnego modelu wybranego narzędzia">ℹ️</span>
+                  </label>
+                  <button type="button" id="btn-fetch-supervisor-models" class="btn btn-sm btn-action-launch" onclick="fetchAvailableModels(supervisorSettingsTool(), true)" data-tooltip="Pobierz dostępne modele dla wybranego narzędzia Zarządcy">🔄 Pobierz modele Zarządcy</button>
+                </div>
+                <select id="global-supervisor-model-select" class="form-control" data-tooltip="Wybierz domyślny model narzędzia albo konkretny model Zarządcy"></select>
+              </div>
             </div>
 
             <div class="settings-section">

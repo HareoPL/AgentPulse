@@ -4,6 +4,18 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-11 (AGP-226, wybór narzędzia AI `claude` / `agy` i modelu Zarządcy z egzekwowanymi poziomami Z1/Z2 także na `agy`; Core bez zmiany wersji, `pulse-api` `1.45.0` → `1.46.0`)
+
+### Dodano
+- W Ustawieniach AgentPulse („Agenci i Narzędzia”) obok poziomu Zarządcy można wybrać narzędzie CLI Zarządcy (`claude` albo `agy`) i opcjonalny model; lista modeli zawiera wyłącznie modele wybranego narzędzia, pusta opcja oznacza model domyślny (bez `--model`), a zmiana narzędzia albo modelu restartuje sesję Zarządcy (AGP-226).
+- Zarządca na `agy` startuje z plikiem `<ws>/.apcfg/supervisor/agy-settings.json` (`--settings`, bez `--add-dir`): `ap-read` i w Z2 `ap-answer` bez okna zgody, zakaz zapisu, sieci, MCP, odczytu `.apcfg`, `/proc`, `.worktrees`, wpisów `/workspace` spoza repozytoriów oraz `.env` i `.git/config` repozytoriów; profil roli czyta z pliku (AGP-226).
+- Hook `PreToolUse` karty `agy` (`<ws>/.apcfg/supervisor/.agents/hooks.json`) z bramką `scripts/ap-gate` odrzuca bez okna zgody każde inne polecenie powłoki, łańcuchy, potoki, przekierowania i podstawienia; błąd albo pusty wynik bramki daje odmowę (AGP-226).
+
+### Zmieniono
+- Karta Zarządcy na `agy` wznowiona przez Herdr bez `--settings` (np. po restarcie serwera) jest zastępowana świeżą kartą z poleceniem startowym; brak profilu roli albo błąd przygotowania plików `agy` uruchamia Herder TUI zamiast niechronionej sesji (AGP-226).
+- Skrzynka Zarządcy (Z2) przyjmuje kartę Zarządcy na `claude` albo `agy`, więc pytania workerów i budzik „📥 …” trafiają także do Zarządcy na `agy` (AGP-226).
+- `GET /api/config` i `POST /api/config` oraz kontrakt `pulse-api` `1.45.0` → `1.46.0` i schemat `config_object` rozszerzono o pola `supervisor_tool` (domyślnie `claude`) i `supervisor_model` (domyślnie `""`); niepoprawna wartość daje `400` bez zapisu, a pole `supervisor_restart` pojawia się także przy zmianie narzędzia albo modelu (AGP-226).
+
 ## Niewydane — 2026-12-11 (AGP-227, przełączanie produktu w tablicy „Produkty & Scrum” po odpowiedzi `304 Not Modified`; Core bez zmiany wersji, kontrakt bez zmian)
 
 ### Naprawiono
