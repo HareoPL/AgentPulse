@@ -3,6 +3,7 @@
 - `Z1` bez pytań `PENDING_SUPERVISOR`: wyłącznie `process_pending_questions_cycle(hc, buffer=buf)` jak przed skrzynką;
 - `Z2`: nowe pytanie przy obecnej karcie Zarządcy trafia do skrzynki (`route`), a budzik wpisuje jedną linię
   „📥 …” do karty `idle` / `done` (`pane.send_input`, ponowne `agent.get`, dopiero potem `pane.send_keys ["enter"]`);
+  budzik liczy pytania i zdarzenia `READY_FOR_REVIEW` (AGP-180) jedną listą;
 - zapas na każdym poziomie: pytanie ze skrzynki po 300 s, bez karty Zarządcy albo po powrocie do `Z1` idzie do
   konsultacji Planisty, ale tylko gdy karta workera jest w tym cyklu w `blocked` — inaczej trafia do Właściciela.
 
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from src import herdr_ops, planner_consultant
+from src.adapters.review_store import ReviewStore, get_review_store
 from src.adapters.supervisor_config import read_supervisor_level
 from src.domain.supervisor_inbox import (
     LEVEL_Z2,
@@ -69,13 +71,17 @@ _WAKE_MEMORY = WakeMemory()
 
 @dataclass
 class CycleDeps:
-    """Zależności wstrzykiwane cyklu: przestrzeń, zegar, pamięć budzika, konsultacja i `spawn` (testy)."""
+    """Zależności wstrzykiwane cyklu: przestrzeń, zegar, pamięć budzika, konsultacja, `spawn` i magazyn zdarzeń (testy).
+
+    `reviews` `None` ⇒ `get_review_store()` dopiero w budziku `Z2` (demon woła cykl z domyślnym `CycleDeps()`).
+    """
 
     ws: Path | None = None
     clock: Clock = time.time
     memory: WakeMemory | None = None
     consult: planner_consultant.ConsultFn | None = None
     spawn: planner_consultant.SpawnFn | None = None
+    reviews: ReviewStore | None = None
 
     def consult_kwargs(self) -> dict[str, Callable[..., Any]]:
         """`consult` / `spawn` tylko, gdy podane — wywołanie przy `Z1` zostaje `(hc, buffer=buf)`."""
@@ -167,8 +173,13 @@ class InboxCycle:
         return started
 
     def wake(self, ws: Path, memory: WakeMemory) -> bool:
-        """Budzik: jedna linia „📥 N nowych zdarzeń” i Enter; Enter wyłącznie po tekście i ponownym `idle` / `done`."""
+        """Budzik: jedna linia „📥 N nowych zdarzeń” i Enter; Enter wyłącznie po tekście i ponownym `idle` / `done`.
+
+        Zdarzenia to pytania `PENDING_SUPERVISOR` i zdarzenia `READY_FOR_REVIEW` `PENDING_SUPERVISOR` magazynu.
+        """
+        reviews = self.deps.reviews if self.deps.reviews is not None else get_review_store()
         pending_ids = [item.id for item in self.buf.items_in_state(STATE_PENDING_SUPERVISOR)]
+        pending_ids += [str(row["id"]) for row in reviews.pending(self.deps.clock())]
         memory.announced &= set(pending_ids)
         new_ids = unannounced_ids(pending_ids, memory.announced)
         pane_id = self.pane.pane_id() if new_ids else None

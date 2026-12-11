@@ -59,6 +59,7 @@ EXECUTOR_LIMIT_CHECK_DELAY_S = 15.0  # odpowiedź o limicie przychodzi ok. 1 s p
 LIMIT_CHECK_TOOL = "claude"  # format limitu `agy` nieznany (DZ-17)
 CLEARED_LIMIT = {"limit_until": None, "limit_resends": 0}
 TranscriptReader = Callable[[str], list[dict[str, Any]] | None]
+NO_READY_LISTENER: Callable[[str, str, str], None] = lambda *_args: None  # AGP-180: brak słuchacza QA PASS
 
 
 @dataclass(frozen=True)
@@ -147,10 +148,15 @@ class QASupervisor:
         self._jobs: dict[tuple[str, str], Future[None]] = {}
         self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="qa-supervisor")
         self._verdict_listener: Callable[[Path], None] | None = None
+        self._ready_listener: Callable[[str, str, str], None] = NO_READY_LISTENER
 
     def set_verdict_listener(self, fn: Callable[[Path], None] | None) -> None:
         """Słuchacz werdyktu PASS/FAIL (AGP-052): wołany z `repo_path` przed `_apply`, np. odświeżenie SQLite pulsu."""
         self._verdict_listener = fn
+
+    def set_ready_listener(self, fn: Callable[[str, str, str], None] | None) -> None:
+        """Słuchacz `QA PASS` (AGP-180): `(repo, ticket, commit_hash)` w `_apply`; bez SHA ⇒ bez wywołania, wyjątek ⇒ log."""
+        self._ready_listener = fn if fn is not None else NO_READY_LISTENER
 
     @property
     def verdict_listener(self) -> Callable[[Path], None] | None:
@@ -530,6 +536,11 @@ class QASupervisor:
     def _apply(self, repo: str, task: dict[str, Any], outcome: AttemptOutcome) -> None:
         ticket, rnd = str(task["ticket"]), int(task.get("verification_round", 0) or 0)
         if outcome.status == STATUS_PASS:
+            try:
+                if outcome.commit_hash:
+                    self._ready_listener(repo, ticket, outcome.commit_hash)
+            except Exception as exc:
+                logger.warning("Nadzór QA [%s]: słuchacz QA PASS %s zgłosił błąd: %s", repo, ticket, exc)
             self.store.delete(repo, ticket)
         elif outcome.status == STATUS_FAIL:
             state = STATE_ESCALATED if rnd >= MAX_ROUNDS else STATE_AWAITING_FIX

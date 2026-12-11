@@ -1,16 +1,22 @@
-"""Odczyt faktów gałęzi zadania i trasa `GET /api/tasks/{repo_id}/{ticket}/signoff-draft` (AGP-195).
+"""Odczyt faktów gałęzi zadania i trasa `GET /api/tasks/{repo_id}/{ticket}/signoff-draft` (AGP-195, AGP-180).
 
+Gdy Zarządca zapisał szkic ticketu (`ap-answer review`) i nie podano `?source=agentpulse`, odpowiedź niesie szkic
+Zarządcy (`source: "supervisor"`), `draft_stale` wobec HEAD gałęzi zadania i szkic z faktów w `facts_draft`.
 Wyłącznie `run_git_read` (bez zapisu, bez `--all`). Odczyt gita w `src/api/signoff/` świadomie za precedensem
 `steps.py` i `worktree_flow.py`; przeniesienie do `src/adapters/git/` to osobny ticket.
 """
 from __future__ import annotations
 
 import logging
+import urllib.parse
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from src.adapters.git.repo_state import detect_base_branch, find_task_branch
+from src.api.supervisor.reviews import review_store_for
 from src.domain.signoff.draft import TICKET_RE, CommitFact, DraftFacts, SignoffDraft, compose_signoff_draft
+from src.domain.supervisor_review import is_draft_stale
 from src.git_runner import run_git_read
 
 logger = logging.getLogger("agentpulse.signoff_draft")
@@ -19,6 +25,7 @@ RECORD_SEP = "\x1e"
 FIELD_SEP = "\x00"
 LOG_FORMAT = "--format=%x1e%H%x00%s%x00%B"
 DRAFT_SOURCE = "agentpulse"
+SUPERVISOR_SOURCE = "supervisor"
 
 
 def _parse_log(stdout: str) -> tuple[CommitFact, ...]:
@@ -71,7 +78,7 @@ def read_draft_facts(repo: Path, ticket: str) -> DraftFacts:
 
 
 def signoff_draft_payload(ticket: str, draft: SignoffDraft) -> dict[str, Any]:
-    """Odpowiedź `#/$defs/signoff_draft_response` kontraktu `pulse-api`."""
+    """Odpowiedź `#/$defs/signoff_draft_response` kontraktu `pulse-api` ze szkicem z faktów."""
     return {
         "status": "ok",
         "ticket": ticket,
@@ -80,14 +87,46 @@ def signoff_draft_payload(ticket: str, draft: SignoffDraft) -> dict[str, Any]:
         "reason": draft.reason,
         "verdict_stale": draft.verdict_stale,
         "draft": dict(draft.fields) if draft.fields is not None else None,
+        "draft_stale": None,
+        "facts_draft": None,
     }
 
 
+def supervisor_draft_payload(
+    ticket: str, review: Mapping[str, Any], facts: SignoffDraft, branch_head: str | None,
+) -> dict[str, Any]:
+    """Odpowiedź ze szkicem Zarządcy; `draft_stale` — szkic dotyczy innego commitu niż HEAD gałęzi zadania."""
+    return {
+        "status": "ok",
+        "ticket": ticket,
+        "source": SUPERVISOR_SOURCE,
+        "available": True,
+        "reason": None,
+        "verdict_stale": facts.verdict_stale,
+        "draft": dict(review["fields"]),
+        "draft_stale": is_draft_stale(review.get("draft_head"), branch_head),
+        "facts_draft": dict(facts.fields) if facts.fields is not None else None,
+    }
+
+
+def _wants_facts_only(handler: Any) -> bool:
+    """`?source=agentpulse` — trasa dopasowuje ścieżkę bez zapytania, więc parametr czytamy z `handler.path`."""
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(str(getattr(handler, "path", "") or "")).query)
+    return query.get("source") == [DRAFT_SOURCE]
+
+
 def handle_get_signoff_draft(handler: Any, repo_id: str, ticket: str) -> None:
-    """Obsługuje `GET /api/tasks/{repo_id}/{ticket}/signoff-draft` — szkic pól odbioru z faktów gałęzi."""
+    """Obsługuje `GET /api/tasks/{repo_id}/{ticket}/signoff-draft` — szkic Zarządcy albo szkic z faktów gałęzi."""
     repo_path = handler._resolve_repo_path(repo_id)
     if not repo_path:
         handler._send_json(404, {"status": "error", "message": f"Repozytorium '{repo_id}' nie zostało znalezione."})
         return
-    draft = compose_signoff_draft(read_draft_facts(Path(repo_path), ticket))
-    handler._send_json(200, signoff_draft_payload(ticket, draft))
+    repo = Path(repo_path)
+    facts = read_draft_facts(repo, ticket)
+    draft = compose_signoff_draft(facts)
+    review = None if _wants_facts_only(handler) else review_store_for(handler).latest_draft(repo.name, ticket)
+    if review is None:
+        handler._send_json(200, signoff_draft_payload(ticket, draft))
+        return
+    branch_head = _git_stdout(repo, ["rev-parse", facts.branch]) if facts.branch else None
+    handler._send_json(200, supervisor_draft_payload(ticket, review, draft, (branch_head or "").strip() or None))

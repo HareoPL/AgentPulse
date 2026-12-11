@@ -667,16 +667,28 @@
     },
     "signoff_draft_response": {
       "type": "object",
-      "description": "AGP-195: Szkic pól odbioru z faktów gałęzi zadania (GET /api/tasks/{repo_id}/{ticket}/signoff-draft)",
-      "required": ["status", "ticket", "source", "available", "reason", "verdict_stale", "draft"],
+      "description": "AGP-195, AGP-180: Szkic pól odbioru (GET /api/tasks/{repo_id}/{ticket}/signoff-draft) — z faktów gałęzi zadania (source agentpulse) albo od Zarządcy (source supervisor, z draft_stale i facts_draft)",
+      "required": ["status", "ticket", "source", "available", "reason", "verdict_stale", "draft", "draft_stale", "facts_draft"],
       "properties": {
         "status": { "type": "string", "const": "ok" },
         "ticket": { "type": "string" },
-        "source": { "type": "string", "const": "agentpulse" },
+        "source": { "type": "string", "enum": ["agentpulse", "supervisor"] },
         "available": { "type": "boolean" },
         "reason": { "type": ["string", "null"] },
         "verdict_stale": { "type": ["boolean", "null"] },
         "draft": {
+          "type": ["object", "null"],
+          "required": ["zmieniono", "zmierzono", "nie_uruchomiono", "co_by_to_obaliło"],
+          "properties": {
+            "zmieniono": { "type": "string" },
+            "zmierzono": { "type": "string" },
+            "nie_uruchomiono": { "type": "string" },
+            "co_by_to_obaliło": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "draft_stale": { "type": ["boolean", "null"] },
+        "facts_draft": {
           "type": ["object", "null"],
           "required": ["zmieniono", "zmierzono", "nie_uruchomiono", "co_by_to_obaliło"],
           "properties": {

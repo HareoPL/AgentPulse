@@ -61,6 +61,7 @@ from src.api.server_control import (  # noqa: E402
 from src.api.session_api import (  # noqa: E402
     bearer_matches, handle_login, handle_logout, log_refusal, session_id_from_cookie,
 )
+from src.api.supervisor.review_events import install_review_events  # noqa: E402
 from src.api.supervisor.routes import handle_supervisor  # noqa: E402
 from src.daemon import TaskDaemon  # noqa: E402
 from src.domain.request_guard import (  # noqa: E402
@@ -316,6 +317,7 @@ def create_server(
     )
     if db_path:
         server.qa_supervisor.set_verdict_listener(lambda p: rescan_repo_into_db(p, db_path))
+        install_review_events(server.qa_supervisor, db_path)
     install_request_guard(server, repo_root, agentpulse_cfg)
     init_server_control_state(server)
     server.runtime_guard = RuntimeGuardService(server=server, repo_root=repo_root, db_path=db_path, config_path=agentpulse_cfg)

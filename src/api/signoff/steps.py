@@ -14,6 +14,7 @@ from src.adapters.git.repo_state import detect_base_branch, find_task_branch, is
 from src.adapters.git.worktree_registry import WorktreePermissionError, resolve_task_worktree, safe_prune_worktrees
 from src.adapters.git.worktrees import cleanup_worktree
 from src.agent_trust import release_task_dir
+from src.api.supervisor.review_events import close_review_events
 from src.domain.signoff.messages import (
     permission_hint_backlog,
     permission_hint_commit,
@@ -228,6 +229,14 @@ def run_second_brain_sync(ctx: SignoffContext, target_repo: Path, commit_sha: st
     return sb_updated, sb_committed, sb_ms
 
 
+def _close_review_events(repo_name: str, ticket: str) -> None:
+    """Odbiór zamyka zdarzenie `READY_FOR_REVIEW` skrzynki Zarządcy (AGP-180); błąd magazynu nie psuje odbioru."""
+    try:
+        close_review_events(repo_name, ticket)
+    except Exception as exc:
+        logger.warning("Odbiór %s/%s: nie zamknięto zdarzenia skrzynki Zarządcy: %s", repo_name, ticket, exc)
+
+
 def finalize_signoff(
     ctx: SignoffContext,
     target_repo: Path,
@@ -235,11 +244,13 @@ def finalize_signoff(
     sb_committed: bool,
     timing_summary: str,
 ) -> list[dict[str, Any]]:
-    """Unieważnia pamięć skanu, kończy wpis w trackerze, loguje wolny odbiór (`> 1.0 s`) i zwraca kroki."""
+    """Unieważnia pamięć skanu, kończy wpis w trackerze, zamyka zdarzenie skrzynki Zarządcy, loguje wolny odbiór
+    (`> 1.0 s`) i zwraca kroki."""
     for path in cache_paths:
         invalidate_scan_cache(path)
     ticket = ctx.request.ticket
     ctx.tracker.finish_signoff(target_repo.name, ticket, status="done", second_brain_committed=sb_committed)
+    _close_review_events(target_repo.name, ticket)
     snap = ctx.tracker.get_progress(target_repo.name, ticket) or {}
     total_s = time.perf_counter() - ctx.started_at
     if total_s > 1.0:
