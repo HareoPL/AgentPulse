@@ -27,6 +27,7 @@ from src.domain.qa_reviewer import (
     normalize_qa_reviewer_tool,
     validate_qa_reviewer_config,
 )
+from src.domain import supervisor_agy
 from src.domain.request_guard import is_valid_repo_id
 from src.domain.runtime_guard import GUARD_CONFIG_DEFAULTS, GUARD_CONFIG_KEYS, validate_guard_config
 from src.domain.supervisor_inbox import SUPERVISOR_LEVEL_KEY, normalize_level, validate_level_update
@@ -44,12 +45,12 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DEFAULT_INTERVAL_SECONDS = 60
 
-# AGP-104 (D-19) / AGP-134 / AGP-048: klucze zapisywane przez `POST /api/config` (GUI, strażnik, poziom Zarządcy).
+# AGP-104 (D-19) / AGP-134 / AGP-048 / AGP-226: klucze `POST /api/config` (GUI, strażnik, poziom i narzędzie Zarządcy).
 # `supervisor_level` celowo bez wpisu w `DEFAULT_CONFIG`: brak klucza czytany jest jako `Z1`.
 CONFIG_WRITABLE_KEYS: frozenset[str] = frozenset({
     "default_ai_tool", "default_model", "agent_mode", "effort", "interactive", "sandbox", "skip_permissions",
     "scan_interval_seconds", "git_user_name", "git_user_email", SUPERVISOR_LEVEL_KEY,
-}) | GUARD_CONFIG_KEYS | QA_REVIEWER_CONFIG_KEYS
+}) | GUARD_CONFIG_KEYS | QA_REVIEWER_CONFIG_KEYS | supervisor_agy.SUPERVISOR_TOOL_CONFIG_KEYS
 
 REASON_INVALID_CONFIG_KEY = "invalid_config_key"
 INSTANCE_TOKEN_FILE = "instance_token"
@@ -69,6 +70,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "port": DEFAULT_PORT,
     QA_REVIEWER_TOOL_KEY: DEFAULT_QA_REVIEWER_TOOL,
     QA_REVIEWER_MODEL_KEY: "",
+    supervisor_agy.SUPERVISOR_TOOL_KEY: supervisor_agy.DEFAULT_SUPERVISOR_TOOL,
+    supervisor_agy.SUPERVISOR_MODEL_KEY: "",
     **GUARD_CONFIG_DEFAULTS,
 }
 
@@ -251,6 +254,7 @@ def _validate_config_update(body: dict[str, Any], previous: dict[str, Any]) -> s
         or validate_guard_config(body, previous)
         or validate_level_update(body)
         or validate_qa_reviewer_config(body)
+        or supervisor_agy.validate_supervisor_tool_config(body)
     )
 
 
@@ -261,7 +265,7 @@ def _clean_config_value(key: str, value: Any) -> Any:
         return normalize_qa_reviewer_model(value)
     if key in GIT_IDENTITY_KEYS and isinstance(value, str):
         return value.strip()
-    return value
+    return supervisor_agy.normalize_supervisor_config_value(key, value)
 
 
 def _switch_restarted_supervisor(before: dict[str, Any], after: dict[str, Any]) -> bool:
@@ -274,17 +278,19 @@ def _switch_restarted_supervisor(before: dict[str, Any], after: dict[str, Any]) 
 def _restart_on_level_change(
     handler: Any, previous: dict[str, Any], saved: dict[str, Any], switch_before: dict[str, Any], switch: dict[str, Any],
 ) -> dict[str, Any] | None:
-    """AGP-048: zmiana `supervisor_level` ⇒ jeden restart sesji Zarządcy; brak zmiany ⇒ `None` (bez pola w odpowiedzi)."""
-    level = normalize_level(saved.get(SUPERVISOR_LEVEL_KEY))
-    if level == normalize_level(previous.get(SUPERVISOR_LEVEL_KEY)):
+    """AGP-048 / AGP-226: zmiana `supervisor_level`, `supervisor_tool` albo `supervisor_model` ⇒ jeden restart sesji
+    Zarządcy; brak zmiany ⇒ `None` (bez pola w odpowiedzi). Sama zmiana poziomu ma dotychczasowe komunikaty."""
+    restart, tool_label = supervisor_agy.supervisor_restart_change(previous, saved)
+    if not restart:
         return None
+    subject = f"Zarządca {tool_label}" if tool_label else f"Poziom Zarządcy {normalize_level(saved.get(SUPERVISOR_LEVEL_KEY))}"
     if _switch_restarted_supervisor(switch_before, switch):
         ok = switch.get("state") != "failed"
-        return {"ok": ok, "message": f"Poziom Zarządcy {level}: sesję Zarządcy uruchomiła ponownie zmiana AI."}
+        return {"ok": ok, "message": f"{subject}: sesję Zarządcy uruchomiła ponownie zmiana AI."}
     ok, error = handler._ai_switch_service().reset_supervisor()
     if ok:
-        return {"ok": True, "message": f"Poziom Zarządcy {level}: sesja Zarządcy uruchomiona ponownie."}
-    return {"ok": False, "message": f"Poziom Zarządcy {level} zapisany, ale restart sesji Zarządcy nie powiódł się: {error}"}
+        return {"ok": True, "message": f"{subject}: sesja Zarządcy uruchomiona ponownie."}
+    return {"ok": False, "message": f"{subject} zapisany, ale restart sesji Zarządcy nie powiódł się: {error}"}
 
 
 def _format_save_config_message(switch: dict[str, Any], identity: dict[str, Any]) -> str:

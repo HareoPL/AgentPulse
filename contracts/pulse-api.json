@@ -2,8 +2,8 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.45.0",
-  "updated": "2026-12-06",
+  "version": "1.46.0",
+  "updated": "2026-12-11",
   "endpoint": "/api/pulse",
   "method": "GET",
   "producer": "src/server.py",
@@ -1131,21 +1131,23 @@
           "questions_retention_days",
           "supervisor_level",
           "qa_reviewer_tool",
-          "qa_reviewer_model"
+          "qa_reviewer_model",
+          "supervisor_tool",
+          "supervisor_model"
         ]
       },
       "response": {
         "status_code": 200,
         "content_type": "application/json",
         "fields": {
-          "supervisor_restart": "object {ok: boolean, message: string} — AGP-048: wyłącznie przy zmianie supervisor_level (Z1 ⇄ Z2); jeden restart sesji Zarządcy (reset_supervisor), pomijany, gdy przełączenie AI w tym samym żądaniu już zrestartowało sesję; brak zmiany poziomu ⇒ brak pola",
+          "supervisor_restart": "object {ok: boolean, message: string} — AGP-048: wyłącznie przy zmianie supervisor_level (Z1 ⇄ Z2); jeden restart sesji Zarządcy (reset_supervisor), pomijany, gdy przełączenie AI w tym samym żądaniu już zrestartowało sesję; brak zmiany poziomu ⇒ brak pola; AGP-226: także przy zmianie supervisor_tool albo supervisor_model (komunikat z narzędziem i modelem), jeden restart na żądanie",
           "git_identity": "#/$defs/git_identity — tożsamość gita działająca po zapisie (AGP-056)",
           "git_identity_applied": "boolean — true: niepuste git_user_name / git_user_email działają od razu w git config --global (bez restartu kontenera; tylko przy różnicy, pusta wartość = bez zmian); false: plik zapisany, git config nie powiódł się",
           "git_identity_warning": "string | null — treść błędu git config, gdy git_identity_applied jest false"
         },
         "error_responses": {
           "400": {
-            "description": "AGP-037: tryb lub effort nieobsługiwany przez wybrane narzędzie CLI — plik konfiguracji bez zmian; AGP-048: supervisor_level spoza Z1, Z2 — message bez pola reason, plik konfiguracji bez zmian; AGP-225: qa_reviewer_tool spoza niepustych wartości claude, agy lub niepoprawny qa_reviewer_model (długość > 128 albo niedozwolone znaki) — message bez pola reason, plik konfiguracji bez zmian; AGP-104 (D-19): invalid_config_key — klucz spoza optional_fields żądania (np. host, port, public_origin, trusted_hosts), message wymienia klucze, plik konfiguracji bez zmian",
+            "description": "AGP-037: tryb lub effort nieobsługiwany przez wybrane narzędzie CLI — plik konfiguracji bez zmian; AGP-048: supervisor_level spoza Z1, Z2 — message bez pola reason, plik konfiguracji bez zmian; AGP-225: qa_reviewer_tool spoza niepustych wartości claude, agy lub niepoprawny qa_reviewer_model (długość > 128 albo niedozwolone znaki) — message bez pola reason, plik konfiguracji bez zmian; AGP-226: supervisor_tool spoza niepustych wartości claude, agy lub niepoprawny supervisor_model (długość > 128 albo niedozwolone znaki) — message bez pola reason, plik konfiguracji bez zmian; AGP-104 (D-19): invalid_config_key — klucz spoza optional_fields żądania (np. host, port, public_origin, trusted_hosts), message wymienia klucze, plik konfiguracji bez zmian",
             "reasons": ["invalid_config_key"],
             "example": { "status": "error", "message": "Narzędzie agy nie obsługuje trybu 'dontAsk' (dozwolone: accept-edits, auto, plan)." }
           }

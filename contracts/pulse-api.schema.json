@@ -441,6 +441,17 @@
           "maxLength": 128,
           "pattern": "^[A-Za-z0-9._:/-]*$",
           "description": "AGP-225: opcjonalny model recenzenta QA; pusty ciąg = model domyślny wybranego narzędzia"
+        },
+        "supervisor_tool": {
+          "type": "string",
+          "enum": ["claude", "agy"],
+          "description": "AGP-226: narzędzie CLI Zarządcy (domyślnie claude); zmiana restartuje sesję Zarządcy"
+        },
+        "supervisor_model": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._:/-]*$",
+          "description": "AGP-226: opcjonalny model Zarządcy; pusty ciąg = model domyślny narzędzia; zmiana restartuje sesję Zarządcy"
         }
       }
     },

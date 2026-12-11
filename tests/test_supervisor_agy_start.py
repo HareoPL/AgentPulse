@@ -179,3 +179,93 @@ def test_j_agy_prompt_reads_profile_and_has_no_read_tool_name() -> None:
                             "roli; stosuj go w całej rozmowie.")
         assert "narzędziem Read" not in agy_prompt and "narzędziem odczytu plików" in agy_prompt
         assert "\n".join([lines[0], *lines[2:]]) == claude_prompt.replace("narzędziem Read", "narzędziem odczytu plików")
+
+
+# --- (k) GET/POST /api/config i kontrakt 1.46.0 ---------------------------------------------------------------------
+
+from tests.test_supervisor_level import AGY, FakeHandler, FakePort, _write_cfg  # noqa: E402
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _save(ws: Path, body: dict[str, Any], port: FakePort) -> tuple[int, dict[str, Any]]:
+    from src.api.server import config_routes
+
+    handler = FakeHandler(ws, body, port)
+    config_routes.handle_save_config(handler)
+    assert len(handler.sent) == 1
+    return handler.sent[0]
+
+
+@pytest.fixture
+def cfg_ws(tmp_path: Path) -> Path:
+    root = tmp_path / "ws"
+    _write_cfg(root, AGY)
+    return root
+
+
+def test_k_post_config_saves_normalized_tool_and_model_and_restarts_once(cfg_ws: Path) -> None:
+    port = FakePort()
+    code, payload = _save(cfg_ws, {"supervisor_tool": " AGY ", "supervisor_model": " gemini-4-neon-high "}, port)
+    assert code == 200 and port.restarts == 1
+    stored = json.loads((cfg_ws / ".apcfg" / "agentpulse.json").read_text(encoding="utf-8"))
+    assert (stored["supervisor_tool"], stored["supervisor_model"]) == ("agy", "gemini-4-neon-high")
+    assert payload["supervisor_restart"] == {
+        "ok": True, "message": "Zarządca agy / gemini-4-neon-high: sesja Zarządcy uruchomiona ponownie.",
+    }
+
+
+@pytest.mark.parametrize("body", [{"supervisor_tool": ""}, {"supervisor_tool": "codex"}, {"supervisor_model": "a b"},
+                                  {"supervisor_model": "x" * 129}, {"supervisor_tool": "agy", "supervisor_model": 3}])
+def test_k_post_config_rejects_invalid_tool_or_model_without_write(cfg_ws: Path, body: dict[str, Any]) -> None:
+    cfg_path = cfg_ws / ".apcfg" / "agentpulse.json"
+    before, port = cfg_path.read_text(encoding="utf-8"), FakePort()
+    code, payload = _save(cfg_ws, body, port)
+    assert code == 400 and payload["status"] == "error" and payload["message"] and "reason" not in payload
+    assert cfg_path.read_text(encoding="utf-8") == before and port.restarts == 0
+
+
+@pytest.mark.parametrize(("stored", "body", "restarts", "message"), [
+    ({"supervisor_tool": "agy", "supervisor_model": "m-1"}, {"supervisor_tool": "agy", "supervisor_model": "m-1"}, 0, None),
+    ({}, {"supervisor_tool": "claude", "supervisor_model": ""}, 0, None),
+    ({"supervisor_tool": "agy"}, {"supervisor_model": "m-2"}, 1, "Zarządca agy / m-2: sesja Zarządcy uruchomiona ponownie."),
+    ({"supervisor_tool": "agy"}, {"supervisor_tool": "claude"}, 1,
+     "Zarządca claude / model domyślny: sesja Zarządcy uruchomiona ponownie."),
+    ({}, {"supervisor_tool": "agy", "supervisor_level": "Z2"}, 1,
+     "Zarządca agy / model domyślny: sesja Zarządcy uruchomiona ponownie."),
+    ({"supervisor_tool": "agy"}, {"supervisor_level": "Z2"}, 1, "Poziom Zarządcy Z2: sesja Zarządcy uruchomiona ponownie."),
+])
+def test_k_post_config_restart_rules_and_level_only_message_unchanged(
+    cfg_ws: Path, stored: dict[str, Any], body: dict[str, Any], restarts: int, message: str | None,
+) -> None:
+    _write_cfg(cfg_ws, {**AGY, **stored})
+    port = FakePort()
+    code, payload = _save(cfg_ws, body, port)
+    assert code == 200 and port.restarts == restarts
+    assert payload.get("supervisor_restart") == (None if message is None else {"ok": True, "message": message})
+
+
+def test_k_get_config_defaults_and_writable_keys() -> None:
+    from src.api.server import config_routes
+
+    assert {"supervisor_tool", "supervisor_model"} <= config_routes.CONFIG_WRITABLE_KEYS
+    assert (config_routes.DEFAULT_CONFIG["supervisor_tool"], config_routes.DEFAULT_CONFIG["supervisor_model"]) == ("claude", "")
+
+
+def test_k_contract_1_46_0_and_schema_parity() -> None:
+    contract = json.loads((REPO_ROOT / "contracts" / "pulse-api.json").read_text(encoding="utf-8"))
+    schema = json.loads((REPO_ROOT / "contracts" / "pulse-api.schema.json").read_text(encoding="utf-8"))
+    assert (contract["version"], contract["updated"]) == ("1.46.0", "2026-12-11")
+    post = next(e for e in contract["additional_endpoints"] if e["path"] == "/api/config" and e["method"] == "POST")
+    assert post["request"]["optional_fields"][-2:] == ["supervisor_tool", "supervisor_model"]
+    assert "supervisor_tool" in post["response"]["fields"]["supervisor_restart"]
+    assert "AGP-226" in post["response"]["error_responses"]["400"]["description"]
+    assert post["response"]["error_responses"]["400"]["reasons"] == ["invalid_config_key"]
+    props = schema["$defs"]["config_object"]["properties"]
+    assert props["supervisor_tool"] == {"type": "string", "enum": ["claude", "agy"],
+                                        "description": "AGP-226: narzędzie CLI Zarządcy (domyślnie claude); zmiana restartuje sesję Zarządcy"}
+    assert props["supervisor_model"] == {
+        "type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9._:/-]*$",
+        "description": "AGP-226: opcjonalny model Zarządcy; pusty ciąg = model domyślny narzędzia; zmiana restartuje sesję Zarządcy",
+    }
+    assert agy.SUPERVISOR_MODEL_RE.pattern.replace("{0,128}", "*") == props["supervisor_model"]["pattern"]
