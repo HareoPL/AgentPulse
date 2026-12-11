@@ -238,6 +238,19 @@ def _isolate_runtime_guard_tmp(tmp_path_factory: pytest.TempPathFactory, monkeyp
 
 
 @pytest.fixture(autouse=True)
+def _isolate_review_store(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """AGP-180: magazyn zdarzeń Zarządcy na pliku poza katalogiem roboczym — żaden test nie otwiera `./agentpulse.db`.
+
+    Baza otwiera się leniwie, więc testy, które magazynu nie dotykają, nie tworzą pliku.
+    """
+    from src.adapters import review_store
+
+    path = tmp_path_factory.mktemp("review-store-iso") / "agentpulse.db"
+    review_store.reset_review_store(path)
+    return path
+
+
+@pytest.fixture(autouse=True)
 def _clear_workspace_repos_cache() -> Generator[None, None, None]:
     """AGP-120: czyści 5-sekundową pamięć `workspace_repos._cache` przed i po każdym teście."""
     import src.workspace_repos as workspace_repos
