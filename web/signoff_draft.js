@@ -1,5 +1,6 @@
 /*
- * AGP-212: reguły szkicu odbioru w oknie odbioru — czysty moduł bez DOM i sieci.
+ * AGP-212, AGP-180: reguły szkicu odbioru w oknie odbioru (szkic z faktów i szkic Zarządcy) — czysty moduł bez DOM
+ * i sieci.
  *
  * Plik ładowany klasycznym <script> zaraz po task_modal_view.js; wszystko leży w IIFE, a jedyną nazwą globalną
  * jest `window.SignoffDraft`. W node ten sam obiekt trafia do `module.exports` (testy). Klucze pól są kluczami
@@ -17,6 +18,12 @@
   var UNKNOWN_REASON = 'brak powodu w odpowiedzi';
   var UNKNOWN_SOURCE = 'nieznane źródło';
   var AGENTPULSE_SOURCE = 'agentpulse';
+  var SUPERVISOR_SOURCE = 'supervisor';
+  var SUPERVISOR_STALE_NOTE = 'Szkic Zarządcy dotyczy starszego commitu niż bieżący HEAD gałęzi zadania — przejrzyj albo ' +
+    'wstaw szkic z faktów.';
+  var SOURCE_NAMES = {};
+  SOURCE_NAMES[AGENTPULSE_SOURCE] = 'AgentPulse (fakty gałęzi)';
+  SOURCE_NAMES[SUPERVISOR_SOURCE] = 'Zarządca (przegląd po QA PASS)';
 
   function textOf(value) {
     return typeof value === 'string' ? value : '';
@@ -62,8 +69,16 @@
 
   /** Etykieta przy polu wypełnionym szkicem; `source` to pole `source` odpowiedzi. */
   function labelText(source) {
-    var name = source === AGENTPULSE_SOURCE ? 'AgentPulse (fakty gałęzi)' : (textOf(source) || UNKNOWN_SOURCE);
+    var name = Object.prototype.hasOwnProperty.call(SOURCE_NAMES, source) ? SOURCE_NAMES[source] : (textOf(source) || UNKNOWN_SOURCE);
     return 'Szkic — ' + name + ', przejrzyj';
+  }
+
+  /** Szkic Zarządcy starszy niż HEAD gałęzi (`draft_stale`) i szkic z faktów do „Wstaw szkic z faktów” (AGP-180). */
+  function supervisorDraftView(response) {
+    var isOk = !!response && response.status === 'ok' && response.source === SUPERVISOR_SOURCE;
+    var draftStale = isOk && response.draft_stale === true;
+    var factsDraft = draftStale && response.facts_draft && typeof response.facts_draft === 'object' ? response.facts_draft : null;
+    return { draftStale: draftStale, factsDraft: factsDraft };
   }
 
   /** Ostrzeżenie o nadpisanych polach; `labels` mapuje klucz pola na jego nazwę w oknie. */
@@ -77,9 +92,12 @@
     FIELD_KEYS: FIELD_KEYS,
     CHECKING_TEXT: CHECKING_TEXT,
     STALE_NOTE: STALE_NOTE,
+    SUPERVISOR_STALE_NOTE: SUPERVISOR_STALE_NOTE,
+    AGENTPULSE_SOURCE: AGENTPULSE_SOURCE,
     planInsert: planInsert,
     draftAvailability: draftAvailability,
     labelText: labelText,
+    supervisorDraftView: supervisorDraftView,
     overwriteWarning: overwriteWarning,
   };
 

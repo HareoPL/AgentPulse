@@ -54,7 +54,7 @@ def _availability(response: object, error: object = None) -> dict:
 
 def _ok_response(**changes: object) -> dict:
     response = {"status": "ok", "ticket": "AGP-001", "source": "agentpulse", "available": True, "reason": None,
-                "verdict_stale": False, "draft": DRAFT}
+                "verdict_stale": False, "draft": DRAFT, "draft_stale": None, "facts_draft": None}
     response.update(changes)
     return response
 
@@ -171,3 +171,24 @@ def test_checking_text_and_stale_note_match_the_fence() -> None:
     assert _run_node("console.log(JSON.stringify(SD.CHECKING_TEXT));") == "Sprawdzam szkic odbioru…"
     assert _run_node("console.log(JSON.stringify(SD.STALE_NOTE));") == (
         "Werdykt QA w szkicu jest nieaktualny: Recenzja-HEAD różni się od ostatniego commitu implementacji.")
+
+
+def test_label_text_for_supervisor_source_agp180() -> None:
+    assert _call("labelText", "supervisor") == "Szkic — Zarządca (przegląd po QA PASS), przejrzyj"
+    assert _run_node("console.log(JSON.stringify(SD.SUPERVISOR_STALE_NOTE));") == (
+        "Szkic Zarządcy dotyczy starszego commitu niż bieżący HEAD gałęzi zadania — przejrzyj albo wstaw szkic z faktów.")
+
+
+@pytest.mark.parametrize(("changes", "expected"), [
+    ({"source": "supervisor", "draft_stale": True, "facts_draft": {"zmieniono": "F"}},
+     {"draftStale": True, "factsDraft": {"zmieniono": "F"}}),
+    ({"source": "supervisor", "draft_stale": True, "facts_draft": None}, {"draftStale": True, "factsDraft": None}),
+    ({"source": "supervisor", "draft_stale": False, "facts_draft": {"zmieniono": "F"}},
+     {"draftStale": False, "factsDraft": None}),
+    ({"source": "supervisor"}, {"draftStale": False, "factsDraft": None}),
+    ({"source": "agentpulse", "draft_stale": True, "facts_draft": {"zmieniono": "F"}},
+     {"draftStale": False, "factsDraft": None}),
+])
+def test_supervisor_draft_view_follows_draft_stale_agp180(changes: dict, expected: dict) -> None:
+    assert _call("supervisorDraftView", _ok_response(**changes)) == expected
+    assert _call("supervisorDraftView", None) == {"draftStale": False, "factsDraft": None}

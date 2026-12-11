@@ -60,7 +60,7 @@ def _fulfill(route: Any, payload: dict[str, Any], status: int = 200) -> None:
 
 def _draft_response(**changes: Any) -> dict[str, Any]:
     response = {"status": "ok", "ticket": "AGP-301", "source": "agentpulse", "available": True, "reason": None,
-                "verdict_stale": False, "draft": dict(DRAFT)}
+                "verdict_stale": False, "draft": dict(DRAFT), "draft_stale": None, "facts_draft": None}
     response.update(changes)
     return response
 
@@ -467,3 +467,48 @@ def test_close_resets_draft_state(sp: SignoffPage, expect_api: Any) -> None:
     expect_api(page.locator("#signoff-draft-overwrite")).to_be_hidden()
     expect_api(page.locator("#signoff-draft-status")).to_have_text(CHECKING_TEXT)
     expect_api(page.locator("#btn-signoff-draft-insert")).to_be_disabled()
+
+
+SUPERVISOR_LABEL = "Szkic — Zarządca (przegląd po QA PASS), przejrzyj"
+SUPERVISOR_STALE_NOTE = (
+    "Szkic Zarządcy dotyczy starszego commitu niż bieżący HEAD gałęzi zadania — przejrzyj albo wstaw szkic z faktów.")
+FACTS_DRAFT = {"zmieniono": "- fakt 1", "zmierzono": "- fakt 2", "nie_uruchomiono": "- fakt 3", "co_by_to_obaliło": "- fakt 4"}
+
+
+def test_stale_supervisor_draft_shows_note_and_facts_button_agp180(sp: SignoffPage, expect_api: Any) -> None:
+    page = sp.page
+    console_errors: list[str] = []
+    # 404 `launch-progress` spoza atrap tego pliku przeglądarka zgłasza jako „Failed to load resource” — to nie błąd JS.
+    page.on("console", lambda msg: console_errors.append(msg.text)
+            if msg.type == "error" and not msg.text.startswith("Failed to load resource") else None)
+    sp.drafts[READY] = _draft_response(source="supervisor", draft_stale=True, facts_draft=dict(FACTS_DRAFT))
+    sp.open_ready()
+    expect_api(page.locator("#signoff-draft-stale-note")).to_have_text(SUPERVISOR_STALE_NOTE)
+    facts_button = page.locator("#btn-signoff-draft-facts")
+    expect_api(facts_button).to_be_visible()
+    sp.insert_draft(expect_api)
+    assert sp.values() == DRAFT
+    expect_api(_label(page, "zmieniono")).to_have_text(SUPERVISOR_LABEL)
+    facts_button.click()
+    assert sp.values() == FACTS_DRAFT
+    expect_api(page.locator("#signoff-draft-overwrite")).to_be_visible()
+    expect_api(_label(page, "zmieniono")).to_have_text(LABEL_TEXT)
+    page.locator("#btn-signoff-draft-undo").click()
+    assert sp.values() == DRAFT
+    assert console_errors == []
+
+
+@pytest.mark.parametrize("changes", [{"draft_stale": False, "facts_draft": dict(FACTS_DRAFT)},
+                                     {"draft_stale": True, "facts_draft": None}])
+def test_supervisor_draft_without_stale_or_facts_hides_facts_button_agp180(
+    sp: SignoffPage, expect_api: Any, changes: dict[str, Any],
+) -> None:
+    sp.drafts[READY] = _draft_response(source="supervisor", **changes)
+    sp.open_ready()
+    expect_api(sp.page.locator("#btn-signoff-draft-insert")).to_be_enabled()
+    expect_api(sp.page.locator("#btn-signoff-draft-facts")).to_be_hidden()
+    note = sp.page.locator("#signoff-draft-stale-note")
+    if changes["draft_stale"]:
+        expect_api(note).to_have_text(SUPERVISOR_STALE_NOTE)
+    else:
+        expect_api(note).to_be_hidden()

@@ -1,5 +1,6 @@
 /*
  * AGP-212: szkic odbioru w oknie odbioru — „Wstaw szkic”, „Cofnij”, etykiety, wysokość pól i „Edycja / Podgląd”.
+ * AGP-180: szkic Zarządcy starszy niż HEAD gałęzi — notka i „Wstaw szkic z faktów” (`facts_draft`) tą samą ścieżką.
  *
  * Reguły (plan wstawienia, dostępność, teksty) leżą w `SignoffDraft` (web/signoff_draft.js); tu są DOM i sieć.
  * Szkic trafia do pól wyłącznie po kliknięciu Właściciela; zapis odbioru (`submitSignoff`) czyta tylko pola.
@@ -7,6 +8,7 @@
 const SIGNOFF_DRAFT_IDS = {
   bar: 'signoff-draft-bar',
   insert: 'btn-signoff-draft-insert',
+  factsInsert: 'btn-signoff-draft-facts',
   status: 'signoff-draft-status',
   staleNote: 'signoff-draft-stale-note',
   warning: 'signoff-draft-overwrite',
@@ -36,7 +38,7 @@ const SIGNOFF_PREVIEW_SAFE_SCHEMES = ['http:', 'https:', 'mailto:'];
 const SIGNOFF_URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
 const SIGNOFF_URL_IGNORED_CHARS_RE = /[\u0000- ]/g;
 
-const signoffDraftState = { draft: null, source: '', undo: null, mode: 'edit' };
+const signoffDraftState = { draft: null, source: '', factsDraft: null, undo: null, mode: 'edit' };
 
 function signoffDraftEl(key) {
   return document.getElementById(SIGNOFF_DRAFT_IDS[key]);
@@ -92,10 +94,11 @@ function setSignoffWarning(overwritten) {
   signoffDraftEl('warning').classList.toggle('hidden', !text);
 }
 
-function insertSignoffDraft() {
-  if (!signoffDraftState.draft) return;
-  const plan = SignoffDraft.planInsert(readSignoffValues(), signoffDraftState.draft);
-  const label = SignoffDraft.labelText(signoffDraftState.source);
+/** Wstawia szkic `draft` źródła `source`: puste pola uzupełnia, nadpisane ostrzega i pozwala cofnąć. */
+function insertSignoffDraftFrom(draft, source) {
+  if (!draft) return;
+  const plan = SignoffDraft.planInsert(readSignoffValues(), draft);
+  const label = SignoffDraft.labelText(source);
   signoffFieldIds().forEach(id => {
     setVal(id, plan.values[SIGNOFF_FIELD_KEYS[id]]);
     setSignoffLabel(id, label);
@@ -103,6 +106,14 @@ function insertSignoffDraft() {
   signoffDraftState.undo = plan.overwritten.length > 0 ? { keys: plan.overwritten, previous: plan.previous } : null;
   setSignoffWarning(plan.overwritten);
   refreshSignoffFieldsView();
+}
+
+function insertSignoffDraft() {
+  insertSignoffDraftFrom(signoffDraftState.draft, signoffDraftState.source);
+}
+
+function insertSignoffFactsDraft() {
+  insertSignoffDraftFrom(signoffDraftState.factsDraft, SignoffDraft.AGENTPULSE_SOURCE);
 }
 
 function undoSignoffDraft() {
@@ -219,6 +230,7 @@ function setSignoffMode(mode) {
 function resetSignoffDraft() {
   signoffDraftState.draft = null;
   signoffDraftState.source = '';
+  signoffDraftState.factsDraft = null;
   signoffDraftState.undo = null;
   signoffFieldIds().forEach(id => {
     setSignoffLabel(id, '');
@@ -226,6 +238,7 @@ function resetSignoffDraft() {
   });
   setSignoffWarning([]);
   signoffDraftEl('staleNote').classList.add('hidden');
+  signoffDraftEl('factsInsert').classList.add('hidden');
   signoffDraftEl('bar').classList.add('hidden');
   setSignoffDraftButton(false, SignoffDraft.CHECKING_TEXT);
   setSignoffMode('edit');
@@ -272,9 +285,13 @@ function applySignoffDraftAvailability(response, error) {
   signoffDraftState.draft = availability.enabled ? response.draft : null;
   signoffDraftState.source = availability.enabled ? response.source : '';
   setSignoffDraftButton(availability.enabled, availability.reason);
+  const supervisor = SignoffDraft.supervisorDraftView(availability.enabled ? response : null);
+  signoffDraftState.factsDraft = supervisor.factsDraft;
+  signoffDraftEl('factsInsert').classList.toggle('hidden', !supervisor.factsDraft);
+  const notes = [availability.stale ? SignoffDraft.STALE_NOTE : '', supervisor.draftStale ? SignoffDraft.SUPERVISOR_STALE_NOTE : ''];
   const note = signoffDraftEl('staleNote');
-  note.textContent = availability.stale ? SignoffDraft.STALE_NOTE : '';
-  note.classList.toggle('hidden', !availability.stale);
+  note.textContent = notes.filter(Boolean).join(' ');
+  note.classList.toggle('hidden', !note.textContent);
 }
 
 /** Po `updateModalViewByStatus`: dla zadania do odbioru pasek szkicu i jedno żądanie szkicu, dla innych stanów nic. */

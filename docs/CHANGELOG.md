@@ -4,6 +4,19 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-11 (AGP-180, skrzynka Zarządcy: zdarzenie `READY_FOR_REVIEW` i szkic odbioru Zarządcy `ap-answer review`; Core bez zmiany wersji, `pulse-api` `1.46.0` → `1.47.0`)
+
+### Dodano
+- Po `QA PASS` zadanie trafia do skrzynki Zarządcy jako zdarzenie `READY_FOR_REVIEW` (repozytorium, ticket, SHA commitu werdyktu QA), zapisywane w nowej tabeli `supervisor_reviews` w `.apcfg/agentpulse.db` na każdym poziomie Zarządcy; kolejny `QA PASS` z nowym commitem zastępuje zdarzenie nowym identyfikatorem, a odbiór zadania je zamyka (wiersz znika po 30 dniach) (AGP-180).
+- `GET /api/supervisor/inbox` i `ap-read inbox` pokazują pytania workerów i zdarzenia `READY_FOR_REVIEW` jedną listą od najstarszych, z instrukcją dla Zarządcy: przeczytać nowy odczyt `ap-read draft <repo> <TICKET>` (szkic z faktów) i płot, napisać Właścicielowi podsumowanie w 3 zdaniach i wysłać szkic poleceniem `ap-answer review` (AGP-180).
+- `ap-answer review <id> '<zmieniono>' '<zmierzono>' '<nie uruchomiono>' '<co by to obaliło>'` i nowy `POST /api/supervisor/reviews` (tylko `Z2`): cztery pola Markdown po najwyżej 4000 znaków, nowa linia zapisana jako `\n`; serwer zapisuje jeden aktualny szkic ticketu, odmawia przy `Z1` (403), złym kształcie (400), nieznanym albo zastąpionym zdarzeniu (404) i zadaniu już odebranym (409) (AGP-180).
+- Okno odbioru GUI: „Wstaw szkic” wstawia szkic Zarządcy z etykietą „Szkic — Zarządca (przegląd po QA PASS), przejrzyj”; gdy szkic dotyczy starszego commitu niż bieżący HEAD gałęzi zadania, okno pokazuje ostrzeżenie i przycisk „Wstaw szkic z faktów” (szkic AgentPulse z faktów gałęzi, z „Cofnij” przy nadpisaniu). Plik i commit odbioru nadal powstają wyłącznie z kliknięcia Właściciela (AGP-180).
+
+### Zmieniono
+- Budzik „📥 N nowych zdarzeń” w karcie Zarządcy (`Z2`) liczy pytania workerów i zdarzenia `READY_FOR_REVIEW` jedną linią (AGP-180).
+- `GET /api/tasks/{repo_id}/{ticket}/signoff-draft` zwraca szkic Zarządcy (`source: "supervisor"`, `draft_stale`, `facts_draft`), gdy Zarządca go zapisał; `?source=agentpulse` wymusza szkic z faktów. Odpowiedź ma zawsze pola `draft_stale` i `facts_draft` (kontrakt `pulse-api` `1.47.0`) (AGP-180).
+- Bramka poleceń Zarządcy na `agy` (`scripts/ap-gate`) dopasowuje całe polecenie do gramatyki argumentów zamiast odrzucać każdy znak powłoki: `` ` `` i `$` przechodzą wyłącznie w apostrofach (Markdown pól `ap-answer review` dociera dosłownie), `; | & < >` w apostrofach albo cudzysłowie podwójnym; globy, tyldy, nawiasy, komentarze, tabulator i nowa linia poza cytowaniem dają `deny`, tak jak cytat z nagłówkiem spoza klasy gołego słowa bez cudzysłowu (AGP-180).
+
 ## Niewydane — 2026-12-11 (AGP-228, start Zarządcy na `agy` z promptem po fladze `-i`; Core bez zmiany wersji, kontrakt bez zmian)
 
 ### Naprawiono
