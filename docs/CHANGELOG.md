@@ -4,6 +4,12 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-11 (AGP-227, przełączanie produktu w tablicy „Produkty & Scrum” po odpowiedzi `304 Not Modified`; Core bez zmiany wersji, kontrakt bez zmian)
+
+### Naprawiono
+- Powrót w zakładce „Produkty & Scrum” na produkt już odwiedzony (A → B → A) pokazuje tablicę, banner i sprinty wybranego produktu zamiast szczegółów poprzedniego: `web/scrum_board.js` pamięta ostatnie szczegóły każdego produktu z odpowiedzi `200` i przy `304 Not Modified` stosuje je, przywracając zapisany sprint (`scrum_sprint_<id>`), inaczej aktywny, inaczej pierwszy; `If-None-Match` idzie tylko, gdy dla produktu są zapamiętane i ETag, i szczegóły (AGP-227).
+- Spóźniona odpowiedź szczegółów produktu, który przestał być wybrany (szybkie przełączenie B → C), nie nadpisuje już tablicy bieżącego produktu (AGP-227).
+
 ## Niewydane — 2026-12-06 (AGP-225, wybór narzędzia AI `claude` / `agy` i modelu recenzenta QA z egzekwowanym trybem tylko-do-odczytu; Core bez zmiany wersji, `pulse-api` `1.44.3` → `1.45.0`)
 
 ### Dodano

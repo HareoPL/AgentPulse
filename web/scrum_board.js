@@ -45,6 +45,7 @@
 
   let productsEtag = null;
   let detailEtags = {};
+  let detailCache = {};
   const renderedSignatures = new WeakMap();
 
   function safeStorageGet(key) {
@@ -122,38 +123,43 @@
     }
   }
 
+  function applyProductDetail(productId, product) {
+    productDetail = product;
+    const sprints = (product && product.sprints) || [];
+    if (sprints.length === 0) {
+      selectedSprintId = null;
+      return;
+    }
+    const savedSprint = safeStorageGet(`scrum_sprint_${productId}`);
+    const activeSprint = sprints.find(s => s.state === 'active');
+    if (savedSprint && sprints.some(s => s.id === savedSprint)) {
+      selectedSprintId = savedSprint;
+    } else if (activeSprint) {
+      selectedSprintId = activeSprint.id;
+    } else {
+      selectedSprintId = sprints[0].id;
+    }
+  }
+
   async function fetchProductDetail(productId) {
     if (!productId) return false;
     try {
       const headers = {};
-      const currentEtag = detailEtags[productId];
-      if (currentEtag) {
-        headers['If-None-Match'] = currentEtag;
+      if (detailEtags[productId] && detailCache[productId]) {
+        headers['If-None-Match'] = detailEtags[productId];
       }
       const response = await fetch(`/api/products/${encodeURIComponent(productId)}`, { headers });
-      if (response.status === 304) {
-        return false;
+      let product = detailCache[productId];
+      if (response.status !== 304) {
+        if (!response.ok) return false;
+        const data = await response.json();
+        product = data.product || null;
+        detailEtags[productId] = response.headers.get('ETag');
+        detailCache[productId] = product;
       }
-      if (!response.ok) {
-        return false;
-      }
-      detailEtags[productId] = response.headers.get('ETag');
-      const data = await response.json();
-      productDetail = data.product || null;
-
-      if (productDetail && productDetail.sprints && productDetail.sprints.length > 0) {
-        const savedSprint = safeStorageGet(`scrum_sprint_${productId}`);
-        const activeSprint = productDetail.sprints.find(s => s.state === 'active');
-        if (savedSprint && productDetail.sprints.some(s => s.id === savedSprint)) {
-          selectedSprintId = savedSprint;
-        } else if (activeSprint) {
-          selectedSprintId = activeSprint.id;
-        } else {
-          selectedSprintId = productDetail.sprints[0].id;
-        }
-      } else {
-        selectedSprintId = null;
-      }
+      // Odpowiedź spóźniona po przełączeniu produktu nie może nadpisać tablicy bieżącego produktu.
+      if (productId !== selectedProductId || productDetail === product) return false;
+      applyProductDetail(productId, product);
       return true;
     } catch (err) {
       console.warn(`ScrumBoard: błąd pobierania /api/products/${productId}:`, err);
