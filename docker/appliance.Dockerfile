@@ -17,6 +17,8 @@ RUN apt-get update \
 
 RUN pip install --no-cache-dir --prefix=/install \
     pytest==8.3.3 \
+    pytest-xdist==3.6.1 \
+    execnet==2.1.1 \
     jsonschema==4.23.0
 
 # --- Etap 2: Runtime (obraz produkcyjny appliance ze wsparciem Herdr i Agentów AI) ---
