@@ -1253,6 +1253,7 @@ TERMINAL_JS = (
     "terminal_pane_actions.js",
     "terminal_decision_hub.js",
     "terminal_questions.js",
+    "terminal_escalations.js",
     "terminal_init.js",
 )
 MODULE_LINE_LIMIT = 400

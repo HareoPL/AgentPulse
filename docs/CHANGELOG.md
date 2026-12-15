@@ -4,10 +4,15 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
-## Niewydane — 2026-12-15 (AGP-191, odczyt „Dozwolonych ścieżek” zgodny z bramką `commit-msg`; Core bez zmiany wersji, kontrakt bez zmian)
+## Niewydane — 2026-12-15 (AGP-222, skrzynka Zarządcy: zdarzenie `QA_FAILED` po 2 rundach, diagnoza w Centrum Decyzji i opcja A jednym przyciskiem; Core bez zmiany wersji, `pulse-api` `1.47.0` → `1.48.0`)
 
-### Naprawiono
-- Odczyt sekcji `## Dozwolone ścieżki` w `extract_allowed_paths` (`src/domain/fences/paths.py`) działa teraz tak samo jak bramka `scripts/hooks/commit-msg` (`fence_allowed_re`): dla linii zaczynających się bez wcięcia od ``- ` `` bierze wyłącznie tekst do pierwszego następnego backticka (lub do końca linii przy braku zamykającego backticka) i pomija linie z wcięciem, bez backticka oraz puste wpisy (``- `` ``, ``- ` ``). Dopiski po ścieżce (np. ``- `plik` — wyłącznie …`` w `AGP-167` i `AGP-174`) nie zniekształcają już listy ścieżek w prompcie workera ani wykrywania kolizji ścieżek demona (AGP-191).
+### Dodano
+- Eskalacja zadania po 2 rundach QA (`QA_FAILED` w stanie `escalated`, D-09) trafia do skrzynki Zarządcy jako zdarzenie `QA_FAILED` w nowej tabeli `supervisor_escalations` w `.apcfg/agentpulse.db` (na każdym poziomie Zarządcy; bez wywołań gita w kolejnych cyklach tej samej rundy), a zamyka się po rozpoczęciu nowej rundy (`IN_VERIFICATION`) albo po odbiorze Właściciela (retencja 30 dni) (AGP-222).
+- Odczyt `ap-read escalation <repo> <TICKET>` (`GET /api/supervisor/escalations/{repo_id}/{ticket}`) zwraca otwarte zdarzenie, raporty FAIL wszystkich rund w kolejności commitów, commity ze stopkami i `numstat`, a polecenie `ap-answer diagnose <id> <A|B|C> '<przyczyna>' '<uzasadnienie>'` (`POST /api/supervisor/diagnoses`, tylko `Z2`) zapisuje diagnozę ze stałego katalogu opcji A/B/C (AGP-222).
+- Nowa sekcja „⚠️ Eskalacje QA (po 2 rundach)” w Centrum Decyzji Web Terminala (`GET /api/supervisor/escalations`) wyświetla otwarte eskalacje z diagnozą Zarządcy i oznaczoną rekomendacją oraz przycisk opcji A (`POST /api/supervisor/escalations/{event_id}/fix`, wyłącznie z ważną sesją cookie GUI Właściciela) zlecający istniejącej karcie wykonawcy nową rundę z plikiem `.agentpulse/prompts/<T>-fix-r<N>-owner.md` (diagnoza + raport FAIL, z ochroną przed wyścigiem i nieaktualnym HEAD) (AGP-222).
+
+### Zmieniono
+- Skrzynka Zarządcy (`GET /api/supervisor/inbox`, `ap-read inbox`) oraz budzik „📥 N nowych zdarzeń” (`Z2`) łączą pytania workerów, zdarzenia `READY_FOR_REVIEW` i zdarzenia `QA_FAILED` jedną listą; prompt Zarządcy `Z2` opisuje obsługę `QA_FAILED` (kontrakt `pulse-api` `1.48.0`) (AGP-222).
 
 ## Niewydane — 2026-12-11 (AGP-180, skrzynka Zarządcy: zdarzenie `READY_FOR_REVIEW` i szkic odbioru Zarządcy `ap-answer review`; Core bez zmiany wersji, `pulse-api` `1.46.0` → `1.47.0`)
 
@@ -70,11 +75,11 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
 ## Niewydane — 2026-12-06 (AGP-223, odpowiedź Zarządcy będąca numerem spoza listy opcji pytania nie trafia do karty; Core bez zmiany wersji, `pulse-api` `1.44.1` → `1.44.2`)
 
-### Naprawiono
-- Odpowiedź Agenta Zarządcy będąca samą cyfrą `1–9` spoza listy numerowanych opcji pytania (gdy pytanie ma taką listę, bez opcji tekstu własnego `Write-in...`, `Type something.`, `Chat about this`) nie jest już wysyłana do karty workera jako tekst ze źródłem — przed wywołaniem kanału zwraca status `warning` (`delivered: false`) z powodem „numer opcji N jest spoza listy opcji pytania (…)”, a pytanie wraca do Właściciela (`PENDING_HUMAN`) z propozycją Zarządcy. Koryguje to zachowanie opisane we wpisie `AGP-217` („albo dla numeru spoza niej”); pojedyncza cyfra na pytanie bez listy opcji nadal trafia do karty jako tekst ze źródłem, podobnie jak odpowiedź dłuższa niż jedna cyfra (AGP-223).
-
 ### Zmieniono
 - Kontrakt `pulse-api` `1.44.1` → `1.44.2`: doprecyzowano opis `POST /api/supervisor/answers` o niedostarczenie bez zapisu do karty dla odpowiedzi będącej samą cyfrą `1–9` spoza listy numerowanych opcji pytania, bez nowych pól ani kodów odmowy (AGP-223).
+
+### Naprawiono
+- Odpowiedź Agenta Zarządcy będąca samą cyfrą `1–9` spoza listy numerowanych opcji pytania (gdy pytanie ma taką listę, bez opcji tekstu własnego `Write-in...`, `Type something.`, `Chat about this`) nie jest już wysyłana do karty workera jako tekst ze źródłem — przed wywołaniem kanału zwraca status `warning` (`delivered: false`) z powodem „numer opcji N jest spoza listy opcji pytania (…)”, a pytanie wraca do Właściciela (`PENDING_HUMAN`) z propozycją Zarządcy. Koryguje to zachowanie opisane we wpisie `AGP-217` („albo dla numeru spoza niej”); pojedyncza cyfra na pytanie bez listy opcji nadal trafia do karty jako tekst ze źródłem, podobnie jak odpowiedź dłuższa niż jedna cyfra (AGP-223).
 
 ## Niewydane — 2026-12-06 (AGP-217, odpowiedź Zarządcy tylko do karty `blocked`, numer opcji sprawdzany z ekranem i przedrostki `#`/`@`; Core bez zmiany wersji, `pulse-api` `1.44.0` → `1.44.1`)
 
@@ -84,18 +89,6 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 - Sama cyfra w odpowiedzi Zarządcy trafia jako sam numer opcji wyłącznie wtedy, gdy pochodzi z listy numerowanych opcji pytania (bez opcji tekstu własnego `Write-in...`, `Type something.`, `Chat about this`); na pytanie bez listy opcji (albo dla numeru spoza niej) karta dostaje pełny tekst ze źródłem `<odpowiedź> (Źródło: <cytat>)` (AGP-217).
 - Odpowiedzi Zarządcy zaczynające się od `#` albo `@` są przyjmowane (w oknach pytań oba znaki są zwykłym tekstem — pomiar `DZ-59`); nadal odrzucane są odpowiedzi od `/` i `!` oraz opcje eskalacji od `/`, `!`, `#` i `@` (`invalid_answer`) (AGP-217).
 - Kontrakt `pulse-api` `1.44.0` → `1.44.1`: zaktualizowano opis `POST /api/supervisor/answers` o warunek stanu `blocked` tuż przed zapisem, walidację numeru opcji na ekranie i z listy opcji pytania oraz dopuszczenie `#` i `@` w polu `answer`, bez nowych pól ani kodów odmowy (AGP-217).
-
-## Niewydane — 2026-12-06 (AGP-192, wykrywanie repozytoriów bez przerwania startu, bez skanu `/` i bez nadpisania wiersza przez drugi katalog o tej samej nazwie projektu; Core bez zmiany wersji `0.37.0`, `pulse-api` bez zmian)
-
-### Naprawiono
-- Wadliwy wpis konfiguracji wykrywania (katalog bez praw, pętla symlinków, nieczytelny `docs/` repozytorium) jest pomijany, a nie przerywa startu serwera ani całej listy repozytoriów. Dotyczy `--repos`, `repositories`, `--discover` i `discover_directories`; `discover_repositories` zwraca `[]` dla ścieżki, której nie da się rozwiązać (AGP-192).
-- Wpis wykrywania wskazujący katalog główny systemu plików (np. `"../"` przy katalogu bieżącym `/workspace`) nie skanuje już `/` — wcześniej skan wciągał tymczasowe klony z `/tmp` i podbijał limit agentów. Zamiast tego jedno ostrzeżenie „katalogu głównym” (AGP-192).
-- Ostrzeżenia o pominiętym wpisie (także „katalog nie jest repozytorium Git” dla `repositories`) trafiają do logu raz na proces, a nie przy każdym przeliczeniu listy co 5 s (AGP-192).
-- Klon repozytorium w innym katalogu (np. `/tmp/ap201v`) z tą samą „⛔ Nazwą projektu” nie przejmuje już wiersza `repositories` monitorowanego projektu: skan nowej ścieżki nie jest zapisywany, a w logu jest jedno ostrzeżenie z obiema ścieżkami. Wiersz przechodzi na nową ścieżkę, gdy zarejestrowana nie jest już repozytorium Git (projekt przeniesiony) albo gdy tylko nowa ścieżka ma nazwę katalogu równą nazwie projektu. Skutek świadomy: dwa repozytoria Git o tej samej nazwie katalogu i projektu ⇒ wiersz zostaje przy ścieżce zarejestrowanej; obejście — usunąć `.git` albo katalog starej ścieżki (AGP-192).
-- Błąd przetwarzania historii commitów w `scan_commit_ticket_map` daje mapę zebraną do chwili błędu, a w `has_implementation_commits` — `False` (zachowanie sprzed `AGP-174`), zamiast wyjątku (AGP-192).
-
-### Zmieniono
-- Domyślne `discover_directories` to `[]`; gdy klucza brak w `agentpulse.json`, konfiguracja scalona (`GET /api/config`, lista repozytoriów przy starcie zadania) bierze katalog z `AGENTPULSE_WORKSPACE_ROOT`, o ile istnieje. `agentpulse.example.json` i przykład w `README.md` wskazują `/workspace` zamiast `"../"`. `POST /api/config` nadal zapisuje wyłącznie klucze jawne (AGP-192).
 
 ## Niewydane — 2026-12-05 (AGP-212, szkic odbioru w oknie odbioru GUI — wyłącznie `web/`; Core bez zmiany wersji `0.37.0`, `pulse-api` bez zmian)
 
@@ -109,17 +102,21 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
 ## Niewydane — 2026-12-05 (AGP-201, pomiar `/tmp` Strażnika w wolnym rytmie i izolacja domyślnego katalogu w testach — Core `0.36.0` → `0.37.0`, `pulse-api` `1.43.0` → `1.44.0`)
 
-### Naprawiono
-- Pierwsze `GET /api/pulse` serwera (produkcyjnego po restarcie i testowego z `create_server`) nie czeka już na przejście całego `/tmp`: szybki pomiar Strażnika mierzy tylko bazę, a `/tmp` wraca z wolnego skanu dyskowego. Przy 120 401 wpisach w `/tmp` pierwsze żądanie spadło z 2,84 s do 0,06 s (AGP-201).
-- Testy nie skanują ani nie sprzątają żywego `/tmp` kontenera: domyślny katalog Strażnika wskazuje w nich katalog izolacji sesji `pytest`. Dzięki temu `tests/test_server.py` (`test_j`, `test_k`, `test_l`, `test_agp137_…`) i `tests/test_cross_repo_deps.py::test_f` nie czerwienieją pod obciążeniem (AGP-201).
-
 ### Zmieniono
 - `runtime_health.disk.tmp` ma nowe pole `measured_at` (czas wolnego skanu, ten sam co `disk.apcfg.measured_at`), a `bytes` jest `null` do pierwszego skanu; poziom wtedy `ok`, a zalecenie `cleanup_disk` nie bierze `/tmp` pod uwagę. Wolny skan (`guard_disk_interval_sec`, domyślnie 1800 s) mierzy teraz `/tmp` i `.apcfg`. Po retencji (start i co 6 h) `disk.tmp` pokazuje pomiar sprzed retencji do następnego skanu; `cleanup_orphans()` też nie mierzy `/tmp` (AGP-201).
 - Kontrakt `pulse-api` `1.43.0` → `1.44.0`: schemat `disk.tmp` wymaga `measured_at`, `bytes` dopuszcza `null`; GUI bez zmian (`fmtBytes(null)` pokazuje „pomiar w toku…”) (AGP-201).
 - Domyślny katalog tymczasowy Strażnika to `tempfile.gettempdir()` zamiast sztywnego `/tmp`, więc respektuje `TMPDIR`; w kontenerze bez `TMPDIR` nadal `/tmp`. Jawne `RuntimeGuardDeps.tmp_dir` wygrywa (AGP-177, scalone z AGP-201).
 - Port `DiskUsageReader`: `read_fast` zastąpione przez `read_db` (szybki rytm) i `read_tmp` (wolny rytm); `DiskSnapshot.tmp_bytes` może być `None`, nowe pole `tmp_measured_at` (AGP-201).
 
+### Naprawiono
+- Pierwsze `GET /api/pulse` serwera (produkcyjnego po restarcie i testowego z `create_server`) nie czeka już na przejście całego `/tmp`: szybki pomiar Strażnika mierzy tylko bazę, a `/tmp` wraca z wolnego skanu dyskowego. Przy 120 401 wpisach w `/tmp` pierwsze żądanie spadło z 2,84 s do 0,06 s (AGP-201).
+- Testy nie skanują ani nie sprzątają żywego `/tmp` kontenera: domyślny katalog Strażnika wskazuje w nich katalog izolacji sesji `pytest`. Dzięki temu `tests/test_server.py` (`test_j`, `test_k`, `test_l`, `test_agp137_…`) i `tests/test_cross_repo_deps.py::test_f` nie czerwienieją pod obciążeniem (AGP-201).
+
 ## Niewydane — 2026-12-05 (AGP-213, mniejszy kontekst startowy workera, standard `v1.9.3`, profil kanonu `python-web` i bramka `TEST@@skills` — Core bez zmiany wersji `0.36.0`, `pulse-api` bez zmian)
+
+### Dodano
+- `docs/PROJECT_PROFILE.md` — sekcja J z `Profil kanonu: python-web`; `sync_canon.py` synchronizuje tylko skille i role tego profilu (AGP-213).
+- Bramka `TEST@@skills` w `scripts/hooks/gates.conf`: zmiana w `.claude/skills/` uruchamia `validate_skill.py` na każdym istniejącym katalogu skilla w eksporcie indeksu; usunięcie katalogów skilli w commicie nie blokuje (AGP-213).
 
 ### Zmieniono
 - Zlecenie startowe workera (`build_agent_prompt`) jest krótsze o 32–38 % (np. z recenzentem z 2 921 do 1 979 znaków): zostały te same kroki `0`–`6`, pre-flight płotu z przypadkami (a)–(d), stopki commita, dwuwierszowa stopka `Etap: implementacja-gotowa` bez zmian treści, nakaz pytań narzędziem z opcjami (`AskUserQuestion`) i 4 zakazy; usunięte są powtórzenia reguł, które worker i tak dostaje z `CLAUDE.md`/`GEMINI.md` i profilu roli. Gdy płot nie ma listy ścieżek, krok 2 odsyła do płotu (AGP-213).
@@ -127,10 +124,6 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 - Standard Prowadzenia Projektu `v1.9.1` → `v1.9.3`: walidator skilli `scripts/hooks/validate_skill.py` z pakietem `skill_validator/`, poprawki bezpieczeństwa `import-skill.sh`, samotest sprawdza każdy skill walidatorem; kopie `DLA_AI.md` i `STANDARD_README.md` z tagu, przewodnik dla człowieka uzupełniony o akapit walidatora (AGP-213).
 - Reguły `.claude/rules/` (`code-quality`, `cross-cutting`, `docs`, `git-github`, `security-baseline`) w wersji z `v1.9.3` z parametrami AgentPulse; `docs.md` nie ładuje się przy czytaniu płotów `docs/tasks/` (AGP-213).
 - `CLAUDE.md` ↔ `GEMINI.md`: jedna lista ról (8 ról profilu `python-web` w bloku kanonu), wersja standardu wskazana przez `scripts/hooks/STANDARD_VERSION`, ścieżki do standardów Second Brain względne (`../secound-brain/...`) z normą jakości kodu `02_Areas/Code_Quality/`, a zamiast pełnego indeksu pamięci asystentów — lekki widok `00_System/Pamiec_Asystentow/widoki/AgentPulse.md` (AGP-213).
-
-### Dodano
-- `docs/PROJECT_PROFILE.md` — sekcja J z `Profil kanonu: python-web`; `sync_canon.py` synchronizuje tylko skille i role tego profilu (AGP-213).
-- Bramka `TEST@@skills` w `scripts/hooks/gates.conf`: zmiana w `.claude/skills/` uruchamia `validate_skill.py` na każdym istniejącym katalogu skilla w eksporcie indeksu; usunięcie katalogów skilli w commicie nie blokuje (AGP-213).
 
 ### Usunięto
 - Skille spoza stosu Python/Web z `.claude/skills/` i `.agents/skills/`: `bsp-driver-rules`, `firmware-review`, `hil-testing-rules`, `hw-pinout-rules`, `review-firmware`, `stm32cube-cli`; zostają `kb-note-authoring` i `three-layers-planning` (AGP-213).
@@ -158,12 +151,12 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
 ## Niewydane — 2026-12-03 (AGP-206, adekwatne zalecenia Strażnika długiej pracy bez fałszywego restartu kontenera — Core `0.33.0` → `0.34.0`, `pulse-api` `1.40.0` → `1.41.0`)
 
+### Zmieniono
+- Strażnik długiej pracy zgłasza dwie nowe wskazówki dopasowane do przyczyny alarmu: „Dostosuj limity współbieżności lub pamięć kontenera” (`adjust_concurrency`, gdy skonfigurowany limit równoległych zadań przekracza pojemność kontenera — z informacją o bezpiecznej liczbie zadań, limitach w Ustawieniach Demona, liście monitorowanych repozytoriów i `AGENTPULSE_MEM_LIMIT` w `docker/.env`) oraz „Zwolnij miejsce na dysku” (`cleanup_disk`, wymieniająca wyłącznie przekroczone obszary `/tmp`, `.apcfg`, `DB` wraz z rozmiarem i wskazówką `--force-recreate` dla `/tmp` albo przeglądu logów, migawek i retencji w `.apcfg`). Kontrakt `GET /api/pulse` (`1.41.0`) dopuszcza pełną listę 5 identyfikatorów zaleceń (AGP-206).
+
 ### Naprawiono
 - Baner „Strażnik długiej pracy” proponuje „Restart kontenera na hoście” wyłącznie wtedy, gdy problem dotyczy samego kontenera: pamięć robocza przekracza próg i sprzątanie porzuconych procesów po zadaniach nie sprowadzi jej poniżej progu ostrzeżenia, liczba procesów (PID) osiągnęła próg krytyczny albo w kontenerze są procesy zombie. Dotąd sam przekroczony szacunek kalkulatora współbieżności albo przekroczony rozmiar dysku (`/tmp`, `.apcfg`, baza danych), a także pamięć krytyczna naprawialna sprzątaniem porzuconych procesów, wyświetlały komendę restartu kontenera, mimo że restart nie zmienia limitów Demona ani zawartości `/tmp` i `.apcfg` (AGP-206).
 - Wskazówki naprawcze bez polecenia terminala nie wyświetlają już w banerze pustego pola kodu ani przycisku „Kopiuj polecenie” (AGP-206).
-
-### Zmieniono
-- Strażnik długiej pracy zgłasza dwie nowe wskazówki dopasowane do przyczyny alarmu: „Dostosuj limity współbieżności lub pamięć kontenera” (`adjust_concurrency`, gdy skonfigurowany limit równoległych zadań przekracza pojemność kontenera — z informacją o bezpiecznej liczbie zadań, limitach w Ustawieniach Demona, liście monitorowanych repozytoriów i `AGENTPULSE_MEM_LIMIT` w `docker/.env`) oraz „Zwolnij miejsce na dysku” (`cleanup_disk`, wymieniająca wyłącznie przekroczone obszary `/tmp`, `.apcfg`, `DB` wraz z rozmiarem i wskazówką `--force-recreate` dla `/tmp` albo przeglądu logów, migawek i retencji w `.apcfg`). Kontrakt `GET /api/pulse` (`1.41.0`) dopuszcza pełną listę 5 identyfikatorów zaleceń (AGP-206).
 
 ## Niewydane — 2026-11-29 (AGP-199, czat centrum decyzji po AGP-196: cytat w dowolnej linii, cel na kartę workera, karta bez agenta, szablony pod polem czatu — Core `0.32.0` → `0.33.0`, `pulse-api` `1.39.0` → `1.40.0`)
 
@@ -1977,3 +1970,8 @@ Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 - Pytanie, które worker `claude` zadaje w oknie `AskUserQuestion` na świeżej karcie, trafia do centrum decyzji, do konsultacji Planisty albo do skrzynki Zarządcy niezależnie od wysokości okna terminala w przeglądarce (do 200 wierszy). Dotąd przy wyższym oknie odczyt dolnych wierszy panelu obejmował puste wiersze pod oknem pytania i obcinał nagłówek oraz pierwszą opcję, więc karta stała w stanie `blocked` bez śladu w AgentPulse aż do zmiany rozmiaru terminala. Tę samą pełną wysokość ekranu czyta też ścieżka wysyłania odpowiedzi do workera (AGP-202).
 - Okno narzędzia pytania `agy` jest rozpoznawane jako okno pytania również wtedy, gdy między nagłówkiem `Question 1/1:` a pierwszą opcją stoją puste wiersze (tak jak na żywym ekranie `agy`). Dzięki temu odpowiedź Właściciela wpisana tekstem w jednej linii trafia do `agy` przez opcję `Write-in...`, a odpowiedź Planisty (numer opcji albo jedna linia tekstu) dociera do workera zamiast trafiać za każdym razem do eskalacji jak przy oknie zgody na narzędzie (AGP-202).
 - Gdy odpowiedź człowieka do workera zostanie odrzucona przed wpisaniem do terminala, komunikat zwrotny i powód widoczny przy pytaniu w grupie „Czeka na człowieka” podają rzeczywisty powód odmowy z kanału (np. że okno pytania `agy` przyjmuje numer opcji albo jedną linię tekstu) zamiast stałego napisu o oknie zgody na narzędzie; dotychczasowy napis o oknie zgody zostaje wyłącznie wtedy, gdy kanał nie podał szczegółowego powodu (AGP-202).
+
+## Niewydane — 2026-12-15 (AGP-191, odczyt „Dozwolonych ścieżek” zgodny z bramką `commit-msg`; Core bez zmiany wersji, kontrakt bez zmian)
+
+### Naprawiono
+- Odczyt sekcji `## Dozwolone ścieżki` w `extract_allowed_paths` (`src/domain/fences/paths.py`) działa teraz tak samo jak bramka `scripts/hooks/commit-msg` (`fence_allowed_re`): dla linii zaczynających się bez wcięcia od ``- ` `` bierze wyłącznie tekst do pierwszego następnego backticka (lub do końca linii przy braku zamykającego backticka) i pomija linie z wcięciem, bez backticka oraz puste wpisy (``- `` ``, ``- ` ``). Dopiski po ścieżce (np. ``- `plik` — wyłącznie …`` w `AGP-167` i `AGP-174`) nie zniekształcają już listy ścieżek w prompcie workera ani wykrywania kolizji ścieżek demona (AGP-191).

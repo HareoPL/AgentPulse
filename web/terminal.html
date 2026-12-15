@@ -350,6 +350,15 @@
 
           <div style="flex: 1; overflow-y: auto; min-height: 0; padding-right: 4px; display: flex; flex-direction: column; gap: 10px;">
             <div>
+              <div style="font-size: 10px; font-weight: 700; color: #f87171; text-transform: uppercase; margin-bottom: 6px; letter-spacing: 0.5px;">
+                ⚠️ Eskalacje QA (po 2 rundach): <span id="badge-qa-escalations" class="decision-hub-badge badge-emerald">0</span>
+              </div>
+              <div id="container-qa-escalations">
+                <div class="qa-escalation-empty">Brak eskalacji QA.</div>
+              </div>
+            </div>
+
+            <div>
               <div style="font-size: 10px; font-weight: 700; color: #f59e0b; text-transform: uppercase; margin-bottom: 6px; letter-spacing: 0.5px;">
                 🔔 Oczekujące pytania od Workerów:
               </div>
@@ -534,6 +543,7 @@
   <script src="terminal_pane_actions.js"></script>
   <script src="terminal_decision_hub.js"></script>
   <script src="terminal_questions.js"></script>
+  <script src="terminal_escalations.js"></script>
   <script src="terminal_init.js"></script>
 </body>
 </html>
