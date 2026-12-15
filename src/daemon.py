@@ -260,12 +260,14 @@ class TaskDaemon(threading.Thread):
         reload_pending: Callable[[], bool] | None = None,
         activity_source: Callable[[], bool] | None = None,
         question_cycle: Callable[[], int] | None = None,
+        merge_gate: Any = None,
     ) -> None:
         super().__init__(daemon=True, name="TaskDaemon")
         self.repos_provider = repos_provider
         self.reload_pending = reload_pending
         self.activity_source = activity_source
         self.question_cycle = question_cycle
+        self.merge_gate = merge_gate
         self.target_repos = [Path(r).resolve() for r in target_repos] if target_repos else [Path.cwd().resolve()]
         self.control_file = Path(control_file).resolve() if control_file else (Path.cwd() / "daemon_control.json")
         self.config_file = Path(config_file).resolve() if config_file else (Path.cwd() / "agentpulse.json")
@@ -556,6 +558,12 @@ class TaskDaemon(threading.Thread):
             qa_entries = self.qa_supervisor.poll(repo_path, tasks, allow_auto=allow_qa)
             with self.lock:
                 self.dispatched_history.extend(qa_entries)
+            if self.merge_gate is not None:
+                allow_gate = not global_pause and is_enabled and not self._is_reload_pending()
+                try:
+                    self.merge_gate.poll(repo_path, tasks, allow_auto=allow_gate)
+                except Exception as exc:
+                    logger.warning("Demon [%s]: błąd cyklu bramki scalenia: %s", repo_name, exc)
 
             if global_pause or mode != "auto" or not is_enabled:
                 continue

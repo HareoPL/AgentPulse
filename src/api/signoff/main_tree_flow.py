@@ -10,6 +10,7 @@ from typing import Any
 from src.adapters.git.integration import merge_to_main_if_needed
 from src.adapters.git.repo_state import detect_base_branch, find_task_branch, head_short_sha, is_ancestor, is_tree_clean
 from src.adapters.git.worktree_registry import WorktreePathMismatchError, branch_checked_out_elsewhere
+from src.api.signoff.gate_guard import GateGuardTicket, check_gate_before_rebase, verify_gate_after_rebase
 from src.api.signoff.steps import (
     SignoffContext,
     commit_signoff_checked,
@@ -42,6 +43,7 @@ class _MainTreeState:
     base_branch: str
     task_file: Path
     recovery_mode: bool
+    gate_ticket: GateGuardTicket | None = None
 
 
 def _switch_to_task_branch(repo: Path, ticket: str, task_branch: str, current_branch: str) -> str:
@@ -83,11 +85,12 @@ def _pre_check_main_tree(ctx: SignoffContext) -> _MainTreeState:
         task_branch = find_task_branch(repo, ticket)
         res_curr = run_git_read(repo, ["rev-parse", "--abbrev-ref", "HEAD"])
         current_branch = (res_curr.stdout or "").strip() if res_curr.returncode == 0 else ""
+        base_branch = detect_base_branch(repo)
+        gate_ticket = check_gate_before_rebase(repo, ticket, task_branch or current_branch, base_branch)
 
         if task_branch and current_branch != task_branch:
             current_branch = _switch_to_task_branch(repo, ticket, task_branch, current_branch)
 
-        base_branch = detect_base_branch(repo)
         task_file = find_task_file(repo, ticket, in_worktree=False)
         task_data = parse_task_file(task_file, repo_path=repo)
         recovery_mode = _resolve_main_tree_recovery(repo, ticket, task_data, task_branch, base_branch)
@@ -98,6 +101,7 @@ def _pre_check_main_tree(ctx: SignoffContext) -> _MainTreeState:
         base_branch=base_branch,
         task_file=task_file,
         recovery_mode=recovery_mode,
+        gate_ticket=gate_ticket,
     )
 
 
@@ -106,6 +110,7 @@ def _run_main_tree_commit_step(ctx: SignoffContext, state: _MainTreeState) -> tu
     ticket = ctx.request.ticket
     with ctx.tracker.step(repo.name, ticket, "worktree_commit"):
         rebase_ms = run_rebase_step(repo, state.base_branch, state.task_branch, ticket)
+        verify_gate_after_rebase(repo, ticket, state.gate_ticket)
         if state.recovery_mode:
             return head_short_sha(repo), True, rebase_ms
         write_task_file_checked(state.task_file, ctx.request)

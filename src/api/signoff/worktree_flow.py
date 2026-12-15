@@ -9,6 +9,7 @@ from typing import Any
 
 from src.adapters.git.integration import commit_task_signoff
 from src.adapters.git.repo_state import detect_base_branch, find_task_branch, head_short_sha, is_ancestor, is_tree_clean
+from src.api.signoff.gate_guard import GateGuardTicket, check_gate_before_rebase, verify_gate_after_rebase
 from src.api.signoff.steps import (
     SignoffContext,
     close_terminal,
@@ -138,9 +139,12 @@ def _finish_already_merged(ctx: SignoffContext, state: _WorktreeState) -> dict[s
     )
 
 
-def _commit_normal_worktree(ctx: SignoffContext, state: _WorktreeState) -> _CommitResult:
+def _commit_normal_worktree(
+    ctx: SignoffContext, state: _WorktreeState, gate_ticket: GateGuardTicket | None = None,
+) -> _CommitResult:
     ticket = ctx.request.ticket
     rebase_ms = run_rebase_step(state.worktree_path, state.base_branch, state.task_branch, ticket)
+    verify_gate_after_rebase(state.worktree_path, ticket, gate_ticket)
     write_task_file_checked(state.task_file, ctx.request, wrap_permissions=True)
     backlog_path = state.worktree_path / "docs" / "plans" / "backlog.md"
     backlog_updated = update_backlog_checked(backlog_path, ctx.request, wrap_permissions=True)
@@ -153,9 +157,12 @@ def _commit_normal_worktree(ctx: SignoffContext, state: _WorktreeState) -> _Comm
     )
 
 
-def _prepare_recovery_worktree(ctx: SignoffContext, state: _WorktreeState) -> _CommitResult:
+def _prepare_recovery_worktree(
+    ctx: SignoffContext, state: _WorktreeState, gate_ticket: GateGuardTicket | None = None,
+) -> _CommitResult:
     ticket = ctx.request.ticket
     rebase_ms = run_rebase_step(state.worktree_path, state.base_branch, state.task_branch, ticket)
+    verify_gate_after_rebase(state.worktree_path, ticket, gate_ticket)
     committed = is_signoff_commit(state.worktree_path, ticket)
     commit_sha = head_short_sha(state.worktree_path)
     preserved_task = state.task_file.read_text(encoding="utf-8") if state.task_file.is_file() else None
@@ -171,11 +178,16 @@ def _prepare_recovery_worktree(ctx: SignoffContext, state: _WorktreeState) -> _C
     )
 
 
-def _run_worktree_commit_step(ctx: SignoffContext, state: _WorktreeState, recovery_mode: bool) -> _CommitResult:
+def _run_worktree_commit_step(
+    ctx: SignoffContext,
+    state: _WorktreeState,
+    recovery_mode: bool,
+    gate_ticket: GateGuardTicket | None = None,
+) -> _CommitResult:
     with ctx.tracker.step(ctx.main_repo.name, ctx.request.ticket, "worktree_commit"):
         if recovery_mode:
-            return _prepare_recovery_worktree(ctx, state)
-        return _commit_normal_worktree(ctx, state)
+            return _prepare_recovery_worktree(ctx, state, gate_ticket)
+        return _commit_normal_worktree(ctx, state, gate_ticket)
 
 
 def _ff_merge_into_base(main_repo: Path, base_branch: str, task_branch: str) -> None:
@@ -275,7 +287,8 @@ def run_worktree_signoff(ctx: SignoffContext, task_worktree_path: Path) -> dict[
         logger.info("Zadanie %s w worktree ma status CLOSED, ale nie jest scalone — uruchomienie Recovery Mode.", ticket)
         recovery_mode = True
 
-    commit_res = _run_worktree_commit_step(ctx, state, recovery_mode)
+    gate_ticket = check_gate_before_rebase(ctx.main_repo, ticket, state.task_branch, state.base_branch)
+    commit_res = _run_worktree_commit_step(ctx, state, recovery_mode, gate_ticket)
     commit_sha, merge_ms = _run_git_merge_step(ctx, state, commit_res, recovery_mode)
     # AGP-039: zamknięcie karty zadania następuje dopiero po udanym `merge --ff-only`, przed usunięciem worktree.
     terminal_closed, term_ms = _run_herdr_cleanup(ctx, task_worktree_path)

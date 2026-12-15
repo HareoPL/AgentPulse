@@ -266,6 +266,9 @@ def stop_background_workers(
     guard = getattr(server, "runtime_guard", None)
     if guard is not None:
         guard.stop()
+    merge_gate = getattr(server, "merge_gate", None)
+    if merge_gate is not None:
+        merge_gate.stop()
     _stop_and_join(getattr(server, "scanner_thread", None), timeout=2.0)
     _stop_and_join(daemon_thread, timeout=2.0)
     if initial_scan_thread.is_alive():

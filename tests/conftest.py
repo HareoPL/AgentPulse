@@ -260,6 +260,18 @@ def _isolate_escalation_store(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture(autouse=True)
+def _reset_merge_gate_service() -> Generator[None, None, None]:
+    """AGP-111: odpina serwis bramki scalenia między testami."""
+    from src.api.merge_gate.service import reset_merge_gate_service
+
+    reset_merge_gate_service()
+    try:
+        yield
+    finally:
+        reset_merge_gate_service()
+
+
+@pytest.fixture(autouse=True)
 def _clear_workspace_repos_cache() -> Generator[None, None, None]:
     """AGP-120: czyści 5-sekundową pamięć `workspace_repos._cache` przed i po każdym teście."""
     import src.workspace_repos as workspace_repos
