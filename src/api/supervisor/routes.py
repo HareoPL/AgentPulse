@@ -18,6 +18,7 @@ from src.api.supervisor.escalations import (
     escalation_store_for,
     handle_diagnoses_post,
     handle_escalation_facts_get,
+    handle_escalation_fix_post,
     handle_escalations_get,
 )
 from src.api.supervisor.reviews import handle_reviews_post, review_store_for
@@ -75,6 +76,17 @@ def _dispatch_escalation_get(handler: Any, norm: str) -> bool:
     return False
 
 
+def _dispatch_escalation_post(handler: Any, norm: str) -> bool:
+    prefix = SUPERVISOR_ESCALATIONS_PATH + "/"
+    if not norm.startswith(prefix):
+        return False
+    parts = norm[len(prefix) :].split("/")
+    if len(parts) == 2 and parts[0] and parts[1] == "fix":
+        handle_escalation_fix_post(handler, parts[0])
+        return True
+    return False
+
+
 def handle_supervisor(handler: Any, method: str, path: str) -> bool:
     """Dyspozytor ścieżek `/api/supervisor/*`; nieobsłużona ścieżka albo metoda ⇒ `False`."""
     if not path.startswith(SUPERVISOR_API_PREFIX):
@@ -85,13 +97,15 @@ def handle_supervisor(handler: Any, method: str, path: str) -> bool:
             _handle_inbox_get(handler)
             return True
         return _dispatch_escalation_get(handler, norm)
-    if method == "POST" and norm == SUPERVISOR_ANSWERS_PATH:
+    if method != "POST":
+        return False
+    if norm == SUPERVISOR_ANSWERS_PATH:
         handle_answers_post(handler)
         return True
-    if method == "POST" and norm == SUPERVISOR_REVIEWS_PATH:
+    if norm == SUPERVISOR_REVIEWS_PATH:
         handle_reviews_post(handler)
         return True
-    if method == "POST" and norm == SUPERVISOR_DIAGNOSES_PATH:
+    if norm == SUPERVISOR_DIAGNOSES_PATH:
         handle_diagnoses_post(handler)
         return True
-    return False
+    return _dispatch_escalation_post(handler, norm)

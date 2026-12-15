@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Protocol
 
 from src.adapters.review_store import ReviewStore, get_review_store
+from src.api.supervisor.escalation_events import install_escalation_events
 from src.domain.supervisor_review import is_valid_review_id, new_review_id
 
 logger = logging.getLogger("agentpulse.supervisor_review_events")
@@ -48,7 +49,9 @@ def close_review_events(repo: str, ticket: str, store: ReviewStore | None = None
 
 
 def install_review_events(qa_supervisor: ReadyListenerTarget, db_path: str | Path) -> ReviewStore:
-    """Magazyn procesu na bazie serwera i słuchacz `QA PASS` nadzoru QA; zwraca magazyn."""
+    """Magazyn procesu na bazie serwera i słuchacze `QA PASS` oraz eskalacji QA; zwraca magazyn review."""
     store = get_review_store(db_path=db_path)
     qa_supervisor.set_ready_listener(record_ready_for_review)
+    if hasattr(qa_supervisor, "set_escalation_listener"):
+        install_escalation_events(qa_supervisor, db_path)  # type: ignore[arg-type]
     return store

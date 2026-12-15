@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from src import herdr_ops, planner_consultant
+from src.adapters.escalation_store import EscalationStore, get_escalation_store
 from src.adapters.review_store import ReviewStore, get_review_store
 from src.adapters.supervisor_config import read_supervisor_level
 from src.domain.supervisor_inbox import (
@@ -82,6 +83,7 @@ class CycleDeps:
     consult: planner_consultant.ConsultFn | None = None
     spawn: planner_consultant.SpawnFn | None = None
     reviews: ReviewStore | None = None
+    escalations: EscalationStore | None = None
 
     def consult_kwargs(self) -> dict[str, Callable[..., Any]]:
         """`consult` / `spawn` tylko, gdy podane — wywołanie przy `Z1` zostaje `(hc, buffer=buf)`."""
@@ -178,8 +180,11 @@ class InboxCycle:
         Zdarzenia to pytania `PENDING_SUPERVISOR` i zdarzenia `READY_FOR_REVIEW` `PENDING_SUPERVISOR` magazynu.
         """
         reviews = self.deps.reviews if self.deps.reviews is not None else get_review_store()
+        escalations = self.deps.escalations if self.deps.escalations is not None else get_escalation_store()
+        pending_now = self.deps.clock()
         pending_ids = [item.id for item in self.buf.items_in_state(STATE_PENDING_SUPERVISOR)]
-        pending_ids += [str(row["id"]) for row in reviews.pending(self.deps.clock())]
+        pending_ids += [str(row["id"]) for row in reviews.pending(pending_now)]
+        pending_ids += [str(row["id"]) for row in escalations.pending(pending_now)]
         memory.announced &= set(pending_ids)
         new_ids = unannounced_ids(pending_ids, memory.announced)
         pane_id = self.pane.pane_id() if new_ids else None

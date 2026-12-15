@@ -31,6 +31,7 @@ from src.domain.qa_report import (
     decide_after_fix_limit, decide_fix_step, extract_report_from_commit, fix_limit_wait_transition,
     qa_failed_record_fields,
 )
+from src.domain.supervisor_escalation import EscalationListener
 from src.domain.usage_limit import (
     ACTION_FAIL, ACTION_RESUME, ACTION_WAIT, UsageLimit, build_resume_order, decide_limit_step, limit_from_records,
     limit_from_screen,
@@ -149,6 +150,7 @@ class QASupervisor:
         self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="qa-supervisor")
         self._verdict_listener: Callable[[Path], None] | None = None
         self._ready_listener: Callable[[str, str, str], None] = NO_READY_LISTENER
+        self._escalation_listener: EscalationListener | None = None
 
     def set_verdict_listener(self, fn: Callable[[Path], None] | None) -> None:
         """Słuchacz werdyktu PASS/FAIL (AGP-052): wołany z `repo_path` przed `_apply`, np. odświeżenie SQLite pulsu."""
@@ -157,6 +159,17 @@ class QASupervisor:
     def set_ready_listener(self, fn: Callable[[str, str, str], None] | None) -> None:
         """Słuchacz `QA PASS` (AGP-180): `(repo, ticket, commit_hash)` w `_apply`; bez SHA ⇒ bez wywołania, wyjątek ⇒ log."""
         self._ready_listener = fn if fn is not None else NO_READY_LISTENER
+
+    def set_escalation_listener(self, fn: EscalationListener | None) -> None:
+        self._escalation_listener = fn
+
+    def _notify_escalation(self, method: str, *args: Any) -> None:
+        if self._escalation_listener is None:
+            return
+        try:
+            getattr(self._escalation_listener, method)(*args)
+        except Exception as exc:
+            logger.warning("Nadzór QA: słuchacz eskalacji %s zgłosił błąd: %s", method, exc)
 
     @property
     def verdict_listener(self) -> Callable[[Path], None] | None:
@@ -243,6 +256,7 @@ class QASupervisor:
     def _poll_task(self, repo_path: Path, task: dict[str, Any], allow_auto: bool) -> dict[str, Any] | None:
         repo, ticket, status = repo_path.name, str(task["ticket"]), task.get("status")
         if status == "IN_VERIFICATION":
+            self._notify_escalation("round_started", repo, ticket, int(task.get("verification_round", 0) or 0))
             return self._on_in_verification(repo_path, task, allow_new=allow_auto, manual=False)
         if status == "QA_FAILED":
             self._on_qa_failed(repo_path, task, allow_auto)
@@ -255,6 +269,8 @@ class QASupervisor:
         rnd = int(task.get("verification_round", 0) or 0)
         prev = self.store.get(repo, ticket)
         rec = self.store.update(repo, ticket, **qa_failed_record_fields(prev, rnd, MAX_ROUNDS))
+        if rec.get("state") == STATE_ESCALATED:
+            self._notify_escalation("escalated", repo, ticket, rnd, task.get("worktree_path"))
         step = decide_fix_step(
             rec, rnd, allow_auto, self._review_fn is not None, self.config().max_attempts, self._clock(),
         )

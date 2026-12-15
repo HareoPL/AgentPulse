@@ -7,6 +7,7 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import jsonschema
@@ -15,17 +16,25 @@ import pytest
 import src.adapters.escalation_store as store_mod
 import src.domain.supervisor_escalation as dom
 from src.adapters.escalation_store import EscalationStore, get_escalation_store
-from src.adapters.review_store import get_review_store
-from src.api.supervisor import routes
+from src.adapters.qa_fix_order import VerdictCommit
+from src.adapters.review_store import ReviewStore, get_review_store
+from src.api.signoff import steps
+from src.api.supervisor import escalation_events, routes
+from src.api.supervisor.escalations import FixDeps, handle_escalation_fix
+from src.api.supervisor.inbox_cycle import CycleDeps, run_question_cycle
 from src.domain.qa_report import build_verdict_commit_message
 from src.domain.supervisor_agy import gate_decision
 from src.domain.supervisor_inbox import render_inbox
 from src.domain.supervisor_review import REVIEW_INSTRUCTION_LINE
 from src.domain.supervisor_session import ap_answer_path, resolve_read_command
+from src.herdr_agents import AgentInfo, AgentResult
+from src.qa_handoff import ReviewDeps
+from src.qa_supervisor import QASupervisor
 from src.question_buffer import QuestionBuffer
 from src.question_store import STATE_PENDING_SUPERVISOR
 from tests.test_ap_answer import FAKE_BEARER, _PostServer
 from tests.test_signoff_draft import _git, _repo_with_task_branch
+from tests.test_supervisor_inbox_cycle import Env
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONTRACT = json.loads((REPO_ROOT / "contracts" / "pulse-api.json").read_text(encoding="utf-8"))
@@ -262,3 +271,105 @@ def test_l_get_escalations_with_and_without_diagnosis_and_stale(tmp_path: Path) 
     h2 = _Handler(repo)
     assert routes.handle_supervisor(h2, "GET", "/api/supervisor/escalations") is True
     assert h2.sent[0][1]["escalations"][0]["head_stale"] is True
+
+
+def test_h_qa_supervisor_listener_and_error_isolation(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    reads: list[str] = []
+    st = get_escalation_store()
+    qa = QASupervisor(tmp_path / "qa.json")
+    qa.set_escalation_listener(escalation_events.SupervisorEscalationListener(
+        store=st, clock=lambda: 10.0, find_verdict=lambda wt, t: (reads.append(t) or VerdictCommit("abc1234", "x")),
+    ))
+    task_fail = {"ticket": "AGP-900", "status": "QA_FAILED", "verification_round": 2, "worktree_path": str(tmp_path), "verifier_role": "r"}
+    qa._poll_task(tmp_path / "AgentPulse", task_fail, allow_auto=False)
+    qa._poll_task(tmp_path / "AgentPulse", task_fail, allow_auto=False)
+    assert (len(reads), len(st.list_open())) == (1, 1)
+    eid = st.list_open()[0]["id"]
+    qa._poll_task(tmp_path / "AgentPulse", {**task_fail, "status": "IN_VERIFICATION", "verification_round": 3}, allow_auto=False)
+    assert st.get(eid)["state"] == "CLOSED"
+    qa._poll_task(tmp_path / "AgentPulse", task_fail, allow_auto=False)
+    assert (len(reads), st.get(eid)["state"]) == (1, "CLOSED")
+    qa.set_escalation_listener(SimpleNamespace(escalated=lambda *_: (_ for _ in ()).throw(RuntimeError("boom")), round_started=lambda *_: (_ for _ in ()).throw(RuntimeError("boom2"))))
+    qa._poll_task(tmp_path / "AgentPulse", task_fail, allow_auto=False)
+    qa._poll_task(tmp_path / "AgentPulse", {**task_fail, "status": "IN_VERIFICATION", "verification_round": 3}, allow_auto=False)
+    assert "boom" in caplog.text and "boom2" in caplog.text
+
+
+def test_i_finalize_signoff_closes_escalation_and_survives_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    get_escalation_store().record_escalated("AgentPulse", "AGP-900", 2, "abc1234", 10.0, EID)
+    ctx = SimpleNamespace(request=SimpleNamespace(ticket="AGP-900"), tracker=SimpleNamespace(finish_signoff=lambda *_a, **_k: None, get_progress=lambda *_a: {"steps": [{"n": 1}]}), started_at=0.0)
+    assert (steps.finalize_signoff(ctx, tmp_path / "AgentPulse", (), False, ""), get_escalation_store().get(EID)["state"]) == ([{"n": 1}], "CLOSED")
+    monkeypatch.setattr(steps, "close_escalation_events", lambda *_: (_ for _ in ()).throw(RuntimeError("db padlo")))
+    assert steps.finalize_signoff(ctx, tmp_path / "AgentPulse", (), False, "") == [{"n": 1}]
+
+
+def test_j_wake_counts_question_review_and_escalation(tmp_path: Path) -> None:
+    (tmp_path / ".apcfg").mkdir()
+    env, reviews, escs = Env(tmp_path), ReviewStore(":memory:"), EscalationStore(":memory:")
+    env.set_level("Z2")
+    reviews.record_ready("AgentPulse", "AGP-901", "bbb2222", env.now - 5.0, "r-AGP-901-a1b2c3")
+    escs.record_escalated("AgentPulse", "AGP-902", 2, "ccc3333", env.now - 3.0, "e-AGP-902-a1b2c3")
+    run_question_cycle(env.hc, env.buf, CycleDeps(ws=tmp_path, clock=lambda: env.now, memory=env.memory, consult=lambda **_: (True, "x"), spawn=env.jobs.append, reviews=reviews, escalations=escs))
+    assert [p["text"] for m, p in env.hc.wake_requests() if m == "pane.send_input"] == [f"📥 3 nowych zdarzeń — sprawdź: {tmp_path.as_posix()}/AgentPulse/scripts/ap-read inbox"]
+
+
+class _FakeChannel:
+    def __init__(self, wt: Path, result: AgentResult | Exception = AgentResult(status="working"), on_delegate: Any = None) -> None:
+        self.wt, self.result, self.on_delegate, self.delegated = wt, result, on_delegate, []
+
+    def list_agents(self) -> list[AgentInfo]:
+        return [AgentInfo(pane_id="p1", tab_id="t1", agent="claude", cwd=str(self.wt), status="idle", completion_seq=1)]
+
+    def get(self, pane_id: str) -> AgentInfo:
+        return self.list_agents()[0]
+
+    def delegate(self, pane_id: str, prompt: str, **_kw: Any) -> AgentResult:
+        self.delegated.append(prompt)
+        if self.on_delegate:
+            self.on_delegate()
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+def _fix_handler(repo: Path, cookie: str = "ap_session=valid-sid") -> Any:
+    h = _Handler(repo)
+    h.headers = {"Cookie": cookie, "Authorization": f"Bearer {FAKE_BEARER}"} if cookie else {"Authorization": f"Bearer {FAKE_BEARER}"}
+    h.server = SimpleNamespace(session_store=SimpleNamespace(is_valid=lambda sid: sid == "valid-sid"))
+    return h
+
+
+def test_k_fix_refusals_concurrency_release_and_success(tmp_path: Path) -> None:
+    repo, head = _repo_with_two_fails(tmp_path)
+    _git(repo, "checkout", "feat/TST-001-x")
+    st, eid = get_escalation_store(), "e-TST-001-a1b2c3"
+    ch = _FakeChannel(repo)
+    snap = {"tabs": [{"tab_id": "t1", "label": "TST-001"}], "panes": [{"pane_id": "p1", "tab_id": "t1", "cwd": str(repo)}]}
+    task = {"ticket": "TST-001", "status": "QA_FAILED", "verification_round": 2, "worktree_path": str(repo)}
+    deps = FixDeps(review_deps_factory=lambda: ReviewDeps(channel=ch, tabs=SimpleNamespace(snapshot=lambda: snap)), scan_fn=lambda _: [task], clock=lambda: 50.0)
+    assert handle_escalation_fix(_fix_handler(repo, cookie=""), eid, deps)[1]["reason"] == "session_required"
+    assert handle_escalation_fix(_fix_handler(repo, cookie="ap_session=bad"), eid, deps)[1]["reason"] == "session_required"
+    assert handle_escalation_fix(_fix_handler(repo), "bad-id", deps)[1]["reason"] == "escalation_not_found"
+    st.record_escalated(repo.name, "TST-001", 2, head[:7], 10.0, eid)
+    assert handle_escalation_fix(_fix_handler(repo), eid, deps)[1]["reason"] == "not_diagnosed"
+    st.save_diagnosis(eid, DIAG, 11.0)
+    assert handle_escalation_fix(_fix_handler(repo), eid, FixDeps(deps.review_deps_factory, lambda _: [{**task, "status": "IN_VERIFICATION"}], deps.clock))[1]["reason"] == "task_not_escalated"
+    assert handle_escalation_fix(_fix_handler(repo), eid, FixDeps(deps.review_deps_factory, lambda _: [{**task, "worktree_path": str(tmp_path / "missing")}], deps.clock))[1]["reason"] == "report_unavailable"
+    assert st.get(eid)["fix_sent_at"] is None and ch.delegated == []
+    no_tab_deps = FixDeps(lambda: ReviewDeps(channel=ch, tabs=SimpleNamespace(snapshot=lambda: {"tabs": [], "panes": []})), deps.scan_fn, deps.clock)
+    assert (handle_escalation_fix(_fix_handler(repo), eid, no_tab_deps)[1]["reason"], st.get(eid)["fix_sent_at"]) == ("executor_unavailable", None)
+    for err_res in (AgentResult(status="timeout"), RuntimeError("herdr padl")):
+        bad_ch = _FakeChannel(repo, err_res)
+        r = handle_escalation_fix(_fix_handler(repo), eid, FixDeps(lambda: ReviewDeps(channel=bad_ch, tabs=SimpleNamespace(snapshot=lambda: snap)), deps.scan_fn, deps.clock))
+        assert (r[0], r[1]["reason"], st.get(eid)["fix_sent_at"]) == (502, "delivery_failed", None)
+    nested: list[tuple[int, dict[str, Any]]] = []
+    ch.on_delegate = lambda: nested.append(handle_escalation_fix(_fix_handler(repo), eid, deps))
+    code, ok = handle_escalation_fix(_fix_handler(repo), eid, deps)
+    _valid(ok, "supervisor_escalation_fix_response")
+    assert (code, ok["prompt_path"], len(ch.delegated), nested[0][1]["reason"]) == (200, ".agentpulse/prompts/TST-001-fix-r2-owner.md", 1, "fix_already_sent")
+    assert (repo / ok["prompt_path"]).is_file() and handle_escalation_fix(_fix_handler(repo), eid, deps)[1]["reason"] == "fix_already_sent"
+    st.close(repo.name, "TST-001", 60.0)
+    assert handle_escalation_fix(_fix_handler(repo), eid, deps)[1]["reason"] == "escalation_closed"
+    st.record_escalated(repo.name, "TST-001", 3, "0000000", 70.0, "e-TST-001-d4e5f6")
+    st.save_diagnosis("e-TST-001-d4e5f6", DIAG, 71.0)
+    assert handle_escalation_fix(_fix_handler(repo), "e-TST-001-d4e5f6", FixDeps(deps.review_deps_factory, lambda _: [{**task, "verification_round": 3}], deps.clock))[1]["reason"] == "head_stale"

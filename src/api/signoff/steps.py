@@ -14,6 +14,7 @@ from src.adapters.git.repo_state import detect_base_branch, find_task_branch, is
 from src.adapters.git.worktree_registry import WorktreePermissionError, resolve_task_worktree, safe_prune_worktrees
 from src.adapters.git.worktrees import cleanup_worktree
 from src.agent_trust import release_task_dir
+from src.api.supervisor.escalation_events import close_escalation_events
 from src.api.supervisor.review_events import close_review_events
 from src.domain.signoff.messages import (
     permission_hint_backlog,
@@ -237,6 +238,13 @@ def _close_review_events(repo_name: str, ticket: str) -> None:
         logger.warning("Odbiór %s/%s: nie zamknięto zdarzenia skrzynki Zarządcy: %s", repo_name, ticket, exc)
 
 
+def _close_escalation_events(repo_name: str, ticket: str) -> None:
+    try:
+        close_escalation_events(repo_name, ticket)
+    except Exception as exc:
+        logger.warning("Odbiór %s/%s: nie zamknięto zdarzenia eskalacji QA: %s", repo_name, ticket, exc)
+
+
 def finalize_signoff(
     ctx: SignoffContext,
     target_repo: Path,
@@ -251,6 +259,7 @@ def finalize_signoff(
     ticket = ctx.request.ticket
     ctx.tracker.finish_signoff(target_repo.name, ticket, status="done", second_brain_committed=sb_committed)
     _close_review_events(target_repo.name, ticket)
+    _close_escalation_events(target_repo.name, ticket)
     snap = ctx.tracker.get_progress(target_repo.name, ticket) or {}
     total_s = time.perf_counter() - ctx.started_at
     if total_s > 1.0:
