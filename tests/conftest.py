@@ -251,6 +251,15 @@ def _isolate_review_store(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture(autouse=True)
+def _isolate_escalation_store(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    from src.adapters import escalation_store
+
+    path = tmp_path_factory.mktemp("escalation-store-iso") / "agentpulse.db"
+    escalation_store.reset_escalation_store(path)
+    return path
+
+
+@pytest.fixture(autouse=True)
 def _clear_workspace_repos_cache() -> Generator[None, None, None]:
     """AGP-120: czyści 5-sekundową pamięć `workspace_repos._cache` przed i po każdym teście."""
     import src.workspace_repos as workspace_repos
