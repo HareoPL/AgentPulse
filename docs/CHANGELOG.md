@@ -4,6 +4,11 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-15 (AGP-191, odczyt „Dozwolonych ścieżek” zgodny z bramką `commit-msg`; Core bez zmiany wersji, kontrakt bez zmian)
+
+### Naprawiono
+- Odczyt sekcji `## Dozwolone ścieżki` w `extract_allowed_paths` (`src/domain/fences/paths.py`) działa teraz tak samo jak bramka `scripts/hooks/commit-msg` (`fence_allowed_re`): dla linii zaczynających się bez wcięcia od ``- ` `` bierze wyłącznie tekst do pierwszego następnego backticka (lub do końca linii przy braku zamykającego backticka) i pomija linie z wcięciem, bez backticka oraz puste wpisy (``- `` ``, ``- ` ``). Dopiski po ścieżce (np. ``- `plik` — wyłącznie …`` w `AGP-167` i `AGP-174`) nie zniekształcają już listy ścieżek w prompcie workera ani wykrywania kolizji ścieżek demona (AGP-191).
+
 ## Niewydane — 2026-12-11 (AGP-180, skrzynka Zarządcy: zdarzenie `READY_FOR_REVIEW` i szkic odbioru Zarządcy `ap-answer review`; Core bez zmiany wersji, `pulse-api` `1.46.0` → `1.47.0`)
 
 ### Dodano

@@ -21,7 +21,7 @@ def parse_fence_header(lines: Sequence[str], fallback_ticket: str) -> tuple[str,
 
 
 def extract_allowed_paths(lines: Sequence[str]) -> list[str]:
-    """Ekstrahuje pozycje sekcji `## Dozwolone ścieżki`."""
+    """Ekstrahuje pozycje sekcji `## Dozwolone ścieżki` zgodnie z bramką `commit-msg`."""
     allowed_paths: list[str] = []
     in_fence = False
     for line in lines:
@@ -29,7 +29,7 @@ def extract_allowed_paths(lines: Sequence[str]) -> list[str]:
             in_fence = True
         elif in_fence and line.startswith("## "):
             in_fence = False
-        elif in_fence and line.strip().startswith("- "):
-            if p := line.strip()[2:].strip().strip("`"):
-                allowed_paths.append(p)
+        elif in_fence and line.startswith("- `"):
+            if entry := line[3:].split("`", 1)[0]:
+                allowed_paths.append(entry)
     return allowed_paths
