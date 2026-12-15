@@ -9,17 +9,31 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import jsonschema
 import pytest
 
 import src.adapters.escalation_store as store_mod
 import src.domain.supervisor_escalation as dom
 from src.adapters.escalation_store import EscalationStore, get_escalation_store
+from src.adapters.review_store import get_review_store
 from src.api.supervisor import routes
+from src.domain.qa_report import build_verdict_commit_message
 from src.domain.supervisor_agy import gate_decision
-from src.domain.supervisor_session import ap_answer_path
+from src.domain.supervisor_inbox import render_inbox
+from src.domain.supervisor_review import REVIEW_INSTRUCTION_LINE
+from src.domain.supervisor_session import ap_answer_path, resolve_read_command
+from src.question_buffer import QuestionBuffer
+from src.question_store import STATE_PENDING_SUPERVISOR
 from tests.test_ap_answer import FAKE_BEARER, _PostServer
+from tests.test_signoff_draft import _git, _repo_with_task_branch
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+CONTRACT = json.loads((REPO_ROOT / "contracts" / "pulse-api.json").read_text(encoding="utf-8"))
+SCHEMA = json.loads((REPO_ROOT / "contracts" / "pulse-api.schema.json").read_text(encoding="utf-8"))
+
+
+def _valid(payload: Any, name: str) -> None:
+    jsonschema.validate(payload, {"$ref": f"#/$defs/{name}", "$defs": SCHEMA["$defs"]})
 
 EID, EID2, EID_B = "e-AGP-900-a1b2c3", "e-AGP-900-d4e5f6", "e-AGP-901-a1b2c3"
 DIAG = {"option": "A", "cause": "Brak testu dla przypadku X.", "rationale": "Raport FAIL rundy 2 wskazuje test_x."}
@@ -181,3 +195,70 @@ def test_e_gate_decision_diagnose_z2_allow_z1_deny() -> None:
     payload = {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}}
     assert gate_decision(payload, "/ws", "Z2")["decision"] == "allow"
     assert gate_decision(payload, "/ws", "Z1")["decision"] == "deny"
+    esc_ep = next(e for e in CONTRACT["additional_endpoints"] if e["path"] == "/api/supervisor/escalations" and e["method"] == "GET")
+    assert [(o["key"], o["text"]) for o in esc_ep["response"]["example"]["options"]] == list(dom.OPTION_CATALOG)
+
+
+def test_f_inbox_merges_three_kinds_and_orders_instructions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    buf = QuestionBuffer()
+    q = buf.add_or_update("AGP-902", "AGP-902", "Pytanie?", initial_state=STATE_PENDING_SUPERVISOR)
+    get_review_store().record_ready("AgentPulse", "AGP-901", "bbb2222", q.created_at - 2.0, "r-AGP-901-a1b2c3")
+    get_escalation_store().record_escalated("AgentPulse", "AGP-900", 2, "abc1234", q.created_at - 5.0, EID)
+    monkeypatch.setattr(routes, "get_question_buffer", lambda db_path=None: buf)
+    h = _Handler(_ws(tmp_path, "Z2"))
+    assert routes.handle_supervisor(h, "GET", "/api/supervisor/inbox") is True
+    code, payload = h.sent[0]
+    _valid(payload, "supervisor_inbox_response")
+    assert (code, payload["count"], [e["id"] for e in payload["events"]]) == (200, 3, [EID, "r-AGP-901-a1b2c3", q.id])
+    lines = render_inbox(payload).rstrip("\n").split("\n")
+    assert (lines[-3], lines[-2], "ap-answer answer <id>" in lines[-1]) == (dom.DIAGNOSE_INSTRUCTION_LINE, REVIEW_INSTRUCTION_LINE, True)
+
+
+def _repo_with_two_fails(tmp_path: Path) -> tuple[Path, str]:
+    repo = tmp_path / "repo"
+    _repo_with_task_branch(repo)
+    _git(repo, "checkout", "feat/TST-001-x")
+    for rnd in (1, 2):
+        msg = build_verdict_commit_message("TST-001", "FAIL", "contract-fence-reviewer", f"Raport FAIL runda {rnd}")
+        _git(repo, "commit", "--allow-empty", "-m", msg)
+    head = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "main")
+    return repo, head
+
+
+def test_g_ap_read_escalation_two_fails_and_404s(tmp_path: Path) -> None:
+    repo, head = _repo_with_two_fails(tmp_path)
+    resolved = resolve_read_command(["escalation", repo.name, "TST-001"])
+    assert (resolved.paths, resolved.view) == ((f"/api/supervisor/escalations/{repo.name}/TST-001",), None)
+    get_escalation_store().record_escalated(repo.name, "TST-001", 2, head[:7], 10.0, "e-TST-001-a1b2c3")
+    h = _Handler(repo)
+    assert routes.handle_supervisor(h, "GET", f"/api/supervisor/escalations/{repo.name}/TST-001") is True
+    code, payload = h.sent[0]
+    _valid(payload, "supervisor_escalation_facts_response")
+    assert (code, [r["report"] for r in payload["reports"]]) == (200, ["Raport FAIL runda 1", "Raport FAIL runda 2"])
+    assert any(["Weryfikacja", "FAIL"] in c["footers"] for c in payload["commits"]) and payload["event"]["head_stale"] is False
+    for bad_path in ("/api/supervisor/escalations/nieznane/TST-001", f"/api/supervisor/escalations/{repo.name}/bad", f"/api/supervisor/escalations/{repo.name}/TST-999"):
+        hb = _Handler(repo)
+        assert routes.handle_supervisor(hb, "GET", bad_path) is True and hb.sent[0][0] == 404
+        _valid(hb.sent[0][1], "supervisor_escalation_facts_response")
+
+
+def test_l_get_escalations_with_and_without_diagnosis_and_stale(tmp_path: Path) -> None:
+    repo, head = _repo_with_two_fails(tmp_path)
+    st = get_escalation_store()
+    st.record_escalated(repo.name, "TST-001", 2, head[:7], 10.0, "e-TST-001-a1b2c3")
+    st.save_diagnosis("e-TST-001-a1b2c3", DIAG, 11.0)
+    st.record_escalated(repo.name, "TST-002", 2, "0000000", 12.0, "e-TST-002-a1b2c3")
+    h = _Handler(repo)
+    assert routes.handle_supervisor(h, "GET", "/api/supervisor/escalations") is True
+    code, payload = h.sent[0]
+    _valid(payload, "supervisor_escalations_response")
+    assert (code, len(payload["options"]), len(payload["escalations"])) == (200, 3, 2)
+    e1, e2 = payload["escalations"]
+    assert (e1["diagnosis"]["option"], e1["head_stale"], e2["diagnosis"], e2["head_stale"]) == ("A", False, None, None)
+    _git(repo, "checkout", "feat/TST-001-x")
+    _git(repo, "commit", "--allow-empty", "-m", "fix(x): nowy\n\nRefs: TST-001")
+    _git(repo, "checkout", "main")
+    h2 = _Handler(repo)
+    assert routes.handle_supervisor(h2, "GET", "/api/supervisor/escalations") is True
+    assert h2.sent[0][1]["escalations"][0]["head_stale"] is True

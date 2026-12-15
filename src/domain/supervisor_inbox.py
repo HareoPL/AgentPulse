@@ -25,6 +25,7 @@ WORKTREE_PATH_MARKER = "/.worktrees/"
 
 EVENT_KIND_QUESTION = "QUESTION"
 EVENT_KIND_READY_FOR_REVIEW = "READY_FOR_REVIEW"
+EVENT_KIND_QA_FAILED = "QA_FAILED"
 SHORT_HEAD_LEN = 7
 REVIEW_COMMAND = "ap-answer review <id> '<zmieniono>' '<zmierzono>' '<nie uruchomiono>' '<co by to obaliło>'"
 REVIEW_QUOTING_RULE = (
@@ -34,6 +35,14 @@ REVIEW_QUOTING_RULE = (
 REVIEW_INSTRUCTION_LINE = (
     f"Szkic odbioru po zdarzeniu {EVENT_KIND_READY_FOR_REVIEW} wysyłasz poleceniem {REVIEW_COMMAND} — "
     f"{REVIEW_QUOTING_RULE}"
+)
+DIAGNOSE_COMMAND = "ap-answer diagnose <id> <A|B|C> '<przyczyna>' '<uzasadnienie>'"
+DIAGNOSE_QUOTING_RULE = (
+    "opcja z katalogu (A: nowa runda wykonawcy z diagnozą, B: poprawka płotu, C: ręczny audyt QA), "
+    "każdy tekst w apostrofach, apostrof jako '\\'', nowa linia jako \\n, bez cudzysłowów podwójnych, wyłącznie fakty."
+)
+DIAGNOSE_INSTRUCTION_LINE = (
+    f"Diagnozę po zdarzeniu {EVENT_KIND_QA_FAILED} wysyłasz poleceniem {DIAGNOSE_COMMAND} — {DIAGNOSE_QUOTING_RULE}"
 )
 
 REASON_TIMEOUT = "timeout"
@@ -164,11 +173,18 @@ def build_inbox_events(items: Iterable[InboxQuestion], now: float) -> list[dict[
 
 
 def build_inbox_payload(
-    level: str, items: Iterable[InboxQuestion], now: float, review_events: Iterable[Mapping[str, Any]] = (),
+    level: str,
+    items: Iterable[InboxQuestion],
+    now: float,
+    review_events: Iterable[Mapping[str, Any]] = (),
+    escalation_events: Iterable[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
-    """Odpowiedź `GET /api/supervisor/inbox` (`$defs/supervisor_inbox_response`): pytania i zdarzenia
-    `READY_FOR_REVIEW` (`supervisor_review.build_review_events`) jedną listą według `created_at`, najstarsze pierwsze."""
-    merged = [*build_inbox_events(items, now), *(dict(event) for event in review_events)]
+    """Odpowiedź `GET /api/supervisor/inbox`: pytania, `READY_FOR_REVIEW` i `QA_FAILED` według `created_at`."""
+    merged = [
+        *build_inbox_events(items, now),
+        *(dict(event) for event in review_events),
+        *(dict(event) for event in escalation_events),
+    ]
     events = sorted(merged, key=lambda event: float(event["created_at"]))
     return {"status": "ok", "level": normalize_level(level), "events": events, "count": len(events)}
 
@@ -215,6 +231,40 @@ def _question_lines(ev: Mapping[str, Any]) -> list[str]:
     ]
 
 
+def render_escalation_lines(event: Mapping[str, Any]) -> list[str]:
+    """Linia zdarzenia `QA_FAILED` widoku `ap-read inbox` i linia instrukcji dla Zarządcy (AGP-222)."""
+    eid, repo, ticket = event.get("id", ""), event.get("repo", ""), event.get("ticket", "")
+    rnd, head = event.get("round", 0), str(event.get("head", ""))[:SHORT_HEAD_LEN]
+    command = DIAGNOSE_COMMAND.replace("<id>", str(eid))
+    return [
+        f"- [{EVENT_KIND_QA_FAILED}] {eid} | {repo}/{ticket} runda {rnd} @ {head} | czeka {event.get('waiting_s', 0)} s",
+        f"  Przeczytaj ap-read escalation {repo} {ticket} (raporty FAIL rund, commity ze stopkami, numstat) i płot "
+        f"docs/tasks/{ticket}.md, napisz Właścicielowi w karcie diagnozę w 3 zdaniach (każde twierdzenie ze źródłem), "
+        f"potem {command} — {DIAGNOSE_QUOTING_RULE}",
+    ]
+
+
+def _event_lines(ev: Mapping[str, Any]) -> list[str]:
+    kind = ev.get("kind")
+    if kind == EVENT_KIND_QA_FAILED:
+        return render_escalation_lines(ev)
+    return render_review_lines(ev) if kind == EVENT_KIND_READY_FOR_REVIEW else _question_lines(ev)
+
+
+def _inbox_instruction_lines(events_list: list[Mapping[str, Any]]) -> list[str]:
+    kinds = {ev.get("kind") for ev in events_list}
+    lines: list[str] = []
+    if EVENT_KIND_QA_FAILED in kinds:
+        lines.append(DIAGNOSE_INSTRUCTION_LINE)
+    if EVENT_KIND_READY_FOR_REVIEW in kinds:
+        lines.append(REVIEW_INSTRUCTION_LINE)
+    lines.append(
+        'Odpowiedz workerowi poleceniem ap-answer answer <id> <ścieżka#Nagłówek H2> "<odpowiedź>" '
+        'albo przekaż pytanie Właścicielowi: ap-answer escalate <id> <A|B|C> "A) …" "B) …" ["C) …"].'
+    )
+    return lines
+
+
 def render_inbox(payload: Mapping[str, Any]) -> str:
     """Widok `ap-read inbox`: poziom, liczba zdarzeń i zdarzenia najstarsze pierwsze."""
     level = str(payload.get("level") or LEVEL_Z1)
@@ -224,11 +274,6 @@ def render_inbox(payload: Mapping[str, Any]) -> str:
         return f"Skrzynka Zarządcy (poziom {level}): brak zdarzeń.\n"
     lines = [f"Skrzynka Zarządcy (poziom {level}): {len(events_list)} zdarzeń, najstarsze pierwsze."]
     for ev in events_list:
-        lines.extend(render_review_lines(ev) if ev.get("kind") == EVENT_KIND_READY_FOR_REVIEW else _question_lines(ev))
-    if any(ev.get("kind") == EVENT_KIND_READY_FOR_REVIEW for ev in events_list):
-        lines.append(REVIEW_INSTRUCTION_LINE)
-    lines.append(
-        'Odpowiedz workerowi poleceniem ap-answer answer <id> <ścieżka#Nagłówek H2> "<odpowiedź>" '
-        'albo przekaż pytanie Właścicielowi: ap-answer escalate <id> <A|B|C> "A) …" "B) …" ["C) …"].'
-    )
+        lines.extend(_event_lines(ev))
+    lines.extend(_inbox_instruction_lines(events_list))
     return "\n".join(lines) + "\n"

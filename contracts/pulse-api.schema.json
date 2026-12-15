@@ -754,7 +754,7 @@
     },
     "supervisor_inbox_response": {
       "type": "object",
-      "description": "AGP-048, AGP-180: odpowiedź GET /api/supervisor/inbox — zdarzenia skrzynki Zarządcy QUESTION i READY_FOR_REVIEW (tylko PENDING_SUPERVISOR, najstarsze pierwsze)",
+      "description": "AGP-048, AGP-180, AGP-222: odpowiedź GET /api/supervisor/inbox — zdarzenia skrzynki Zarządcy QUESTION, READY_FOR_REVIEW i QA_FAILED (tylko PENDING_SUPERVISOR, najstarsze pierwsze)",
       "required": ["status", "level", "events", "count"],
       "properties": {
         "status": { "type": "string", "const": "ok" },
@@ -785,6 +785,21 @@
                   "kind": { "type": "string", "const": "READY_FOR_REVIEW" },
                   "ticket": { "type": "string" },
                   "repo": { "type": "string" },
+                  "head": { "type": "string" },
+                  "created_at": { "type": "number" },
+                  "waiting_s": { "type": "integer", "minimum": 0 }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": ["id", "kind", "ticket", "repo", "round", "head", "created_at", "waiting_s"],
+                "properties": {
+                  "id": { "type": "string", "pattern": "^e-[A-Z][A-Z0-9]*-[0-9]+-[0-9a-f]{6}$" },
+                  "kind": { "type": "string", "const": "QA_FAILED" },
+                  "ticket": { "type": "string" },
+                  "repo": { "type": "string" },
+                  "round": { "type": "integer", "minimum": 1 },
                   "head": { "type": "string" },
                   "created_at": { "type": "number" },
                   "waiting_s": { "type": "integer", "minimum": 0 }
@@ -840,6 +855,215 @@
             "reason": {
               "type": "string",
               "enum": ["invalid_request", "invalid_review", "supervisor_level_z1", "review_not_found", "review_closed"]
+            },
+            "message": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "supervisor_diagnosis_request": {
+      "type": "object",
+      "description": "AGP-222: ciało POST /api/supervisor/diagnoses — diagnoza Zarządcy dla zdarzenia QA_FAILED",
+      "required": ["event_id", "option", "cause", "rationale"],
+      "properties": {
+        "event_id": { "type": "string", "pattern": "^e-[A-Z][A-Z0-9]*-[0-9]+-[0-9a-f]{6}$" },
+        "option": { "type": "string", "enum": ["A", "B", "C"] },
+        "cause": { "type": "string", "maxLength": 4000 },
+        "rationale": { "type": "string", "maxLength": 4000 }
+      },
+      "additionalProperties": false
+    },
+    "supervisor_diagnosis_response": {
+      "description": "AGP-222: odpowiedź POST /api/supervisor/diagnoses",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["status", "event_id", "ticket", "option"],
+          "properties": {
+            "status": { "type": "string", "const": "ok" },
+            "event_id": { "type": "string" },
+            "ticket": { "type": "string" },
+            "option": { "type": "string", "enum": ["A", "B", "C"] }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["status", "reason", "message"],
+          "properties": {
+            "status": { "type": "string", "const": "error" },
+            "reason": {
+              "type": "string",
+              "enum": ["invalid_request", "invalid_diagnosis", "supervisor_level_z1", "escalation_not_found", "escalation_closed"]
+            },
+            "message": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "supervisor_escalation_item": {
+      "type": "object",
+      "description": "AGP-222: pojedyncza otwarta eskalacja QA dla Centrum Decyzji i ap-read escalation",
+      "required": ["id", "repo", "ticket", "round", "head", "state", "created_at", "waiting_s", "diagnosis", "fix_sent", "head_stale"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^e-[A-Z][A-Z0-9]*-[0-9]+-[0-9a-f]{6}$" },
+        "repo": { "type": "string" },
+        "ticket": { "type": "string" },
+        "round": { "type": "integer", "minimum": 1 },
+        "head": { "type": "string" },
+        "state": { "type": "string", "enum": ["PENDING_SUPERVISOR", "DIAGNOSED"] },
+        "created_at": { "type": "number" },
+        "waiting_s": { "type": "integer", "minimum": 0 },
+        "diagnosis": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["option", "cause", "rationale"],
+              "properties": {
+                "option": { "type": "string", "enum": ["A", "B", "C"] },
+                "cause": { "type": "string" },
+                "rationale": { "type": "string" }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "fix_sent": { "type": "boolean" },
+        "head_stale": { "type": ["boolean", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "supervisor_escalations_response": {
+      "type": "object",
+      "description": "AGP-222: odpowiedź GET /api/supervisor/escalations",
+      "required": ["status", "options", "escalations"],
+      "properties": {
+        "status": { "type": "string", "const": "ok" },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["key", "text"],
+            "properties": {
+              "key": { "type": "string", "enum": ["A", "B", "C"] },
+              "text": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "escalations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/supervisor_escalation_item" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "supervisor_escalation_facts_response": {
+      "description": "AGP-222: odpowiedź GET /api/supervisor/escalations/{repo_id}/{ticket}",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["status", "event", "reports", "commits", "numstat"],
+          "properties": {
+            "status": { "type": "string", "const": "ok" },
+            "event": {
+              "oneOf": [
+                { "type": "null" },
+                { "$ref": "#/$defs/supervisor_escalation_item" }
+              ]
+            },
+            "reports": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["sha", "report"],
+                "properties": {
+                  "sha": { "type": "string" },
+                  "report": { "type": "string" }
+                },
+                "additionalProperties": false
+              }
+            },
+            "commits": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["sha", "subject", "footers"],
+                "properties": {
+                  "sha": { "type": "string" },
+                  "subject": { "type": "string" },
+                  "footers": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": { "type": "string" },
+                      "minItems": 2,
+                      "maxItems": 2
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "numstat": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": { "type": "string" },
+                "minItems": 3,
+                "maxItems": 3
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["status", "message"],
+          "properties": {
+            "status": { "type": "string", "const": "error" },
+            "message": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "supervisor_escalation_fix_response": {
+      "description": "AGP-222: odpowiedź POST /api/supervisor/escalations/{event_id}/fix",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["status", "event_id", "ticket", "prompt_path"],
+          "properties": {
+            "status": { "type": "string", "const": "ok" },
+            "event_id": { "type": "string" },
+            "ticket": { "type": "string" },
+            "prompt_path": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["status", "reason", "message"],
+          "properties": {
+            "status": { "type": "string", "const": "error" },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "escalation_not_found",
+                "escalation_closed",
+                "not_diagnosed",
+                "fix_already_sent",
+                "head_stale",
+                "task_not_escalated",
+                "report_unavailable",
+                "executor_unavailable",
+                "delivery_failed",
+                "session_required"
+              ]
             },
             "message": { "type": "string" }
           },

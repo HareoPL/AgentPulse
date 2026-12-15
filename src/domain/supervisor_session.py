@@ -67,6 +67,9 @@ SUPERVISOR_PROMPT_INBOX_NOTE = (
     "Po zdarzeniu READY_FOR_REVIEW czytasz {ap_read} draft <repo> <TICKET> i płot docs/tasks/<TICKET>.md, piszesz "
     "Właścicielowi podsumowanie zmiany w 3 zdaniach i wysyłasz szkic czterech pól odbioru poleceniem "
     "{ap_answer} review wyłącznie z faktów, bez wypełniania pliku płotu.\n"
+    "Po zdarzeniu QA_FAILED czytasz {ap_read} escalation <repo> <TICKET> i płot docs/tasks/<TICKET>.md, piszesz "
+    "Właścicielowi diagnozę w 3 zdaniach i wysyłasz {ap_answer} diagnose z jedną opcją z katalogu, "
+    "wyłącznie z faktów, niczego nie uruchamiając.\n"
 )
 
 
@@ -181,6 +184,14 @@ INBOX_READ_ENDPOINTS: tuple[ReadEndpoint, ...] = (
             ReadArg("TICKET", "ticket", TICKET_RE, optional=False, for_view=False),
         ),
         ("/api/tasks/{repo_id}/{ticket}/signoff-draft?source=agentpulse",),
+    ),
+    ReadEndpoint(
+        "escalation",
+        (
+            ReadArg("repo", "repo_id", SAFE_ID_RE, optional=False, for_view=False),
+            ReadArg("TICKET", "ticket", TICKET_RE, optional=False, for_view=False),
+        ),
+        ("/api/supervisor/escalations/{repo_id}/{ticket}",),
     ),
 )
 

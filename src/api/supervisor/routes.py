@@ -10,11 +10,18 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from src.adapters.escalation_store import EscalationStore, get_escalation_store
 from src.adapters.review_store import ReviewStore, get_review_store
 from src.adapters.supervisor_config import read_supervisor_level
 from src.api.supervisor.answers import handle_answers_post
-from src.api.supervisor.escalations import handle_diagnoses_post
+from src.api.supervisor.escalations import (
+    escalation_store_for,
+    handle_diagnoses_post,
+    handle_escalation_facts_get,
+    handle_escalations_get,
+)
 from src.api.supervisor.reviews import handle_reviews_post, review_store_for
+from src.domain.supervisor_escalation import build_escalation_events
 from src.domain.supervisor_inbox import build_inbox_payload
 from src.domain.supervisor_review import build_review_events
 from src.question_buffer import QuestionBuffer, get_question_buffer
@@ -25,20 +32,47 @@ SUPERVISOR_INBOX_PATH = "/api/supervisor/inbox"
 SUPERVISOR_ANSWERS_PATH = "/api/supervisor/answers"
 SUPERVISOR_REVIEWS_PATH = "/api/supervisor/reviews"
 SUPERVISOR_DIAGNOSES_PATH = "/api/supervisor/diagnoses"
+SUPERVISOR_ESCALATIONS_PATH = "/api/supervisor/escalations"
 
 
-def inbox_payload(buf: QuestionBuffer, level: str, now: float, reviews: ReviewStore | None = None) -> dict[str, Any]:
-    """Odpowiedź skrzynki: pytania `PENDING_SUPERVISOR` i zdarzenia `READY_FOR_REVIEW` (`$defs/supervisor_inbox_response`)."""
-    store = reviews if reviews is not None else get_review_store()
-    review_events = build_review_events(store.pending(now), now)
-    return build_inbox_payload(level, buf.items_in_state(STATE_PENDING_SUPERVISOR), now, review_events)
+def inbox_payload(
+    buf: QuestionBuffer,
+    level: str,
+    now: float,
+    reviews: ReviewStore | None = None,
+    escalations: EscalationStore | None = None,
+) -> dict[str, Any]:
+    """Odpowiedź skrzynki: pytania `PENDING_SUPERVISOR`, `READY_FOR_REVIEW` i `QA_FAILED`."""
+    review_store = reviews if reviews is not None else get_review_store()
+    esc_store = escalations if escalations is not None else get_escalation_store()
+    review_events = build_review_events(review_store.pending(now), now)
+    escalation_events = build_escalation_events(esc_store.pending(now), now)
+    return build_inbox_payload(
+        level, buf.items_in_state(STATE_PENDING_SUPERVISOR), now, review_events, escalation_events,
+    )
 
 
 def _handle_inbox_get(handler: Any) -> None:
     db_path = getattr(handler, "db_path", None)
     buf = get_question_buffer(db_path=db_path) if db_path else get_question_buffer()
     level = read_supervisor_level(handler.repo_root)
-    handler._send_json(200, inbox_payload(buf, level, time.time(), review_store_for(handler)))
+    handler._send_json(
+        200, inbox_payload(buf, level, time.time(), review_store_for(handler), escalation_store_for(handler)),
+    )
+
+
+def _dispatch_escalation_get(handler: Any, norm: str) -> bool:
+    if norm == SUPERVISOR_ESCALATIONS_PATH:
+        handle_escalations_get(handler)
+        return True
+    prefix = SUPERVISOR_ESCALATIONS_PATH + "/"
+    if not norm.startswith(prefix):
+        return False
+    parts = norm[len(prefix) :].split("/")
+    if len(parts) == 2 and all(parts):
+        handle_escalation_facts_get(handler, parts[0], parts[1])
+        return True
+    return False
 
 
 def handle_supervisor(handler: Any, method: str, path: str) -> bool:
@@ -46,9 +80,11 @@ def handle_supervisor(handler: Any, method: str, path: str) -> bool:
     if not path.startswith(SUPERVISOR_API_PREFIX):
         return False
     norm = path.rstrip("/")
-    if method == "GET" and norm == SUPERVISOR_INBOX_PATH:
-        _handle_inbox_get(handler)
-        return True
+    if method == "GET":
+        if norm == SUPERVISOR_INBOX_PATH:
+            _handle_inbox_get(handler)
+            return True
+        return _dispatch_escalation_get(handler, norm)
     if method == "POST" and norm == SUPERVISOR_ANSWERS_PATH:
         handle_answers_post(handler)
         return True

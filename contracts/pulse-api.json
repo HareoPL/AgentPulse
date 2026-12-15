@@ -2,8 +2,8 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.47.0",
-  "updated": "2026-12-11",
+  "version": "1.48.0",
+  "updated": "2026-12-15",
   "endpoint": "/api/pulse",
   "method": "GET",
   "producer": "src/server.py",
@@ -1324,7 +1324,7 @@
     {
       "path": "/api/supervisor/inbox",
       "method": "GET",
-      "description": "AGP-048, AGP-180: skrzynka zdarzeń Agenta Zarządcy (Z2) czytana nakładką ap-read inbox — zdarzenia QUESTION (pytania workerów w stanie PENDING_SUPERVISOR, question obcięte do 2000 znaków) i READY_FOR_REVIEW (zadanie po QA PASS czeka na szkic odbioru Zarządcy: id wg ^r-[A-Z][A-Z0-9]*-[0-9]+-[0-9a-f]{6}$, repo, ticket, head = SHA commitu werdyktu QA; zdarzenie znika ze skrzynki po szkicu ap-answer review albo po odbiorze) jedną listą według created_at, najstarsze pierwsze, count = suma; waiting_s = sekundy od created_at; level = poziom z supervisor_level (brak klucza ⇒ Z1); endpoint tylko czyta bufor pytań i magazyn zdarzeń supervisor_reviews, bez Herdr i bez konsultacji; sesja jak przy innych GET",
+      "description": "AGP-048, AGP-180, AGP-222: skrzynka zdarzeń Agenta Zarządcy (Z2) czytana nakładką ap-read inbox — zdarzenia QUESTION (pytania workerów w stanie PENDING_SUPERVISOR, question obcięte do 2000 znaków), READY_FOR_REVIEW (zadanie po QA PASS czeka na szkic odbioru Zarządcy: id wg ^r-[A-Z][A-Z0-9]*-[0-9]+-[0-9a-f]{6}$, repo, ticket, head) i QA_FAILED (zadanie eskalowane po 2 rundach QA czeka na diagnozę Zarządcy: id wg ^e-[A-Z][A-Z0-9]*-[0-9]+-[0-9a-f]{6}$, repo, ticket, round, head; zdarzenie znika ze skrzynki po diagnozie ap-answer diagnose, nowej rundzie IN_VERIFICATION albo odbiorze) jedną listą według created_at, najstarsze pierwsze, count = suma; waiting_s = sekundy od created_at; level = poziom z supervisor_level (brak klucza ⇒ Z1); endpoint tylko czyta bufor pytań oraz magazyny supervisor_reviews i supervisor_escalations, bez Herdr i bez konsultacji; sesja jak przy innych GET",
       "response": {
         "status_code": 200,
         "content_type": "application/json",
@@ -1487,6 +1487,198 @@
               "status": "error",
               "reason": "review_closed",
               "message": "Zadanie zostało już odebrane — szkic nie jest potrzebny."
+            }
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/supervisor/diagnoses",
+      "method": "POST",
+      "description": "AGP-222: diagnoza Agenta Zarządcy (poziom Z2) dla zdarzenia QA_FAILED skrzynki, wysyłana nakładką ap-answer diagnose <event_id> <A|B|C> '<przyczyna>' '<uzasadnienie>'. Kolejność sprawdzeń, każda odmowa bez zmiany magazynu: poziom Z1 ⇒ 403 supervisor_level_z1; kształt ciała ⇒ 400 (invalid_request / invalid_diagnosis); brak zdarzenia ⇒ 404 escalation_not_found; zdarzenie CLOSED ⇒ 409 escalation_closed. Sukces zapisuje diagnozę i ustawia stan DIAGNOSED.",
+      "request": {
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/supervisor_diagnosis_request",
+        "example": {
+          "event_id": "e-AGP-900-a1b2c3",
+          "option": "A",
+          "cause": "Brak testu dla przypadku brzegowego wskazanego w raporcie rundy 2.",
+          "rationale": "Raport FAIL (commit abc1234) wskazuje wyłącznie brak jednego testu w dozwolonej ścieżce."
+        }
+      },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/supervisor_diagnosis_response",
+        "example": {
+          "status": "ok",
+          "event_id": "e-AGP-900-a1b2c3",
+          "ticket": "AGP-900",
+          "option": "A"
+        },
+        "error_schema_ref": "#/$defs/supervisor_diagnosis_response",
+        "error_responses": {
+          "400": {
+            "description": "Niepoprawny kształt ciała albo treść diagnozy; magazyn bez zmian",
+            "reasons": ["invalid_request", "invalid_diagnosis"],
+            "example": {
+              "status": "error",
+              "reason": "invalid_diagnosis",
+              "message": "Opcja spoza A/B/C albo pole tekstowe puste, ponad 4000 znaków lub ze znakiem sterującym."
+            }
+          },
+          "403": {
+            "description": "Zarządca na poziomie Z1 nie zapisuje diagnoz eskalacji QA",
+            "reasons": ["supervisor_level_z1"],
+            "example": {
+              "status": "error",
+              "reason": "supervisor_level_z1",
+              "message": "Zarządca na poziomie Z1 nie zapisuje diagnoz eskalacji QA."
+            }
+          },
+          "404": {
+            "description": "Brak zdarzenia QA_FAILED o tym event_id",
+            "reasons": ["escalation_not_found"],
+            "example": {
+              "status": "error",
+              "reason": "escalation_not_found",
+              "message": "Nie ma takiego zdarzenia QA_FAILED (albo zastąpiła je nowsza eskalacja)."
+            }
+          },
+          "409": {
+            "description": "Zdarzenie QA_FAILED jest już zamknięte",
+            "reasons": ["escalation_closed"],
+            "example": {
+              "status": "error",
+              "reason": "escalation_closed",
+              "message": "Zdarzenie QA_FAILED jest już zamknięte."
+            }
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/supervisor/escalations",
+      "method": "GET",
+      "description": "AGP-222: otwarte eskalacje QA (PENDING_SUPERVISOR i DIAGNOSED) oraz stały katalog opcji A/B/C dla Centrum Decyzji; dostępny na każdym poziomie Zarządcy, tylko odczyt.",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/supervisor_escalations_response",
+        "example": {
+          "status": "ok",
+          "options": [
+            {"key": "A", "text": "Nowa runda wykonawcy z diagnozą Zarządcy jako wskazówką (przycisk w Centrum Decyzji)."},
+            {"key": "B", "text": "Poprawka płotu przez Właściciela z Planistą, potem nowa runda wykonawcy."},
+            {"key": "C", "text": "Ręczny audyt QA albo odrzucenie werdyktu recenzenta przez Właściciela."}
+          ],
+          "escalations": [
+            {
+              "id": "e-AGP-900-a1b2c3",
+              "repo": "AgentPulse",
+              "ticket": "AGP-900",
+              "round": 2,
+              "head": "abc1234",
+              "state": "DIAGNOSED",
+              "created_at": 1796025600.0,
+              "waiting_s": 42,
+              "diagnosis": {
+                "option": "A",
+                "cause": "Brak testu dla przypadku X.",
+                "rationale": "Raport FAIL rundy 2 wskazuje test_x."
+              },
+              "fix_sent": false,
+              "head_stale": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "path": "/api/supervisor/escalations/{repo_id}/{ticket}",
+      "method": "GET",
+      "description": "AGP-222: fakty eskalacji QA dla ap-read escalation <repo> <TICKET> — otwarte zdarzenie (albo null), wszystkie raporty FAIL z base..branch w kolejności commitów, commity ze stopkami i numstat; 404 dla nieznanego repozytorium, złego ticketu albo braku gałęzi zadania.",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/supervisor_escalation_facts_response",
+        "example": {
+          "status": "ok",
+          "event": null,
+          "reports": [{"sha": "abc1234", "report": "Werdykt: FAIL"}],
+          "commits": [{"sha": "abc1234", "subject": "docs(qa): werdykt (FAIL)", "footers": [["Weryfikacja", "FAIL"], ["Refs", "AGP-900"]]}],
+          "numstat": [["10", "2", "src/example.py"]]
+        },
+        "error_schema_ref": "#/$defs/supervisor_escalation_facts_response",
+        "error_responses": {
+          "404": {
+            "description": "Nieznane repozytorium, nieprawidłowy ticket albo brak gałęzi zadania",
+            "example": {
+              "status": "error",
+              "message": "Brak gałęzi zadania 'AGP-900' w 'AgentPulse'."
+            }
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/supervisor/escalations/{event_id}/fix",
+      "method": "POST",
+      "description": "AGP-222: opcja A z Centrum Decyzji — wysłanie wykonawcy zlecenia nowej rundy z diagnozą Zarządcy (.agentpulse/prompts/<T>-fix-r<N>-owner.md). Akcja wyłącznie Właściciela (wymagana ważna sesja cookie GUI; sam Bearer nie wystarcza ⇒ 403 session_required). Kolejność sprawdzeń: session_required (403) → escalation_not_found (404) → escalation_closed (409) → not_diagnosed (409) → task_not_escalated (409) → head_stale (409) → report_unavailable (409) → atomowa rezerwacja fix_already_sent (409) → executor_unavailable (409) / delivery_failed (502) ze zwolnieniem rezerwacji.",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/supervisor_escalation_fix_response",
+        "example": {
+          "status": "ok",
+          "event_id": "e-AGP-900-a1b2c3",
+          "ticket": "AGP-900",
+          "prompt_path": ".agentpulse/prompts/AGP-900-fix-r2-owner.md"
+        },
+        "error_schema_ref": "#/$defs/supervisor_escalation_fix_response",
+        "error_responses": {
+          "403": {
+            "description": "Brak ważnej sesji cookie GUI Właściciela",
+            "reasons": ["session_required"],
+            "example": {
+              "status": "error",
+              "reason": "session_required",
+              "message": "Opcja A wymaga ważnej sesji przeglądarki Właściciela."
+            }
+          },
+          "404": {
+            "description": "Brak zdarzenia QA_FAILED",
+            "reasons": ["escalation_not_found"],
+            "example": {
+              "status": "error",
+              "reason": "escalation_not_found",
+              "message": "Nie ma takiego zdarzenia QA_FAILED."
+            }
+          },
+          "409": {
+            "description": "Stan zdarzenia, zadania, gałęzi, raportu albo karty wykonawcy uniemożliwia wysłanie opcji A",
+            "reasons": [
+              "escalation_closed",
+              "not_diagnosed",
+              "fix_already_sent",
+              "head_stale",
+              "task_not_escalated",
+              "report_unavailable",
+              "executor_unavailable"
+            ],
+            "example": {
+              "status": "error",
+              "reason": "head_stale",
+              "message": "Na gałęzi są nowe commity po eskalacji — diagnoza może być nieaktualna."
+            }
+          },
+          "502": {
+            "description": "Dostarczenie zlecenia do karty wykonawcy przez Herdr nie powiodło się (rezerwacja zwolniona)",
+            "reasons": ["delivery_failed"],
+            "example": {
+              "status": "error",
+              "reason": "delivery_failed",
+              "message": "Nie udało się dostarczyć zlecenia do karty wykonawcy."
             }
           }
         }

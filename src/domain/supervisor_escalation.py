@@ -9,11 +9,17 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from src.domain.qa_report import FixOrder
+from src.domain.supervisor_inbox import (  # noqa: F401 — reeksport widoku zdarzenia QA_FAILED
+    DIAGNOSE_COMMAND,
+    DIAGNOSE_INSTRUCTION_LINE,
+    DIAGNOSE_QUOTING_RULE,
+    EVENT_KIND_QA_FAILED,
+    render_escalation_lines,
+)
 from src.domain.supervisor_review import MAX_REVIEW_FIELD_CHARS, decode_field, is_draft_stale
 
-EVENT_KIND_QA_FAILED = "QA_FAILED"
 ESCALATION_ID_RE = re.compile(r"^e-[A-Z][A-Z0-9]*-[0-9]+-[0-9a-f]{6}$")
-ESCALATION_RETENTION_S, ACTION_DIAGNOSE, DIAGNOSE_ARGC, SHORT_HEAD_LEN = 30 * 86400, "diagnose", 5, 7
+ESCALATION_RETENTION_S, ACTION_DIAGNOSE, DIAGNOSE_ARGC = 30 * 86400, "diagnose", 5
 ESCALATION_PENDING, ESCALATION_DIAGNOSED, ESCALATION_CLOSED = "PENDING_SUPERVISOR", "DIAGNOSED", "CLOSED"
 
 OPTION_CATALOG: tuple[tuple[str, str], ...] = (
@@ -41,13 +47,6 @@ FIX_REASONS: tuple[str, ...] = (
     REASON_HEAD_STALE, REASON_TASK_NOT_ESCALATED, REASON_REPORT_UNAVAILABLE, REASON_EXECUTOR_UNAVAILABLE,
     REASON_DELIVERY_FAILED, REASON_SESSION_REQUIRED,
 )
-
-DIAGNOSE_COMMAND = "ap-answer diagnose <id> <A|B|C> '<przyczyna>' '<uzasadnienie>'"
-DIAGNOSE_QUOTING_RULE = (
-    "opcja z katalogu (A: nowa runda wykonawcy z diagnozą, B: poprawka płotu, C: ręczny audyt QA), "
-    "każdy tekst w apostrofach, apostrof jako '\\'', nowa linia jako \\n, bez cudzysłowów podwójnych, wyłącznie fakty."
-)
-DIAGNOSE_INSTRUCTION_LINE = f"Diagnozę po zdarzeniu {EVENT_KIND_QA_FAILED} wysyłasz poleceniem {DIAGNOSE_COMMAND} — {DIAGNOSE_QUOTING_RULE}"
 
 _DIAGNOSIS_KEYS: frozenset[str] = frozenset({"event_id", "option", "cause", "rationale"})
 _FOOTER_RE = re.compile(r"^([A-ZĄĆĘŁŃÓŚŹŻ][A-Za-z0-9ąćęłńóśźżĄĆĘŁŃÓŚŹŻ_-]*):[ \t]*(\S.*)$")
@@ -121,18 +120,6 @@ def build_escalation_events(rows: Iterable[Mapping[str, Any]], now: float) -> li
          "round": int(r["round"]), "head": str(r["head"]), "created_at": float(r["created_at"]),
          "waiting_s": max(0, int(now - float(r["created_at"])))}
         for r in pending
-    ]
-
-
-def render_escalation_lines(event: Mapping[str, Any]) -> list[str]:
-    eid, repo, ticket = event.get("id", ""), event.get("repo", ""), event.get("ticket", "")
-    rnd, head = event.get("round", 0), str(event.get("head", ""))[:SHORT_HEAD_LEN]
-    cmd = DIAGNOSE_COMMAND.replace("<id>", str(eid))
-    return [
-        f"- [{EVENT_KIND_QA_FAILED}] {eid} | {repo}/{ticket} runda {rnd} @ {head} | czeka {event.get('waiting_s', 0)} s",
-        f"  Przeczytaj ap-read escalation {repo} {ticket} (raporty FAIL rund, commity ze stopkami, numstat) i płot "
-        f"docs/tasks/{ticket}.md, napisz Właścicielowi w karcie diagnozę w 3 zdaniach (każde twierdzenie ze źródłem), "
-        f"potem {cmd} — {DIAGNOSE_QUOTING_RULE}",
     ]
 
 

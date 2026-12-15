@@ -184,7 +184,7 @@ def test_b_handle_supervisor_dispatches_only_get_inbox(tmp_path: Path, monkeypat
 
 
 def test_b_inbox_read_outside_read_endpoints_and_usage() -> None:
-    assert [ep.name for ep in INBOX_READ_ENDPOINTS] == ["inbox", "draft"]
+    assert [ep.name for ep in INBOX_READ_ENDPOINTS] == ["inbox", "draft", "escalation"]
     assert "inbox" not in [ep.name for ep in READ_ENDPOINTS]
     assert "inbox" not in format_read_usage()
     resolved = resolve_read_command(["inbox"])
