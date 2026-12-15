@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from src.domain.qa_security import render_security_section, security_triggers
 from src.product_prompts import build_sprint_planning_prompt
 
 TOKEN_NO_KNOWLEDGE = "[BRAK_WIEDZY_W_SECOND_BRAIN]"
@@ -301,6 +302,14 @@ def _truncate_diff(diff: str, max_chars: int) -> str:
     return diff[:max_chars] + note
 
 
+def _security_criteria_block(task_fence: str, diff_text: str) -> tuple[str, int]:
+    """Zwraca `(sekcja_kryterium_5, liczba_kryteriów)` na treści sprzed `_defang` i obcięcia diffu."""
+    triggers = security_triggers(task_fence or "", diff_text or "")
+    if not triggers:
+        return "", 4
+    return f"{_defang(render_security_section(triggers))}\n", 5
+
+
 def build_reviewer_prompt(
     task_fence: str,
     ticket: str,
@@ -313,7 +322,8 @@ def build_reviewer_prompt(
     nonce: str | None = None,
     role_instructions: str = "",
 ) -> str:
-    """Buduje ustrukturyzowany prompt dla recenzenta w trybie tylko do odczytu (AGP-051, AGP-092, AGP-109, D-09, D-15)."""
+    """Buduje ustrukturyzowany prompt dla recenzenta w trybie tylko do odczytu (AGP-051, AGP-092, AGP-109, AGP-112, D-09, D-15)."""
+    security_section, criteria_count = _security_criteria_block(task_fence, diff_text)
     fence_clean = _defang(task_fence.strip()) if task_fence else f"(brak treści płotu docs/tasks/{ticket}.md)"
     diff_clean = _defang(_truncate_diff(diff_text.strip(), diff_max_chars)) if diff_text else "(brak zmian w diff)"
     log_clean = _defang(commit_log.strip()) if commit_log and commit_log.strip() else "(brak commitów gałęzi)"
@@ -339,7 +349,8 @@ def build_reviewer_prompt(
         f"1. Płot zadania: Czy zmiany w diffie mieszczą się ściśle w dozwolonych ścieżkach zadania {ticket}?\n"
         f"2. Wyrocznia: Oceń dowody pomiaru ze stopek 'Wyrocznia:' / 'Mutacja:' w commitach i treść testów w diffie — nie uruchamiasz testów.\n"
         f"3. Próba mutacyjna: Czy wykonawca przedstawił poprawną stopkę 'Mutacja:' i czy testy obalają błędy?\n"
-        f"4. Standard architektoniczny: Czy zachowano reguły Second Brain (SRP, limity modułów 150-350 linii, brak surowych print, atomowy zapis)?\n\n"
+        f"4. Standard architektoniczny: Czy zachowano reguły Second Brain (SRP, limity modułów 150-350 linii, brak surowych print, atomowy zapis)?\n"
+        f"{security_section}\n"
         f"PŁOT ZADANIA (docs/tasks/{ticket}.md):\n"
         f"{fence_clean}\n\n"
         f"COMMITY GAŁĘZI ZADANIA (treść i stopki):\n"
@@ -349,7 +360,7 @@ def build_reviewer_prompt(
         f"DIFF ZMIAN GAŁĘZI ZADANIA:\n"
         f"{diff_clean}\n\n"
         f"FORMAT ODPOWIEDZI:\n"
-        f"Przedstaw zwięzłą analizę każdego z 4 kryteriów. {format_rule}"
+        f"Przedstaw zwięzłą analizę każdego z {criteria_count} kryteriów. {format_rule}"
         f"i jedno ze słów PASS albo FAIL; uzasadnienie (zwłaszcza dla FAIL) podaj przed tą linią.\n"
         f"{REVIEW_END_MARKER}"
     )
