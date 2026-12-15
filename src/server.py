@@ -61,6 +61,7 @@ from src.api.server_control import (  # noqa: E402
 from src.api.session_api import (  # noqa: E402
     bearer_matches, handle_login, handle_logout, log_refusal, session_id_from_cookie,
 )
+from src.api.merge_gate.routes import handle_merge_gate, install_merge_gate  # noqa: E402
 from src.api.supervisor.review_events import install_review_events  # noqa: E402
 from src.api.supervisor.routes import handle_supervisor  # noqa: E402
 from src.daemon import TaskDaemon  # noqa: E402
@@ -87,11 +88,11 @@ security_logger = logging.getLogger("agentpulse.security")
 
 _GET_DISPATCHERS: tuple[Callable[[Any, str, str], bool], ...] = (
     handle_daemon, handle_ai_switch, handle_config, handle_models, handle_products_api, handle_tasks, handle_ideas,
-    handle_supervisor,
+    handle_supervisor, handle_merge_gate,
 )
 _POST_BEFORE_REPOS: tuple[Callable[[Any, str, str], bool], ...] = (
     handle_daemon, handle_ai_switch, handle_supervisor_reset_route, handle_config, handle_models, handle_tasks,
-    handle_supervisor,
+    handle_supervisor, handle_merge_gate,
 )
 _POST_AFTER_REPOS: tuple[Callable[[Any, str, str], bool], ...] = (handle_launch, handle_ideas)
 
@@ -320,6 +321,7 @@ def create_server(
         install_review_events(server.qa_supervisor, db_path)
     install_request_guard(server, repo_root, agentpulse_cfg)
     init_server_control_state(server)
+    install_merge_gate(server, repo_root, db_path, daemon)
     server.runtime_guard = RuntimeGuardService(server=server, repo_root=repo_root, db_path=db_path, config_path=agentpulse_cfg)
     return server
 

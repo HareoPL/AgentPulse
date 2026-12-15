@@ -287,6 +287,11 @@ const SIGNOFF_REASON_LABELS = {
   git_locked: 'repozytorium zajęte przez inny proces git',
   git_identity_missing: 'brak tożsamości gita (Ustawienia → Git / Tożsamość)',
   dirty_task_worktree: 'niezatwierdzone zmiany w worktree zadania',
+  merge_gate_missing: 'brak aktualnego zielonego wyniku bramki scalenia',
+  merge_gate_running: 'bramka scalenia jest w toku',
+  merge_gate_failed: 'bramka scalenia jest czerwona',
+  merge_gate_fence_changed: 'płot zadania zmienił się na gałęzi bazowej',
+  merge_gate_unavailable: 'bramka scalenia jest niedostępna',
 };
 // AGP-056: komunikaty dla błędów gita, które nie są konfliktem.
 const GIT_LOCKED_MESSAGE = 'Repozytorium zajęte przez inny proces git — spróbuj ponownie za chwilę';

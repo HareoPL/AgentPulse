@@ -4,6 +4,14 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-15 (AGP-111, bramka scalenia: odbiór scala wyłącznie drzewo sprawdzone testami i bramkami z `main`; Core `0.37.0` → `0.38.0`, `pulse-api` `1.48.0` → `1.49.0`)
+
+### Dodano
+- Silnik bramki scalenia (Gate Runner, D-20): kontrakty i porty `src/ports/merge_gate.py` (`GateSpec`, `GateResult`, `GateListSource`, `GateExecutor`), czyste reguły domenowe `src/domain/merge_gate.py` (domyślna lista bramek `refs`, `main-drift`, `range`, `tests`, filtrowanie ścieżek Planisty D3, ważność `stale`, diff płotu `needs_confirmation`, walidacja potwierdzenia i parser podsumowania `pytest`), magazyn SQLite `src/adapters/merge_gate_store.py` (`merge_gate_runs`, `merge_gate_results`, `merge_gate_anchors` z retencją 30 dni oraz atomowy plik trybów `.apcfg/merge_gate.json`) i wykonawca `src/adapters/gate_runner.py` (klon `--no-hardlinks`, `rebase_onto_base`, podmiana `scripts/hooks/` z `main` dla `range`, biała lista zmiennych środowiskowych bez `PYTHONPATH`/`SECOND_BRAIN_DIR`, `nice -n 10`, własna grupa procesów ubijana po timeout i zatrzymaniu serwera) (AGP-111).
+- Orkiestracja w tle i blokada odbioru: `src/api/merge_gate/` (`service.py`, `executor.py`, `git_state.py`, `routes.py`) z jedną bramką naraz, automatycznym startem z cyklu demona dla zadań `READY_FOR_REVIEW` z recenzentem w trybach `warn`/`block`, przerywaniem po zmianie SHA lub restarcie serwera (z czyszczeniem przerwanych katalogów przy starcie) oraz strażnikiem odbioru `src/api/signoff/gate_guard.py` w obu ścieżkach odbioru (`worktree_flow.py`, `main_tree_flow.py`): w trybie `block` blokuje odbiór powodami 409 (`merge_gate_missing`, `merge_gate_running`, `merge_gate_failed`, `merge_gate_fence_changed`, `merge_gate_unavailable`), przepuszcza `rebase_conflict` do okna konfliktu, sprawdza skrót drzewa po rebase i przepisuje wynik wraz z potwierdzeniem na nowe SHA (AGP-111).
+- REST API `/api/merge-gate/{repo_id}/{ticket}` (`GET`, `POST .../run`, `POST .../confirm`) i `POST /api/merge-gate/{repo_id}/mode` oraz kontrakt `pulse-api` `1.49.0` (pięć `$defs` i pięć powodów 409 odbioru z etykietami w `SIGNOFF_REASON_LABELS` w `web/app.js`, D8); `confirm` i `mode` wymagają zalogowanej sesji przeglądarki `ap_session` (`Bearer` ⇒ 403 `human_session_required`, D5) (AGP-111).
+- Dodano przypięte pakiety `pytest-xdist==3.6.1` i `execnet==2.1.1` do `docker/appliance.Dockerfile` i `docker/test.Dockerfile` (DZ-61, D6) (AGP-111).
+
 ## Niewydane — 2026-12-15 (AGP-112, sekcja bezpieczeństwa w zleceniu recenzenta QA dla ścieżek ryzyka; Core bez zmiany wersji, kontrakt bez zmian)
 
 ### Dodano

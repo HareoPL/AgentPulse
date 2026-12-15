@@ -2,7 +2,7 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.48.0",
+  "version": "1.49.0",
   "updated": "2026-12-15",
   "endpoint": "/api/pulse",
   "method": "GET",
@@ -670,8 +670,8 @@
             }
           },
           "409": {
-            "description": "Błąd odbioru inny niż konflikt rebase (AGP-036): is_conflict false, przyczyna w reason; GUI pokazuje ramkę konfliktu wyłącznie przy is_conflict true i niepustej liście conflicted_files. AGP-056: rebase_failed — rebase zatrzymany bez skonfliktowanych plików (np. brak tożsamości gita), wycofany przez abort, message z treścią gita; git_locked — blokada .git/*.lock innego procesu po wyczerpaniu ponowień (AgentPulse nie usuwa index.lock); git_identity_missing — git nie zna autora/zatwierdzającego (git var GIT_AUTHOR_IDENT / GIT_COMMITTER_IDENT) w repozytorium zadania, sprawdzane przed pierwszą operacją git odbioru, repozytorium bez zmian; rebase_failed zostaje dla innych przyczyn. AGP-182: dirty_task_worktree — worktree zadania ma zmienione albo nieśledzone pliki (poza docs/tasks/<T>.md i docs/plans/backlog.md zapisywanymi przez sam odbiór); odbiór odmawia przed rebase, commitem, scaleniem, zamknięciem karty i usunięciem worktree, message podaje nazwę worktree i do 10 ścieżek",
-            "reasons": ["worktree_path_mismatch", "dirty_main_tree", "dirty_task_worktree", "already_closed", "branch_checkout_failed", "merge_failed", "signoff_failed", "rebase_failed", "git_locked", "git_identity_missing"],
+            "description": "Błąd odbioru inny niż konflikt rebase (AGP-036): is_conflict false, przyczyna w reason; GUI pokazuje ramkę konfliktu wyłącznie przy is_conflict true i niepustej liście conflicted_files. AGP-056: rebase_failed — rebase zatrzymany bez skonfliktowanych plików (np. brak tożsamości gita), wycofany przez abort, message z treścią gita; git_locked — blokada .git/*.lock innego procesu po wyczerpaniu ponowień (AgentPulse nie usuwa index.lock); git_identity_missing — git nie zna autora/zatwierdzającego (git var GIT_AUTHOR_IDENT / GIT_COMMITTER_IDENT) w repozytorium zadania, sprawdzane przed pierwszą operacją git odbioru, repozytorium bez zmian; rebase_failed zostaje dla innych przyczyn. AGP-182: dirty_task_worktree — worktree zadania ma zmienione albo nieśledzone pliki (poza docs/tasks/<T>.md i docs/plans/backlog.md zapisywanymi przez sam odbiór); odbiór odmawia przed rebase, commitem, scaleniem, zamknięciem karty i usunięciem worktree, message podaje nazwę worktree i do 10 ścieżek. AGP-111 (D-20): w trybie block bramki scalenia odmowa przed lub po rebase: merge_gate_missing (brak wyniku, wynik nieaktualny albo drzewo po rebase inne niż sprawdzone), merge_gate_running (przebieg w toku), merge_gate_failed (czerwony wynik bez potwierdzenia), merge_gate_fence_changed (zmieniony płot zadania na main bez potwierdzenia), merge_gate_unavailable (błąd SQLite albo brak serwisu bramki)",
+            "reasons": ["worktree_path_mismatch", "dirty_main_tree", "dirty_task_worktree", "already_closed", "branch_checkout_failed", "merge_failed", "signoff_failed", "rebase_failed", "git_locked", "git_identity_missing", "merge_gate_missing", "merge_gate_running", "merge_gate_failed", "merge_gate_fence_changed", "merge_gate_unavailable"],
             "example": {
               "status": "error",
               "is_conflict": false,
@@ -2107,6 +2107,212 @@
           ],
           "terminated_count": 1,
           "runtime_health": null
+        }
+      }
+    },
+    {
+      "path": "/api/merge-gate/{repo_id}/{ticket}",
+      "method": "GET",
+      "description": "AGP-111 (D-20): aktualny tryb repozytorium, werdykt bramki scalenia, SHA, czasy, wyniki bramek, diff płotu i potwierdzenie dla zadania; 404 przy nieznanym repozytorium lub zadaniu, 503 merge_gate_unavailable przy błędzie SQLite",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/merge_gate_response",
+        "error_schema_ref": "#/$defs/merge_gate_error_response",
+        "example": {
+          "status": "ok",
+          "repo": "AgentPulse",
+          "ticket": "AGP-111",
+          "mode": "block",
+          "verdict": "pass",
+          "branch": "feat/AGP-111-bramka-scalenia-odbior-scala",
+          "head": "1111111111111111111111111111111111111111",
+          "run_head": "1111111111111111111111111111111111111111",
+          "main_sha": "2222222222222222222222222222222222222222",
+          "tree_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "summary": "OK",
+          "started_at": 1765800000.0,
+          "finished_at": 1765800012.0,
+          "updated_at": 1765800012.0,
+          "gates": [
+            {
+              "gate_id": "refs",
+              "sha": "1111111111111111111111111111111111111111",
+              "status": "pass",
+              "exit_code": 0,
+              "duration_ms": 15,
+              "summary": "Sprawdzono 1 commitów — wszystkie z Refs: AGP-111",
+              "log_tail": "",
+              "tool_versions": {}
+            }
+          ],
+          "fence_diff": "",
+          "confirmation": null
+        },
+        "error_responses": {
+          "404": {
+            "description": "Nieznane repozytorium albo zadanie",
+            "reasons": ["not_found"],
+            "example": { "status": "error", "reason": "not_found", "message": "Nie znaleziono zadania 'AGP-999' w repozytorium 'AgentPulse'." }
+          },
+          "503": {
+            "description": "Błąd odczytu bazy bramki scalenia albo niedostępny serwis",
+            "reasons": ["merge_gate_unavailable"],
+            "example": { "status": "error", "reason": "merge_gate_unavailable", "message": "Błąd odczytu bazy bramki scalenia." }
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/merge-gate/{repo_id}/{ticket}/run",
+      "method": "POST",
+      "description": "AGP-111 (D-20): ręczne zlecenie przebiegu bramki scalenia dla dowolnego zadania z gałęzią (202); 409 merge_gate_running lub merge_gate_off; 404 przy nieznanym repozytorium lub zadaniu; 503 merge_gate_unavailable przy błędzie SQLite",
+      "response": {
+        "status_code": 202,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/merge_gate_response",
+        "error_schema_ref": "#/$defs/merge_gate_error_response",
+        "example": {
+          "status": "ok",
+          "repo": "AgentPulse",
+          "ticket": "AGP-111",
+          "mode": "block",
+          "verdict": "queued",
+          "branch": "feat/AGP-111-bramka-scalenia-odbior-scala",
+          "head": "1111111111111111111111111111111111111111",
+          "run_head": "1111111111111111111111111111111111111111",
+          "main_sha": "2222222222222222222222222222222222222222",
+          "tree_hash": null,
+          "summary": "",
+          "started_at": null,
+          "finished_at": null,
+          "updated_at": 1765800000.0,
+          "gates": [],
+          "fence_diff": "",
+          "confirmation": null
+        },
+        "error_responses": {
+          "404": {
+            "description": "Nieznane repozytorium albo zadanie",
+            "reasons": ["not_found"],
+            "example": { "status": "error", "reason": "not_found", "message": "Nie znaleziono zadania 'AGP-999' w repozytorium 'AgentPulse'." }
+          },
+          "409": {
+            "description": "Przebieg już trwa albo bramka wyłączona (tryb off)",
+            "reasons": ["merge_gate_running", "merge_gate_off"],
+            "example": { "status": "error", "reason": "merge_gate_running", "message": "Przebieg bramki dla AGP-111 już trwa." }
+          },
+          "503": {
+            "description": "Błąd bazy bramki scalenia albo brak serwisu",
+            "reasons": ["merge_gate_unavailable"],
+            "example": { "status": "error", "reason": "merge_gate_unavailable", "message": "Błąd odczytu lub zapisu bazy bramki scalenia." }
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/merge-gate/{repo_id}/{ticket}/confirm",
+      "method": "POST",
+      "description": "AGP-111 (D-20, D5): potwierdzenie obejścia czerwonego wyniku (min. 10 znaków po obcięciu spacji) albo zmiany płotu na main (powód może być pusty) dla pojedynczego HEAD i drzewa; wymaga ważnego cookie sesji przeglądarki ap_session (Bearer daje 403 human_session_required)",
+      "request": {
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/merge_gate_confirm_request",
+        "required_fields": ["head", "reason"],
+        "example": {
+          "head": "1111111111111111111111111111111111111111",
+          "reason": "Znany fałszywy alarm hooka commit-msg z .claude/rules"
+        }
+      },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/merge_gate_response",
+        "error_schema_ref": "#/$defs/merge_gate_error_response",
+        "example": {
+          "status": "ok",
+          "repo": "AgentPulse",
+          "ticket": "AGP-111",
+          "mode": "block",
+          "verdict": "confirmed",
+          "branch": "feat/AGP-111-bramka-scalenia-odbior-scala",
+          "head": "1111111111111111111111111111111111111111",
+          "run_head": "1111111111111111111111111111111111111111",
+          "main_sha": "2222222222222222222222222222222222222222",
+          "tree_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "summary": "range: fail",
+          "started_at": 1765800000.0,
+          "finished_at": 1765800012.0,
+          "updated_at": 1765800020.0,
+          "gates": [],
+          "fence_diff": "",
+          "confirmation": {
+            "confirmed_at": 1765800020.0,
+            "reason": "Znany fałszywy alarm hooka commit-msg z .claude/rules",
+            "session_hash": "0123456789abcdef",
+            "tree_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        "error_responses": {
+          "400": {
+            "description": "Zbyt krótki powód przy obejściu czerwonego wyniku (< 10 znaków po obcięciu spacji)",
+            "reasons": ["reason_required"],
+            "example": { "status": "error", "reason": "reason_required", "message": "Obejście czerwonego wyniku wymaga powodu min. 10 znaków." }
+          },
+          "403": {
+            "description": "Brak ważnej sesji przeglądarki ap_session (także z poprawnym tokenem Bearer)",
+            "reasons": ["human_session_required"],
+            "example": { "status": "error", "reason": "human_session_required", "message": "Ta operacja wymaga zalogowanej sesji przeglądarki (cookie ap_session); token Bearer nie wystarcza." }
+          },
+          "404": {
+            "description": "Nieznane repozytorium albo zadanie",
+            "reasons": ["not_found"],
+            "example": { "status": "error", "reason": "not_found", "message": "Nie znaleziono zadania 'AGP-999' w repozytorium 'AgentPulse'." }
+          },
+          "409": {
+            "description": "Nieaktualny wynik / inny head (merge_gate_stale) albo werdykt niepodlegający potwierdzeniu / brak tree_hash (merge_gate_not_confirmable)",
+            "reasons": ["merge_gate_stale", "merge_gate_not_confirmable"],
+            "example": { "status": "error", "reason": "merge_gate_stale", "message": "Wynik bramki jest nieaktualny albo dotyczy innego HEAD gałęzi — uruchom bramkę ponownie." }
+          },
+          "503": {
+            "description": "Błąd bazy bramki scalenia albo brak serwisu",
+            "reasons": ["merge_gate_unavailable"],
+            "example": { "status": "error", "reason": "merge_gate_unavailable", "message": "Błąd odczytu lub zapisu bazy bramki scalenia." }
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/merge-gate/{repo_id}/mode",
+      "method": "POST",
+      "description": "AGP-111 (D-20, D4, D5): ustawienie trybu bramki scalenia repozytorium (off | warn | block) w osobnym pliku .apcfg/merge_gate.json; wymaga ważnej sesji przeglądarki ap_session (Bearer daje 403 human_session_required)",
+      "request": {
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/merge_gate_mode_request",
+        "required_fields": ["mode"],
+        "example": { "mode": "block" }
+      },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/merge_gate_mode_response",
+        "error_schema_ref": "#/$defs/merge_gate_error_response",
+        "example": { "status": "ok", "repo": "AgentPulse", "mode": "block" },
+        "error_responses": {
+          "400": {
+            "description": "Tryb spoza listy off | warn | block",
+            "reasons": ["invalid_mode"],
+            "example": { "status": "error", "reason": "invalid_mode", "message": "Nieprawidłowy tryb bramki scalenia: 'strict'. Dozwolone: off, warn, block." }
+          },
+          "403": {
+            "description": "Brak ważnej sesji przeglądarki ap_session (także z poprawnym tokenem Bearer)",
+            "reasons": ["human_session_required"],
+            "example": { "status": "error", "reason": "human_session_required", "message": "Ta operacja wymaga zalogowanej sesji przeglądarki (cookie ap_session); token Bearer nie wystarcza." }
+          },
+          "404": {
+            "description": "Nieznane repozytorium",
+            "reasons": ["not_found"],
+            "example": { "status": "error", "reason": "not_found", "message": "Repozytorium 'Nieznane' nie zostało znalezione." }
+          }
         }
       }
     }

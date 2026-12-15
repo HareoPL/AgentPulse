@@ -1208,7 +1208,7 @@
       "properties": {
         "status": { "type": "string", "const": "error" },
         "is_conflict": { "type": "boolean", "const": false },
-        "reason": { "type": "string", "enum": ["worktree_path_mismatch", "dirty_main_tree", "already_closed", "branch_checkout_failed", "merge_failed", "signoff_failed", "rebase_failed", "git_locked", "git_identity_missing", "worktree_permission_denied", "dirty_task_worktree"] },
+        "reason": { "type": "string", "enum": ["worktree_path_mismatch", "dirty_main_tree", "already_closed", "branch_checkout_failed", "merge_failed", "signoff_failed", "rebase_failed", "git_locked", "git_identity_missing", "worktree_permission_denied", "dirty_task_worktree", "merge_gate_missing", "merge_gate_running", "merge_gate_failed", "merge_gate_fence_changed", "merge_gate_unavailable"] },
         "ticket": { "type": "string" },
         "message": { "type": "string" }
       },
@@ -2043,6 +2043,127 @@
             { "type": "null" }
           ]
         }
+      },
+      "additionalProperties": false
+    },
+    "merge_gate_response": {
+      "type": "object",
+      "description": "AGP-111 (D-20): stan i wynik bramki scalenia dla zadania (GET, POST .../run 202, POST .../confirm 200)",
+      "required": [
+        "status", "repo", "ticket", "mode", "verdict", "branch", "head", "run_head",
+        "main_sha", "tree_hash", "summary", "started_at", "finished_at", "updated_at",
+        "gates", "fence_diff", "confirmation"
+      ],
+      "properties": {
+        "status": { "type": "string", "const": "ok" },
+        "repo": { "type": "string", "minLength": 1 },
+        "ticket": { "type": "string", "minLength": 1 },
+        "mode": { "type": "string", "enum": ["off", "warn", "block"] },
+        "verdict": {
+          "type": "string",
+          "enum": ["off", "not_applicable", "missing", "queued", "running", "stale", "fail", "needs_confirmation", "pass", "confirmed"]
+        },
+        "branch": { "type": ["string", "null"] },
+        "head": { "type": ["string", "null"] },
+        "run_head": { "type": ["string", "null"] },
+        "main_sha": { "type": ["string", "null"] },
+        "tree_hash": { "type": ["string", "null"] },
+        "summary": { "type": "string" },
+        "started_at": { "type": ["number", "null"] },
+        "finished_at": { "type": ["number", "null"] },
+        "updated_at": { "type": ["number", "null"] },
+        "gates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["gate_id", "sha", "status", "exit_code", "duration_ms", "summary", "log_tail", "tool_versions"],
+            "properties": {
+              "gate_id": { "type": "string", "minLength": 1 },
+              "sha": { "type": "string" },
+              "status": { "type": "string", "enum": ["pass", "fail", "error", "unavailable"] },
+              "exit_code": { "type": ["integer", "null"] },
+              "duration_ms": { "type": "integer", "minimum": 0 },
+              "summary": { "type": "string" },
+              "log_tail": { "type": "string" },
+              "tool_versions": {
+                "type": "object",
+                "additionalProperties": { "type": "string" }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "fence_diff": { "type": "string" },
+        "confirmation": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["confirmed_at", "reason", "session_hash", "tree_hash"],
+              "properties": {
+                "confirmed_at": { "type": "number" },
+                "reason": { "type": "string" },
+                "session_hash": { "type": "string" },
+                "tree_hash": { "type": "string" }
+              },
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "merge_gate_confirm_request": {
+      "type": "object",
+      "description": "AGP-111 (D-20, D5): ciało POST /api/merge-gate/{repo_id}/{ticket}/confirm",
+      "required": ["head", "reason"],
+      "properties": {
+        "head": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "merge_gate_mode_request": {
+      "type": "object",
+      "description": "AGP-111 (D-20, D4, D5): ciało POST /api/merge-gate/{repo_id}/mode",
+      "required": ["mode"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["off", "warn", "block"] }
+      },
+      "additionalProperties": false
+    },
+    "merge_gate_mode_response": {
+      "type": "object",
+      "description": "AGP-111 (D-20, D4): odpowiedź 200 POST /api/merge-gate/{repo_id}/mode",
+      "required": ["status", "repo", "mode"],
+      "properties": {
+        "status": { "type": "string", "const": "ok" },
+        "repo": { "type": "string", "minLength": 1 },
+        "mode": { "type": "string", "enum": ["off", "warn", "block"] }
+      },
+      "additionalProperties": false
+    },
+    "merge_gate_error_response": {
+      "type": "object",
+      "description": "AGP-111 (D-20): odpowiedź błędu endpointów /api/merge-gate/*",
+      "required": ["status", "reason", "message"],
+      "properties": {
+        "status": { "type": "string", "const": "error" },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "merge_gate_running",
+            "merge_gate_off",
+            "merge_gate_stale",
+            "merge_gate_not_confirmable",
+            "merge_gate_unavailable",
+            "reason_required",
+            "human_session_required",
+            "invalid_mode",
+            "not_found"
+          ]
+        },
+        "message": { "type": "string" }
       },
       "additionalProperties": false
     }
