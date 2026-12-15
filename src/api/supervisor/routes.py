@@ -13,6 +13,7 @@ from typing import Any
 from src.adapters.review_store import ReviewStore, get_review_store
 from src.adapters.supervisor_config import read_supervisor_level
 from src.api.supervisor.answers import handle_answers_post
+from src.api.supervisor.escalations import handle_diagnoses_post
 from src.api.supervisor.reviews import handle_reviews_post, review_store_for
 from src.domain.supervisor_inbox import build_inbox_payload
 from src.domain.supervisor_review import build_review_events
@@ -23,6 +24,7 @@ SUPERVISOR_API_PREFIX = "/api/supervisor/"
 SUPERVISOR_INBOX_PATH = "/api/supervisor/inbox"
 SUPERVISOR_ANSWERS_PATH = "/api/supervisor/answers"
 SUPERVISOR_REVIEWS_PATH = "/api/supervisor/reviews"
+SUPERVISOR_DIAGNOSES_PATH = "/api/supervisor/diagnoses"
 
 
 def inbox_payload(buf: QuestionBuffer, level: str, now: float, reviews: ReviewStore | None = None) -> dict[str, Any]:
@@ -52,5 +54,8 @@ def handle_supervisor(handler: Any, method: str, path: str) -> bool:
         return True
     if method == "POST" and norm == SUPERVISOR_REVIEWS_PATH:
         handle_reviews_post(handler)
+        return True
+    if method == "POST" and norm == SUPERVISOR_DIAGNOSES_PATH:
+        handle_diagnoses_post(handler)
         return True
     return False

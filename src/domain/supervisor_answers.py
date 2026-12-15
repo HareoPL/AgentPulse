@@ -18,6 +18,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from src.domain.supervisor_escalation import ACTION_DIAGNOSE, DIAGNOSE_COMMAND, diagnosis_request_from_argv
 from src.domain.supervisor_review import ACTION_REVIEW, REVIEW_COMMAND, review_request_from_argv
 
 ACTION_ANSWER = "answer"
@@ -47,7 +48,7 @@ ESCALATE_MAX_ARGC = 3 + len(OPTION_LETTERS)
 USAGE = (
     'ap-answer answer <id> <ścieżka#Nagłówek H2> "<odpowiedź>" | '
     'ap-answer escalate <id> <A|B|C> "A) …" "B) …" ["C) …"] | '
-    f"{REVIEW_COMMAND}"
+    f"{REVIEW_COMMAND} | {DIAGNOSE_COMMAND}"
 )
 
 PAYLOAD_FIELDS: tuple[str, ...] = ("citation", "options", "recommended", "supervisor_answer")
@@ -146,21 +147,25 @@ def parse_answer_request(body: Any) -> ParsedRequest:
     return _parse_escalation(str(question_id), body)
 
 
-def request_from_argv(argv: Sequence[str]) -> dict[str, Any] | None:
-    """Ciało żądania z argumentów `ap-answer`; zły kształt (liczba argumentów, litera) ⇒ `None`.
+def _escalate_from_argv(args: list[str]) -> dict[str, Any] | None:
+    if not (ESCALATE_MIN_ARGC <= len(args) <= ESCALATE_MAX_ARGC) or args[2] not in OPTION_LETTERS:
+        return None
+    return {"action": ACTION_ESCALATE, "question_id": args[1], "recommended": args[2], "options": args[3:]}
 
-    `review` daje ciało `POST /api/supervisor/reviews` (`event_id`, `fields`), pozostałe akcje — `/answers`.
-    """
+
+def request_from_argv(argv: Sequence[str]) -> dict[str, Any] | None:
+    """Ciało żądania z argumentów `ap-answer`; zły kształt (liczba argumentów, litera) ⇒ `None`."""
     args = list(argv)
-    if args and args[0] == ACTION_REVIEW:
+    if not args:
+        return None
+    action = args[0]
+    if action == ACTION_REVIEW:
         return review_request_from_argv(args)
-    if len(args) == ANSWER_ARGC and args[0] == ACTION_ANSWER:
+    if action == ACTION_DIAGNOSE:
+        return diagnosis_request_from_argv(args)
+    if action == ACTION_ANSWER and len(args) == ANSWER_ARGC:
         return {"action": ACTION_ANSWER, "question_id": args[1], "citation": args[2], "answer": args[3]}
-    if args and args[0] == ACTION_ESCALATE and ESCALATE_MIN_ARGC <= len(args) <= ESCALATE_MAX_ARGC:
-        if args[2] not in OPTION_LETTERS:
-            return None
-        return {"action": ACTION_ESCALATE, "question_id": args[1], "recommended": args[2], "options": args[3:]}
-    return None
+    return _escalate_from_argv(args) if action == ACTION_ESCALATE else None
 
 
 def delivery_text(answer: str, citation: str, option_text: str, option_numbers: Collection[str]) -> str:

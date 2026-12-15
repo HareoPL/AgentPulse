@@ -21,18 +21,21 @@ from src import herdr_ops
 from src.adapters.instance_token import read_token
 from src.api.ap_read import DEFAULT_TIMEOUT_S, _parse_endpoint
 from src.domain.supervisor_answers import USAGE, is_valid_question_id, request_from_argv
-from src.domain.supervisor_review import is_valid_review_id
+from src.domain.supervisor_escalation import ACTION_DIAGNOSE, is_valid_escalation_id
+from src.domain.supervisor_review import ACTION_REVIEW, is_valid_review_id
 
 logger = logging.getLogger("agentpulse.ap_answer")
 
 ANSWERS_PATH = "/api/supervisor/answers"
 REVIEWS_PATH = "/api/supervisor/reviews"
+DIAGNOSES_PATH = "/api/supervisor/diagnoses"
 EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_USAGE = 2
 DELIVERED_LINE = "Odpowiedź dostarczona do workera."
 ESCALATED_LINE = "Pytanie przekazane Właścicielowi z opcjami."
 REVIEW_SAVED_LINE = "Szkic odbioru zapisany dla {ticket}."
+DIAGNOSIS_SAVED_LINE = "Diagnoza zapisana dla {ticket} (opcja {option})."
 
 
 def _post_json(host: str, port: int, request: tuple[str, dict[str, Any]], token: str) -> tuple[int, bytes]:
@@ -72,7 +75,12 @@ def _parse_payload(status_code: int, raw: bytes) -> tuple[dict[str, Any] | None,
 
 
 def _ok_line(payload: dict[str, Any], message: str) -> str:
-    """Wiersz sukcesu: zapis szkicu (`review`, pole `event_id`), eskalacja albo dostarczenie odpowiedzi."""
+    """Wiersz sukcesu: diagnoza (`option`), szkic odbioru (`event_id`), eskalacja albo odpowiedź."""
+    if "option" in payload and "event_id" in payload:
+        return DIAGNOSIS_SAVED_LINE.format(
+            ticket=_one_line(str(payload.get("ticket") or "")),
+            option=_one_line(str(payload.get("option") or "")),
+        )
     if "event_id" in payload:
         return REVIEW_SAVED_LINE.format(ticket=_one_line(str(payload.get("ticket") or "")))
     return _one_line(message or (ESCALATED_LINE if payload.get("escalated") else DELIVERED_LINE))
@@ -92,11 +100,14 @@ def _result_line(status_code: int, raw: bytes) -> tuple[bool, str]:
 
 
 def _request(args: list[str]) -> tuple[str, dict[str, Any]] | None:
-    """`(ścieżka POST, ciało)` dla argumentów; identyfikator sprawdzany wg akcji (`event_id` dla `review`)."""
+    """`(ścieżka POST, ciało)` dla argumentów; identyfikator sprawdzany wg akcji."""
     body = request_from_argv(args)
     if body is None:
         return None
-    if "event_id" in body:
+    action = args[0] if args else ""
+    if action == ACTION_DIAGNOSE:
+        return (DIAGNOSES_PATH, body) if is_valid_escalation_id(body["event_id"]) else None
+    if action == ACTION_REVIEW:
         return (REVIEWS_PATH, body) if is_valid_review_id(body["event_id"]) else None
     return (ANSWERS_PATH, body) if is_valid_question_id(body["question_id"]) else None
 
