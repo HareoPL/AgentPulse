@@ -145,6 +145,10 @@ def _classify_proc(proc: ProcessRecord, by_pid: Mapping[int, ProcessRecord], ctx
     return ("tasks", attr.ticket.upper()) if attr.ticket is not None else ("unassigned", None)
 
 
+live_pane_of = _live_pane_of
+classify_proc = _classify_proc
+
+
 def group_processes(procs: Sequence[ProcessRecord], ctx: CleanupContext, closed_tickets: AbstractSet[str], live_worker_pane_tickets: Mapping[str, str]) -> dict[str, Any]:
     """Rozbija procesy na grupy (`tasks`, `system`, `orphaned`, `unassigned`) i zlicza zombie."""
     by_pid = {p.pid: p for p in procs}

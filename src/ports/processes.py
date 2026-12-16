@@ -36,3 +36,9 @@ class ProcessSignaller(Protocol):
     """Port bezpiecznego kończenia procesów (SIGTERM → po okresie łaski SIGKILL)."""
 
     def terminate(self, targets: Sequence[ProcessRecord], grace_s: float = 10.0) -> None: ...
+
+
+class ProcessClock(Protocol):
+    """Port wyznaczania wieku procesu (w sekundach) na podstawie `start_time` z `/proc/<pid>/stat` (AGP-132)."""
+
+    def age_seconds(self, start_time: int) -> float | None: ...

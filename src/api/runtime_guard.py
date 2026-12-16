@@ -31,7 +31,7 @@ from src.domain.runtime_guard import (
     normalize_guard_config, refresh_reload_recommendation,
 )
 from src.io_utils import atomic_read_json, resolve_apcfg_path
-from src.ports.processes import ProcessTable
+from src.ports.processes import ProcessRecord, ProcessTable
 from src.ports.runtime_metrics import ApcfgBreakdown, CgroupReader, DiskSnapshot, DiskUsageReader, RetentionCleaner, RetentionReport
 from src.product_registry import load_all_products
 from src.question_store import QuestionStore
@@ -70,6 +70,19 @@ class RuntimeGuardDeps:
     server_pid: int | None = None
     clock: Callable[[], float] | None = None
     now_fn: Callable[[], float] | None = None
+
+
+@dataclass(frozen=True)
+class ProcessAttributionInputs:
+    """Wejścia klasyfikacji procesów złożone z jednej migawki `/proc` i Herdr (AGP-132)."""
+
+    procs: list[ProcessRecord]
+    ctx: CleanupContext
+    closed_tickets: frozenset[str]
+    live_worker_panes: dict[str, str]
+    worker_tabs: int
+    pane_labels: dict[str, str]
+    repos: tuple[Path, ...] = ()
 
 
 def _pane_ticket(pane: Mapping[str, Any], label: str) -> str | None:
@@ -111,6 +124,32 @@ def _extract_herdr_panes(snap: Mapping[str, Any] | None) -> tuple[frozenset[str]
             worker_tabs += 1
             _collect_tab_tickets(t_panes, label, worker_tickets)
     return live_ids, worker_tickets, worker_tabs
+
+
+def _index_tab_labels(raw_tabs: Any) -> dict[str, str]:
+    tab_labels: dict[str, str] = {}
+    if not isinstance(raw_tabs, list):
+        return tab_labels
+    for tab in raw_tabs:
+        if isinstance(tab, Mapping):
+            tab_id, label = str(tab.get("tab_id") or "").strip(), str(tab.get("label") or "").strip()
+            if tab_id and label:
+                tab_labels[tab_id] = label
+    return tab_labels
+
+
+def _extract_pane_labels(snap: Mapping[str, Any] | None) -> dict[str, str]:
+    """Mapuje `pane_id` → niepusta etykieta karty (`tabs[].label`) z tej samej migawki Herdr (AGP-132)."""
+    if not isinstance(snap, Mapping) or not isinstance(snap.get("panes"), list):
+        return {}
+    tab_labels = _index_tab_labels(snap.get("tabs"))
+    labels: dict[str, str] = {}
+    for pane in snap["panes"]:
+        if isinstance(pane, Mapping):
+            pane_id, tab_id = str(pane.get("pane_id") or "").strip(), str(pane.get("tab_id") or "").strip()
+            if pane_id and tab_id in tab_labels:
+                labels[pane_id] = tab_labels[tab_id]
+    return labels
 
 
 def _read_db_column(db_path: Path, query: str) -> list[Any]:
@@ -194,21 +233,36 @@ class RuntimeGuardService:
         except Exception:
             return None
 
-    def refresh_fast(self) -> dict[str, Any]:
-        """Wykonuje szybki pomiar: cgroup, `/proc`, DB i szacunek współbieżności (bez przejścia `/tmp`)."""
-        cfg, cg = self._load_config(), self._cgroup.read()
-        db_bytes = self._disk.read_db(self._db_path)
+    @property
+    def proc_table(self) -> ProcessTable:
+        """Publiczny akcesor tabeli procesów usługi — jedyne źródło dla `ProcessSignaller` (AGP-132)."""
+        return self._procs
+
+    def attribution_inputs(self) -> ProcessAttributionInputs:
+        """Składa wejścia klasyfikacji procesów z jednej migawki `/proc` i Herdr (AGP-132)."""
         repos, procs = self._load_repos(), self._procs.list_processes()
-        live_panes, live_worker_panes, worker_tabs = _extract_herdr_panes(self._herdr_snapshot())
+        snap = self._herdr_snapshot()
+        live_panes, live_worker_panes, worker_tabs = _extract_herdr_panes(snap)
+        pane_labels = _extract_pane_labels(snap)
         wt_roots = tuple(sorted({str(r.parent / ".worktrees") for r in repos}))
         ctx = CleanupContext(
             wt_roots, live_panes, {**process_cleanup.get_known_worker_panes(), **live_worker_panes},
             process_cleanup._existing_worktrees(procs), self._deps.server_pid if self._deps.server_pid is not None else os.getpid(),
         )
         missing = process_cleanup._missing_worktree_tickets(procs, wt_roots)
-        proc_groups = group_processes(procs, ctx, self._load_closed_tickets() | missing, live_worker_panes)
-        active_workers = max(worker_tabs, len(proc_groups["groups"]["tasks"]["tickets"]))
-        concurrency = estimate_concurrency_usage(self._load_daemon_control(), self._load_products(), [r.name for r in repos], cg, cfg)
+        return ProcessAttributionInputs(
+            procs=procs, ctx=ctx, closed_tickets=frozenset(self._load_closed_tickets() | missing),
+            live_worker_panes=live_worker_panes, worker_tabs=worker_tabs, pane_labels=pane_labels, repos=tuple(repos),
+        )
+
+    def refresh_fast(self) -> dict[str, Any]:
+        """Wykonuje szybki pomiar: cgroup, `/proc`, DB i szacunek współbieżności (bez przejścia `/tmp`)."""
+        cfg, cg = self._load_config(), self._cgroup.read()
+        db_bytes = self._disk.read_db(self._db_path)
+        inputs = self.attribution_inputs()
+        proc_groups = group_processes(inputs.procs, inputs.ctx, inputs.closed_tickets, inputs.live_worker_panes)
+        active_workers = max(inputs.worker_tabs, len(proc_groups["groups"]["tasks"]["tickets"]))
+        concurrency = estimate_concurrency_usage(self._load_daemon_control(), self._load_products(), [r.name for r in inputs.repos], cg, cfg)
         busy, pending = self._busy_and_reload()
         with self._lock:
             disk, retention = DiskSnapshot(self._tmp_state[0], db_bytes, *self._apcfg_state, self._tmp_state[1]), self._last_retention

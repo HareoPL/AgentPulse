@@ -6,6 +6,7 @@ nazwa programu i znacznik `herdr server` — reszta danych nie jest przechowywan
 """
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 
@@ -167,3 +168,40 @@ class ProcTable:
             return None
         _, state, _, start_time, _ = parsed
         return start_time, state
+
+
+def _clock_ticks() -> int | None:
+    try:
+        ticks = int(os.sysconf("SC_CLK_TCK"))
+        return ticks if ticks > 0 else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _read_uptime_seconds(root: Path) -> float | None:
+    try:
+        raw = (root / "uptime").read_text(encoding="utf-8", errors="replace").split()
+        uptime = float(raw[0])
+    except (OSError, ValueError, IndexError):
+        return None
+    if not math.isfinite(uptime) or uptime < 0.0:
+        return None
+    return uptime
+
+
+class ProcClock:
+    """Implementacja `ProcessClock` licząca wiek procesu z `/proc/uptime` i `SC_CLK_TCK` (AGP-132)."""
+
+    def __init__(self, root: Path = Path("/proc")) -> None:
+        self._root = Path(root)
+
+    def age_seconds(self, start_time: int) -> float | None:
+        """Zwraca wiek procesu w sekundach (≥ 0) albo `None` przy błędzie odczytu `/proc/uptime` lub `SC_CLK_TCK`."""
+        if isinstance(start_time, bool) or not isinstance(start_time, int) or start_time < 0:
+            return None
+        uptime = _read_uptime_seconds(self._root)
+        ticks = _clock_ticks()
+        if uptime is None or ticks is None:
+            return None
+        age = uptime - (start_time / ticks)
+        return round(max(0.0, age), 1)

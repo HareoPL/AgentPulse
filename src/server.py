@@ -32,6 +32,7 @@ from src import herdr_supervisor  # noqa: E402, F401
 from src.__version__ import __version__  # noqa: E402
 from src.adapters.instance_token import load_or_create_token  # noqa: E402
 from src.ai_switch import AiSwitchService  # noqa: E402
+from src.api.processes_api import handle_processes  # noqa: E402
 from src.api.runtime_guard import GUARD_CLEANUP_ORPHANS_PATH, RuntimeGuardService, handle_cleanup_orphans  # noqa: E402
 from src.api.server.background_scanner import (  # noqa: E402, F401
     BackgroundScanner, create_daemon, init_database_file, run_initial_scan, start_background_workers, stop_background_workers,
@@ -88,11 +89,11 @@ security_logger = logging.getLogger("agentpulse.security")
 
 _GET_DISPATCHERS: tuple[Callable[[Any, str, str], bool], ...] = (
     handle_daemon, handle_ai_switch, handle_config, handle_models, handle_products_api, handle_tasks, handle_ideas,
-    handle_supervisor, handle_merge_gate,
+    handle_supervisor, handle_merge_gate, handle_processes,
 )
 _POST_BEFORE_REPOS: tuple[Callable[[Any, str, str], bool], ...] = (
     handle_daemon, handle_ai_switch, handle_supervisor_reset_route, handle_config, handle_models, handle_tasks,
-    handle_supervisor, handle_merge_gate,
+    handle_supervisor, handle_merge_gate, handle_processes,
 )
 _POST_AFTER_REPOS: tuple[Callable[[Any, str, str], bool], ...] = (handle_launch, handle_ideas)
 
