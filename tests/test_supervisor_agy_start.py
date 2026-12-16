@@ -181,7 +181,7 @@ def test_j_agy_prompt_reads_profile_and_has_no_read_tool_name() -> None:
         assert "\n".join([lines[0], *lines[2:]]) == claude_prompt.replace("narzędziem Read", "narzędziem odczytu plików")
 
 
-# --- (k) GET/POST /api/config i kontrakt 1.50.0 ---------------------------------------------------------------------
+# --- (k) GET/POST /api/config i kontrakt 1.51.0 ---------------------------------------------------------------------
 
 from tests.test_supervisor_level import AGY, FakeHandler, FakePort, _write_cfg  # noqa: E402
 
@@ -252,10 +252,10 @@ def test_k_get_config_defaults_and_writable_keys() -> None:
     assert (config_routes.DEFAULT_CONFIG["supervisor_tool"], config_routes.DEFAULT_CONFIG["supervisor_model"]) == ("claude", "")
 
 
-def test_k_contract_1_50_0_and_schema_parity() -> None:
+def test_k_contract_1_51_0_and_schema_parity() -> None:
     contract = json.loads((REPO_ROOT / "contracts" / "pulse-api.json").read_text(encoding="utf-8"))
     schema = json.loads((REPO_ROOT / "contracts" / "pulse-api.schema.json").read_text(encoding="utf-8"))
-    assert (contract["version"], contract["updated"]) == ("1.50.0", "2026-12-16")
+    assert (contract["version"], contract["updated"]) == ("1.51.0", "2026-12-16")
     post = next(e for e in contract["additional_endpoints"] if e["path"] == "/api/config" and e["method"] == "POST")
     assert post["request"]["optional_fields"][-2:] == ["supervisor_tool", "supervisor_model"]
     assert "supervisor_tool" in post["response"]["fields"]["supervisor_restart"]

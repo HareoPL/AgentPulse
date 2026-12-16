@@ -6,12 +6,14 @@ kontrakt `contracts/pulse-api.json` 1.51.0.
 from __future__ import annotations
 
 import ast
+import json
 import logging
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
+import jsonschema
 import pytest
 
 from src.api.questions import routes as question_routes
@@ -657,6 +659,48 @@ def test_vii_purge_removes_old_stale_and_keeps_recent_stale_and_active() -> None
     assert store.get_question("q-stale-fresh") is not None
     assert store.get_question("q-active-old") is not None
     assert STATE_STALE not in STATE_ACTIVE_STATES
+
+
+# --- (viii) Kontrakt pulse-api 1.51.0: parzystość kodów i reason 404/409 oraz optional_fields ----------------------
+
+def test_viii_contract_1_51_0_matches_handler_errors_and_optional_fields(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    contract = json.loads((ROOT / "contracts" / "pulse-api.json").read_text(encoding="utf-8"))
+    schema = json.loads((ROOT / "contracts" / "pulse-api.schema.json").read_text(encoding="utf-8"))
+    jsonschema.validate(instance=contract, schema=schema)
+    assert contract["version"] == "1.51.0"
+
+    endpoints = {(e["path"], e["method"]): e for e in contract["additional_endpoints"]}
+    get_ep = endpoints[("/api/herdr/questions", "GET")]
+    assert "STALE" in get_ep["description"]
+
+    ans_ep = endpoints[("/api/herdr/questions/answer", "POST")]
+    assert "question_id" in ans_ep["request"].get("optional_fields", [])
+    contract_errors = ans_ep["response"]["error_responses"]
+    assert set(contract_errors.keys()) == {"404", "409"}
+
+    reset_global_question_buffer()
+    db_file = tmp_path / "contract_parity.db"
+    monkeypatch.setattr("src.herdr_client.HerdrClient", lambda: (_ for _ in ()).throw(AssertionError("no Herdr")))
+    try:
+        buf = get_question_buffer(db_path=db_file)
+        done = buf.add_or_update("AGP-188", "AGP-188", "Q?", initial_state=STATE_STALE)
+
+        h_404 = _FakeHandler({"ticket": "AGP-188", "question_id": "q-AGP-188-000000", "answer": "tak"}, db_path=db_file)
+        question_routes._handle_herdr_questions_answer(h_404)
+        h_409 = _FakeHandler({"ticket": "AGP-188", "question_id": done.id, "answer": "tak"}, db_path=db_file)
+        question_routes._handle_herdr_questions_answer(h_409)
+
+        handler_map = {
+            str(h_404.sent[0][0]): h_404.sent[0][1]["reason"],
+            str(h_409.sent[0][0]): h_409.sent[0][1]["reason"],
+        }
+        contract_map = {code: entry["example"]["reason"] for code, entry in contract_errors.items()}
+        assert handler_map == contract_map
+    finally:
+        reset_global_question_buffer()
 
 
 # --- Architektura warstw pakietu `src/api/questions/` i `src/domain/question_lifecycle.py` -------------------------

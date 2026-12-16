@@ -4,6 +4,19 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-16 (AGP-188, higiena kanału pytań: wycofywanie nieaktualnych pytań `STALE`, jedna odpowiedź Właściciela z 404/409, odzyskiwanie po restarcie i pomijanie ekranu edycji; Core `0.39.0` → `0.40.0`, `pulse-api` `1.50.0` → `1.51.0`)
+
+### Dodano
+- Nowy stan końcowy `STALE` w `src/question_store.py` (poza `STATE_ACTIVE_STATES`, usuwany po okresie retencji w `purge_resolved_questions` jak pytania rozwiązane) oraz wewnętrzny stan aktywny `HUMAN_ANSWERING` (poza zestawieniem GUI) (AGP-188).
+- Czysta reguła domenowa `evaluate_stale_questions` (`src/domain/question_lifecycle.py`, próg `STALE_AFTER_S = 60.0`, odstęp `MAX_CHECK_GAP_S = 120.0`) oraz krok demona `StaleQuestionCycle` (`src/api/questions/stale_cycle.py`) wywoływany z `build_question_cycle`: pytanie `PENDING_HUMAN`, na które karta nie czeka nieprzerwanie przez 60 s i co najmniej dwa kolejne sprawdzenia (brak karty, stan inny niż `blocked`, inne pytanie albo starszy duplikat), przechodzi do `STALE` i znika z „Czeka na człowieka”; pusta lista z `list_terminals()` zeruje pamięć bez wycofania, a ponowne pojawienie się pytania tworzy nowy wpis także po restarcie (AGP-188).
+- Pakiet `src/api/questions/` (`routes.py`, `stale_cycle.py`) z wydzielonymi trasami pytań workerów z `src/api/server/terminal_routes.py` (348 linii ≤ 360, DZ-48) (AGP-188).
+- Surowy ekran testowy `tests/fixtures/question_screens/claude_ask_user_question_editing_raw.txt` z pomiaru `AGP-223` (`q-TST-011-e894c2`) oraz kontrakt `pulse-api` `1.51.0` (`POST /api/herdr/questions/answer`: `request.optional_fields: ["question_id"]`, błędy `404 question_not_found` i `409 question_not_pending`; opis stanu `STALE` w `GET /api/herdr/questions`) (AGP-188).
+
+### Naprawiono
+- `POST /api/herdr/questions/answer` z `question_id` atomowo przejmuje pytanie wyłącznie ze stanu `PENDING_HUMAN` albo `PENDING_SUPERVISOR` do `HUMAN_ANSWERING`: nieznany `question_id` zwraca 404 `question_not_found`, każdy inny stan (w tym drugie równoległe żądanie) zwraca 409 `question_not_pending` bez żadnego wywołania Herdr; `mark_resolved_by_human` i log „rozwiązane przez człowieka” zapisują się dopiero po dostarczeniu, a niedostarczenie lub wyjątek kanału Herdr cofają pytanie do `PENDING_HUMAN` z zachowaniem `human_answer` (AGP-188).
+- `_recover_interrupted_answers` przy starcie serwera przenosi do `PENDING_HUMAN` z powodem także pytania przerwane restartem w stanach `CONSULTING` i `HUMAN_ANSWERING` (obok `SUPERVISOR_ANSWERING`) (AGP-188).
+- Detektor `detect_question` (`src/question_detector.py`) zwraca `None` bez przechodzenia do reguł zapasowych, gdy aktywna stopka okna narzędzia pytania zawiera `ctrl+g to edit in` (tryb edycji tekstu własnego `claude`), eliminując pytania-widma; ekran testowy `agy_text_question_done.txt` zastąpiono zrzutem z pomiaru `DZ-46` (4) (`None` dla `None`, `claude` i `agy`) (AGP-188).
+
 ## Niewydane — 2026-12-16 (AGP-132, endpointy procesów: lista procesów kontenera w grupach i zakończenie porzuconych procesów zadania albo nieprzypisanego PID; Core `0.38.0` → `0.39.0`, `pulse-api` `1.49.0` → `1.50.0`)
 
 ### Dodano
