@@ -20,17 +20,26 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from src.domain.question_lifecycle import (
+    CLAIM_NOT_FOUND,
+    CLAIM_NOT_PENDING,
+    CLAIM_OK,
+    INTERRUPTED_ANSWER_REASON,
+    restart_recovery_reason,
+)
 from src.domain.supervisor_inbox import summarize_pending_supervisor, summarize_resolved_by_supervisor
 from src.io_utils import resolve_apcfg_path
 from src.question_store import (
     STATE_ACTIVE_STATES,
     STATE_CONSULTING,
+    STATE_HUMAN_ANSWERING,
     STATE_PENDING_HUMAN,
     STATE_PENDING_PLANNER,
     STATE_PENDING_SUPERVISOR,
     STATE_RESOLVED_BY_HUMAN,
     STATE_RESOLVED_BY_PLANNER,
     STATE_RESOLVED_BY_SUPERVISOR,
+    STATE_STALE,
     STATE_SUPERVISOR_ANSWERING,
     QuestionItem,
     QuestionStore,
@@ -40,8 +49,8 @@ from src.question_store import (
 logger = logging.getLogger("agentpulse.question_buffer")
 
 _ACTIVE_STATES = STATE_ACTIVE_STATES
+_HUMAN_ANSWERABLE_STATES = (STATE_PENDING_HUMAN, STATE_PENDING_SUPERVISOR)
 ESCALATION_PREFIX = "[Eskalacja]: "
-INTERRUPTED_ANSWER_REASON = "dostarczenie odpowiedzi Zarządcy przerwane restartem serwera"
 
 
 class QuestionBuffer:
@@ -70,25 +79,35 @@ class QuestionBuffer:
         """Zwraca powiązany magazyn pytań."""
         return self._store
 
+    def _record_loaded_item(self, item: QuestionItem) -> None:
+        self._items[item.id] = item
+        if item.state == STATE_STALE:
+            self._last_question_by_worker.pop(item.worker_name, None)
+        else:
+            self._last_question_by_worker[item.worker_name] = item.question
+
     def _load_from_store(self) -> None:
         """Inicjalizuje stan w pamięci na podstawie trwałego magazynu SQLite WAL."""
         with self._lock:
             try:
                 for item in self._store.list_questions():
-                    self._items[item.id] = item
-                    self._last_question_by_worker[item.worker_name] = item.question
+                    self._record_loaded_item(item)
             except Exception as e:
                 logger.error("Błąd ładowania pytań z QuestionStore: %s", e)
             self._recover_interrupted_answers()
 
     def _recover_interrupted_answers(self) -> None:
-        """Pytanie w `SUPERVISOR_ANSWERING` po restarcie wraca do Właściciela (AGP-185); wywołanie pod blokadą."""
-        for item in [i for i in self._items.values() if i.state == STATE_SUPERVISOR_ANSWERING]:
+        """Pytania przerwane restartem (`SUPERVISOR_ANSWERING`, `CONSULTING`, `HUMAN_ANSWERING`) wracają do Właściciela."""
+        for item in list(self._items.values()):
+            reason = restart_recovery_reason(item.state)
+            if reason is None:
+                continue
+            prev_state = item.state
             try:
-                self._escalate_locked(item, INTERRUPTED_ANSWER_REASON)
-                logger.warning("Pytanie %s: %s — do Właściciela.", item.id, INTERRUPTED_ANSWER_REASON)
+                self._escalate_locked(item, reason)
+                logger.warning("Pytanie %s: %s — do Właściciela.", item.id, reason)
             except Exception as e:
-                logger.error("Nie odzyskano pytania %s z SUPERVISOR_ANSWERING: %s", item.id, e)
+                logger.error("Nie odzyskano pytania %s z %s: %s", item.id, prev_state, e)
 
     def _escalate_locked(self, item: QuestionItem, reason: str) -> None:
         item.state = STATE_PENDING_HUMAN
@@ -112,6 +131,7 @@ class QuestionBuffer:
                 existing.updated_at = time.time()
                 if raw_output:
                     existing.raw_output = raw_output
+                self._last_question_by_worker[worker_name] = text
                 self._store.save_question(existing)
                 return existing
 
@@ -137,7 +157,7 @@ class QuestionBuffer:
         is_repeat_on_card = self._last_question_by_worker.get(worker_name) == text
         newest: QuestionItem | None = None
         for item in self._items.values():
-            if item.question != text:
+            if item.state == STATE_STALE or item.question != text:
                 continue
             if item.ticket == ticket and item.state in _ACTIVE_STATES:
                 return item
@@ -178,6 +198,40 @@ class QuestionBuffer:
         with self._lock:
             for worker in [w for w in self._last_question_by_worker if w not in blocked_workers]:
                 del self._last_question_by_worker[worker]
+
+    def last_questions_by_worker(self) -> dict[str, str]:
+        """Kopia mapy ostatnich odczytanych tekstów pytań per karta workera."""
+        with self._lock:
+            return dict(self._last_question_by_worker)
+
+    def retire_stale(self, question_id: str) -> bool:
+        """Wycofuje pytanie z `PENDING_HUMAN` do `STALE`, gdy karta workera już nie czeka (AGP-188)."""
+        with self._lock:
+            item = self._items.get(question_id)
+            if item is None or item.state != STATE_PENDING_HUMAN:
+                return False
+            item.state = STATE_STALE
+            item.updated_at = time.time()
+            self._store.save_question(item)
+            logger.info("Pytanie %s (%s) wycofane do STALE: worker już nie czeka na to pytanie.", item.id, item.worker_name)
+            return True
+
+    def claim_for_human_answer(self, question_id: str, answer: str) -> str:
+        """Atomowo przejmuje pytanie z `PENDING_HUMAN` / `PENDING_SUPERVISOR` do `HUMAN_ANSWERING` i zapisuje `human_answer`."""
+        with self._lock:
+            item = self._items.get(question_id)
+            if item is None:
+                item = self._store.get_question(question_id)
+                if item is None:
+                    return CLAIM_NOT_FOUND
+                self._items[question_id] = item
+            if item.state not in _HUMAN_ANSWERABLE_STATES:
+                return CLAIM_NOT_PENDING
+            item.state = STATE_HUMAN_ANSWERING
+            item.human_answer = answer
+            item.updated_at = time.time()
+            self._store.save_question(item)
+            return CLAIM_OK
 
     def get_item(self, question_id: str) -> QuestionItem | None:
         """Pobiera pytanie z pamięci podręcznej bufora lub bezpośrednio z magazynu."""

@@ -33,10 +33,18 @@ STATE_RESOLVED_BY_HUMAN = "RESOLVED_BY_HUMAN"
 STATE_PENDING_SUPERVISOR = "PENDING_SUPERVISOR"  # AGP-048: pytanie czeka w skrzynce Zarządcy (poziom Z2)
 STATE_SUPERVISOR_ANSWERING = "SUPERVISOR_ANSWERING"  # AGP-185: AgentPulse dostarcza odpowiedź Zarządcy
 STATE_RESOLVED_BY_SUPERVISOR = "RESOLVED_BY_SUPERVISOR"  # AGP-185: odpowiedź Zarządcy z cytatem dostarczona
+STATE_HUMAN_ANSWERING = "HUMAN_ANSWERING"  # AGP-188: AgentPulse dostarcza odpowiedź Właściciela
+STATE_STALE = "STALE"  # AGP-188: karta workera już nie czeka na to pytanie
 STATE_ACTIVE_STATES = (
-    STATE_PENDING_PLANNER, STATE_CONSULTING, STATE_PENDING_HUMAN, STATE_PENDING_SUPERVISOR, STATE_SUPERVISOR_ANSWERING,
+    STATE_PENDING_PLANNER,
+    STATE_CONSULTING,
+    STATE_PENDING_HUMAN,
+    STATE_PENDING_SUPERVISOR,
+    STATE_SUPERVISOR_ANSWERING,
+    STATE_HUMAN_ANSWERING,
 )
 STATE_RESOLVED_STATES = (STATE_RESOLVED_BY_HUMAN, STATE_RESOLVED_BY_PLANNER, STATE_RESOLVED_BY_SUPERVISOR)
+STATE_PURGEABLE_STATES = (*STATE_RESOLVED_STATES, STATE_STALE)
 SUPERVISOR_PAYLOAD_COLUMN = "supervisor_payload"
 _SELECT_COLUMNS = """id, ticket, worker_name, question, raw_output,
                state, planner_answer, human_answer, created_at, updated_at, supervisor_payload"""
@@ -300,14 +308,14 @@ class QuestionStore:
                 return cur.rowcount > 0
 
     def purge_resolved_questions(self, retention_days: int = 60, now: float | None = None) -> int:
-        """Usuwa wyłącznie rozwiązane pytania (`RESOLVED_*`) starsze niż `max(1, retention_days)` dni (AGP-134)."""
+        """Usuwa wyłącznie zakończone pytania (`RESOLVED_*` i `STALE`) starsze niż `max(1, retention_days)` dni (AGP-134, AGP-188)."""
         now_ts = time.time() if now is None else float(now)
         cutoff = now_ts - max(1, int(retention_days)) * 86400.0
-        placeholders = ", ".join("?" for _ in STATE_RESOLVED_STATES)
+        placeholders = ", ".join("?" for _ in STATE_PURGEABLE_STATES)
         sql = f"DELETE FROM questions WHERE state IN ({placeholders}) AND updated_at < ?;"
         with self._connect() as conn:
             with conn:
-                cur = conn.execute(sql, (*STATE_RESOLVED_STATES, cutoff))
+                cur = conn.execute(sql, (*STATE_PURGEABLE_STATES, cutoff))
                 return max(0, int(cur.rowcount))
 
     def clear(self) -> None:

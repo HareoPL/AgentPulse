@@ -35,9 +35,10 @@ def test_a_detector_reads_question_tool_windows_of_claude_and_agy(cli_tool: str 
     assert detect_question(AGY_TRUST, cli_tool) is None
 
 
-def test_a_detector_text_question_in_done_state_stays_none_for_agy() -> None:
-    """Pomiar DZ-46 M4 wołał `detect_question(ekran, "agy")` ⇒ `None`; wynik bez zmian."""
-    assert detect_question(AGY_TEXT_DONE, "agy") is None
+@pytest.mark.parametrize("cli_tool", [None, "claude", "agy"])
+def test_a_detector_text_question_in_done_state_stays_none_for_agy(cli_tool: str | None) -> None:
+    """Pomiar DZ-46 M4 (ekran z pomiaru): `detect_question` daje `None` dla `None`, `claude` i `agy` (AGP-188)."""
+    assert detect_question(AGY_TEXT_DONE, cli_tool) is None
 
 
 def test_a_prime_footer_with_content_below_gives_no_tool_window() -> None:

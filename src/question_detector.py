@@ -58,6 +58,7 @@ MIN_OPTIONS = 2
 
 TOOL_WINDOW_FOOTER_RE = re.compile(r"^(?:Enter to select\b|↑/↓ Navigate · enter Select\b)")
 TOOL_WINDOW_TRAILER_RE = re.compile(r"^esc to cancel\b", re.IGNORECASE)
+TOOL_WINDOW_EDITING_MARKER = "ctrl+g to edit in"
 TOOL_OPTION_RE = re.compile(r"^(?:[❯>]\s*)?(\d+)\.\s+\S")
 TOOL_CURSOR_RE = re.compile(r"^[❯>]\s*")
 QUESTION_PREFIX_RE = re.compile(r"^Question\s+\d+/\d+:\s+")
@@ -140,16 +141,21 @@ def _tool_window_options(lines: list[str], footer: int) -> tuple[int, list[str]]
     return None
 
 
-def _question_tool_window(screen: str) -> str | None:
-    """Pytanie z okna narzędzia pytania (`claude` / `agy`): nagłówek nad opcją `1.` i opcje rozdzielone `\\n`."""
+def _inspect_tool_window(screen: str) -> tuple[bool, str | None]:
+    """`(czy_zakończyć_od_razu, wykryte_pytanie)` dla aktywnego okna narzędzia pytania (`claude` / `agy`)."""
     lines = [line for line in (_normalize(raw) for raw in (screen or "").splitlines()) if line]
     footer = _tool_window_footer(lines)
-    found = _tool_window_options(lines, footer) if footer is not None else None
+    if footer is None:
+        return False, None
+    if TOOL_WINDOW_EDITING_MARKER in lines[footer].lower():
+        logger.debug("Ekran odrzucony: aktywna stopka okna pytania w trybie edycji (%r)", lines[footer][:80])
+        return True, None
+    found = _tool_window_options(lines, footer)
     if found is None:
-        return None
+        return False, None
     first, options = found
     header = [QUESTION_PREFIX_RE.sub("", lines[first - 1])] if first > 0 else []
-    return "\n".join(header + options)
+    return True, "\n".join(header + options)
 
 
 def detect_question(screen: str, cli_tool: str | None = None) -> str | None:
@@ -157,8 +163,8 @@ def detect_question(screen: str, cli_tool: str | None = None) -> str | None:
 
     `cli_tool` (`claude` / `agy`) zawęża wzorce linii statusu; `None` stosuje wzorce wszystkich narzędzi.
     """
-    tool_window = _question_tool_window(screen)
-    if tool_window:
+    handled, tool_window = _inspect_tool_window(screen)
+    if handled:
         return tool_window
 
     lines = clean_screen_lines(screen, cli_tool)

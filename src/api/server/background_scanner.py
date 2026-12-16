@@ -155,6 +155,9 @@ class BackgroundScanner(threading.Thread):
 
 def build_question_cycle(db_path: Path | None) -> Callable[[], int]:
     """Buduje krok wykrywania pytań workerów Herdr dla cyklu demona (AGP-163) ze skrzynką Zarządcy (AGP-048)."""
+    from src.api.questions.stale_cycle import StaleQuestionCycle
+
+    stale_cycle = StaleQuestionCycle()
 
     def _run_question_cycle() -> int:
         from src.api.supervisor.inbox_cycle import run_question_cycle
@@ -165,7 +168,9 @@ def build_question_cycle(db_path: Path | None) -> Callable[[], int]:
         if not hc.is_socket_available():
             return 0
         buf = get_question_buffer(db_path=db_path) if db_path else get_question_buffer()
-        return run_question_cycle(hc, buf)
+        started = run_question_cycle(hc, buf)
+        stale_cycle.safe_step(hc, buf)
+        return started
 
     return _run_question_cycle
 

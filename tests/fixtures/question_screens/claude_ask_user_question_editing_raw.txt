@@ -1,0 +1,17 @@
+ ☐ Moduł 1
+
+Który moduł próby AGP-223 sprawdzić najpierw?
+
+  1. alfa
+     Moduł alfa próby AGP-223
+  2. beta
+     Moduł beta próby AGP-223
+  3. gamma
+     Moduł gamma próby AGP-223
+  4. delta
+     Moduł delta próby AGP-223
+❯ 5. delta
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  6. Chat about this
+
+Enter to select · ↑/↓ to navigate · ctrl+g to edit in nano · Esc to cancel
