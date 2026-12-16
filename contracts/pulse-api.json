@@ -2,8 +2,8 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.49.0",
-  "updated": "2026-12-15",
+  "version": "1.50.0",
+  "updated": "2026-12-16",
   "endpoint": "/api/pulse",
   "method": "GET",
   "producer": "src/server.py",
@@ -2312,6 +2312,148 @@
             "description": "Nieznane repozytorium",
             "reasons": ["not_found"],
             "example": { "status": "error", "reason": "not_found", "message": "Repozytorium 'Nieznane' nie zostało znalezione." }
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/processes",
+      "method": "GET",
+      "description": "AGP-132 (D1, D2): lista procesów użytkownika agent w kontenerze w czterech grupach zgodnych z runtime_health (tasks, orphaned, unassigned, system) z etykietą karty Herdr (tab_label), RSS, wiekiem i flagą terminable; chroniona strażą D-19 (401/403)",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/processes_list_response",
+        "example": {
+          "status": "ok",
+          "measured_at": "2026-12-16T09:00:00Z",
+          "processes": [
+            {
+              "pid": 410,
+              "ppid": 20,
+              "start_time": 12000,
+              "program": "claude",
+              "state": "S",
+              "rss_bytes": 188743680,
+              "age_s": 320.5,
+              "group": "tasks",
+              "ticket": "AGP-132",
+              "via": "pane",
+              "tab_label": "AGP-132",
+              "in_live_card": true,
+              "terminable": false
+            },
+            {
+              "pid": 520,
+              "ppid": 1,
+              "start_time": 9000,
+              "program": "node",
+              "state": "S",
+              "rss_bytes": 31457280,
+              "age_s": 620.0,
+              "group": "orphaned",
+              "ticket": "AGP-131",
+              "via": "cwd",
+              "tab_label": null,
+              "in_live_card": false,
+              "terminable": true
+            },
+            {
+              "pid": 610,
+              "ppid": 1,
+              "start_time": 15000,
+              "program": "sleep",
+              "state": "S",
+              "rss_bytes": 2097152,
+              "age_s": 45.0,
+              "group": "unassigned",
+              "ticket": null,
+              "via": null,
+              "tab_label": null,
+              "in_live_card": false,
+              "terminable": true
+            },
+            {
+              "pid": 10,
+              "ppid": 2,
+              "start_time": 100,
+              "program": "python3",
+              "state": "S",
+              "rss_bytes": 62914560,
+              "age_s": 3600.0,
+              "group": "system",
+              "ticket": null,
+              "via": null,
+              "tab_label": null,
+              "in_live_card": false,
+              "terminable": false
+            }
+          ],
+          "groups": {
+            "tasks": { "count": 1, "rss_bytes": 188743680, "oldest_age_s": 320.5, "zombies": 0, "terminable_count": 0, "tickets": ["AGP-132"] },
+            "orphaned": { "count": 1, "rss_bytes": 31457280, "oldest_age_s": 620.0, "zombies": 0, "terminable_count": 1, "tickets": ["AGP-131"] },
+            "unassigned": { "count": 1, "rss_bytes": 2097152, "oldest_age_s": 45.0, "zombies": 0, "terminable_count": 1 },
+            "system": { "count": 1, "rss_bytes": 62914560, "oldest_age_s": 3600.0, "zombies": 0, "terminable_count": 0 }
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/processes/terminate",
+      "method": "POST",
+      "description": "AGP-132 (D2): wysłanie SIGTERM (z planowym SIGKILL po okresie łaski) do procesów terminable zadanego ticketu (grupy tasks i orphaned) albo pojedynczego nieprzypisanego procesu (pid + start_time w grupie unassigned); świeże attribution_inputs() w obsłudze żądania, odświeżenie runtime_health i wpis w agentpulse.security (bez cwd); chronione pełną strażą D-19 (401/403/415) oraz blokadą przeładowania (409 reload_pending)",
+      "request": {
+        "content_type": "application/json",
+        "schema": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["ticket"],
+              "properties": {
+                "ticket": { "type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["pid", "start_time"],
+              "properties": {
+                "pid": { "type": "integer", "minimum": 1 },
+                "start_time": { "type": "integer", "minimum": 0 }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "example": { "ticket": "AGP-131" }
+      },
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/processes_terminate_response",
+        "example": {
+          "status": "ok",
+          "signalled": [
+            { "pid": 520, "ticket": "AGP-131", "program": "node" }
+          ],
+          "signalled_count": 1,
+          "runtime_health": null
+        },
+        "error_responses": {
+          "400": {
+            "description": "Niepoprawne ciało żądania (wymagane dokładnie jedno z: ticket albo pid + start_time; bool nie jest liczbą)",
+            "reasons": ["invalid_request"],
+            "example": { "status": "error", "reason": "invalid_request", "message": "Wymagane ciało {\"ticket\": \"<T>\"} albo {\"pid\": <int>, \"start_time\": <int>}." }
+          },
+          "404": {
+            "description": "Brak procesu o wskazanym PID albo niezgodne start_time na świeżym odczycie tabeli procesów",
+            "reasons": ["not_found"],
+            "example": { "status": "error", "reason": "not_found", "message": "Nie znaleziono procesu PID 610 o zgodnym start_time." }
+          },
+          "409": {
+            "description": "Cel chroniony regułą D2 albo z grupy innej niż unassigned (protected_target), brak procesów terminable dla ticketu (no_targets) albo trwa przeładowanie serwera (reload_pending)",
+            "reasons": ["protected_target", "no_targets", "reload_pending"],
+            "example": { "status": "error", "reason": "protected_target", "message": "Proces PID 2 jest chroniony albo należy do grupy innej niż unassigned." }
           }
         }
       }

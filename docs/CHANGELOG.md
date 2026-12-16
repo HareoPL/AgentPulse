@@ -4,6 +4,16 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-16 (AGP-132, endpointy procesów: lista procesów kontenera w grupach i zakończenie porzuconych procesów zadania albo nieprzypisanego PID; Core `0.38.0` → `0.39.0`, `pulse-api` `1.49.0` → `1.50.0`)
+
+### Dodano
+- Endpoint `GET /api/processes` zwraca wszystkie procesy użytkownika `agent` w tych samych czterech grupach co `runtime_health` (`tasks`, `orphaned`, `unassigned`, `system`) wraz z ticketem, etykietą karty Herdr (`tab_label` — m.in. `supervisor`, `Terminal Gita`, karta zadania i `<T>-qa`), RSS, wiekiem (`ProcessClock` / `ProcClock` z `/proc/uptime` i `SC_CLK_TCK`, `null` przy błędzie odczytu) oraz flagą `terminable` według reguły D2 (AGP-132).
+- Endpoint `POST /api/processes/terminate` pozwala zakończyć (`SIGTERM` → po okresie łaski `SIGKILL` przez istniejący `ProcessSignaller`) albo porzucone procesy wskazanego zadania (`{"ticket": "<T>"}` — wiersze `terminable` z grup `tasks` i `orphaned`), albo pojedynczy proces nieprzypisany (`{"pid": <int>, "start_time": <int>}` — wyłącznie grupa `unassigned` o zgodnym `start_time`), odświeżając `runtime_health` i zapisując jedną linię `INFO`/`WARNING` w dzienniku `agentpulse.security` bez `cwd`, argumentów, środowiska i danych sesji. Procesy systemowe, procesy otwartych kart Herdr (także odłączone z odziedziczonym `HERDR_PANE_ID`) oraz linia nadzorująca serwer (`serve.sh`, `tee`, `sleep`, `serve_support`) są chronione i nie dają się zakończyć (409 `protected_target` / `no_targets`, 404 `not_found`, 400 `invalid_request`) (AGP-132).
+- Kontrakt `contracts/pulse-api.json` `1.50.0` i schemat `contracts/pulse-api.schema.json` (cztery nowe `$defs`: `process_row`, `process_groups_summary`, `processes_list_response`, `processes_terminate_response`, dwa wpisy w `additional_endpoints`) oraz test parzystości `test_agp132_processes_contract_parity` (AGP-132).
+
+### Zmieniono
+- `RuntimeGuardService.attribution_inputs()` składa wejścia klasyfikacji procesów (wraz z mapą etykiet `pane_labels` z jednej migawki Herdr) w jednym miejscu i jest współdzielone przez `refresh_fast()` (bez zmiany liczb `runtime_health`) oraz `src/api/processes_api.py` (AGP-132).
+
 ## Niewydane — 2026-12-15 (AGP-111, bramka scalenia: odbiór scala wyłącznie drzewo sprawdzone testami i bramkami z `main`; Core `0.37.0` → `0.38.0`, `pulse-api` `1.48.0` → `1.49.0`)
 
 ### Dodano

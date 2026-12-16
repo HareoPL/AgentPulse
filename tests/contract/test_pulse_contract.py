@@ -1278,3 +1278,40 @@ def test_agp161_server_restarts_ack_and_gui_contract_parity(contract, schema):
     reload_js = (ROOT / "web" / "server_reload.js").read_text(encoding="utf-8")
     for path in (SERVER_RELOAD_PATH, SERVER_RESTARTS_PATH, SERVER_RESTARTS_ACK_PATH):
         assert path in reload_js, f"Brak ścieżki {path} w web/server_reload.js"
+
+
+def test_agp132_processes_contract_parity(contract, schema):
+    """AGP-132 (Wyrocznia c): wersja 1.50.0, 4 nowe $defs, GET /api/processes i POST /api/processes/terminate."""
+    from src.api.processes_api import PROCESSES_PATH, PROCESSES_TERMINATE_PATH
+    from src.domain.process_listing import TERMINATE_ERROR_REASONS
+
+    assert tuple(int(x) for x in contract["version"].split(".")) >= (1, 50, 0)
+    jsonschema.validate(instance=contract, schema=schema)
+
+    defs = schema["$defs"]
+    new_defs = ("process_row", "process_groups_summary", "processes_list_response", "processes_terminate_response")
+    for name in new_defs:
+        assert name in defs and defs[name]["additionalProperties"] is False
+    sig_prop = defs["processes_terminate_response"]["properties"]["signalled"]
+    assert sig_prop["items"]["properties"]["ticket"] == {"type": ["string", "null"]}
+    assert "start_time" in sig_prop["description"]
+
+    endpoints = {(e["path"], e["method"]): e for e in contract["additional_endpoints"]}
+    list_ep = endpoints[(PROCESSES_PATH, "GET")]
+    term_ep = endpoints[(PROCESSES_TERMINATE_PATH, "POST")]
+    assert list_ep["response"]["schema_ref"] == "#/$defs/processes_list_response"
+    assert term_ep["response"]["schema_ref"] == "#/$defs/processes_terminate_response"
+    jsonschema.validate(list_ep["response"]["example"], _defs_validator(schema, "processes_list_response"))
+    jsonschema.validate(term_ep["response"]["example"], _defs_validator(schema, "processes_terminate_response"))
+
+    req_schema = term_ep["request"]["schema"]
+    assert len(req_schema["oneOf"]) == 2
+    jsonschema.validate({"ticket": "AGP-131"}, req_schema)
+    jsonschema.validate({"pid": 610, "start_time": 15000}, req_schema)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({"pid": True, "start_time": 1}, req_schema)
+
+    errs = term_ep["response"]["error_responses"]
+    reasons = set(errs["400"]["reasons"]) | set(errs["404"]["reasons"]) | set(errs["409"]["reasons"])
+    assert TERMINATE_ERROR_REASONS <= reasons
+    assert "handle_processes" in producer_source()

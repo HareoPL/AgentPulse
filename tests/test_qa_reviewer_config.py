@@ -240,7 +240,7 @@ def test_d_config_api_normalization_validation_and_no_switch(tmp_path: Path) -> 
 def test_d_config_contract_1_45_0_and_schema_parity() -> None:
     contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
-    assert contract["version"] == "1.49.0"
+    assert contract["version"] == "1.50.0"
     post_cfg = next(e for e in contract["additional_endpoints"] if e["path"] == "/api/config" and e["method"] == "POST")
     assert {"qa_reviewer_tool", "qa_reviewer_model"} <= set(post_cfg["request"]["optional_fields"])
     assert post_cfg["response"]["error_responses"]["400"]["reasons"] == ["invalid_config_key"]

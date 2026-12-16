@@ -2166,6 +2166,133 @@
         "message": { "type": "string" }
       },
       "additionalProperties": false
+    },
+    "process_row": {
+      "type": "object",
+      "description": "AGP-132 (D1, D2): pojedynczy wiersz procesu użytkownika agent z grupą, etykietą karty Herdr i flagą terminable",
+      "required": [
+        "pid", "ppid", "start_time", "program", "state", "rss_bytes", "age_s",
+        "group", "ticket", "via", "tab_label", "in_live_card", "terminable"
+      ],
+      "properties": {
+        "pid": { "type": "integer", "minimum": 1 },
+        "ppid": { "type": "integer", "minimum": 0 },
+        "start_time": { "type": "integer", "minimum": 0 },
+        "program": { "type": "string" },
+        "state": { "type": "string", "minLength": 1 },
+        "rss_bytes": { "type": "integer", "minimum": 0 },
+        "age_s": { "type": ["number", "null"], "minimum": 0 },
+        "group": { "type": "string", "enum": ["tasks", "orphaned", "unassigned", "system"] },
+        "ticket": { "type": ["string", "null"] },
+        "via": { "type": ["string", "null"], "enum": ["pane", "cwd", "parent", null] },
+        "tab_label": { "type": ["string", "null"] },
+        "in_live_card": { "type": "boolean" },
+        "terminable": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "process_groups_summary": {
+      "type": "object",
+      "description": "AGP-132 (D1): podsumowanie czterech grup procesów parzyste z runtime_health.groups",
+      "required": ["tasks", "orphaned", "unassigned", "system"],
+      "properties": {
+        "tasks": {
+          "type": "object",
+          "required": ["count", "rss_bytes", "oldest_age_s", "zombies", "terminable_count", "tickets"],
+          "properties": {
+            "count": { "type": "integer", "minimum": 0 },
+            "rss_bytes": { "type": "integer", "minimum": 0 },
+            "oldest_age_s": { "type": ["number", "null"], "minimum": 0 },
+            "zombies": { "type": "integer", "minimum": 0 },
+            "terminable_count": { "type": "integer", "minimum": 0 },
+            "tickets": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+          },
+          "additionalProperties": false
+        },
+        "orphaned": {
+          "type": "object",
+          "required": ["count", "rss_bytes", "oldest_age_s", "zombies", "terminable_count", "tickets"],
+          "properties": {
+            "count": { "type": "integer", "minimum": 0 },
+            "rss_bytes": { "type": "integer", "minimum": 0 },
+            "oldest_age_s": { "type": ["number", "null"], "minimum": 0 },
+            "zombies": { "type": "integer", "minimum": 0 },
+            "terminable_count": { "type": "integer", "minimum": 0 },
+            "tickets": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+          },
+          "additionalProperties": false
+        },
+        "unassigned": {
+          "type": "object",
+          "required": ["count", "rss_bytes", "oldest_age_s", "zombies", "terminable_count"],
+          "properties": {
+            "count": { "type": "integer", "minimum": 0 },
+            "rss_bytes": { "type": "integer", "minimum": 0 },
+            "oldest_age_s": { "type": ["number", "null"], "minimum": 0 },
+            "zombies": { "type": "integer", "minimum": 0 },
+            "terminable_count": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        },
+        "system": {
+          "type": "object",
+          "required": ["count", "rss_bytes", "oldest_age_s", "zombies", "terminable_count"],
+          "properties": {
+            "count": { "type": "integer", "minimum": 0 },
+            "rss_bytes": { "type": "integer", "minimum": 0 },
+            "oldest_age_s": { "type": ["number", "null"], "minimum": 0 },
+            "zombies": { "type": "integer", "minimum": 0 },
+            "terminable_count": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "processes_list_response": {
+      "type": "object",
+      "description": "AGP-132: odpowiedź 200 GET /api/processes",
+      "required": ["status", "measured_at", "processes", "groups"],
+      "properties": {
+        "status": { "type": "string", "const": "ok" },
+        "measured_at": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+        "processes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/process_row" }
+        },
+        "groups": { "$ref": "#/$defs/process_groups_summary" }
+      },
+      "additionalProperties": false
+    },
+    "processes_terminate_response": {
+      "type": "object",
+      "description": "AGP-132: odpowiedź 200 POST /api/processes/terminate — cele, do których wysłano sygnał przy zgodnym start_time, bez potwierdzenia zakończenia",
+      "required": ["status", "signalled", "signalled_count", "runtime_health"],
+      "properties": {
+        "status": { "type": "string", "const": "ok" },
+        "signalled": {
+          "type": "array",
+          "description": "AGP-132: cele, do których wysłano sygnał SIGTERM przy zgodnym start_time, bez potwierdzenia zakończenia",
+          "items": {
+            "type": "object",
+            "required": ["pid", "ticket", "program"],
+            "properties": {
+              "pid": { "type": "integer", "minimum": 1 },
+              "ticket": { "type": ["string", "null"] },
+              "program": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "signalled_count": { "type": "integer", "minimum": 0 },
+        "runtime_health": {
+          "oneOf": [
+            { "$ref": "#/$defs/runtime_health" },
+            { "type": "null" }
+          ]
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

@@ -1,6 +1,6 @@
-"""Testy API bramki scalenia, sesji człowieka, potwierdzenia i kontraktu pulse-api 1.49.0 (AGP-111, 9(viii)–(ix)).
+"""Testy API bramki scalenia, sesji człowieka, potwierdzenia i kontraktu pulse-api 1.50.0 (AGP-111, 9(viii)–(ix)).
 
-Wyrocznia: kontrakt `contracts/pulse-api.json` 1.49.0, schemat `contracts/pulse-api.schema.json`,
+Wyrocznia: kontrakt `contracts/pulse-api.json` 1.50.0, schemat `contracts/pulse-api.schema.json`,
 specyfikacja `docs/tasks/AGP-111.md` (D4, D5, D8, pkt 7, 9(viii)–(ix)) oraz mutacje (8), (9), (12).
 """
 from __future__ import annotations
@@ -301,13 +301,13 @@ def test_viii_fence_confirm_corrupt_mode_file_and_db_503(tmp_path: Path) -> None
         _teardown(server, thread)
 
 
-# --- (ix) Kontrakt pulse-api 1.49.0 i parzystość powodów ---
+# --- (ix) Kontrakt pulse-api 1.50.0 i parzystość powodów ---
 
-def test_ix_contract_1_49_0_and_reasons_parity() -> None:
+def test_ix_contract_1_50_0_and_reasons_parity() -> None:
     schema = _schema()
     contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
     jsonschema.validate(instance=contract, schema=schema)
-    assert contract["version"] == "1.49.0"
+    assert contract["version"] == "1.50.0"
 
     defs = schema["$defs"]
     for def_name in (
