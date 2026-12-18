@@ -120,6 +120,7 @@ async function openTaskModal(repoName, ticket) {
   showTaskModalPlaceholder(TaskModalView.LOADING_TEXT);
   Object.keys(SIGNOFF_FIELD_KEYS).forEach(id => setVal(id, ''));
   resetSignoffDraft();
+  resetMergeGatePanel();
   const feedback = document.getElementById('signoff-feedback');
   if (feedback) feedback.className = 'feedback-msg hidden';
   const conflictBox = document.getElementById('signoff-conflict-box');
@@ -181,6 +182,7 @@ async function openTaskModal(repoName, ticket) {
   if (!isTaskModalOpenCurrent(openSeq)) return;
   updateModalViewByStatus(currentTask.status);
   loadSignoffDraft(openSeq);
+  loadMergeGatePanel(openSeq);
   if (typeof startLaunchProgressPolling === 'function') startLaunchProgressPolling(repoName, ticket);
 }
 
@@ -312,6 +314,7 @@ function closeTaskModal() {
   const modal = document.getElementById('task-modal');
   if (modal) modal.classList.add('hidden');
   resetSignoffDraft();
+  resetMergeGatePanel();
   const progressBox = document.getElementById('signoff-progress-box');
   if (progressBox) progressBox.classList.add('hidden');
   const sbWarning = document.getElementById('signoff-sb-warning');

@@ -248,6 +248,8 @@
           <!-- Formularz Odbioru Technicznego (D-05) -->
           <div id="signoff-section" class="signoff-section">
             <div class="section-subtitle" id="signoff-section-title">Odbiór Techniczny Właściciela (4 Pytania)</div>
+            <!-- AGP-239: wynik bramki scalenia poza formularzem odbioru, żeby przyciski panelu nie wysłały odbioru -->
+            <div id="merge-gate-panel" class="merge-gate-panel hidden" aria-live="polite"></div>
             <form id="signoff-form" novalidate onsubmit="submitSignoff(event)">
               <!-- AGP-212: szkic odbioru z faktów gałęzi — wstawia go wyłącznie Właściciel przyciskiem -->
               <div id="signoff-draft-bar" class="signoff-draft-bar hidden">
@@ -936,6 +938,7 @@
   <script src="conflict_resolver.js"></script>
   <script src="task_modal_view.js"></script>
   <script src="signoff_draft.js"></script>
+  <script src="merge_gate_view.js"></script>
   <script src="runtime_guard.js"></script>
   <script src="server_reload.js"></script>
   <script src="qa_pipeline.js"></script>
@@ -946,6 +949,7 @@
   <script src="app_task_modal.js"></script>
   <script src="app_signoff.js"></script>
   <script src="app_signoff_draft.js"></script>
+  <script src="app_merge_gate.js"></script>
   <script src="app_settings_general.js"></script>
   <script src="app_settings_daemon.js"></script>
   <script src="app_models.js"></script>

@@ -142,6 +142,7 @@ async function submitSignoff(event) {
     isPolling = false;
     serverReason = data.reason || '';
     serverMessage = data.message || '';
+    refreshMergeGateAfterSignoff(serverReason);
 
     try {
       const pUrl = `/api/tasks/${encodeURIComponent(currentTask.repoName)}/${encodeURIComponent(currentTask.ticket)}/signoff-progress`;

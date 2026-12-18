@@ -205,6 +205,7 @@ function renderDaemonReposConfigList() {
   });
 
   container.innerHTML = html;
+  attachMergeGateModeSelects(container);
   bindDaemonConcurrencyEstimateListeners(container);
   updateDaemonConcurrencyEstimate(container);
 }
