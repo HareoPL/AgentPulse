@@ -1,8 +1,8 @@
 ---
 description: Minimum bezpieczeństwa AgentPulse — sekrety, wejście, transport, logi, zależności, urządzenia
 metadata:
-  version: "1.1.0"
-  last-reviewed: "2026-12-04"
+  version: "1.2.0"
+  last-reviewed: "2026-12-18"
 ---
 
 # Bezpieczeństwo — minimum
@@ -13,6 +13,9 @@ metadata:
   tylko zmienne środowiskowe, magazyn sekretów, plik poza repo (`.env*` w `.gitignore`). Pre-commit skanuje dodawane linie
   i blokuje `.env*`, `*.pem`, `*.key`, `credentials.*`, `secrets.*`. Wyciek = rotacja natychmiast (decyzja właściciela),
   potem `filter-repo` jako osobna, uzgodniona operacja. Numery seryjne, IMEI w testach i dokumentach — fikcyjne, oznaczone.
+- **Konstrukcje niebezpieczne (`SECURITY_GATE`):** pre-commit i `check-range.sh` blokują w dodawanych liniach kodu poza
+  testami wzorce z `scripts/hooks/security-catalog.txt` dla wybranych profili `SECURITY_PROFILES`, podając bezpieczny
+  zamiennik; świadome użycie wymaga powodu w tej samej linii (`bezpieczne(<KLUCZ>-NNN): <powód, ≥ 10 znaków>`).
 - **Wejście z zewnątrz** (sieć, port szeregowy, plik, CAN, komenda zdalna) walidowane na granicy: długość, zakres, typ,
   format; ramki binarne — długość i suma kontrolna przed parsowaniem, limity buforów w kontrakcie. Zapytania do baz
   parametryzowane, wyjście do HTML/UI kodowane; komendy zmieniające stan — uwierzytelnienie, deduplikacja, TTL.

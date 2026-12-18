@@ -192,7 +192,7 @@ while IFS=$'\037' read -r _ name paths vfile vre; do
   [ -z "${name}" ] && continue
   if in_list "${STAGED}" "${paths}"; then
     PROD_STAGED=1
-    DIFF -- "${vfile}" | grep -qE "${vre}" || VERSION_MISSING="${VERSION_MISSING}${name} "
+    DIFF -- "${vfile}" | grep -E "${vre}" >/dev/null || VERSION_MISSING="${VERSION_MISSING}${name} "
   fi
 done <<EOF
 $(directives VERSION)
@@ -213,7 +213,7 @@ fi
 
 RULE_UNBUMPED="$(printf '%s\n' "${STAGED_MODIFIED}" | grep -E '^\.claude/rules/.*\.md$' | while IFS= read -r r; do
   [ -z "${r}" ] && continue
-  DIFF -- "${r}" | grep -qE '^\+[[:space:]]*version:' || printf '%s ' "${r}"; done)"
+  DIFF -- "${r}" | grep -E '^\+[[:space:]]*version:' >/dev/null || printf '%s ' "${r}"; done)"
 if [ -n "${VERSION_MISSING}" ] || [ -n "${RULE_UNBUMPED}" ]; then
   if ! has_trailer "Bez-wersji"; then
     say "✗ Zmiana bez podbicia wersji (${VERSION_MISSING}${RULE_UNBUMPED}) wymaga podbicia albo stopki 'Bez-wersji: <przyczyna, ≥10 znaków>' — ślad w historii zamiast cichego obejścia."
@@ -362,7 +362,7 @@ FENCE="docs/tasks/${TICKET}.md"
 FENCE_LOCK="$(setting FENCE_LOCK)"
 if [ "${FENCE_LOCK}" != 1 ]; then
   MAIN_REF="$(fence_main_ref)"
-  [ -n "${MAIN_REF}" ] && git show "${MAIN_REF}:scripts/hooks/gates.conf" 2>/dev/null | grep -qE '^SET@@FENCE_LOCK@@1[[:space:]]*$' && FENCE_LOCK=1
+  [ -n "${MAIN_REF}" ] && git show "${MAIN_REF}:scripts/hooks/gates.conf" 2>/dev/null | grep -E '^SET@@FENCE_LOCK@@1[[:space:]]*$' >/dev/null && FENCE_LOCK=1
 fi
 if [ "${FENCE_LOCK}" = 1 ]; then
   if [ -n "${TICKET}" ]; then fence_check_locked; else fence_missing_required; fi
@@ -373,7 +373,129 @@ else
   fence_missing_required
 fi
 
-# 5. Bramka jakości kodu na zmianie z indeksu (zwykły commit). Przy GATE_COMMIT zakres ocenia jedno wywołanie --range
+# 5. Ochrona rejestrów i backlogu (1.10.0, REGISTRY_GUARD=off|block, dyrektywy REGISTRY@@).
+reg_ere_ok() {
+  local rc=0
+  printf '' | grep -E -- "$1" >/dev/null 2>&1 || rc=$?
+  [ "${rc}" -le 1 ]
+}
+reg_extract_ids() {  # $1 = ERE linii wpisu; stdin = treść plików
+  (grep -E -- "$1" 2>/dev/null || true) | LC_ALL=C awk 'match($0, /[A-Z][A-Z0-9]*-[0-9]+/) { print substr($0, RSTART, RLENGTH) }' | LC_ALL=C sort -u
+}
+reg_collect_ref() {  # $1 = spec ("" = brak ref, ":" = indeks, "<ref>:" = commit), $2 = ścieżki, $3 = ERE, $4 = plik wyj.
+  local spec="$1" paths="$2" pat="$3" out="$4" p
+  : > "${out}"
+  [ -n "${spec}" ] || return 0
+  while IFS= read -r p; do
+    [ -n "${p}" ] || continue
+    if git cat-file -e "${spec}${p}" 2>/dev/null; then
+      git show "${spec}${p}" 2>/dev/null
+      printf '\n'
+    fi
+  done <<< "${paths}" | reg_extract_ids "${pat}" > "${out}"
+}
+reg_excused_ids() {  # posortowane, unikalne ID zwolnione przez stopkę Usuniecie-wpisu:
+  local l excuse_re ids reason rlen
+  excuse_re='^Usuniecie-wpisu:[[:space:]]+([A-Z][A-Z0-9]*-[0-9]+([[:space:]]*,[[:space:]]*[A-Z][A-Z0-9]*-[0-9]+)*)[[:space:]]+(—|–|--|-)[[:space:]]+(.+)$'
+  while IFS= read -r l; do
+    if [[ "${l}" =~ ${excuse_re} ]]; then
+      ids="${BASH_REMATCH[1]}"
+      reason="$(printf '%s' "${BASH_REMATCH[4]}" | sed 's/[[:space:]]*$//')"
+      rlen="$(printf '%s' "${reason}" | LC_ALL=C.UTF-8 wc -m 2>/dev/null | tr -d ' ')"
+      [ -n "${rlen}" ] || rlen="$(printf '%s' "${reason}" | LC_ALL=C.UTF-8 awk '{ n += length($0) } END { print n + 0 }')"
+      [ "${rlen}" -ge 10 ] && printf '%s\n' "${ids}" | tr ',' '\n' | tr -d ' \t'
+    fi
+  done <<< "${BODY}" | LC_ALL=C sort -u
+}
+reg_init_refs() {
+  [ "${REG_REFS_INIT}" = 0 ] || return 0
+  REG_REFS_INIT=1
+  if [ -n "${GATE_COMMIT:-}" ]; then
+    git rev-parse -q --verify "${GATE_COMMIT}^" >/dev/null 2>&1 && REG_BEFORE_SPEC="${GATE_COMMIT}^:" || REG_BEFORE_SPEC=""
+    REG_AFTER_SPEC="${GATE_COMMIT}:"
+  else
+    git rev-parse -q --verify HEAD >/dev/null 2>&1 && REG_BEFORE_SPEC="HEAD:" || REG_BEFORE_SPEC=""
+    REG_AFTER_SPEC=":"
+  fi
+}
+reg_check_one() {  # $1 = nazwa, $2 = ERE ścieżek, $3 = ERE wpisu
+  local rname="$1" rpaths="$2" rpat="$3" p matched="" tmp_pre="${TMPDIR:-/tmp}/commitmsg.$$.reg"
+  while IFS= read -r p; do
+    [ -n "${p}" ] && [[ "${p}" =~ ${rpaths} ]] && matched="${matched}${p}"$'\n'
+  done <<< "${REG_CHANGED}"
+  [ -n "${matched}" ] || return 0
+  matched="$(printf '%s' "${matched}" | LC_ALL=C sort -u)"
+  reg_init_refs
+  reg_collect_ref "${REG_BEFORE_SPEC}" "${matched}" "${rpat}" "${tmp_pre}.bef"
+  [ -s "${tmp_pre}.bef" ] || { rm -f "${tmp_pre}.bef"; return 0; }
+  reg_collect_ref "${REG_AFTER_SPEC}" "${matched}" "${rpat}" "${tmp_pre}.aft"
+  LC_ALL=C comm -23 "${tmp_pre}.bef" "${tmp_pre}.aft" > "${tmp_pre}.miss"
+  if [ -s "${tmp_pre}.miss" ]; then
+    reg_excused_ids > "${tmp_pre}.exc"
+    LC_ALL=C comm -23 "${tmp_pre}.miss" "${tmp_pre}.exc" > "${tmp_pre}.rem"
+    if [ -s "${tmp_pre}.rem" ]; then
+      local n_miss id_list first_p
+      n_miss="$(wc -l < "${tmp_pre}.rem" | tr -d ' ')"
+      id_list="$(paste -sd',' "${tmp_pre}.rem" | sed 's/,/, /g')"
+      first_p="$(printf '%s\n' "${matched}" | head -1)"
+      say "✗ REGISTRY_GUARD: z rejestru '${rname}' znika ${n_miss} wpisów (${id_list})."
+      say "  Sprawdź: git diff --cached --stat | Cofnij: git checkout HEAD -- ${first_p}"
+      say "  Celowe usunięcie — dodaj stopkę: Usuniecie-wpisu: ${id_list} — <powód, ≥ 10 znaków>"
+      FAIL=1
+    fi
+  fi
+  rm -f "${tmp_pre}.bef" "${tmp_pre}.aft" "${tmp_pre}.miss" "${tmp_pre}.exc" "${tmp_pre}.rem"
+}
+reg_load_changed() {
+  local reg_ns st p1 p2
+  if [ -n "${GATE_COMMIT:-}" ]; then
+    if git rev-parse -q --verify "${GATE_COMMIT}^" >/dev/null 2>&1; then
+      reg_ns="$(git -c core.quotePath=false diff "${GATE_COMMIT}^" "${GATE_COMMIT}" --name-status --diff-filter=ACMRD)"
+    else
+      reg_ns="$(git -c core.quotePath=false diff-tree --no-commit-id --name-status -r --root --diff-filter=ACMRD "${GATE_COMMIT}")"
+    fi
+  else
+    reg_ns="$(git -c core.quotePath=false diff --cached --name-status --diff-filter=ACMRD)"
+  fi
+  REG_CHANGED=""; REG_REFS_INIT=0; REG_BEFORE_SPEC=""; REG_AFTER_SPEC=""
+  while IFS=$'\t' read -r st p1 p2; do
+    [ -z "${st}" ] && continue
+    REG_CHANGED="${REG_CHANGED}${p1}"$'\n'
+    [ -n "${p2:-}" ] && REG_CHANGED="${REG_CHANGED}${p2}"$'\n'
+  done <<< "${reg_ns}"
+}
+registry_guard_run() {
+  local mode defs count=0 tag rname rpaths rpat
+  mode="$(conf_or REGISTRY_GUARD off)"
+  case "${mode}" in
+    off) return 0 ;;
+    block) ;;
+    *) say "✗ REGISTRY_GUARD=${mode} w gates.conf — dozwolone: off | block."; FAIL=1; return 0 ;;
+  esac
+  defs="$(directives REGISTRY || true)"
+  if [ -z "${defs}" ]; then
+    say "✗ REGISTRY_GUARD=block wymaga co najmniej jednej dyrektywy REGISTRY@@ w gates.conf."
+    FAIL=1; return 0
+  fi
+  reg_load_changed
+  while IFS=$'\037' read -r tag rname rpaths rpat; do
+    [ -z "${tag}" ] && continue
+    count=$((count + 1))
+    if [ -z "${rname}" ] || [ -z "${rpaths}" ] || [ -z "${rpat}" ]; then
+      say "✗ REGISTRY@@: puste pole w dyrektywie w gates.conf (format: REGISTRY@@<nazwa>@@<ERE ścieżek>@@<ERE wpisu>)."
+      FAIL=1; continue
+    fi
+    if ! reg_ere_ok "${rpaths}" || ! reg_ere_ok "${rpat}"; then
+      say "✗ REGISTRY@@${rname}: błędne wyrażenie regularne w gates.conf."
+      FAIL=1; continue
+    fi
+    [ -n "${REG_CHANGED}" ] && reg_check_one "${rname}" "${rpaths}" "${rpat}"
+  done <<< "${defs}"
+  [ "${count}" -gt 0 ] || { say "✗ REGISTRY_GUARD=block wymaga co najmniej jednej dyrektywy REGISTRY@@ w gates.conf."; FAIL=1; }
+}
+registry_guard_run
+
+# 6. Bramka jakości kodu na zmianie z indeksu (zwykły commit). Przy GATE_COMMIT zakres ocenia jedno wywołanie --range
 #    w check-range.sh. Komunikat (stopki Wyjątek-jakości:) bez części pod linią nożyczek `git commit -v` (tam jest diff).
 if [ -z "${GATE_COMMIT:-}" ] && [ "${QUALITY_GATE}" != off ]; then
   QMSG="${MSG_FILE}.quality"; case "${QMSG}" in /*|[A-Za-z]:*) ;; *) QMSG="$(pwd)/${QMSG}" ;; esac

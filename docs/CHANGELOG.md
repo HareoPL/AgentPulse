@@ -4,6 +4,16 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-18 (AGP-245, standard `v1.9.3` → `v1.11.0`: ochrona rejestrów `REGISTRY_GUARD=block` i bramka konstrukcji niebezpiecznych `SECURITY_GATE=block` z profilem `web`; bez zmiany Core i kontraktów)
+
+### Dodano
+- Bramka `REGISTRY_GUARD=block` w `scripts/hooks/gates.conf` z rejestrami `backlog` (`docs/plans/backlog.md`) i `decyzje` (`docs/decisions.md`): commit, po którym z rejestru znika identyfikator wpisu (`AGP-NNN`, `D-NN`), jest odrzucany z listą znikających identyfikatorów, chyba że ma stopkę `Usuniecie-wpisu: <ID>[, <ID>…] — <powód>` zwalniającą wyłącznie wymienione wpisy (AGP-245).
+- Bramka `SECURITY_GATE=block` z profilem `SECURITY_PROFILES=web` i katalogiem wzorców `scripts/hooks/security-catalog.txt`: commit (i zakres CI w `check-range.sh`) dodający w kodzie poza testami niebezpieczną konstrukcję (np. `shell=True`) jest odrzucany z bezpiecznym zamiennikiem, chyba że linia ma `bezpieczne(AGP-NNN): <powód>`; bramka sprawdza tylko dodawane linie, więc istniejący kod nie jest blokowany (AGP-245).
+
+### Zmieniono
+- Pliki generyczne standardu (`scripts/hooks/pre-commit`, `commit-msg`, `selftest.sh`, nowy `security-catalog.txt`) z tagu `v1.11.0` przez `update-standard.sh`, `scripts/hooks/STANDARD_VERSION` = `v1.11.0`; dokumenty standardu (`docs/Guide_Senior_Standard/DLA_AI.md`, `STANDARD_README.md`, `docs/standard-prowadzenia-projektu.md`) zgodne z `v1.11.0` (AGP-245).
+- Reguły `.claude/rules/git-github.md` `1.3.0` (stopka `Usuniecie-wpisu:`) i `.claude/rules/security-baseline.md` `1.2.0` (punkt „Konstrukcje niebezpieczne (`SECURITY_GATE`)”); test `test_standard_hooks_and_selftest_dockerfile` pilnuje wersji `v1.11.0`, trzech nowych dyrektyw pod `# bramka: <NAZWA>` i dwóch dyrektyw `REGISTRY@@` (AGP-245).
+
 ## Niewydane — 2026-12-16 (AGP-188, higiena kanału pytań: wycofywanie nieaktualnych pytań `STALE`, jedna odpowiedź Właściciela z 404/409, odzyskiwanie po restarcie i pomijanie ekranu edycji; Core `0.39.0` → `0.40.0`, `pulse-api` `1.50.0` → `1.51.0`)
 
 ### Dodano

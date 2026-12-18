@@ -73,6 +73,8 @@ expect_block() { d="$1"; shift; if "$@" > "${LOG}" 2>&1; then echo "PRZESZŁO, a
 expect_pass()  { d="$1"; shift; if "$@" > "${LOG}" 2>&1; then ok "$d"; else bad "$d (zablokowano, a miało przejść)"; fi; reset_wt; }
 # with_warn cmd…  — dla expect_pass: polecenie musi się powieść I wypisać ⚠ (tryb ostrzegawczy bramki)
 with_warn() { "$@" > "${T}.warn" 2>&1; rc=$?; cat "${T}.warn"; [ "${rc}" = 0 ] || return "${rc}"; grep -q '⚠' "${T}.warn" || { echo "przeszło bez ⚠"; return 1; }; }
+# must_fail_with <ERE> cmd… — dla expect_block: polecenie musi się nie powieść I wypisać dopasowanie ERE
+must_fail_with() { local pat="$1" rc=0; shift; "$@" > "${T}.mfw" 2>&1 || rc=$?; cat "${T}.mfw"; [ "${rc}" != 0 ] || return 0; grep -E -- "${pat}" "${T}.mfw" >/dev/null && return "${rc}"; echo "ODMOWA BEZ OCZEKIWANEJ PRZYCZYNY (${pat})"; return 0; }
 reset_wt() { git reset -q --hard HEAD >/dev/null 2>&1; git clean -qfd >/dev/null 2>&1; }
 # Zmiana flagi w gates.conf harnessu jest COMMITOWANA (hooki wyłączone — fixture, nie testowany commit), bo reset_wt
 # po każdym przypadku robi `git reset --hard` i cofnąłby zmianę w drzewie: pierwszy przebieg 1.8 testował flagi tylko
@@ -105,7 +107,7 @@ esac
 # Remote 'origin' repo tymczasowego powstaje dopiero w sekcji pre-push (lokalny bare); asercja wyżej gwarantuje,
 # że do tego czasu żaden `git push` nie ma gdzie trafić.
 mkdir -p scripts/hooks scripts/git docs app/src app/tests .claude/rules .github/workflows
-for f in pre-commit commit-msg pre-push install.sh check-range.sh secrets-allowlist.txt; do
+for f in pre-commit commit-msg pre-push install.sh check-range.sh secrets-allowlist.txt security-catalog.txt; do
   [ -f "${HOOKS_SRC}/${f}" ] || { echo "✗ brak ${HOOKS_SRC}/${f} — samotest wymaga kompletu hooków"; exit 1; }
   cp "${HOOKS_SRC}/${f}" scripts/hooks/
 done
@@ -145,6 +147,12 @@ SET@@FENCE_LOCK@@0
 SET@@QUALITY_GATE@@off
 SET@@QUALITY_BASELINE@@scripts/hooks/quality-baseline.txt
 SET@@QUALITY_EXCLUDE@@(^|/)(vendor|third_party|generated)/
+SET@@REGISTRY_GUARD@@off
+REGISTRY@@backlog@@^docs/plans/backlog\.md$@@^\| [`*]*[A-Z][A-Z0-9]*-[0-9]+[`*]* \|
+REGISTRY@@decyzje@@^docs/decisions\.md$@@^\| D-[0-9]+ \|
+REGISTRY@@rejestr@@^rejestr/[^/]+/README\.md$@@^- \[[^]]\] [`*]*[A-Z][A-Z0-9]*-[0-9]+
+SET@@SECURITY_GATE@@off
+SET@@SECURITY_PROFILES@@
 TAG_VERSION@@app@@app/version.txt@@^VERSION=
 FORBID@@sleep-w-testach@@^app/tests/.*\.py$@@time\.sleep\(|Thread\.sleep\(|waitForTimeout\(@@sleep w teście pr-safe — użyj zegara wirtualnego / oczekiwania na warunek
 FORBID@@platforma@@^app/src/.*\.py$@@\.partition\(@@str.partition nie istnieje — użyj split(sep, 1)
@@ -473,6 +481,113 @@ PATH="${LFSBIN}:${PATH}" git push origin HEAD:refs/heads/main > "${LOG}" 2>&1 &&
 PATH="${NOLFS}" bash scripts/hooks/pre-push origin "${T}.git" </dev/null > "${LOG}" 2>&1; lfs_rc=$?
 [ "${lfs_rc}" = 2 ] && grep -q '✗' "${LOG}" && ok "pre-push git lfs: brak git-lfs w PATH przy filter=lfs ⇒ exit 2" || bad "pre-push git lfs: oczekiwano exit 2 z ✗, otrzymano ${lfs_rc}"
 git switch -q main >/dev/null 2>&1; git branch -q -D feat/PRJ-85-lfs >/dev/null 2>&1; reset_wt
+
+sec "== ochrona rejestrów (1.10.0): REGISTRY_GUARD i wyścig potoku >64 KB"
+mkdir -p docs/plans rejestr/alfa rejestr/beta "rejestr/żółć"
+printf '| ID | Zadanie |\n|---|---|\n| `PRJ-1` | pierwsze |\n| `PRJ-12` | dwunaste |\n| PRJ-13 | trzynaste |\n' > docs/plans/backlog.md
+printf '| ID | Decyzja |\n|---|---|\n| D-01 | pierwsza |\n| D-02 | druga |\n' > docs/decisions.md
+printf -- '- [ ] `PRJ-1` zadanie pierwsze\n- [ ] `PRJ-12` zadanie dwunaste\n' > rejestr/alfa/README.md
+printf -- '- [x] PRJ-20 zadanie dwudzieste\n' > rejestr/beta/README.md
+printf -- '- [ ] `PRJ-30` zadanie trzydzieste\n' > "rejestr/żółć/README.md"
+git add docs/plans/backlog.md docs/decisions.md rejestr && git -c core.hooksPath=/dev/null commit -q -m "chore(plan): fixture REGISTRY_GUARD" >/dev/null 2>&1
+expect_pass  "REGISTRY_GUARD=off: usunięty wpis backlogu przechodzi" bash -c 'grep -v PRJ-12 docs/plans/backlog.md > b.tmp && mv b.tmp docs/plans/backlog.md; git add docs/plans/backlog.md; git commit -q -m "docs(plan): off"'
+git reset -q --hard HEAD~1 >/dev/null 2>&1
+conf_set REGISTRY_GUARD block
+REG_BASE="$(git rev-parse HEAD)"
+expect_block "REGISTRY_GUARD: usunięty wpis backlogu" bash -c 'grep -v PRJ-12 docs/plans/backlog.md > b.tmp && mv b.tmp docs/plans/backlog.md; git add docs/plans/backlog.md; git commit -q -m "docs(plan): usun"'
+expect_block "REGISTRY_GUARD: usunięta decyzja" bash -c 'grep -v D-01 docs/decisions.md > d.tmp && mv d.tmp docs/decisions.md; git add docs/decisions.md; git commit -q -m "docs(plan): usun d"'
+expect_block "REGISTRY_GUARD: usunięty cały plik" bash -c 'git rm -q docs/decisions.md; git commit -q -m "docs(plan): usun plik"'
+expect_block "REGISTRY_GUARD: linia wpisu niepasująca już do wzorca" bash -c 'sed "s/^| \`PRJ-1\` |/PRJ-1 poza tabela/" docs/plans/backlog.md > b.tmp && mv b.tmp docs/plans/backlog.md; git add docs/plans/backlog.md; git commit -q -m "docs(plan): zly format"'
+expect_block "REGISTRY_GUARD: stopka z innym identyfikatorem" bash -c 'grep -v PRJ-12 docs/plans/backlog.md > b.tmp && mv b.tmp docs/plans/backlog.md; git add docs/plans/backlog.md; git commit -q -m "docs(plan): inny id" -m "Usuniecie-wpisu: PRJ-99 — duplikat zadania w innym rejestrze"'
+expect_block "REGISTRY_GUARD: znika PRJ-12, stopka wymienia PRJ-1" bash -c 'grep -v PRJ-12 docs/plans/backlog.md > b.tmp && mv b.tmp docs/plans/backlog.md; git add docs/plans/backlog.md; git commit -q -m "docs(plan): prefiks" -m "Usuniecie-wpisu: PRJ-1 — celowe usuniecie wpisu testowego"'
+expect_block "REGISTRY_GUARD: powód krótszy niż 10 znaków" bash -c 'grep -v PRJ-12 docs/plans/backlog.md > b.tmp && mv b.tmp docs/plans/backlog.md; git add docs/plans/backlog.md; git commit -q -m "docs(plan): krotki" -m "Usuniecie-wpisu: PRJ-12 — krotki"'
+expect_block "REGISTRY_GUARD: usunięcie w fixup! bez stopki" bash -c 'grep -v PRJ-12 docs/plans/backlog.md > b.tmp && mv b.tmp docs/plans/backlog.md; git add docs/plans/backlog.md; git commit -q -m "fixup! docs(plan): b"'
+expect_block "REGISTRY_GUARD: usunięcie w katalogu z polską literą w nazwie" bash -c 'printf "# pusty\n" > "rejestr/żółć/README.md"; git add "rejestr/żółć/README.md"; git commit -q -m "docs(plan): pl"'
+expect_block "REGISTRY_GUARD: wartość spoza off / block" bash -c 'sed "s|^SET@@REGISTRY_GUARD@@.*|SET@@REGISTRY_GUARD@@warn|" scripts/hooks/gates.conf > g.tmp && mv g.tmp scripts/hooks/gates.conf; doc; git add docs/x.md; git commit -q -m "docs(x): tryb"'
+expect_block "REGISTRY_GUARD: block bez dyrektyw REGISTRY@@" bash -c 'grep -v "^REGISTRY@@" scripts/hooks/gates.conf > g.tmp && mv g.tmp scripts/hooks/gates.conf; doc; git add docs/x.md; git commit -q -m "docs(x): brak reg"'
+expect_block "REGISTRY_GUARD: puste pole w dyrektywie REGISTRY@@" bash -c 'printf "REGISTRY@@zly@@^x\$@@\n" >> scripts/hooks/gates.conf; doc; git add docs/x.md; git commit -q -m "docs(x): puste"'
+expect_block "REGISTRY_GUARD: błędne wyrażenie w dyrektywie REGISTRY@@" bash -c 'printf "REGISTRY@@zly@@[unclosed@@^x\n" >> scripts/hooks/gates.conf; doc; git add docs/x.md; git commit -q -m "docs(x): zly re"'
+expect_pass  "REGISTRY_GUARD: zmiana statusu wpisu przechodzi" bash -c 'sed "s/- \[ \] \`PRJ-1\`/- [x] \`PRJ-1\`/" rejestr/alfa/README.md > r.tmp && mv r.tmp rejestr/alfa/README.md; git add rejestr/alfa/README.md; git commit -q -m "docs(plan): status"'
+git reset -q --hard "${REG_BASE}" >/dev/null 2>&1
+expect_pass  "REGISTRY_GUARD: stopka z dwoma identyfikatorami przechodzi" bash -c 'grep -vE "PRJ-1\`|PRJ-12\`" docs/plans/backlog.md > b.tmp && mv b.tmp docs/plans/backlog.md; git add docs/plans/backlog.md; git commit -q -m "docs(plan): usun dwa" -m "Usuniecie-wpisu: PRJ-1, PRJ-12 — scalone do jednego zadania PRJ-13"'
+git reset -q --hard "${REG_BASE}" >/dev/null 2>&1
+expect_pass  "REGISTRY_GUARD: przeniesienie pliku w obrębie rejestru przechodzi" bash -c 'mkdir -p rejestr/gamma && git mv rejestr/alfa/README.md rejestr/gamma/README.md && git commit -q -m "docs(plan): przeniesienie"'
+git reset -q --hard "${REG_BASE}" >/dev/null 2>&1
+expect_pass  "REGISTRY_GUARD: wpis przeniesiony między dwoma zmienionymi plikami rejestru przechodzi" bash -c 'grep -v PRJ-12 rejestr/alfa/README.md > r.tmp && mv r.tmp rejestr/alfa/README.md; printf -- "- [ ] \`PRJ-12\` zadanie dwunaste\n" >> rejestr/beta/README.md; git add rejestr/alfa/README.md rejestr/beta/README.md; git commit -q -m "docs(plan): transfer"'
+git reset -q --hard "${REG_BASE}" >/dev/null 2>&1
+git switch -qc feat/PRJ-90-reg >/dev/null 2>&1
+grep -v PRJ-12 docs/plans/backlog.md > b.tmp && mv b.tmp docs/plans/backlog.md
+git add docs/plans/backlog.md && git -c core.hooksPath=/dev/null commit -q -m "docs(plan): usun bez stopki (no-verify)" >/dev/null 2>&1
+printf '| `PRJ-12` | dwunaste |\n' >> docs/plans/backlog.md
+git add docs/plans/backlog.md && git commit -q -m "docs(plan): przywrocenie PRJ-12" >/dev/null 2>&1 || bad "REGISTRY_GUARD: przywrócenie wpisu nie przeszło lokalnie"
+expect_block "REGISTRY_GUARD: check-range.sh łapie usunięcie w środkowym commicie mimo przywrócenia" bash scripts/hooks/check-range.sh main HEAD
+git switch -q main >/dev/null 2>&1; git branch -q -D feat/PRJ-90-reg >/dev/null 2>&1
+conf_set REGISTRY_GUARD off
+# Wyścig potoku >64 KB (D5, 1.10.0): trafienie w pierwszej linii, wyjście git >64 KB — grep -qE dawał SIGPIPE przy pipefail.
+expect_pass  "wyścig potoku >64 KB: podbita wersja komponentu (VERSION@@)" bash -c 'code; testf; { echo "VERSION=1.0.$(nxt)"; awk "BEGIN{for(i=1;i<=4000;i++) printf \"# komentarz testowy %04d bez sekretow i wzorcow dla dlugiego wyjscia\n\", i}"; } > app/version.txt; echo "- z" >> docs/CHANGELOG.md; git add -A; git commit -q -m "fix(app): duzy plik wersji"'
+git reset -q --hard HEAD~1 >/dev/null 2>&1
+expect_pass  "wyścig potoku >64 KB: podbita version: reguły" bash -c 'sed "s/version: \"[^\"]*\"/version: \"1.0.9\"/" .claude/rules/r.md > .claude/rules/r.tmp && awk "BEGIN{for(i=1;i<=4000;i++) printf \"linia tekstu testowego %04d bez sekretow i wzorcow dla dlugiego wyjscia\n\", i}" >> .claude/rules/r.tmp && mv .claude/rules/r.tmp .claude/rules/r.md; git add .claude/rules/r.md; git commit -q -m "docs(rules): duza regula"'
+git reset -q --hard HEAD~1 >/dev/null 2>&1
+{ echo "SET@@FENCE_LOCK@@1"; grep -v '^SET@@FENCE_LOCK@@' scripts/hooks/gates.conf; awk 'BEGIN{for(i=1;i<=4000;i++) printf "# komentarz testowy %04d bez sekretow i wzorcow dla dlugiego wyjscia\n", i}'; } > scripts/hooks/gates.tmp && mv scripts/hooks/gates.tmp scripts/hooks/gates.conf
+git add scripts/hooks/gates.conf && git -c core.hooksPath=/dev/null commit -q -m "chore(conf): duzy gates.conf z FENCE_LOCK=1" >/dev/null 2>&1
+git switch -qc feat/PRJ-82-pipe >/dev/null 2>&1
+expect_block "wyścig potoku >64 KB: FENCE_LOCK=1 tylko w main blokuje zmianę własnego płotu" bash -c 'sed "s|^SET@@FENCE_LOCK@@.*|SET@@FENCE_LOCK@@0|" scripts/hooks/gates.conf > g.tmp && mv g.tmp scripts/hooks/gates.conf; awk "/^## Dozwolone/{print; print \"- \`app/src/b\\\\.py\`\"; next} {print}" docs/tasks/PRJ-82.md > docs/tasks/PRJ-82.tmp && mv docs/tasks/PRJ-82.tmp docs/tasks/PRJ-82.md; git add docs/tasks/PRJ-82.md; git commit -q -m "docs(tasks): proba" -m "Refs: PRJ-82"'
+git switch -q main >/dev/null 2>&1; git branch -q -D feat/PRJ-82-pipe >/dev/null 2>&1
+git reset -q --hard HEAD~1 >/dev/null 2>&1; reset_wt
+
+sec "== bezpieczeństwo kodu (1.11.0): SECURITY_GATE, ścieżki i wyścig potoku"
+SEC_BASE="$(git rev-parse HEAD)"
+expect_pass  "SECURITY_GATE=off: niebezpieczna konstrukcja przechodzi" bash -c 'mkdir -p sec; printf "import subprocess\nsubprocess.run(\"ls\", shell=True)\n" > sec/a.py; git add sec/a.py; git commit -q -m "feat(sec): off"'
+git reset -q --hard "${SEC_BASE}" >/dev/null 2>&1
+conf_set SECURITY_GATE block
+conf_set SECURITY_PROFILES 'web desktop embedded'
+SEC_BASE="$(git rev-parse HEAD)"
+expect_block "SECURITY_GATE: py-shell-true" must_fail_with 'SECURITY_GATE py-shell-true' bash -c 'mkdir -p sec; printf "import subprocess\nsubprocess.run(\"ls\", shell = True)\n" > sec/a.py; git add sec/a.py; git commit -q -m "feat(sec): shell"'
+expect_block "SECURITY_GATE: py-os-system" must_fail_with 'SECURITY_GATE py-os-system' bash -c 'mkdir -p sec; printf "import os\nos.system(\"ls\")\n" > sec/a.py; git add sec/a.py; git commit -q -m "feat(sec): os"'
+expect_block "SECURITY_GATE: py-pickle" must_fail_with 'SECURITY_GATE py-pickle' bash -c 'mkdir -p sec; printf "import pickle\npickle.loads(b\"x\")\n" > sec/a.py; git add sec/a.py; git commit -q -m "feat(sec): pickle"'
+expect_block "SECURITY_GATE: py-yaml-load" must_fail_with 'SECURITY_GATE py-yaml-load' bash -c 'mkdir -p sec; printf "import yaml\nyaml.load(text)\n" > sec/a.py; git add sec/a.py; git commit -q -m "feat(sec): yaml"'
+expect_block "SECURITY_GATE: py-eval" must_fail_with 'SECURITY_GATE py-eval' bash -c 'mkdir -p sec; printf "x = eval(expr)\n" > sec/a.py; git add sec/a.py; git commit -q -m "feat(sec): eval"'
+expect_block "SECURITY_GATE: py-verify-false" must_fail_with 'SECURITY_GATE py-verify-false' bash -c 'mkdir -p sec; printf "requests.get(url, verify = False)\n" > sec/a.py; git add sec/a.py; git commit -q -m "feat(sec): tls"'
+expect_block "SECURITY_GATE: js-eval" must_fail_with 'SECURITY_GATE js-eval' bash -c 'mkdir -p sec; printf "const r = eval(x);\n" > sec/a.js; git add sec/a.js; git commit -q -m "feat(sec): jseval"'
+expect_block "SECURITY_GATE: js-document-write" must_fail_with 'SECURITY_GATE js-document-write' bash -c 'mkdir -p sec; printf "<script>document.write(html);</script>\n" > sec/a.html; git add sec/a.html; git commit -q -m "feat(sec): docw"'
+expect_block "SECURITY_GATE: c-bufor-bez-rozmiaru" must_fail_with 'SECURITY_GATE c-bufor-bez-rozmiaru' bash -c 'mkdir -p sec; printf "void f(char *d, char *s) { strcpy(d, s); }\n" > sec/a.c; git add sec/a.c; git commit -q -m "feat(sec): cbuf"'
+expect_block "SECURITY_GATE: wyjątek z za krótkim powodem" must_fail_with 'SECURITY_GATE py-shell-true' bash -c 'mkdir -p sec; printf "subprocess.run(\"ls\", shell=True)  # bezpieczne(PRJ-12): krotki\n" > sec/a.py; git add sec/a.py; git commit -q -m "feat(sec): krotki"'
+expect_block "SECURITY_GATE: wyjątek z obcym kluczem" must_fail_with 'SECURITY_GATE py-shell-true' bash -c 'mkdir -p sec; printf "subprocess.run(\"ls\", shell=True)  # bezpieczne(OBCY-12): powod dostatecznie dlugi\n" > sec/a.py; git add sec/a.py; git commit -q -m "feat(sec): obcy"'
+expect_pass  "SECURITY_GATE: poprawny wyjątek w tej samej linii przechodzi" bash -c 'mkdir -p sec; printf "subprocess.run(\"ls\", shell=True)  # bezpieczne(PRJ-12): stala komenda bez wejscia uzytkownika\n" > sec/a.py; git add sec/a.py; git commit -q -m "feat(sec): wyjatek"'
+git reset -q --hard "${SEC_BASE}" >/dev/null 2>&1
+expect_pass  "SECURITY_GATE: konstrukcja w pliku testu przechodzi" bash -c 'printf "import subprocess\ndef test_s():\n    subprocess.run(\"ls\", shell=True)\n    assert 1\n" > app/tests/test_sec.py; git add app/tests/test_sec.py; git commit -q -m "test(app): sec" -m "Mutacja: test harnessu selftest"'
+git reset -q --hard "${SEC_BASE}" >/dev/null 2>&1
+expect_pass  "SECURITY_GATE: zamienniki (yaml.safe_load, snprintf, model.eval()) przechodzą" bash -c 'mkdir -p sec; printf "yaml.safe_load(s)\nmodel.eval()\n" > sec/ok.py; printf "void f(char *b, char *s) { snprintf(b, 8, \"%%s\", s); }\n" > sec/ok.c; git add sec/ok.py sec/ok.c; git commit -q -m "feat(sec): zamienniki"'
+git reset -q --hard "${SEC_BASE}" >/dev/null 2>&1
+conf_set SECURITY_PROFILES web
+SEC_WEB="$(git rev-parse HEAD)"
+expect_pass  "SECURITY_PROFILES=web: strcpy z profilu embedded przechodzi" bash -c 'mkdir -p sec; printf "void f(char *d, char *s) { strcpy(d, s); }\n" > sec/a.c; git add sec/a.c; git commit -q -m "feat(sec): web-only"'
+git reset -q --hard "${SEC_WEB}" >/dev/null 2>&1
+conf_set SECURITY_PROFILES 'web desktop embedded'
+expect_block "SECURITY_GATE: nieznana wartość trybu (warn)" must_fail_with 'SECURITY_GATE=warn' bash -c 'sed "s|^SET@@SECURITY_GATE@@.*|SET@@SECURITY_GATE@@warn|" scripts/hooks/gates.conf > g.tmp && mv g.tmp scripts/hooks/gates.conf; doc; git add docs/x.md; git commit -q -m "docs(x): warn"'
+expect_block "SECURITY_PROFILES: block bez profilu" must_fail_with 'wymaga co najmniej jednego profilu' bash -c 'sed "s|^SET@@SECURITY_PROFILES@@.*|SET@@SECURITY_PROFILES@@|" scripts/hooks/gates.conf > g.tmp && mv g.tmp scripts/hooks/gates.conf; doc; git add docs/x.md; git commit -q -m "docs(x): brak prof"'
+expect_block "SECURITY_PROFILES: nieznany profil" must_fail_with "nieznany profil 'nieznany'" bash -c 'sed "s|^SET@@SECURITY_PROFILES@@.*|SET@@SECURITY_PROFILES@@web nieznany|" scripts/hooks/gates.conf > g.tmp && mv g.tmp scripts/hooks/gates.conf; doc; git add docs/x.md; git commit -q -m "docs(x): zly prof"'
+expect_block "SECURITY_GATE: brak pliku katalogu" must_fail_with 'brak katalogu wzorców' bash -c 'rm -f scripts/hooks/security-catalog.txt; doc; git add docs/x.md; git commit -q -m "docs(x): brak kat"'
+expect_block "SECURITY_GATE: katalog z samymi komentarzami" must_fail_with 'nie zawiera żadnych wpisów' bash -c 'printf "# tylko komentarz\n\n" > scripts/hooks/security-catalog.txt; doc; git add docs/x.md; git commit -q -m "docs(x): pusty kat"'
+expect_block "SECURITY_GATE: błędne wyrażenie ścieżek w katalogu" must_fail_with 'błędne wyrażenie ścieżek' bash -c 'printf "zly-p@@web@@[unclosed@@shell=True@@zamiennik\n" >> scripts/hooks/security-catalog.txt; doc; git add docs/x.md; git commit -q -m "docs(x): zly paths"'
+expect_block "SECURITY_GATE: błędne wyrażenie konstrukcji w katalogu" must_fail_with 'błędne wyrażenie konstrukcji' bash -c 'printf "zly-k@@web@@\\.py\$@@[unclosed@@zamiennik\n" >> scripts/hooks/security-catalog.txt; doc; git add docs/x.md; git commit -q -m "docs(x): zly pat"'
+git switch -qc feat/PRJ-91-sec >/dev/null 2>&1
+mkdir -p sec; printf 'import subprocess\nsubprocess.run("ls", shell=True)\n' > sec/ci_bad.py
+git add sec/ci_bad.py && git -c core.hooksPath=/dev/null commit -q -m "feat(sec): no-verify" >/dev/null 2>&1
+expect_block "SECURITY_GATE: check-range.sh łapie naruszenie w zakresie" must_fail_with 'SECURITY_GATE py-shell-true' bash scripts/hooks/check-range.sh main HEAD
+git switch -q main >/dev/null 2>&1; git branch -q -D feat/PRJ-91-sec >/dev/null 2>&1
+expect_block "SECURITY_GATE: shell=True w pliku z polską literą" must_fail_with 'SECURITY_GATE py-shell-true' bash -c 'mkdir -p sec; printf "subprocess.run(\"ls\", shell=True)\n" > "sec/żółw.py"; git add "sec/żółw.py"; git commit -q -m "feat(sec): pl"'
+expect_block "SECURITY_GATE: shell=True w pliku z odstępem" must_fail_with 'SECURITY_GATE py-shell-true' bash -c 'mkdir -p sec; printf "subprocess.run(\"ls\", shell=True)\n" > "sec/z odstepem.py"; git add "sec/z odstepem.py"; git commit -q -m "feat(sec): spacja"'
+expect_block "FORBID@@ w pliku z polską literą" must_fail_with '\[platforma\]' bash -c 'printf "a,b=s.partition(\":\")\n" > "app/src/żółw.py"; bump; git add -A; git commit -q -m "fix(app): forbid pl" -m "Bez-testu: test harnessu selftest"'
+expect_block "plik .env w katalogu z polską literą" must_fail_with 'materiałem poufnym' bash -c 'mkdir -p "konfig/żółw"; echo A=1 > "konfig/żółw/.env"; git add -f "konfig/żółw/.env"; git commit -q -m "chore(cfg): env pl"'
+conf_set SECURITY_GATE off; conf_set SECURITY_PROFILES ''
+expect_block "wyścig potoku >64 KB: plik .env w liście ścieżek ponad 64 KB" must_fail_with 'materiałem poufnym' bash -c 'd="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/cccccccccccccccccccccccccccccc/dddddddddddddddddddddddddddddd/eeeeeeeeeeeeeeeeeeeeeeeeeeeeee/ffffffffffffffffffffffffffffff"; mkdir -p "${d}"; echo A=1 > .env; i=1; while [ "${i}" -le 400 ]; do : > "${d}/p${i}.txt"; i=$((i+1)); done; git add -f .env aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; git commit -q -m "chore(cfg): env 64kb"'
+expect_block "wyścig potoku >64 KB: podbita wersja bez CHANGELOG przy różnicy ponad 64 KB" must_fail_with 'Podbita wersja bez wpisu' bash -c 'code; testf; { echo "VERSION=1.0.$(nxt)"; awk "BEGIN{for(i=1;i<=4000;i++) printf \"# linia testowa %04d bez sekretow i wzorcow dla dlugiego wyjscia\n\", i}"; } > app/version.txt; git add -A; git commit -q -m "fix(app): wersja 64kb bez changelog"'
+DEBT_TAG="TO""DO"
+SEC_DEBT="$(git rev-parse HEAD)"
+expect_block "znacznik długu z {{KLUCZ}} poza starter-kit/" must_fail_with 'Znacznik długu bez ticketu' bash -c 'printf "opis %s({{KLUCZ}}-NNN): x\n" "'"${DEBT_TAG}"'" > docs/debt.md; git add docs/debt.md; git commit -q -m "docs(d): debt poza"'
+expect_pass  "znacznik długu z {{KLUCZ}} w starter-kit/" bash -c 'mkdir -p starter-kit/docs; printf "opis %s({{KLUCZ}}-NNN): x\n" "'"${DEBT_TAG}"'" > starter-kit/docs/debt.md; git add starter-kit/docs/debt.md; git commit -q -m "docs(sk): debt w starter-kit"'
+git reset -q --hard "${SEC_DEBT}" >/dev/null 2>&1; reset_wt
 
 sec "== update-standard.sh na lokalnym repo-fixturze (dwa tagi)"
 if [ -f "${HOOKS_SRC}/update-standard.sh" ]; then

@@ -1,0 +1,13 @@
+# Katalog niebezpiecznych konstrukcji dla bramki SECURITY_GATE w scripts/hooks/pre-commit (standard 1.11.0).
+# Format linii: <nazwa>@@<profile po spacji>@@<ERE ścieżek>@@<ERE konstrukcji>@@<bezpieczny zamiennik>
+# Linie zaczynające się od # oraz puste są pomijane. Wyrażenia regularne: POSIX ERE (grep -E).
+# Profile: web, desktop, embedded. Plik generyczny standardu (MANIFEST.generic) — nie edytuj lokalnie.
+py-shell-true@@web desktop embedded@@\.py$@@(^|[^A-Za-z0-9_])shell[[:space:]]*=[[:space:]]*True([^A-Za-z0-9_]|$)@@użyj listy argumentów bez shell=True (subprocess.run(["cmd", arg]))
+py-os-system@@web desktop embedded@@\.py$@@(^|[^A-Za-z0-9_])os\.(system|popen)[[:space:]]*\(@@użyj subprocess.run(["cmd", arg], check=True) bez powłoki
+py-pickle@@web desktop embedded@@\.py$@@(^|[^A-Za-z0-9_])(pickle|marshal|dill)\.loads?[[:space:]]*\(@@użyj json.loads/json.load albo zaufanego formatu z walidacją schematu
+py-yaml-load@@web desktop embedded@@\.py$@@(^|[^A-Za-z0-9_])yaml\.(load|load_all|unsafe_load|full_load)[[:space:]]*\(@@użyj yaml.safe_load() albo yaml.safe_load_all()
+py-eval@@web desktop embedded@@\.py$@@(^|[^A-Za-z0-9_.])(eval|exec)[[:space:]]*\(@@użyj ast.literal_eval() dla danych albo jawnej logiki / tablicy dyspozycji
+py-verify-false@@web desktop embedded@@\.py$@@(^|[^A-Za-z0-9_])verify[[:space:]]*=[[:space:]]*False([^A-Za-z0-9_]|$)@@pozostaw domyślną weryfikację TLS (verify=True) albo podaj ścieżkę certyfikatu CA
+js-eval@@web desktop@@\.(js|mjs|ts|tsx|jsx|html)$@@(^|[^A-Za-z0-9_.])eval[[:space:]]*\(|(^|[^A-Za-z0-9_])new[[:space:]]+Function[[:space:]]*\(@@użyj JSON.parse() albo jawnego mapowania funkcji zamiast eval / new Function
+js-document-write@@web desktop@@\.(js|mjs|ts|tsx|jsx|html)$@@(^|[^A-Za-z0-9_])document\.write(ln)?[[:space:]]*\(@@użyj element.textContent albo DOM API (createElement / appendChild)
+c-bufor-bez-rozmiaru@@desktop embedded@@\.(c|h|cc|cpp|hpp)$@@(^|[^A-Za-z0-9_.>])(strcpy|strcat|sprintf|vsprintf|gets)[[:space:]]*\(@@użyj wariantów z jawnym rozmiarem bufora (snprintf / vsnprintf / fgets / strlcpy / strncpy z terminacją NUL)

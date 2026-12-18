@@ -178,6 +178,8 @@ gałąź niescalona dostaje tag `archive/...` **zanim** zniknie — nic nie prze
 | `[jakość] ✗ … pozycja dopisana do listy startowej bez stopki` | lista startowa rośnie bez śladu decyzji | dodać stopkę `Wyjątek-jakości:` z powodem albo cofnąć dopisanie |
 | `[jakość] ⚠ …` | pozycja z listy startowej ponad progiem, tryb `warn` albo „usuń z listy” | nic nie blokuje; pozycję pod progiem usunąć z listy w tym samym commicie |
 | `bramka jakości pominięta: brak python3 ≥ 3.9` | brak Pythona ≥ 3.9 (`python3` / `python`); w `block` = ✗ | zainstalować Pythona ≥ 3.9 |
+| `✗ REGISTRY_GUARD: z rejestru '<nazwa>' znika N wpisów` | commit usuwa wpisy z backlogu, decyzji lub rejestru (także nadpisanie pliku albo zmiana formatu linii) | sprawdzić `git diff --cached --stat`, cofnąć przypadek (`git checkout HEAD -- <plik>`); przy celowym usunięciu dodać stopkę `Usuniecie-wpisu: <ID>[, <ID>…] — <powód, ≥ 10 znaków>` |
+| `✗ [SECURITY_GATE <nazwa>] <zamiennik>` | dodawana linia kodu poza testami zawiera niebezpieczną konstrukcję z katalogu `scripts/hooks/security-catalog.txt` dla włączonego profilu (`SECURITY_PROFILES`) | użyć bezpiecznego zamiennika z komunikatu; świadome użycie wymaga wpisu w tej samej linii: `bezpieczne(<KLUCZ>-<numer>): <powód, ≥ 10 znaków>` |
 
 **Dlaczego `--no-verify` jest zakazane?** Bramka, którą można ominąć „tylko tym razem”, przestaje być bramką.
 Jeśli bramka jest błędna albo zbyt ostra — zgłaszamy to właścicielowi i poprawiamy bramkę w osobnym commicie.

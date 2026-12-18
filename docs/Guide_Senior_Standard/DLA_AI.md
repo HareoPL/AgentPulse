@@ -351,6 +351,62 @@ zachowania bramek):
 
 ---
 
+## Ochrona rejestrów i backlogu (od 1.10.0)
+
+Bramka `REGISTRY_GUARD` w `scripts/hooks/commit-msg` (i w `check-range.sh` w CI) zatrzymuje commit, po którym z
+chronionego rejestru (np. `docs/plans/backlog.md`, `docs/decisions.md` albo rejestru zadań) znika identyfikator wpisu.
+
+**Dyrektywy w `gates.conf`:**
+- `# bramka: REGISTRY_GUARD` i bezpośrednio pod nim `SET@@REGISTRY_GUARD@@off` — dozwolone wartości: `off` (domyślnie;
+  brak dyrektywy = `off`) i `block`; inna wartość albo `block` bez poprawnej dyrektywy `REGISTRY@@` (brak, puste pole
+  albo błędne ERE) = ✗.
+- `REGISTRY@@<nazwa>@@<ERE ścieżek>@@<ERE początku linii wpisu>` — identyfikator wpisu to pierwsze
+  `[A-Z][A-Z0-9]*-[0-9]+` w linii pasującej do wzorca. Dla każdej dyrektywy bramka porównuje zbiór identyfikatorów ze
+  wszystkich zmienionych ścieżek tego rejestru przed zmianą (`HEAD`, w CI rodzic commita) minus zbiór po zmianie
+  (indeks, w CI commit; plik nieistniejący po danej stronie jest pusty). Zmiana statusu, treści, kolejności albo
+  przeniesienie wpisu między zmienionymi plikami tego samego rejestru przechodzi; usunięcie całego pliku albo zmiana
+  formatu linii poza wzorzec jest usunięciem.
+
+**Celowe usunięcie:** stopka `Usuniecie-wpisu: <ID>[, <ID>…] — <powód, ≥ 10 znaków>` (można powtórzyć) zwalnia wyłącznie
+wymienione pełne identyfikatory (`PRJ-1` nie zwalnia `PRJ-12`). Reguła obowiązuje także przy `fixup!`, `squash!`,
+`amend!` i `Revert`.
+
+**Włączanie w projekcie:** najpierw sprawdź wzorce `REGISTRY@@` na rzeczywistych plikach projektu (czy każda linia
+wpisu w backlogu, decyzjach i rejestrach pasuje do wzorca), a dopiero potem przełącz `SET@@REGISTRY_GUARD@@block`.
+
+**Znane ograniczenie:** `git commit --amend` porównuje indeks z poprawianym commitem (nie z jego rodzicem), więc
+zgubioną przy `--amend` stopkę `Usuniecie-wpisu:` łapie dopiero `check-range.sh`.
+
+---
+
+## Bezpieczeństwo kodu (od 1.11.0)
+
+Bramka `SECURITY_GATE` w `scripts/hooks/pre-commit` (i w `check-range.sh` w CI) zatrzymuje commit, który dodaje w kodzie
+(poza `EXCLUDE_PATHS` i `TEST_PATHS`) niebezpieczną konstrukcję dla wybranych profili projektu i podaje bezpieczny
+zamiennik.
+
+**Dyrektywy w `gates.conf` i katalog generyczny:**
+- `# bramka: SECURITY_GATE` i bezpośrednio pod nim `SET@@SECURITY_GATE@@off` — dozwolone wartości: `off` (domyślnie;
+  brak dyrektywy = `off`) i `block`; inna wartość = ✗.
+- `# bramka: SECURITY_PROFILES` i bezpośrednio pod nim `SET@@SECURITY_PROFILES@@` — profile projektu rozdzielone
+  spacją (`web`, `desktop`, `embedded`, np. `web desktop`).
+- Katalog wzorców `scripts/hooks/security-catalog.txt` (plik generyczny w `MANIFEST.generic`, aktualizowany przez
+  `update-standard.sh`, format `<nazwa>@@<profile>@@<ERE ścieżek>@@<ERE konstrukcji>@@<bezpieczny zamiennik>`). Przy
+  `SECURITY_GATE=block` brak profilu, profil nieobecny w katalogu, brak pliku katalogu, katalog bez wpisów albo błędne
+  ERE ścieżek lub konstrukcji zatrzymują commit także wtedy, gdy zmiana nie dodaje kodu.
+
+**Świadomy wyjątek:** wpis w tej samej linii `bezpieczne(<KLUCZ>-<numer>): <powód, ≥ 10 znaków>` z kluczem projektu
+(widoczny w diffie i w recenzji).
+
+**Kolejność włączania w projekcie:**
+1. Dobierz profil(e) z `web`, `desktop`, `embedded` (można podać wszystkie — wzorce działają wyłącznie na plikach
+   swojego języka).
+2. Ustaw `SET@@SECURITY_PROFILES@@<profile>` oraz `SET@@SECURITY_GATE@@block` w `scripts/hooks/gates.conf` (bramka
+   sprawdza wyłącznie dodawane linie, więc nie wymaga listy startowej i nie blokuje zastanego kodu).
+3. Uruchom `bash scripts/hooks/selftest.sh` i zatwierdź zmianę konfiguracji.
+
+---
+
 ## Faza 7 — Aktualizacja standardu w projekcie już wdrożonym
 
 Standard żyje w osobnym repozytorium i ma otagowane wersje (`vX.Y.Z`). Projekt zapisuje swoją wersję

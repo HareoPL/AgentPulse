@@ -1,8 +1,8 @@
 ---
 description: Gałęzie, tagi i commity AgentPulse; operacje git asystenta AI; ustawienia GitHub
 metadata:
-  version: "1.2.0"
-  last-reviewed: "2026-12-04"
+  version: "1.3.0"
+  last-reviewed: "2026-12-18"
 ---
 
 # Git i GitHub
@@ -29,7 +29,9 @@ lub `maint/X.Y` z wpisem w `RELEASES.md`; `archive/<gałąź>` z powodem i datą
   `Bez-wersji:` — `VERSION@@` albo reguła bez podbicia wersji (jedyna droga); `Test-usunięty:` — usunięty test;
   `Mutacja:` — nowy test albo ubytek asercji; `Wyrocznia: <źródło> <odwołanie>` — feat/fix/perf z kodem produkcyjnym;
   `Baza: <tag> <wynik>` albo `Baza: nieustalona — <powód>` — fix; `Na-stanowisku:` / `Nie-na-urządzeniu:` — `BENCH_PATHS`;
-  `Wyjątek-jakości: <ścieżka> — <powód>` — pozycja ponad progiem `QUALITY_GATE`, dopisana w tym commicie do `QUALITY_BASELINE`.
+  `Wyjątek-jakości: <ścieżka> — <powód>` — pozycja ponad progiem `QUALITY_GATE`, dopisana w tym commicie do `QUALITY_BASELINE`;
+  `Usuniecie-wpisu: <ID>[, <ID>…] — <powód>` — celowe usunięcie wpisów z chronionego rejestru (`REGISTRY_GUARD=block`,
+  zwalnia wyłącznie wymienione identyfikatory).
   `fixup!`/`squash!`/`Revert` zwalniają tylko z formatu tematu, nie ze stopek.
 - Commit atomowy (kod + test + wersja + changelog), `git mv` osobno. Merge commity odrzucane (`pull.rebase=true`).
   Bez stopek narzędzi (`Co-Authored-By`; `NO_TOOL_TRAILERS=1`).

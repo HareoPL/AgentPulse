@@ -15,11 +15,11 @@ cd "${REPO_ROOT}"
 CONF="scripts/hooks/gates.conf"
 # Tryb: indeks (hook) albo zakres (CI).
 if [ -n "${GATE_BASE:-}" ] && [ -n "${GATE_HEAD:-}" ]; then
-  DIFF() { git diff "${GATE_BASE}" "${GATE_HEAD}" "$@"; }
+  DIFF() { git -c core.quotePath=false diff "${GATE_BASE}" "${GATE_HEAD}" "$@"; }
   content_of() { git show "${GATE_HEAD}:$1" 2>/dev/null; }
   MODE="zakres ${GATE_BASE:0:7}..${GATE_HEAD:0:7}"
 else
-  DIFF() { git diff --cached "$@"; }
+  DIFF() { git -c core.quotePath=false diff --cached "$@"; }
   content_of() { git show ":$1" 2>/dev/null; }
   MODE="indeks"
 fi
@@ -66,11 +66,11 @@ TEST_ON_INDEX="$(setting TEST_ON_INDEX)"; TEST_ON_INDEX="${TEST_ON_INDEX:-1}"
 # plik); wzorce ścieżek dopasowujemy do ŚCIEŻKI w bashu, nie do treści linii.
 added_lines_all() {
   DIFF -U0 --no-prefix --diff-filter=ACMR \
-    | awk '/^\+\+\+ /{f=substr($0,5); next}
+    | awk '/^\+\+\+ /{f=substr($0,5); sub(/\t$/, "", f); next}
            /^@@/{split($3,a,","); n=substr(a[1],2)+0; next}
            /^\+/{print f ":" n ": " substr($0,2); n++}'
 }
-: > "${TMP}.added"; : > "${TMP}.added_tests"; : > "${TMP}.added_all"
+: > "${TMP}.added"; : > "${TMP}.added_tests"; : > "${TMP}.added_nontest"; : > "${TMP}.added_all"
 lastp=""; skip=0; istest=0
 while IFS= read -r line; do
   p="${line%%:*}"
@@ -82,7 +82,11 @@ while IFS= read -r line; do
   printf '%s\n' "${line}" >> "${TMP}.added_all"     # pełna lista (bramka przenośności obejmuje też scripts/hooks/)
   [ "${skip}" = 1 ] && continue
   printf '%s\n' "${line}" >> "${TMP}.added"
-  [ "${istest}" = 1 ] && printf '%s\n' "${line}" >> "${TMP}.added_tests"
+  if [ "${istest}" = 1 ]; then
+    printf '%s\n' "${line}" >> "${TMP}.added_tests"
+  else
+    printf '%s\n' "${line}" >> "${TMP}.added_nontest"
+  fi
 done < <(added_lines_all)
 # Linie jednego pliku z pełnej listy (bez EXCLUDE_PATHS) — używa bramka 4b; ścieżka dopasowana dosłownie.
 added_lines_of() { local l; while IFS= read -r l; do [ "${l%%:*}" = "$1" ] && printf '%s\n' "${l}"; done < "${TMP}.added_all"; }
@@ -100,15 +104,17 @@ if [ -s "${TMP}.secrets" ]; then
   head -10 "${TMP}.secrets" | sed 's/^/    /'
   FAIL=1
 fi
-if printf '%s\n' "${STAGED_CONTENT}" | grep -qE '(^|/)(\.env|\.env\..*|.*\.pem|.*\.key|.*\.p12|.*\.pfx|credentials\..*|secrets\..*)$'; then
+if printf '%s\n' "${STAGED_CONTENT}" | grep -E '(^|/)(\.env|\.env\..*|.*\.pem|.*\.key|.*\.p12|.*\.pfx|credentials\..*|secrets\..*)$' >/dev/null; then
   say "✗ W zakresie plik z materiałem poufnym (.env/.pem/.key/.p12/credentials/secrets). Nie zatwierdzaj go."
   FAIL=1
 fi
 
 # ---- 2. Znaczniki długu: tylko TODO(KLUCZ-NNN) ----------------------------------------
 # Dozwolone: TODO(KLUCZ-123) oraz opis wzorca w dokumentacji TODO(KLUCZ-NNN).
+DEBT_TAG="TO""DO"
 grep -E '(^|[^A-Za-z])(TODO|FIXME|HACK|XXX)([^A-Za-z]|$)' "${TMP}.added" \
-  | grep -vE "TODO\(${KEY}-([0-9]+|NNN)\)" > "${TMP}.todo" || true
+  | grep -vE "${DEBT_TAG}\(${KEY}-([0-9]+|NNN)\)" \
+  | grep -vE "^([^:]*/)?starter-kit/[^:]*:[0-9]+:.*${DEBT_TAG}\(\{\{KLUCZ\}\}-NNN\)" > "${TMP}.todo" || true
 if [ -s "${TMP}.todo" ]; then
   say "✗ Znacznik długu bez ticketu. Dozwolone wyłącznie: TODO(${KEY}-NNN): <czynność>."
   head -10 "${TMP}.todo" | sed 's/^/    /'
@@ -140,6 +146,100 @@ while IFS=$'\037' read -r _ name paths pattern message; do
 done <<EOF
 $(directives FORBID)
 EOF
+
+# ---- 4a. Bezpieczeństwo kodu (SECURITY_GATE, 1.11.0) ---------------------------------------
+sec_ere_ok() { local rc=0; printf '' | grep -E -- "$1" >/dev/null 2>&1 || rc=$?; [ "${rc}" -le 1 ]; }
+sec_profile_in_list() {  # $1 = szukany profil (dosłownie), $2 = lista profili po spacji
+  local rest="$2 " tok
+  while [ -n "${rest}" ]; do
+    tok="${rest%%[[:space:]]*}"; rest="${rest#*[[:space:]]}"
+    [ -n "${tok}" ] && [ "${tok}" = "$1" ] && return 0
+  done
+  return 1
+}
+sec_profile_match() {  # $1 = wybrane profile, $2 = profile wpisu
+  local rest="$1 " tok
+  while [ -n "${rest}" ]; do
+    tok="${rest%%[[:space:]]*}"; rest="${rest#*[[:space:]]}"
+    [ -n "${tok}" ] && sec_profile_in_list "${tok}" "$2" && return 0
+  done
+  return 1
+}
+sec_check_profiles_known() {  # $1 = wybrane profile, $2 = znane profile z katalogu, $3 = plik katalogu
+  local rest="$1 " tok
+  while [ -n "${rest}" ]; do
+    tok="${rest%%[[:space:]]*}"; rest="${rest#*[[:space:]]}"
+    [ -n "${tok}" ] || continue
+    if ! sec_profile_in_list "${tok}" "$2"; then say "✗ SECURITY_GATE: nieznany profil '${tok}' w SECURITY_PROFILES (brak wpisów w $3)."; FAIL=1; fi
+  done
+}
+sec_line_excused() {  # $1 = treść linii kodu
+  local content="$1" exc_re reason rlen
+  exc_re="bezpieczne\(${KEY}-[0-9]+\):[[:space:]]+(.+)$"
+  [[ "${content}" =~ ${exc_re} ]] || return 1
+  reason="$(printf '%s' "${BASH_REMATCH[1]}" | sed 's/[[:space:]]*$//; s|\*/$||; s/-->$//; s/[[:space:]]*$//')"
+  rlen="$(printf '%s' "${reason}" | LC_ALL=C.UTF-8 wc -m 2>/dev/null | tr -d ' ')"
+  [ -n "${rlen}" ] || rlen="$(printf '%s' "${reason}" | LC_ALL=C.UTF-8 awk '{ n += length($0) } END { print n + 0 }')"
+  [ "${rlen}" -ge 10 ]
+}
+sec_filter_paths() {  # $1 = ERE ścieżek, $2 = plik wyj.
+  local pre="$1" out="$2" line f lastf="" match=0
+  : > "${out}"
+  while IFS= read -r line; do
+    f="${line%%:*}"
+    if [ "${f}" != "${lastf}" ]; then lastf="${f}"; match=0; [[ "${f}" =~ ${pre} ]] && match=1; fi
+    [ "${match}" = 1 ] && printf '%s\n' "${line}" >> "${out}"
+  done < "${TMP}.added_nontest"
+}
+sec_validate_entry() {  # $1 = nazwa, $2 = profile, $3 = ERE ścieżek, $4 = ERE konstrukcji, $5 = zamiennik, $6 = plik
+  if [ -z "$1" ] || [ -z "$2" ] || [ -z "$3" ] || [ -z "$4" ] || [ -z "$5" ]; then
+    say "✗ SECURITY_GATE: niepełny wpis w $6 (format: <nazwa>@@<profile>@@<ERE ścieżek>@@<ERE konstrukcji>@@<zamiennik>)."; FAIL=1; return 1
+  fi
+  if ! sec_ere_ok "$3"; then say "✗ SECURITY_GATE [$1]: błędne wyrażenie ścieżek w $6."; FAIL=1; return 1; fi
+  if ! sec_ere_ok "$4"; then say "✗ SECURITY_GATE [$1]: błędne wyrażenie konstrukcji w $6."; FAIL=1; return 1; fi
+  return 0
+}
+sec_check_entry() {  # $1 = nazwa, $2 = ERE ścieżek, $3 = ERE konstrukcji, $4 = zamiennik
+  local sname="$1" spaths="$2" spat="$3" srepl="$4" line rest
+  [ -s "${TMP}.added_nontest" ] || return 0
+  sec_filter_paths "${spaths}" "${TMP}.sec_scope"
+  [ -s "${TMP}.sec_scope" ] || return 0
+  sed 's/^[^:]*:[0-9]*: //' "${TMP}.sec_scope" | grep -nE -- "${spat}" > "${TMP}.sec_m" 2>/dev/null || true
+  [ -s "${TMP}.sec_m" ] || return 0
+  : > "${TMP}.sec_hits"
+  while IFS= read -r line; do
+    rest="${line#*:}"; rest="${rest#*: }"
+    sec_line_excused "${rest}" || printf '%s\n' "${line}" >> "${TMP}.sec_hits"
+  done < <(awk -F: 'NR==FNR { hit[$1]=1; next } hit[FNR] { print }' "${TMP}.sec_m" "${TMP}.sec_scope")
+  if [ -s "${TMP}.sec_hits" ]; then
+    say "✗ [SECURITY_GATE ${sname}] ${srepl}"
+    say "  Wyjątek w tej samej linii: bezpieczne(${KEY}-NNN): <powód, ≥ 10 znaków>"
+    head -10 "${TMP}.sec_hits" | sed 's/^/    /'
+    FAIL=1
+  fi
+}
+security_gate_run() {
+  local mode profiles cat_file="scripts/hooks/security-catalog.txt" entries=0 all_profs="" sname sprofs spaths spat srepl
+  mode="$(setting SECURITY_GATE)"; mode="${mode:-off}"
+  case "${mode}" in
+    off) return 0 ;;
+    block) ;;
+    *) say "✗ SECURITY_GATE=${mode} w ${CONF} — dozwolone: off | block."; FAIL=1; return 0 ;;
+  esac
+  profiles="$(setting SECURITY_PROFILES)"
+  if [ -z "$(printf '%s' "${profiles}" | tr -d ' \t\r\n')" ]; then
+    say "✗ SECURITY_GATE=block wymaga co najmniej jednego profilu w SET@@SECURITY_PROFILES@@ w ${CONF}."; FAIL=1; return 0
+  fi
+  if [ ! -f "${cat_file}" ]; then say "✗ SECURITY_GATE=block: brak katalogu wzorców ${cat_file}."; FAIL=1; return 0; fi
+  while IFS=$'\037' read -r sname sprofs spaths spat srepl; do
+    entries=$((entries + 1)); all_profs="${all_profs} ${sprofs}"
+    sec_validate_entry "${sname}" "${sprofs}" "${spaths}" "${spat}" "${srepl}" "${cat_file}" || continue
+    sec_profile_match "${profiles}" "${sprofs}" && sec_check_entry "${sname}" "${spaths}" "${spat}" "${srepl}"
+  done < <(awk -F'@@' 'BEGIN{OFS="\037"} /^[[:space:]]*(#|$)/ { next } { r=$5; for(i=6;i<=NF;i++) r=r "@@" $i; print $1, $2, $3, $4, r }' "${cat_file}")
+  if [ "${entries}" -eq 0 ]; then say "✗ SECURITY_GATE=block: katalog ${cat_file} nie zawiera żadnych wpisów."; FAIL=1; return 0; fi
+  sec_check_profiles_known "${profiles}" "${all_profs}" "${cat_file}"
+}
+security_gate_run
 
 # ---- 4b. Przenośność skryptów powłoki (SHELL_PORTABILITY=1) ----------------------------------
 # Hooki i skrypty mają działać w bash 3.2 (macOS), Git Bashu i Linuksie oraz z narzędziami BSD i GNU.
@@ -205,7 +305,7 @@ fi
 BUMPED=0
 while IFS=$'\037' read -r _ name paths vfile vre; do
   [ -z "${name}" ] && continue
-  if in_staged "${paths}" && DIFF -- "${vfile}" | grep -qE "${vre}"; then BUMPED=1; fi
+  if in_staged "${paths}" && DIFF -- "${vfile}" | grep -E "${vre}" >/dev/null; then BUMPED=1; fi
 done <<EOF
 $(directives VERSION)
 EOF

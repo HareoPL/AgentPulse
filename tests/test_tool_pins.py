@@ -223,15 +223,22 @@ def test_appliance_env_disables_agent_self_update():
 
 
 def test_standard_hooks_and_selftest_dockerfile():
-    assert (REPO_ROOT / "scripts" / "hooks" / "STANDARD_VERSION").read_text(encoding="utf-8") == "v1.9.3\n"
+    assert (REPO_ROOT / "scripts" / "hooks" / "STANDARD_VERSION").read_text(encoding="utf-8") == "v1.11.0\n"
     gates_lines = (REPO_ROOT / "scripts" / "hooks" / "gates.conf").read_text(encoding="utf-8").splitlines()
     for name, directive in (
         ("PROD_PATHS", "SET@@PROD_PATHS@@^(src/|web/)"),
         ("FENCE_LOCK", "SET@@FENCE_LOCK@@1"),
+        ("REGISTRY_GUARD", "SET@@REGISTRY_GUARD@@block"),
+        ("SECURITY_GATE", "SET@@SECURITY_GATE@@block"),
+        ("SECURITY_PROFILES", "SET@@SECURITY_PROFILES@@web"),
     ):
         indices = [i for i, line in enumerate(gates_lines) if line.startswith(f"SET@@{name}@@")]
         assert len(indices) == 1 and gates_lines[indices[0]] == directive
         assert indices[0] > 0 and gates_lines[indices[0] - 1] == f"# bramka: {name}"
+    assert [line for line in gates_lines if line.startswith("REGISTRY@@")] == [
+        r"REGISTRY@@backlog@@^docs/plans/backlog\.md$@@^\| [`*]*[A-Z][A-Z0-9]*-[0-9]+[`*]* \|",
+        r"REGISTRY@@decyzje@@^docs/decisions\.md$@@^\| D-[0-9]+ \|",
+    ]
     assert dockerfile_findings((DOCKER_DIR / "selftest.Dockerfile").read_text(encoding="utf-8")) == []
     backlog_text = (REPO_ROOT / "docs" / "plans" / "backlog.md").read_text(encoding="utf-8")
     backlog_header = backlog_text.split("\n|", 1)[0]
