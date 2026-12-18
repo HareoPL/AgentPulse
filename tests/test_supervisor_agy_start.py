@@ -255,7 +255,7 @@ def test_k_get_config_defaults_and_writable_keys() -> None:
 def test_k_contract_1_51_0_and_schema_parity() -> None:
     contract = json.loads((REPO_ROOT / "contracts" / "pulse-api.json").read_text(encoding="utf-8"))
     schema = json.loads((REPO_ROOT / "contracts" / "pulse-api.schema.json").read_text(encoding="utf-8"))
-    assert (contract["version"], contract["updated"]) == ("1.52.0", "2026-12-18")
+    assert (contract["version"], contract["updated"]) == ("1.53.0", "2026-12-18")
     post = next(e for e in contract["additional_endpoints"] if e["path"] == "/api/config" and e["method"] == "POST")
     assert post["request"]["optional_fields"][-2:] == ["supervisor_tool", "supervisor_model"]
     assert "supervisor_tool" in post["response"]["fields"]["supervisor_restart"]

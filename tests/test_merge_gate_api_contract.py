@@ -307,7 +307,7 @@ def test_ix_contract_1_52_0_and_reasons_parity() -> None:
     schema = _schema()
     contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
     jsonschema.validate(instance=contract, schema=schema)
-    assert contract["version"] == "1.52.0"
+    assert contract["version"] == "1.53.0"
 
     defs = schema["$defs"]
     for def_name in (

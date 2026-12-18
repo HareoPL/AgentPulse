@@ -318,12 +318,31 @@ def test_f_supervisor_found_by_label_not_position(herdr: FakeHerdrServer, ws: Pa
     assert herdr.list_terminals()[0]["name"] == "MR-011"
 
 
-def test_f_single_space_keeps_positional_supervisor(herdr: FakeHerdrServer, ws: Path) -> None:
+def test_f_single_space_without_supervisor_label_has_no_supervisor(herdr: FakeHerdrServer, ws: Path) -> None:
+    """AGP-238: jedna przestrzeń, karty `"1"` i `AGP-050` bez etykiety `supervisor` ⇒ brak Zarządcy z pozycji."""
     only = herdr.add_space("~")
-    tab, _ = herdr.add_tab(only, "1", str(ws))
+    herdr.add_tab(only, "1", str(ws))
     herdr.add_tab(only, "AGP-050", f"{ws}/.worktrees/{AP}-AGP-050")
-    assert herdr.resolve_tab_id("supervisor") == tab
-    assert herdr.list_terminals()[0]["name"] == "supervisor"
+    assert herdr.resolve_tab_id("supervisor") is None
+    assert [t["name"] for t in herdr.list_terminals()] == ["1", "AGP-050"]
+
+
+def test_f_single_space_unlabelled_first_tab_named_by_tab_id(herdr: FakeHerdrServer, ws: Path) -> None:
+    """AGP-238: pusta etykieta karty o indeksie 0 ⇒ nazwą jest `tab_id`, nie `supervisor`."""
+    only = herdr.add_space("~")
+    tab, _ = herdr.add_tab(only, "", str(ws))
+    assert herdr.resolve_tab_id("supervisor") is None
+    assert herdr.list_terminals()[0]["name"] == tab
+
+
+def test_f_single_space_supervisor_label_still_recognised(herdr: FakeHerdrServer, ws: Path) -> None:
+    """AGP-238: karta z etykietą `supervisor` w sesji z jedną przestrzenią nadal jest Zarządcą (także nie na indeksie 0)."""
+    only = herdr.add_space("~")
+    herdr.add_tab(only, "AGP-050", f"{ws}/.worktrees/{AP}-AGP-050")
+    sup_tab, sup_pane = herdr.add_tab(only, "supervisor", str(ws))
+    assert herdr.resolve_tab_id("supervisor") == sup_tab
+    assert herdr.resolve_pane_id("supervisor") == sup_pane
+    assert [t["name"] for t in herdr.list_terminals()] == ["AGP-050", "supervisor"]
 
 
 # (g) układ w przestrzeni repozytorium nie rusza kafli Supervisor ani innych repozytoriów

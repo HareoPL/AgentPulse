@@ -110,8 +110,8 @@ def _tab_panes(snapshot: Mapping[str, Any], tab_id: str) -> list[Mapping[str, An
 def select_single_tab_pane(snapshot: Mapping[str, Any] | None, tab_id: str | None) -> str | None:
     """`pane_id` jedynego panelu karty `tab_id` w snapshocie Herdr; brak karty, panelu albo kilka paneli ⇒ `None`.
 
-    Panel w katalogu worktree zadania nigdy nie jest kartą Zarządcy: reguła pozycyjna `supervisor_tab_id`
-    (sesja z jedną przestrzenią, brak karty `supervisor`) potrafi wskazać kartę workera, a budzik nie pisze do workera.
+    Panel w katalogu worktree zadania nigdy nie jest kartą Zarządcy: `supervisor_tab_id` wskazuje kartę wyłącznie
+    po etykiecie `supervisor` (AGP-238), a karta tak nazwana w worktree to błąd układu — budzik nie pisze do workera.
     """
     if not tab_id or not isinstance(snapshot, Mapping):
         return None

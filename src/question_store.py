@@ -67,8 +67,12 @@ class QuestionItem:
     supervisor_payload: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        """Słownik pytania: cztery pola wyniku Zarządcy (AGP-185) oraz wyliczone `choices` i `yes_no` (AGP-221)."""
+        """Słownik pytania: cztery pola wyniku Zarządcy (AGP-185) oraz wyliczone `choices` i `yes_no` (AGP-221).
+
+        Bez `raw_output` (AGP-238): surowy ekran workera zostaje w magazynie, nie trafia do odpowiedzi API.
+        """
         data = asdict(self)
+        data.pop("raw_output")
         data.update(unpack_payload(data.pop(SUPERVISOR_PAYLOAD_COLUMN)))
         data["choices"] = [{"number": num, "label": label} for num, label in question_choices(self.question)]
         data["yes_no"] = is_yes_no_question(self.question)

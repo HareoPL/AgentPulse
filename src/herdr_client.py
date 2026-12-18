@@ -37,21 +37,16 @@ def _has_worktree_pane(panes: list[dict[str, Any]], tab_id: str) -> bool:
 
 
 def supervisor_tab_id(snap: dict[str, Any]) -> str | None:
-    """Karta Zarządcy (AGP-061): etykieta `supervisor`, najpierw w przestrzeni `Supervisor`, bez kafla worktree.
+    """Karta Zarządcy (AGP-061, AGP-238): etykieta `supervisor`, najpierw w przestrzeni `Supervisor`, bez kafla worktree.
 
-    Reguła pozycyjna (pierwsza karta bez worktree / `tabs[0]`) zostaje wyłącznie dla sesji z jedną przestrzenią.
+    Bez karty o etykiecie `supervisor` ⇒ `None` niezależnie od liczby przestrzeni (bez reguły pozycyjnej).
     """
     tabs = [t for t in snap.get("tabs", []) if isinstance(t, dict) and t.get("tab_id")]
     panes = [p for p in snap.get("panes", []) if isinstance(p, dict)]
     sup_space = herdr_spaces.find_space(snap, herdr_spaces.SUPERVISOR_SPACE)
     labelled = [t for t in tabs if str(t.get("label", "")).strip() == herdr_spaces.SUPERVISOR_TAB]
     labelled.sort(key=lambda t: (str(t.get("workspace_id") or "") != sup_space, _has_worktree_pane(panes, str(t["tab_id"]))))
-    if labelled:
-        return str(labelled[0]["tab_id"])
-    if not tabs or herdr_spaces.is_multi_space(snap):
-        return None
-    plain = [t for t in tabs if any(str(p.get("tab_id")) == str(t["tab_id"]) for p in panes) and not _has_worktree_pane(panes, str(t["tab_id"]))]
-    return str((plain or tabs)[0]["tab_id"])
+    return str(labelled[0]["tab_id"]) if labelled else None
 
 
 def get_default_socket_path() -> str:
@@ -221,15 +216,11 @@ class HerdrClient:
             tabs = snap.get("tabs", [])
             panes = snap.get("panes", [])
             agents_map = {a.get("pane_id"): a for a in snap.get("agents", []) if isinstance(a, dict)}
-            # AGP-061: „indeks 0 ⇒ supervisor” wyłącznie w sesji z jedną przestrzenią (zgodność wstecz).
-            positional = not herdr_spaces.is_multi_space(snap)
+            # AGP-238: nazwa karty to wyłącznie jej etykieta (pusta ⇒ `tab_id`); pozycja nie czyni karty Zarządcą.
             result: list[dict[str, Any]] = []
             for idx, tab in enumerate(tabs):
                 t_id = str(tab.get("tab_id", f"w1:t{idx + 1}"))
-                first = positional and idx == 0
-                label = str(tab.get("label") or ("supervisor" if first else t_id))
-                if first and label == "1":
-                    label = "supervisor"
+                label = str(tab.get("label") or t_id)
                 tab_panes = [p for p in panes if p.get("tab_id") == t_id]
                 primary_pane = next((p for p in tab_panes if p.get("focused")), tab_panes[0] if tab_panes else {})
                 p_id = str(primary_pane.get("pane_id", t_id))

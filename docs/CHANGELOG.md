@@ -4,6 +4,13 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-18 (AGP-238, Core 0.42.0, pulse-api 1.53.0)
+
+### Zmieniono
+- Kartę Zarządcy AgentPulse rozpoznaje wyłącznie po etykiecie `supervisor` (`supervisor_tab_id`, `resolve_tab_id("supervisor")` w `src/herdr_client.py`): bez takiej karty wynik to `None` także w sesji Herdr z jedną przestrzenią — pierwsza karta bez worktree ani `tabs[0]` nie stają się już Zarządcą, więc budzik i odpowiedzi Zarządcy nie trafią do przypadkowej karty. `list_terminals` nazywa kartę tylko jej etykietą (pusta etykieta ⇒ `tab_id`) i nie zamienia karty o indeksie 0 ani etykiety `"1"` na `supervisor`. Testy `tests/test_herdr_spaces.py` (AGP-238).
+- Elementy pytań w `GET /api/herdr/questions` (`pending_human`, `pending_supervisor`, `resolved_by_planner`, `resolved_by_supervisor`) nie mają już pola `raw_output` (`QuestionItem.to_dict()`): odpowiedź odpytywana przez GUI co 3 s nie przenosi surowego ekranu workera, którego nie czyta ani GUI, ani Zarządca (pomiar 2026-12-18: 20 627 z 45 514 B). Surowy ekran zostaje w kolumnie `questions.raw_output` w SQLite, a jego zapis i odczyt w `QuestionStore` są bez zmian. Test `tests/test_questions_api_raw_output.py` (AGP-238).
+- Kontrakt `contracts/pulse-api.json` `1.52.0` → `1.53.0` (opis `GET /api/herdr/questions` bez `raw_output`); Core `0.41.0` → `0.42.0` (AGP-238).
+
 ## Niewydane — 2026-12-18 (AGP-239, Core 0.41.0, pulse-api 1.52.0)
 
 ### Dodano

@@ -670,7 +670,7 @@ def test_viii_contract_1_51_0_matches_handler_errors_and_optional_fields(
     contract = json.loads((ROOT / "contracts" / "pulse-api.json").read_text(encoding="utf-8"))
     schema = json.loads((ROOT / "contracts" / "pulse-api.schema.json").read_text(encoding="utf-8"))
     jsonschema.validate(instance=contract, schema=schema)
-    assert contract["version"] == "1.52.0"
+    assert contract["version"] == "1.53.0"
 
     endpoints = {(e["path"], e["method"]): e for e in contract["additional_endpoints"]}
     get_ep = endpoints[("/api/herdr/questions", "GET")]
