@@ -128,10 +128,8 @@ def run_herder_tui() -> None:
             sys.stdout.write("\r\n\x1b[90mZamykanie sesji Agenta Zarządcy...\x1b[0m\r\n")
             break
         else:
-            sys.stdout.write(f"\r\n\x1b[90m$ {cmd}\x1b[0m\r\n")
+            sys.stdout.write(f"\r\n\x1b[33mNieznane polecenie: {cmd!r}. Polecenia powłoki: [4/bash].\x1b[0m\r\n")
             sys.stdout.flush()
-            try: subprocess.run(cmd, shell=True, cwd=str(herdr_ops.get_workspace_root()))
-            except Exception as e: sys.stdout.write(f"\r\nBłąd: {e}\r\n")
             try: input("\r\n\x1b[90m[Naciśnij Enter, aby powrócić...]\x1b[0m")
             except (EOFError, KeyboardInterrupt): pass
 

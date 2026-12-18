@@ -4,6 +4,11 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-18 (AGP-246, pulpit Zarządcy bez poleceń powłoki z monitu `Herder>`; Core bez zmiany wersji, kontrakt bez zmian)
+
+### Usunięto
+- Pulpit Zarządcy (`src/herder_tui.py`, `run_herder_tui`) nie przekazuje już nieznanego wpisu z monitu `Herder>` do powłoki (`subprocess.run(cmd, shell=True)`): wpis spoza skrótów niczego nie uruchamia, pokazuje podpowiedź `Nieznane polecenie: '…'. Polecenia powłoki: [4/bash].` i czeka na Enter; polecenia powłoki nadal działają w podpowłoce z opcji `[4]` / `bash`, a w `src/` nie zostaje żadne `shell=True`. Test `tests/test_herder_tui_commands.py`, opis w `README.md` (AGP-246).
+
 ## Niewydane — 2026-12-18 (AGP-245, standard `v1.9.3` → `v1.11.0`: ochrona rejestrów `REGISTRY_GUARD=block` i bramka konstrukcji niebezpiecznych `SECURITY_GATE=block` z profilem `web`; bez zmiany Core i kontraktów)
 
 ### Dodano

@@ -200,7 +200,7 @@ Pod adresem `https://<adres publiczny>/terminal` (przez reverse proxy Caddy) dos
   - `[3]`: Wstrzymanie / Wznowienie pracy Demona DAG (`global_pause`).
   - `[4]` / `bash`: Natychmiastowe uruchomienie podpowłoki Bash (`/bin/bash`). Wpisanie `exit` w konsoli natychmiast przywraca pulpit Agenta Zarządcy!
   - `[5]` / `grid` (lub `g`): Wymuszenie natychmiastowego wyrównania siatki kafelków tmux (`tmux select-layout tiled`).
-  - Bezpośrednie polecenia: Wpisanie dowolnej komendy w wierszu `Herder>` (np. `git status`, `ls -la`) wykonuje polecenie w `/workspace` i po naciśnięciu Enter powraca do Herdera.
+  - Bezpośrednie polecenia: Wpis spoza powyższych skrótów w wierszu `Herder>` (np. `git status`, `ls -la`) niczego nie uruchamia — pulpit pokazuje podpowiedź `Nieznane polecenie: '…'. Polecenia powłoki: [4/bash].` i po naciśnięciu Enter powraca do Herdera. Polecenia powłoki (także potoki i przekierowania) wpisuje się w podpowłoce z opcji `[4]` / `bash` (AGP-246).
   - Polecenie w kontenerze: Wewnątrz kontenera dostępny jest również globalny skrót `herder` (`/usr/local/bin/herder`).
 - **Obsługa skrótów i schowka:** Wklejanie ze schowka przyciskiem **[📋 Wklej]** lub standardowym skrótem klawiaturowym.
 - **Dynamiczna geometria (Resize):** Zmiana rozmiaru okna przeglądarki wysyła komunikat WebSocket `{"type": "resize", "cols": N, "rows": M}`, który natychmiast przestawia rozmiar okna PTY w Linuksie przez `fcntl.ioctl(fd, termios.TIOCSWINSZ, ...)`.
