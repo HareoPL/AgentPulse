@@ -1,7 +1,7 @@
 """Testy cyklu życia pytań workerów: wycofywanie `STALE`, atomowa odpowiedź Właściciela, restart, ekran edycji i retencja (AGP-188).
 
 Wyrocznia: specyfikacja D1–D3 w `docs/tasks/AGP-188.md`, pomiary `agp223-wyrocznia-g.md` i `dz46-pytania-agy.md`,
-kontrakt `contracts/pulse-api.json` 1.51.0.
+kontrakt `contracts/pulse-api.json` 1.52.0.
 """
 from __future__ import annotations
 
@@ -661,7 +661,7 @@ def test_vii_purge_removes_old_stale_and_keeps_recent_stale_and_active() -> None
     assert STATE_STALE not in STATE_ACTIVE_STATES
 
 
-# --- (viii) Kontrakt pulse-api 1.51.0: parzystość kodów i reason 404/409 oraz optional_fields ----------------------
+# --- (viii) Kontrakt pulse-api 1.52.0: parzystość kodów i reason 404/409 oraz optional_fields ----------------------
 
 def test_viii_contract_1_51_0_matches_handler_errors_and_optional_fields(
     tmp_path: Path,
@@ -670,7 +670,7 @@ def test_viii_contract_1_51_0_matches_handler_errors_and_optional_fields(
     contract = json.loads((ROOT / "contracts" / "pulse-api.json").read_text(encoding="utf-8"))
     schema = json.loads((ROOT / "contracts" / "pulse-api.schema.json").read_text(encoding="utf-8"))
     jsonschema.validate(instance=contract, schema=schema)
-    assert contract["version"] == "1.51.0"
+    assert contract["version"] == "1.52.0"
 
     endpoints = {(e["path"], e["method"]): e for e in contract["additional_endpoints"]}
     get_ep = endpoints[("/api/herdr/questions", "GET")]

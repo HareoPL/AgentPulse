@@ -4,6 +4,14 @@ Wpis przy każdej zmianie kodu produkcyjnego (bramka pre-commit). Najnowsze na g
 i wersja. Pisane dla czytelnika, który nie widział kodu: co zmieniło się w **zachowaniu** i dlaczego.
 Kategorie: Dodano / Zmieniono / Naprawiono / Usunięto. Każdy punkt z ticketem.
 
+## Niewydane — 2026-12-18 (AGP-239, Core 0.41.0, pulse-api 1.52.0)
+
+### Dodano
+- Endpoint `GET /api/merge-gate/{repo_id}/mode` zwraca tryb bramki scalenia repozytorium `{"status": "ok", "repo", "mode"}` (`$defs/merge_gate_mode_response`) z pliku `.apcfg/merge_gate.json` tego samego korzenia, którego używa serwis bramki: brak pliku albo wpisu ⇒ `off`, plik nieczytelny ⇒ `block`, nieznane repozytorium ⇒ 404 `not_found`. To tylko odczyt, więc działa z sesją przeglądarki i z `Bearer`; trasa jest sprawdzana przed `GET /api/merge-gate/{repo_id}/{ticket}`, który wcześniej brał `mode` za numer zadania i odpowiadał 404. Test `tests/test_merge_gate_mode_read.py` (AGP-239).
+
+### Zmieniono
+- Kontrakt `contracts/pulse-api.json` `1.51.0` → `1.52.0`: nowy wpis `additional_endpoints` dla `GET /api/merge-gate/{repo_id}/mode` (schemat `contracts/pulse-api.schema.json` bez zmian); Core `0.40.0` → `0.41.0` (AGP-239).
+
 ## Niewydane — 2026-12-18 (AGP-246, pulpit Zarządcy bez poleceń powłoki z monitu `Herder>`; Core bez zmiany wersji, kontrakt bez zmian)
 
 ### Usunięto

@@ -2,8 +2,8 @@
   "$schema": "./pulse-api.schema.json",
   "name": "pulse-api",
   "description": "Maszynowy kontrakt granicy REST API GET /api/pulse pomiędzy serwerem src/server.py a dashboardem web/app.js",
-  "version": "1.51.0",
-  "updated": "2026-12-16",
+  "version": "1.52.0",
+  "updated": "2026-12-18",
   "endpoint": "/api/pulse",
   "method": "GET",
   "producer": "src/server.py",
@@ -2296,6 +2296,25 @@
             "description": "Błąd bazy bramki scalenia albo brak serwisu",
             "reasons": ["merge_gate_unavailable"],
             "example": { "status": "error", "reason": "merge_gate_unavailable", "message": "Błąd odczytu lub zapisu bazy bramki scalenia." }
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/merge-gate/{repo_id}/mode",
+      "method": "GET",
+      "description": "AGP-239 (D1): odczyt trybu bramki scalenia repozytorium (off | warn | block) z pliku .apcfg/merge_gate.json; brak pliku albo wpisu ⇒ off, plik nieczytelny ⇒ block; tylko odczyt, więc wystarcza sesja przeglądarki albo Bearer; 404 not_found przy nieznanym repozytorium",
+      "response": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "schema_ref": "#/$defs/merge_gate_mode_response",
+        "error_schema_ref": "#/$defs/merge_gate_error_response",
+        "example": { "status": "ok", "repo": "AgentPulse", "mode": "warn" },
+        "error_responses": {
+          "404": {
+            "description": "Nieznane repozytorium",
+            "reasons": ["not_found"],
+            "example": { "status": "error", "reason": "not_found", "message": "Repozytorium 'Nieznane' nie zostało znalezione." }
           }
         }
       }

@@ -1,6 +1,6 @@
-"""Testy API bramki scalenia, sesji człowieka, potwierdzenia i kontraktu pulse-api 1.51.0 (AGP-111, 9(viii)–(ix)).
+"""Testy API bramki scalenia, sesji człowieka, potwierdzenia i kontraktu pulse-api 1.52.0 (AGP-111, 9(viii)–(ix)).
 
-Wyrocznia: kontrakt `contracts/pulse-api.json` 1.51.0, schemat `contracts/pulse-api.schema.json`,
+Wyrocznia: kontrakt `contracts/pulse-api.json` 1.52.0, schemat `contracts/pulse-api.schema.json`,
 specyfikacja `docs/tasks/AGP-111.md` (D4, D5, D8, pkt 7, 9(viii)–(ix)) oraz mutacje (8), (9), (12).
 """
 from __future__ import annotations
@@ -301,13 +301,13 @@ def test_viii_fence_confirm_corrupt_mode_file_and_db_503(tmp_path: Path) -> None
         _teardown(server, thread)
 
 
-# --- (ix) Kontrakt pulse-api 1.51.0 i parzystość powodów ---
+# --- (ix) Kontrakt pulse-api 1.52.0 i parzystość powodów ---
 
-def test_ix_contract_1_51_0_and_reasons_parity() -> None:
+def test_ix_contract_1_52_0_and_reasons_parity() -> None:
     schema = _schema()
     contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
     jsonschema.validate(instance=contract, schema=schema)
-    assert contract["version"] == "1.51.0"
+    assert contract["version"] == "1.52.0"
 
     defs = schema["$defs"]
     for def_name in (
@@ -322,6 +322,7 @@ def test_ix_contract_1_51_0_and_reasons_parity() -> None:
         ("/api/merge-gate/{repo_id}/{ticket}/run", "POST"),
         ("/api/merge-gate/{repo_id}/{ticket}/confirm", "POST"),
         ("/api/merge-gate/{repo_id}/mode", "POST"),
+        ("/api/merge-gate/{repo_id}/mode", "GET"),
     ):
         assert key in endpoints, f"Brak endpointu {key}"
         ep = endpoints[key]
@@ -343,6 +344,7 @@ def test_ix_contract_1_51_0_and_reasons_parity() -> None:
             ("/api/merge-gate/{repo_id}/{ticket}/run", "POST"),
             ("/api/merge-gate/{repo_id}/{ticket}/confirm", "POST"),
             ("/api/merge-gate/{repo_id}/mode", "POST"),
+            ("/api/merge-gate/{repo_id}/mode", "GET"),
         )
         for err in endpoints[key]["response"].get("error_responses", {}).values()
         for r in err.get("reasons", [])

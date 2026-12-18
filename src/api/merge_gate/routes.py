@@ -2,7 +2,8 @@
 
 Dyspozytor `handle_merge_gate` rejestrowany w krotkach `_GET_DISPATCHERS` i `_POST_BEFORE_REPOS`
 w `src/server.py` (bez importu `src.server`). Obejście (`confirm`) i zmiana trybu (`mode`)
-wymagają ważnej sesji przeglądarki (`ap_session`), nigdy samego `Bearer` (D5).
+wymagają ważnej sesji przeglądarki (`ap_session`), nigdy samego `Bearer` (D5). Odczyt trybu
+(`GET …/mode`, AGP-239 D1) jest tylko odczytem, więc wystarcza mu także `Bearer`.
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from src.adapters.merge_gate_store import (
     DB_FILENAME,
     MergeGateStore,
     MergeGateStoreError,
+    read_repo_mode,
     write_repo_mode,
 )
 from src.api.merge_gate.service import MergeGateService, set_merge_gate_service
@@ -32,6 +34,8 @@ from src.io_utils import resolve_apcfg_path
 logger = logging.getLogger("agentpulse.merge_gate.routes")
 
 MERGE_GATE_PREFIX = "/api/merge-gate/"
+# Odczyt trybu sprawdzany przed `_GET_STATUS_RE`, który inaczej wziąłby „mode” za numer zadania (AGP-239 D1).
+_GET_MODE_RE = re.compile(r"^/api/merge-gate/([^/]+)/mode/?$")
 _GET_STATUS_RE = re.compile(r"^/api/merge-gate/([^/]+)/([^/]+)/?$")
 _POST_ACTION_RE = re.compile(r"^/api/merge-gate/([^/]+)/([^/]+)/(run|confirm)/?$")
 _POST_MODE_RE = re.compile(r"^/api/merge-gate/([^/]+)/mode/?$")
@@ -156,6 +160,21 @@ def _handle_post_confirm(handler: Any, repo_id: str, ticket: str) -> None:
         _send_error(handler, 503, REASON_UNAVAILABLE, "Błąd odczytu lub zapisu bazy bramki scalenia.")
 
 
+def _mode_root(handler: Any) -> Path | None:
+    """Korzeń `.apcfg` pliku trybów: ten sam, którego używa serwis bramki (a bez serwisu — serwer)."""
+    service = getattr(handler.server, "merge_gate", None)
+    return service.repo_root if service is not None else handler.repo_root
+
+
+def _handle_get_mode(handler: Any, repo_id: str) -> None:
+    repo_path = handler._resolve_repo_path(repo_id)
+    if not repo_path:
+        _send_error(handler, 404, "not_found", f"Repozytorium '{repo_id}' nie zostało znalezione.")
+        return
+    mode = read_repo_mode(repo_path.name, _mode_root(handler))
+    handler._send_json(200, {"status": "ok", "repo": repo_path.name, "mode": mode})
+
+
 def _handle_post_mode(handler: Any, repo_id: str) -> None:
     if _require_human_session(handler) is None:
         return
@@ -171,9 +190,7 @@ def _handle_post_mode(handler: Any, repo_id: str) -> None:
             f"Nieprawidłowy tryb bramki scalenia: {mode!r}. Dozwolone: {', '.join(VALID_MODES)}.",
         )
         return
-    service = getattr(handler.server, "merge_gate", None)
-    root = service.repo_root if service is not None else handler.repo_root
-    write_repo_mode(repo_path.name, mode, root)
+    write_repo_mode(repo_path.name, mode, _mode_root(handler))
     handler._send_json(200, {"status": "ok", "repo": repo_path.name, "mode": mode})
 
 
@@ -182,6 +199,10 @@ def handle_merge_gate(handler: Any, method: str, parsed_path: str) -> bool:
     if not parsed_path.startswith(MERGE_GATE_PREFIX):
         return False
     if method == "GET":
+        m_mode = _GET_MODE_RE.match(parsed_path)
+        if m_mode is not None:
+            _handle_get_mode(handler, m_mode.group(1))
+            return True
         m = _GET_STATUS_RE.match(parsed_path)
         if m is None:
             return False
